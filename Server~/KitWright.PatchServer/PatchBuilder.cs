@@ -1,0 +1,2372 @@
+// Copyright (C) KitWright. Licensed under MIT.
+
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+
+namespace KitWright.PatchServer
+{
+    internal sealed class Detour
+    {
+        public int Token;
+        // For a generic method: the type arguments (type's, then method's) of each closed version to detour.
+        public List<string> Instantiations = new List<string>();
+        public string Original;
+        public string HolderMethod;
+        // Every caller the JIT may have inlined this method into is detoured as well (compiled again, body unchanged), so
+        // none of them keeps the old code.
+        public bool Callers;
+    }
+
+    internal sealed class Image
+    {
+        public byte[] Pe;
+        public byte[] Pdb;
+    }
+
+    // The baseline image read once: every edit of an assembly is a diff against the same one.
+    internal sealed class BaselineModule
+    {
+        public readonly ModuleDefinition Module;
+        public readonly Dictionary<string, TypeDefinition> Types = new Dictionary<string, TypeDefinition>();
+        private readonly Image image;
+        private Dictionary<int, List<int>> callers;
+        private HashSet<int> genericCallers;
+
+        public BaselineModule(Image image, IAssemblyResolver resolver)
+        {
+            this.image = image;
+            Module = PatchBuilder.ReadModule(image, resolver);
+            foreach (var t in PatchBuilder.AllTypes(Module.Types)) Types[t.FullName] = t;
+        }
+
+        // A constructor, generic method or tiny method an edit changes is inlined by Mono into its callers, which then keep
+        // the old one. Finding those callers means reading every method body of the assembly, so it is done once, on a copy
+        // that is dropped afterwards, and only for the calls that matter.
+        public IReadOnlyList<int> CallersOf(int methodToken)
+        {
+            if (callers == null) IndexCallers();
+            return callers.TryGetValue(methodToken, out var list) ? list : (IReadOnlyList<int>)Array.Empty<int>();
+        }
+
+        // A generic caller is compiled again once per closed version the assembly names, so the patch needs those.
+        public bool IsGenericCaller(int methodToken)
+        {
+            if (callers == null) IndexCallers();
+            return genericCallers.Contains(methodToken);
+        }
+
+        private void IndexCallers()
+        {
+            var index = new Dictionary<int, List<int>>();
+            var generic = new HashSet<int>();
+            using var scan = PatchBuilder.ReadModule(new Image { Pe = image.Pe }, null);
+            foreach (var type in PatchBuilder.AllTypes(scan.Types))
+            {
+                foreach (var method in type.Methods)
+                {
+                    if (!method.HasBody) continue;
+                    var genericCaller = type.HasGenericParameters || method.HasGenericParameters;
+                    foreach (var ins in method.Body.Instructions)
+                    {
+                        if (ins.OpCode != OpCodes.Newobj && ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) continue;
+                        if (!(ins.Operand is MethodReference reference)) continue;
+                        var element = reference is GenericInstanceMethod gim ? gim.ElementMethod : reference;
+                        if (!(element is MethodDefinition target))
+                        {
+                            if (!(element.DeclaringType.GetElementType() is TypeDefinition)) continue;
+                            try { target = element.Resolve(); }
+                            catch (Exception) { continue; }
+                            if (target == null) continue;
+                        }
+                        var key = target.MetadataToken.ToInt32();
+                        if (genericCaller)
+                        {
+                            if (!PatchBuilder.IsInlineCandidate(target)) continue;
+                            if (!index.TryGetValue(key, out var inGeneric)) index[key] = inGeneric = new List<int>();
+                            if (!inGeneric.Contains(method.MetadataToken.ToInt32())) inGeneric.Add(method.MetadataToken.ToInt32());
+                            generic.Add(method.MetadataToken.ToInt32());
+                            continue;
+                        }
+                        if (!((target.IsConstructor && !target.IsStatic) || target.HasGenericParameters || target.DeclaringType.HasGenericParameters || PatchBuilder.IsInlineCandidate(target))) continue;
+                        if (!index.TryGetValue(key, out var list)) index[key] = list = new List<int>();
+                        if (!list.Contains(method.MetadataToken.ToInt32())) list.Add(method.MetadataToken.ToInt32());
+                    }
+                }
+            }
+            callers = index;
+            genericCallers = generic;
+        }
+    }
+
+    // A slim image refers to the baseline assembly by name; resolving it must find the baseline we already hold.
+    internal sealed class BaselineResolver : IAssemblyResolver
+    {
+        private readonly AssemblyDefinition baseline;
+        private readonly IAssemblyResolver fallback;
+
+        public BaselineResolver(AssemblyDefinition baseline, IAssemblyResolver fallback)
+        {
+            this.baseline = baseline;
+            this.fallback = fallback ?? new DefaultAssemblyResolver();
+        }
+
+        public AssemblyDefinition Resolve(AssemblyNameReference name) =>
+            name.Name == baseline.Name.Name ? baseline : fallback.Resolve(name);
+
+        public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters) =>
+            name.Name == baseline.Name.Name ? baseline : fallback.Resolve(name, parameters);
+
+        // The fallback belongs to the build that made it and outlives this resolver.
+        public void Dispose() { }
+    }
+
+    // A new type an earlier patch of this baseline declared: the Editor has that patch assembly loaded.
+    internal sealed class EarlierType
+    {
+        public string Digest;
+        public string Assembly;
+        public Version Version;
+        public string Path;
+    }
+
+    // What the earlier patches of this baseline left for the next one to build on, copied at the moment the build starts.
+    internal sealed class Carried
+    {
+        // Static initializers (`Type::field`) they sent: one that is back at the baseline has to run again.
+        public readonly ISet<string> RanInits;
+        // The new types they declared, by full name: one this patch leaves as it was is not declared again.
+        public readonly IReadOnlyDictionary<string, EarlierType> Types;
+
+        public Carried(IEnumerable<string> ranInits = null, IReadOnlyDictionary<string, EarlierType> types = null)
+        {
+            RanInits = new HashSet<string>(ranInits ?? new string[0]);
+            Types = types == null ? new Dictionary<string, EarlierType>() : new Dictionary<string, EarlierType>(types.ToDictionary(p => p.Key, p => p.Value));
+        }
+    }
+
+    internal sealed class PatchResult
+    {
+        // The slim build met a change whose effect reaches code outside the files it compiled; build the whole assembly.
+        public bool NeedsFull;
+        public string FullReason;
+        public string Verdict;
+        public readonly List<string> Partial = new List<string>();
+        public readonly List<string> Unsupported = new List<string>();
+        public readonly List<string> Members = new List<string>();
+        public readonly List<Detour> Detours = new List<Detour>();
+        // What each method of the patch does, as one hash of its instructions: the same edit built another way must agree.
+        public readonly SortedDictionary<string, string> Digests = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        // Holder methods to run once after loading: static constructors a type did not have before.
+        public readonly List<string> RunOnce = new List<string>();
+        // One static initializer of an existing type, as `Type::field`, a hash of its code and the holder method that runs it:
+        // the Editor runs it unless it already ran this very code, so a later patch (always relative to the baseline) does not
+        // set the field back to a value the program has moved on from.
+        public readonly List<string> StaticInits = new List<string>();
+        // Constant initializers of added instance fields: key, then the value as text, for objects that already exist.
+        public readonly List<string> FieldDefaults = new List<string>();
+        // Other initializers of added instance fields: key, then the holder method that computes the value, for objects that already exist.
+        public readonly List<string> FieldInitializers = new List<string>();
+        // Component type, message and holder method, tab-separated, for the messages the Editor has to call.
+        public readonly List<string> UnityMessages = new List<string>();
+        public string HolderType;
+        // The patch assembly's name and version, and the holder method of each added method by its full name: another
+        // assembly of the project that calls one of them is patched to call the holder.
+        public string PatchAssembly;
+        public Version PatchVersion;
+        public readonly Dictionary<string, string> NewMethodHolders = new Dictionary<string, string>();
+        // The new types this patch declares (not the ones it takes from an earlier patch), by full name, with a hash of each.
+        public readonly Dictionary<string, string> NewTypes = new Dictionary<string, string>();
+        // The earlier patch assemblies whose types this patch's code uses, with the file of each: the Editor loads them first.
+        public readonly Dictionary<string, string> Requires = new Dictionary<string, string>();
+        public byte[] Dll;
+        public byte[] Pdb;
+
+        // Everything the Editor acts on, in one line: two builds of the same edit must agree on it.
+        public string Summary()
+        {
+            IEnumerable<string> Sorted(IEnumerable<string> items) => items.OrderBy(x => x, StringComparer.Ordinal);
+            return string.Join("|", new[] { Verdict }
+                .Concat(Sorted(Members.Select(PatchBuilder.Normalize))).Concat(new[] { "--" })
+                .Concat(Sorted(Partial)).Concat(new[] { "--" })
+                .Concat(Sorted(Unsupported)).Concat(new[] { "--" })
+                .Concat(Sorted(Detours.Select(d => d.Original))).Concat(new[] { "--" })
+                // The holder methods are numbered by the build, so only what they belong to is compared.
+                .Concat(Sorted(FieldDefaults)).Concat(Sorted(FieldInitializers.Select(f => f.Substring(0, f.LastIndexOf('\t')))))
+                .Concat(Sorted(StaticInits.Select(s => s.Substring(0, s.LastIndexOf('\t')))))
+                .Concat(Sorted(UnityMessages.Select(u => u.Substring(0, u.LastIndexOf('\t')))))
+                .Concat(Digests.Select(d => d.Key + "=" + d.Value)));
+        }
+    }
+
+    // Turns "baseline image + new image" into a patch assembly the Editor can load next to the original one.
+    // Every changed or added method of a type that already exists becomes a static method of one holder type
+    // (an instance method takes `this` first, `ref T` for a struct); every reference to something that already
+    // exists points back at the original assembly, so state, statics and identity stay the original ones and a
+    // call to another edited method goes through its detour. Added fields live in FieldStore.
+    internal sealed class PatchBuilder
+    {
+        public const string RuntimeAssembly = "KitWright.HotReload.Editor";
+
+        private readonly ModuleDefinition a;
+        private readonly ModuleDefinition p;
+        private readonly string assemblyName;
+        private readonly int seq;
+        private readonly PatchResult result = new PatchResult();
+
+        private readonly bool slim;
+        private readonly BaselineModule baselineModule;
+        private readonly Image baselineImage;
+        // Another assembly of the project references this one, so a public method may have callers the patch cannot reach.
+        private bool referencedByOthers;
+        // The patches of the assemblies this one is compiled against, by assembly name: methods they added exist only there.
+        private IReadOnlyDictionary<string, PatchResult> dependencies;
+        // Static initializers (`Type::field`) earlier patches sent: one that is back at the baseline has to run again.
+        private ISet<string> ranInits = new HashSet<string>();
+        // New types an earlier patch declared, by full name: one that did not change since keeps that copy, with its statics
+        // and the objects built from it, instead of being declared again.
+        private IReadOnlyDictionary<string, EarlierType> earlierTypes = new Dictionary<string, EarlierType>();
+        private readonly Dictionary<TypeDefinition, EarlierType> reusedTypes = new Dictionary<TypeDefinition, EarlierType>();
+        private readonly Dictionary<TypeDefinition, TypeReference> reusedRefs = new Dictionary<TypeDefinition, TypeReference>();
+        // Methods of the baseline that call a changed constructor: not re-sent, only compiled again by the JIT.
+        private readonly List<MethodDefinition> rejit = new List<MethodDefinition>();
+        private readonly HashSet<MethodDefinition> inlineWalked = new HashSet<MethodDefinition>();
+        // New Update and LateUpdate methods of components: Unity never learns of them, the Editor calls them.
+        private readonly List<MethodDefinition> bridged = new List<MethodDefinition>();
+        private Dictionary<string, TypeDefinition> aTypes = new Dictionary<string, TypeDefinition>();
+        private readonly HashSet<TypeDefinition> existing = new HashSet<TypeDefinition>();
+        private readonly HashSet<TypeDefinition> grownStateMachines = new HashSet<TypeDefinition>();
+        private readonly Dictionary<MethodDefinition, MethodDefinition> holders = new Dictionary<MethodDefinition, MethodDefinition>();
+        private readonly HashSet<MethodDefinition> newMethods = new HashSet<MethodDefinition>();
+        private readonly HashSet<FieldDefinition> newFields = new HashSet<FieldDefinition>();
+        private readonly List<MethodDefinition> staticCtorsToRun = new List<MethodDefinition>();
+        private readonly Dictionary<TypeDefinition, TypeReference> externalTypes = new Dictionary<TypeDefinition, TypeReference>();
+        private Dictionary<TypeDefinition, TypeDefinition> typeMap;
+        private readonly Dictionary<MethodDefinition, Dictionary<GenericParameter, GenericParameter>> holderGenerics =
+            new Dictionary<MethodDefinition, Dictionary<GenericParameter, GenericParameter>>();
+        private Dictionary<GenericParameter, GenericParameter> currentGenerics;
+        private readonly List<string> sharedBodyConflicts = new List<string>();
+        // Generic methods whose code reads a type argument and which the assembly closes over several reference types, so Mono
+        // runs one copy of them for all: the baseline method, and the versions that share it.
+        private readonly Dictionary<MethodDefinition, List<string>> sharedConflicts = new Dictionary<MethodDefinition, List<string>>();
+        // The edited ones of those whose every call is rewritten to call its holder, closed over the same arguments.
+        private readonly HashSet<MethodDefinition> callSiteRetargeted = new HashSet<MethodDefinition>();
+        private readonly HashSet<MethodDefinition> instantiating = new HashSet<MethodDefinition>();
+        // Methods the edit removed that the loaded code still calls (a Unity message, an override): a stand-in takes their place.
+        private readonly List<(MethodDefinition removed, TypeDefinition type, MethodDefinition overridden)> removedStubs =
+            new List<(MethodDefinition, TypeDefinition, MethodDefinition)>();
+        private readonly List<FieldDefinition> removedInitializers = new List<FieldDefinition>();
+        // A loaded type gains no constructor: the body is a holder, and `new` becomes a call of a factory that makes the object bare.
+        private readonly HashSet<MethodDefinition> newConstructors = new HashSet<MethodDefinition>();
+        private readonly Dictionary<MethodDefinition, MethodDefinition> factories = new Dictionary<MethodDefinition, MethodDefinition>();
+        // A loaded type gains no override either: its virtual table still names the base class's method, which is detoured to a
+        // dispatcher that runs the new body for the instances of the type (overrideBase: new override -> that method).
+        private readonly Dictionary<MethodDefinition, MethodDefinition> overrideBase = new Dictionary<MethodDefinition, MethodDefinition>();
+        private readonly Dictionary<MethodDefinition, List<MethodDefinition>> overridesOf = new Dictionary<MethodDefinition, List<MethodDefinition>>();
+        private readonly Dictionary<MethodDefinition, MethodDefinition> dispatchers = new Dictionary<MethodDefinition, MethodDefinition>();
+        private readonly Dictionary<MethodDefinition, MethodDefinition> methodMap = new Dictionary<MethodDefinition, MethodDefinition>();
+        private readonly Dictionary<FieldDefinition, FieldDefinition> fieldMap = new Dictionary<FieldDefinition, FieldDefinition>();
+        private AssemblyNameReference originalRef;
+        private AssemblyNameReference runtimeRef;
+        private TypeDefinition holder;
+
+        private PatchBuilder(Image baseline, Image updated, string assemblyName, int seq, IAssemblyResolver resolver)
+        {
+            baselineImage = baseline;
+            a = ReadModule(baseline, resolver);
+            p = ReadModule(updated, resolver);
+            this.assemblyName = assemblyName;
+            this.seq = seq;
+        }
+
+        private PatchBuilder(BaselineModule baseline, Image slimImage, string assemblyName, int seq, IAssemblyResolver resolver)
+        {
+            slim = true;
+            baselineModule = baseline;
+            a = baseline.Module;
+            aTypes = baseline.Types;
+            p = ReadModule(slimImage, new BaselineResolver(a.Assembly, resolver));
+            this.assemblyName = assemblyName;
+            this.seq = seq;
+        }
+
+        internal static ModuleDefinition ReadModule(Image image, IAssemblyResolver resolver)
+        {
+            var parameters = new ReaderParameters
+            {
+                ReadSymbols = image.Pdb != null,
+                SymbolStream = image.Pdb == null ? null : new MemoryStream(image.Pdb),
+                SymbolReaderProvider = image.Pdb == null ? null : new PortablePdbReaderProvider(),
+            };
+            if (resolver != null) parameters.AssemblyResolver = resolver;
+            return ModuleDefinition.ReadModule(new MemoryStream(image.Pe), parameters);
+        }
+
+        // The resolver finds the assemblies the attributes are declared in, which Cecil needs to read their arguments.
+        public static PatchResult Build(Image baseline, Image updated, string assemblyName, int seq, IAssemblyResolver resolver, bool referencedByOthers = false,
+            IReadOnlyDictionary<string, PatchResult> dependencies = null, Carried carried = null) =>
+            new PatchBuilder(baseline, updated, assemblyName, seq, resolver)
+            {
+                referencedByOthers = referencedByOthers, dependencies = dependencies,
+                ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
+            }.Run();
+
+        // `updated` holds only the edited types and what they need; everything else is reached through the baseline.
+        public static PatchResult BuildSlim(BaselineModule baseline, Image updated, string assemblyName, int seq, IAssemblyResolver resolver, bool referencedByOthers = false,
+            Carried carried = null) =>
+            new PatchBuilder(baseline, updated, assemblyName, seq, resolver)
+            {
+                referencedByOthers = referencedByOthers,
+                ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
+            }.Run();
+
+        // Unity's MonoScript table (generated per assembly) only matters to Unity's own import, never to running code.
+        private static bool IsSpecial(TypeDefinition t)
+        {
+            while (t.DeclaringType != null) t = t.DeclaringType;
+            return t.Name == "<Module>" || t.Name.StartsWith("<PrivateImplementationDetails>", StringComparison.Ordinal)
+                || t.Name.StartsWith("UnitySourceGeneratedAssemblyMonoScriptTypes", StringComparison.Ordinal);
+        }
+
+        // Compiler-generated names carry the ordinal of their method in its type ("<Start>b__34_0",
+        // "<>c__DisplayClass34_0", "<Start>d__34"), so adding a method renames every closure after it.
+        private static readonly Regex Ordinals = new Regex(@"(__DisplayClass|>b__|>d__|\|<>9__|<>9__|\||>g__[^|]*\||<>f__AnonymousType)\d+", RegexOptions.Compiled);
+
+        internal static string Normalize(string name) => Ordinals.Replace(name, "$1#");
+
+        // Exact match first; otherwise a match on the normalized key, only when it is unique on both sides.
+        private static Dictionary<TP, TA> Match<TP, TA>(IEnumerable<TP> pItems, IEnumerable<TA> aItems, Func<TP, string> pKey, Func<TA, string> aKey)
+        {
+            var map = new Dictionary<TP, TA>();
+            var aList = aItems.ToList();
+            var exact = new Dictionary<string, TA>();
+            foreach (var x in aList) exact[aKey(x)] = x;
+            var pList = pItems.ToList();
+            var leftover = new List<TP>();
+            var used = new HashSet<string>();
+            foreach (var x in pList)
+            {
+                if (exact.TryGetValue(pKey(x), out var y)) { map[x] = y; used.Add(aKey(y)); }
+                else leftover.Add(x);
+            }
+            var aNorm = aList.Where(x => !used.Contains(aKey(x))).GroupBy(x => Normalize(aKey(x))).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First());
+            var pNormCount = leftover.GroupBy(x => Normalize(pKey(x))).ToDictionary(g => g.Key, g => g.Count());
+            foreach (var x in leftover)
+            {
+                var k = Normalize(pKey(x));
+                if (pNormCount[k] == 1 && aNorm.TryGetValue(k, out var y)) map[x] = y;
+            }
+            return map;
+        }
+
+        private PatchResult Run()
+        {
+            if (!slim) foreach (var t in AllTypes(a.Types)) aTypes[t.FullName] = t;
+            bool Named(TypeDefinition t) => !IsSpecial(t) && !Ordinals.IsMatch(t.Name);
+            // A slim image holds a few types of the baseline: only those can have a counterpart.
+            var baselineCandidates = slim
+                ? AllTypes(p.Types).Where(Named).Select(t => aTypes.TryGetValue(t.FullName, out var x) ? x : null).Where(x => x != null && Named(x))
+                : AllTypes(a.Types).Where(Named);
+            typeMap = Match(AllTypes(p.Types).Where(Named), baselineCandidates, t => t.FullName, t => t.FullName);
+            PairGeneratedTypesByUse();
+            UnpairGrownStateMachines();
+
+            var changed = new List<MethodDefinition>();
+            foreach (var tp in AllTypes(p.Types).ToList())
+            {
+                if (!typeMap.TryGetValue(tp, out var ta)) continue;
+                existing.Add(tp);
+                CompareType(ta, tp, changed);
+            }
+            ResolveAddedOverrides(changed);
+            RecompileConstructorCallers(changed);
+            ResolveSharedConflicts(changed);
+            if (result.NeedsFull) return result;
+            var inlineCovered = RejitInlineCallers(changed);
+
+            var newTypes = AllTypes(p.Types).Where(t => !IsSpecial(t) && !existing.Contains(t)).ToList();
+            foreach (var t in newTypes)
+            {
+                result.Members.Add("new type " + t.FullName);
+                // Unity has no script asset for it until it imports the file, so AddComponent and CreateInstance fail.
+                if (t.DeclaringType == null && IsUnityObject(t)) result.Partial.Add($"AddScriptType: {t.FullName}");
+            }
+
+            if (result.Unsupported.Count > 0)
+            {
+                result.Verdict = "not_applied";
+                return result;
+            }
+            if (changed.Count == 0 && newMethods.Count == 0 && newTypes.Count == 0 && newFields.Count == 0 && staticCtorsToRun.Count == 0
+                && removedStubs.Count == 0 && removedInitializers.Count == 0)
+            {
+                result.Verdict = result.Partial.Count > 0 ? "partial" : "no_change";
+                return result;
+            }
+
+            // A slim image already refers to the baseline assembly, by the same name the patch has to use.
+            originalRef = p.AssemblyReferences.FirstOrDefault(r => r.Name == assemblyName);
+            if (originalRef == null)
+            {
+                originalRef = new AssemblyNameReference(assemblyName, a.Assembly.Name.Version);
+                p.AssemblyReferences.Add(originalRef);
+            }
+            p.Assembly.Name.Name = $"{assemblyName}.kw{seq}";
+            result.PatchAssembly = p.Assembly.Name.Name;
+            result.PatchVersion = p.Assembly.Name.Version;
+            p.Name = p.Assembly.Name.Name + ".dll";
+            p.Mvid = Guid.NewGuid();
+            p.Assembly.CustomAttributes.Clear();
+            p.CustomAttributes.Clear();
+            p.Resources.Clear();
+
+            holder = new TypeDefinition("KitWright.HotReload.Patches", "Patch" + seq,
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, p.TypeSystem.Object);
+            p.Types.Add(holder);
+            result.HolderType = holder.FullName;
+            ChooseReusedTypes(newTypes);
+
+            var initializers = new List<(FieldDefinition field, MethodDefinition init)>();
+            foreach (var f in newFields.Where(f => !f.IsStatic))
+            {
+                if (AddFieldDefault(f)) continue;
+                var init = SynthesizeInitializer(f);
+                if (init == null)
+                {
+                    // Objects built before the patch would keep the type's default where the constructor sets a value.
+                    if (AssignedInConstructor(f)) result.Partial.Add($"AddFieldInitializer: {FieldKey(f)}");
+                    continue;
+                }
+                initializers.Add((f, init));
+                newMethods.Add(init);
+            }
+
+            foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun).Concat(rejit)) result.Digests[m.FullName] = Digest(m);
+            // The methods of new types (and the closures of new methods) are copied as they are: an overload picked
+            // differently by a slim build would sit there, in code nothing edits again.
+            foreach (var t in newTypes)
+                foreach (var m in t.Methods)
+                    if (m.HasBody) result.Digests["type " + Normalize(m.FullName)] = Digest(m);
+            foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun)) holders[m] = CreateHolderSignature(m);
+            foreach (var c in newConstructors.Where(c => !c.DeclaringType.IsAbstract)) factories[c] = CreateFactory(c);
+            foreach (var pair in overridesOf) dispatchers[pair.Key] = CreateDispatcher(pair.Key, pair.Value);
+            foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun)) CopyBody(m, holders[m]);
+            foreach (var m in newMethods.Where(m => !m.IsConstructor || !m.IsStatic)) result.NewMethodHolders[m.FullName] = holders[m].Name;
+            foreach (var pair in factories) result.NewMethodHolders["new:" + pair.Key.FullName] = pair.Value.Name;
+            foreach (var m in staticCtorsToRun)
+                if (!SplitInitializers(m)) result.RunOnce.Add(holders[m].Name);
+            foreach (var (f, init) in initializers) result.FieldInitializers.Add(FieldKey(f) + "\t" + holders[init].Name);
+            foreach (var m in bridged) result.UnityMessages.Add($"{m.DeclaringType.FullName}\t{m.Name}\t{holders[m].Name}");
+
+            foreach (var t in newTypes.Where(t => !IsReused(t))) RetargetNewType(t);
+
+            foreach (var m in newMethods.Where(m => m.IsConstructor && m.IsStatic))
+                if (!SplitInitializers(m)) result.RunOnce.Add(holders[m].Name);
+            foreach (var m in changed)
+                result.Detours.Add(new Detour
+                {
+                    Token = methodMap[m].MetadataToken.ToInt32(), Original = methodMap[m].FullName,
+                    HolderMethod = (dispatchers.TryGetValue(m, out var dispatcher) ? dispatcher : holders[m]).Name,
+                    Instantiations = m.HasGenericParameters || m.DeclaringType.HasGenericParameters ? Instantiations(methodMap[m], m) : new List<string>(),
+                    Callers = inlineCovered.Contains(m),
+                });
+            if (sharedBodyConflicts.Count > 0)
+            {
+                foreach (var conflict in sharedBodyConflicts) result.Unsupported.Add(conflict);
+                result.Verdict = "not_applied";
+                return result;
+            }
+            foreach (var caller in rejit)
+                result.Detours.Add(new Detour
+                {
+                    Token = caller.MetadataToken.ToInt32(), Original = caller.FullName, HolderMethod = "", Callers = inlineWalked.Contains(caller),
+                    Instantiations = caller.HasGenericParameters || caller.DeclaringType.HasGenericParameters ? Instantiations(caller, null) : new List<string>(),
+                });
+            foreach (var (removed, type, overridden) in removedStubs)
+            {
+                var returnsVoid = removed.ReturnType.FullName == "System.Void";
+                var stub = new MethodDefinition($"{type.FullName.Replace('.', '_').Replace('/', '_')}__{removed.Name}__removed", MethodAttributes.Public | MethodAttributes.Static, returnsVoid ? p.TypeSystem.Void : p.ImportReference(removed.ReturnType));
+                stub.Parameters.Add(new ParameterDefinition("this", ParameterAttributes.None, External(type)));
+                foreach (var param in removed.Parameters) stub.Parameters.Add(CopyParameter(param, p.ImportReference(param.ParameterType)));
+                var il = stub.Body.GetILProcessor();
+                if (overridden != null)
+                {
+                    foreach (var parameter in stub.Parameters) il.Emit(OpCodes.Ldarg, parameter);
+                    il.Emit(OpCodes.Call, p.ImportReference(overridden));
+                }
+                else if (!returnsVoid) il.Emit(OpCodes.Ldnull);
+                il.Emit(OpCodes.Ret);
+                holder.Methods.Add(stub);
+                result.Members.Add(removed.FullName);
+                result.Detours.Add(new Detour { Token = removed.MetadataToken.ToInt32(), Original = removed.FullName, HolderMethod = stub.Name, Instantiations = new List<string>() });
+            }
+            foreach (var field in removedInitializers)
+            {
+                var stub = new MethodDefinition($"{field.DeclaringType.FullName.Replace('.', '_').Replace('/', '_')}__{field.Name}__default", MethodAttributes.Public | MethodAttributes.Static, p.TypeSystem.Void);
+                var reference = p.ImportReference(field);
+                var il = stub.Body.GetILProcessor();
+                il.Emit(OpCodes.Ldsflda, reference);
+                il.Emit(OpCodes.Initobj, reference.FieldType);
+                il.Emit(OpCodes.Ret);
+                holder.Methods.Add(stub);
+                result.Members.Add($"{field.DeclaringType.FullName}::{field.Name}");
+                result.StaticInits.Add($"{field.DeclaringType.FullName}::{field.Name}\t{DefaultInitializerHash}\t{stub.Name}");
+            }
+
+            foreach (var t in newTypes.Where(t => t.DeclaringType != null && existing.Contains(t.DeclaringType)).ToList())
+            {
+                var outer = t.DeclaringType;
+                outer.NestedTypes.Remove(t);
+                t.Namespace = outer.Namespace;
+                t.Name = outer.Name + "+" + t.Name;
+                t.Attributes = (t.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.Public;
+                p.Types.Add(t);
+            }
+            foreach (var t in p.Types.Where(t => existing.Contains(t) || reusedTypes.ContainsKey(t) || t.Name.StartsWith("UnitySourceGeneratedAssemblyMonoScriptTypes", StringComparison.Ordinal)).ToList())
+                p.Types.Remove(t);
+
+            var pe = new MemoryStream();
+            var pdb = new MemoryStream();
+            p.Write(pe, new WriterParameters { WriteSymbols = true, SymbolStream = pdb, SymbolWriterProvider = new PortablePdbWriterProvider() });
+            result.Dll = pe.ToArray();
+            result.Pdb = pdb.ToArray();
+            result.Verdict = result.Partial.Count > 0 ? "partial" : "applied";
+            return result;
+        }
+
+        // A closure class's name has no method name in it, only an ordinal. Two matched methods that use
+        // compiler-generated types in the same order use the same ones.
+        private void PairGeneratedTypesByUse()
+        {
+            var matchedA = new HashSet<TypeDefinition>(typeMap.Values);
+            var done = new HashSet<TypeDefinition>();
+            bool progress;
+            do
+            {
+                progress = false;
+                foreach (var pair in typeMap.ToList())
+                {
+                    if (!done.Add(pair.Key)) continue;
+                    foreach (var (pm, am) in Match(pair.Key.Methods, pair.Value.Methods, Key, Key))
+                    {
+                        if (!pm.HasBody || !am.HasBody) continue;
+                        var pUsed = GeneratedTypesUsed(pm, p);
+                        var aUsed = GeneratedTypesUsed(am, a);
+                        if (pUsed.Count != aUsed.Count) continue;
+                        for (var i = 0; i < pUsed.Count; i++)
+                        {
+                            if (typeMap.ContainsKey(pUsed[i]) || matchedA.Contains(aUsed[i])) continue;
+                            if (Normalize(pUsed[i].Name) != Normalize(aUsed[i].Name)) continue;
+                            typeMap[pUsed[i]] = aUsed[i];
+                            matchedA.Add(aUsed[i]);
+                            progress = true;
+                        }
+                    }
+                }
+            } while (progress);
+        }
+
+        // An async state machine that gained a field (a new await or local) has no slot for it in the loaded struct, so the
+        // edited one is a new type: calls made after the patch run it, awaits already in flight finish on the old code.
+        // Likewise an iterator whose resume points changed, and a closure that gained a captured variable.
+        private void UnpairGrownStateMachines()
+        {
+            foreach (var pair in typeMap.ToList())
+            {
+                var (tp, ta) = (pair.Key, pair.Value);
+                if (IsIterator(tp) && IsIterator(ta) && StateAssignments(tp) != StateAssignments(ta))
+                {
+                    typeMap.Remove(tp);
+                    grownStateMachines.Add(tp);
+                    result.Partial.Add($"EditCoroutine: {tp.DeclaringType?.FullName ?? tp.FullName}");
+                    continue;
+                }
+                if (tp.Name.Contains("<>c__DisplayClass") && !tp.IsValueType && tp.Fields.Count(f => !f.IsStatic) > ta.Fields.Count(f => !f.IsStatic))
+                {
+                    typeMap.Remove(tp);
+                    grownStateMachines.Add(tp);
+                    result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
+                    continue;
+                }
+                if (!tp.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")) continue;
+                if (!tp.Fields.Any(f => !f.IsStatic && ta.Fields.All(x => x.Name != f.Name))) continue;
+                typeMap.Remove(tp);
+                grownStateMachines.Add(tp);
+                result.Partial.Add($"EditAsyncMethod: {tp.DeclaringType?.FullName ?? tp.FullName}");
+            }
+        }
+
+        private static bool IsIterator(TypeDefinition t) =>
+            t.Fields.Any(f => f.Name == "<>1__state") && t.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator");
+
+        // The numbers an iterator's MoveNext stores in <>1__state are its resume points: different numbers, and a patched
+        // MoveNext would send an iterator already running into the wrong yield.
+        private static string StateAssignments(TypeDefinition t)
+        {
+            var move = t.Methods.FirstOrDefault(m => m.Name == "MoveNext" && m.HasBody);
+            if (move == null) return "";
+            var ins = move.Body.Instructions;
+            var sb = new System.Text.StringBuilder();
+            for (var i = 1; i < ins.Count; i++)
+                if (ins[i].OpCode == OpCodes.Stfld && ins[i].Operand is FieldReference f && f.Name == "<>1__state")
+                    sb.Append(ins[i - 1].OpCode.Name).Append(ins[i - 1].Operand).Append(',');
+            return sb.ToString();
+        }
+
+        private bool UsesGrownStateMachine(MethodDefinition m) =>
+            grownStateMachines.Count > 0 && GeneratedTypesUsed(m, p).Any(grownStateMachines.Contains);
+
+        private static List<TypeDefinition> GeneratedTypesUsed(MethodDefinition m, ModuleDefinition module)
+        {
+            var list = new List<TypeDefinition>();
+            foreach (var ins in m.Body.Instructions)
+            {
+                var t = ins.Operand switch
+                {
+                    TypeReference tr => tr,
+                    MethodReference mr => mr.DeclaringType,
+                    FieldReference fr => fr.DeclaringType,
+                    _ => null,
+                };
+                if (t is GenericInstanceType git) t = git.ElementType;
+                if (t is TypeDefinition td && td.Module == module && td.Name.StartsWith("<", StringComparison.Ordinal) && !IsSpecial(td) && !list.Contains(td))
+                    list.Add(td);
+            }
+            foreach (var v in m.Body.Variables)
+                if (v.VariableType is TypeDefinition td && td.Name.StartsWith("<", StringComparison.Ordinal) && !list.Contains(td)) list.Add(td);
+            return list;
+        }
+
+        internal static IEnumerable<TypeDefinition> AllTypes(IEnumerable<TypeDefinition> types)
+        {
+            foreach (var t in types)
+            {
+                yield return t;
+                foreach (var n in AllTypes(t.NestedTypes)) yield return n;
+            }
+        }
+
+        // Without the declaring type: a renamed closure class keeps its members' keys.
+        private static string Key(MethodReference m) =>
+            m.ReturnType.FullName + " " + m.Name + "(" + string.Join(",", m.Parameters.Select(x => x.ParameterType.FullName)) + ")`" + m.GenericParameters.Count;
+
+        private void CompareType(TypeDefinition ta, TypeDefinition tp, List<MethodDefinition> changed)
+        {
+            if ((ta.BaseType?.FullName) != (tp.BaseType?.FullName))
+                result.Unsupported.Add($"Changing the base type of {tp.FullName} is not supported");
+            var ia = string.Join(",", ta.Interfaces.Select(i => i.InterfaceType.FullName).OrderBy(x => x));
+            var ip = string.Join(",", tp.Interfaces.Select(i => i.InterfaceType.FullName).OrderBy(x => x));
+            if (ia != ip) result.Unsupported.Add($"Changing the interfaces of {tp.FullName} is not supported");
+            if (ta.GenericParameters.Count != tp.GenericParameters.Count)
+                result.Unsupported.Add($"Changing the type parameters of {tp.FullName} is not supported");
+
+            if (tp.IsEnum)
+            {
+                var fa = ta.Fields.Select(f => f.Name + "=" + f.Constant).ToHashSet();
+                if (!tp.Fields.All(f => fa.Contains(f.Name + "=" + f.Constant)) || fa.Count != tp.Fields.Count)
+                {
+                    result.Partial.Add($"AddEnumMember: {tp.FullName}");
+                    // The compiler copies an enum's values into the code that uses them, in files a slim build left out.
+                    if (slim) { result.NeedsFull = true; result.FullReason = "enum " + tp.FullName; }
+                }
+                return;
+            }
+
+            var fields = Match(tp.Fields, ta.Fields, f => f.Name, f => f.Name);
+            // A field whose type changed is a new field: the old slot holds a value of the old type.
+            foreach (var pair in fields.Where(x => Normalize(x.Value.FieldType.FullName) != Normalize(x.Key.FieldType.FullName)).ToList())
+                fields.Remove(pair.Key);
+            // Likewise one that became static or instance: the loaded slot is the other kind, and the new one starts from its initializer.
+            foreach (var pair in fields.Where(x => x.Value.IsStatic != x.Key.IsStatic).ToList())
+                fields.Remove(pair.Key);
+            // One field gone and one of the same type added in its place reads as a rename: it keeps the value.
+            var gone = ta.Fields.Where(f => !fields.ContainsValue(f) && !f.HasConstant).ToList();
+            var added = tp.Fields.Where(f => !fields.ContainsKey(f) && !f.HasConstant).ToList();
+            if (gone.Count == 1 && added.Count == 1 && gone[0].FieldType.FullName == added[0].FieldType.FullName && gone[0].IsStatic == added[0].IsStatic)
+                fields[added[0]] = gone[0];
+            foreach (var pair in fields) fieldMap[pair.Key] = pair.Value;
+            foreach (var f in tp.Fields)
+            {
+                if (fields.TryGetValue(f, out var fa))
+                {
+                    if (fa.IsStatic != f.IsStatic)
+                        result.Unsupported.Add($"Changing field {tp.FullName}.{f.Name} between static and instance is not supported");
+                    continue;
+                }
+                if (f.HasConstant) continue;
+                if (tp.IsValueType && !f.IsStatic)
+                {
+                    result.Unsupported.Add($"Adding instance field {f.Name} to struct {tp.FullName} is not supported");
+                    continue;
+                }
+                newFields.Add(f);
+                result.Members.Add($"new field {tp.FullName}.{f.Name}");
+                // A delegate made before the patch holds a closure object without the new variable: its code reads it empty.
+                if (tp.Name.Contains("<>c__DisplayClass")) result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
+            }
+
+            var methods = Match(tp.Methods, ta.Methods, Key, Key);
+            // The loaded method keeps its calling convention, so the edited one is a new method; every caller changed with it.
+            foreach (var pair in methods.Where(x => x.Value.IsStatic != x.Key.IsStatic && !x.Key.IsVirtual && !x.Value.IsVirtual && !x.Key.IsConstructor).ToList())
+                methods.Remove(pair.Key);
+            foreach (var pair in methods) methodMap[pair.Key] = pair.Value;
+            if (slim) FlagValuesCopiedIntoOtherFiles(fields, methods);
+            foreach (var m in tp.Methods)
+            {
+                if (!methods.TryGetValue(m, out var ma))
+                {
+                    if ((m.IsVirtual || m.IsAbstract) && !AddOverride(m, tp))
+                    {
+                        result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
+                        continue;
+                    }
+                    if (m.IsConstructor && !m.IsStatic)
+                    {
+                        if (tp.HasGenericParameters || IsUnityObject(tp))
+                        {
+                            result.Unsupported.Add($"Adding a constructor to {tp.FullName} is not supported");
+                            continue;
+                        }
+                        newConstructors.Add(m);
+                    }
+                    if (m.IsConstructor && m.IsStatic && tp.HasGenericParameters)
+                    {
+                        result.Partial.Add($"EditGenericStaticConstructor: {Normalize(tp.FullName)}");
+                        continue;
+                    }
+                    newMethods.Add(m);
+                    result.Members.Add("new " + m.FullName);
+                    if (m.HasBody && ResolvesFromCallingAssembly(m)) result.Partial.Add($"CallingAssemblyLookup: {Normalize(m.FullName)}");
+                    // Unity found no such method when it loaded the script, so no instance of it ever calls this one; the
+                    // Editor calls a new Update, LateUpdate or OnValidate itself, for the others a compile is the only way.
+                    if (IsUnityMessage(m.Name) && IsUnityObject(tp) && !overrideBase.ContainsKey(m))
+                    {
+                        if (!m.IsStatic && m.Parameters.Count == 0 && (m.Name == "Update" || m.Name == "LateUpdate" || m.Name == "OnValidate")) bridged.Add(m);
+                        else result.Partial.Add($"AddUnityMessage: {m.FullName}");
+                    }
+                    if (m.CustomAttributes.Any(ca => !ca.AttributeType.Namespace.StartsWith("System.Runtime.CompilerServices", StringComparison.Ordinal)
+                                                     && ca.AttributeType.FullName != "System.Diagnostics.DebuggerHiddenAttribute"))
+                        result.Partial.Add($"AddMethodWithAttributes: {m.FullName}");
+                    continue;
+                }
+                if (ma.IsStatic != m.IsStatic)
+                {
+                    result.Unsupported.Add($"Changing {m.FullName} between static and instance is not supported");
+                    continue;
+                }
+                if (!m.HasBody) continue;
+                // A static constructor the edit left alone still has to set back an initializer an earlier patch changed.
+                if (BodyEquals(ma, m) && !UsesGrownStateMachine(m) && !(m.IsConstructor && m.IsStatic && !tp.HasGenericParameters && RunsEarlierInitializer(m))) continue;
+                if (m.IsConstructor && m.IsStatic)
+                {
+                    // The type is initialized already: run the new static constructor once so edited initializers take.
+                    if (tp.HasGenericParameters)
+                    {
+                        // Each closed type has its own statics, and the holder cannot be called without one.
+                        result.Partial.Add($"EditGenericStaticConstructor: {Normalize(tp.FullName)}");
+                        continue;
+                    }
+                    FlagRemovedInitializers(ma, m, tp);
+                    if (!KeepEditedInitializers(ma, m)) continue;
+                    staticCtorsToRun.Add(m);
+                    result.Members.Add(m.FullName);
+                    continue;
+                }
+                if (m.IsConstructor && tp.HasGenericParameters && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld))
+                    result.Partial.Add($"EditGenericFieldInitializer: {tp.FullName}");
+                if (m.Name == "MoveNext" && tp.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine"))
+                    result.Partial.Add($"EditAsyncMethod: {tp.DeclaringType?.FullName ?? tp.FullName}");
+                if (m.Name == "MoveNext" && tp.DeclaringType != null && IsUnityObject(tp.DeclaringType)
+                    && tp.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator"))
+                    result.Partial.Add($"EditCoroutine: {tp.DeclaringType.FullName}");
+                if (ResolvesFromCallingAssembly(m)) result.Partial.Add($"CallingAssemblyLookup: {Normalize(m.FullName)}");
+                // Burst compiled the original to native code ahead of any patch, and jobs run that code.
+                if (m.CustomAttributes.Concat(tp.CustomAttributes).Any(ca => ca.AttributeType.FullName == "Unity.Burst.BurstCompileAttribute"))
+                    result.Partial.Add($"EditBurstCompiled: {Normalize(m.FullName)}");
+                changed.Add(m);
+                result.Members.Add(m.FullName);
+            }
+
+            // What Unity or the runtime reads from the metadata, not from a body, is not in the patch.
+            var matchedBaseline = new HashSet<MethodDefinition>(methods.Values);
+            foreach (var ma in ta.Methods.Where(x => !matchedBaseline.Contains(x)))
+            {
+                if (ma.IsConstructor && ma.IsStatic && ma.HasBody && !tp.HasGenericParameters) FlagRemovedInitializers(ma, null, tp);
+                else if (ma.IsVirtual && !ma.IsNewSlot && !ma.IsFinal)
+                {
+                    // The loaded type keeps its virtual table, so the removed override is detoured to a call of the method it overrode.
+                    var overridden = ma.HasThis && !ma.HasGenericParameters && !tp.HasGenericParameters && !tp.IsValueType ? OverriddenMethod(ma) : null;
+                    if (overridden != null && overridden != ma && !overridden.IsAbstract) removedStubs.Add((ma, tp, overridden));
+                    else result.Partial.Add($"RemoveOverride: {ta.FullName}::{ma.Name}");
+                }
+                else if (IsUnityObject(tp) && IsUnityMessage(ma.Name))
+                {
+                    // Unity keeps calling the loaded method, so it is detoured to an empty one.
+                    if (ma.HasThis && !ma.HasGenericParameters && !tp.HasGenericParameters && (ma.ReturnType.FullName == "System.Void" || !ma.ReturnType.IsValueType))
+                        removedStubs.Add((ma, tp, null));
+                    else result.Partial.Add($"RemoveUnityMessage: {ta.FullName}::{ma.Name}");
+                }
+            }
+            if (Attributes(ta.CustomAttributes) != Attributes(tp.CustomAttributes)) result.Partial.Add($"EditAttributes: {tp.FullName}");
+            foreach (var pair in methods)
+                if (Attributes(pair.Value.CustomAttributes) != Attributes(pair.Key.CustomAttributes)) result.Partial.Add($"EditAttributes: {pair.Key.FullName}");
+            foreach (var pair in fields)
+                if (Attributes(pair.Value.CustomAttributes) != Attributes(pair.Key.CustomAttributes)) result.Partial.Add($"EditAttributes: {tp.FullName}::{pair.Key.Name}");
+        }
+
+        private bool AddOverride(MethodDefinition m, TypeDefinition tp)
+        {
+            if (m.IsNewSlot || m.IsAbstract || !m.HasThis || m.HasGenericParameters || tp.HasGenericParameters || tp.IsValueType) return false;
+            var bm = OverriddenMethod(m);
+            if (bm == null || bm == m || bm.IsAbstract || !bm.HasBody || bm.DeclaringType.HasGenericParameters) return false;
+            if (bm.Module != p)
+            {
+                // A slim image holds only the edited files; the base class may be in one it left out.
+                if (!slim || bm.Module != a) return false;
+                result.NeedsFull = true;
+                result.FullReason = "override of " + bm.FullName;
+                return true;
+            }
+            overrideBase[m] = bm;
+            return true;
+        }
+
+        // The base method of each added override is detoured too, so it needs a counterpart in the baseline.
+        private void ResolveAddedOverrides(List<MethodDefinition> changed)
+        {
+            foreach (var pair in overrideBase.ToList())
+            {
+                var (m, bm) = (pair.Key, pair.Value);
+                if (!methodMap.ContainsKey(bm))
+                {
+                    result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
+                    continue;
+                }
+                if (!changed.Contains(bm))
+                {
+                    changed.Add(bm);
+                    result.Members.Add(bm.FullName);
+                }
+                if (!overridesOf.TryGetValue(bm, out var list)) overridesOf[bm] = list = new List<MethodDefinition>();
+                list.Add(m);
+            }
+        }
+
+        // A constant or a default argument is copied into every file that uses it; those files are not in a slim build.
+        private void FlagValuesCopiedIntoOtherFiles(Dictionary<FieldDefinition, FieldDefinition> fields, Dictionary<MethodDefinition, MethodDefinition> methods)
+        {
+            foreach (var pair in fields)
+                if ((pair.Key.HasConstant || pair.Value.HasConstant)
+                    && (!pair.Key.HasConstant || !pair.Value.HasConstant || !Equals(pair.Key.Constant, pair.Value.Constant)))
+                { result.NeedsFull = true; result.FullReason = "constant " + pair.Key.FullName; }
+            foreach (var pair in methods)
+            {
+                var now = pair.Key.Parameters;
+                var before = pair.Value.Parameters;
+                for (var i = 0; i < Math.Min(now.Count, before.Count); i++)
+                    if (now[i].HasDefault != before[i].HasDefault || (now[i].HasDefault && !Equals(now[i].Constant, before[i].Constant))) { result.NeedsFull = true; result.FullReason = "default argument of " + pair.Key.FullName; }
+            }
+        }
+
+        // The methods Unity looks up by name when it loads a script; a method it did not find then is never called.
+        private static readonly HashSet<string> UnityMessages = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Awake", "Start", "Update", "FixedUpdate", "LateUpdate", "Reset", "OnEnable", "OnDisable", "OnDestroy", "OnValidate", "OnGUI",
+            "OnApplicationFocus", "OnApplicationPause", "OnApplicationQuit", "OnBecameVisible", "OnBecameInvisible",
+            "OnTriggerEnter", "OnTriggerExit", "OnTriggerStay", "OnTriggerEnter2D", "OnTriggerExit2D", "OnTriggerStay2D",
+            "OnCollisionEnter", "OnCollisionExit", "OnCollisionStay", "OnCollisionEnter2D", "OnCollisionExit2D", "OnCollisionStay2D",
+            "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton", "OnMouseEnter", "OnMouseExit", "OnMouseOver", "OnMouseDrag",
+            "OnDrawGizmos", "OnDrawGizmosSelected", "OnAnimatorMove", "OnAnimatorIK", "OnParticleCollision", "OnParticleTrigger",
+            "OnRenderObject", "OnWillRenderObject", "OnPreRender", "OnPostRender", "OnRenderImage", "OnAudioFilterRead",
+            "OnJointBreak", "OnControllerColliderHit", "OnTransformChildrenChanged", "OnTransformParentChanged",
+            "OnBeforeTransformParentChanged", "OnRectTransformDimensionsChange", "OnCanvasGroupChanged", "OnDidApplyAnimationProperties",
+        };
+
+        private static bool IsUnityMessage(string name) => UnityMessages.Contains(name);
+
+        // The attributes the user wrote; the compiler's own are regenerated from the body.
+        private static string Attributes(Mono.Collections.Generic.Collection<CustomAttribute> list) =>
+            string.Join("|", list.Where(IsUserAttribute).Select(AttributeKey).OrderBy(x => x, StringComparer.Ordinal));
+
+        private static bool IsUserAttribute(CustomAttribute ca)
+        {
+            var type = ca.AttributeType;
+            return !type.Namespace.StartsWith("System.Runtime.CompilerServices", StringComparison.Ordinal)
+                && !type.Namespace.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal)
+                && type.FullName != "System.Diagnostics.DebuggerHiddenAttribute"
+                && type.FullName != "System.Diagnostics.DebuggerBrowsableAttribute"
+                && type.FullName != "System.Diagnostics.DebuggerStepThroughAttribute"
+                && type.FullName != "System.Diagnostics.DebuggerNonUserCodeAttribute";
+        }
+
+        // The arguments, read through the attribute's constructor. The raw blob would do, but a typeof() of a type the
+        // image holds only by reference is written there with the assembly's name, which the baseline's is not.
+        private static string AttributeKey(CustomAttribute ca)
+        {
+            var type = ca.AttributeType.FullName;
+            try
+            {
+                return type + "(" + string.Join(",", ca.ConstructorArguments.Select(x => ArgumentText(x.Value)))
+                    + ";" + string.Join(",", ca.Fields.Concat(ca.Properties).Select(n => n.Name + "=" + ArgumentText(n.Argument.Value))) + ")";
+            }
+            catch (Exception)
+            {
+                // The attribute's assembly cannot be found, so its arguments cannot be read: the bytes stand in.
+                return type + ":" + Convert.ToBase64String(ca.GetBlob() ?? Array.Empty<byte>());
+            }
+        }
+
+        private static string ArgumentText(object value) => value switch
+        {
+            CustomAttributeArgument[] items => "[" + string.Join(",", items.Select(i => ArgumentText(i.Value))) + "]",
+            CustomAttributeArgument one => ArgumentText(one.Value),
+            TypeReference t => "typeof(" + TypeKey(t) + ")",
+            _ => value?.ToString(),
+        };
+
+        // Mono inlines small constructors into the method that news the object, and a closed generic method into its
+        // caller; that caller then keeps the old body. Detouring the callers too (body unchanged) makes them JIT again
+        // against the patched, NoInlining method.
+        private void RecompileConstructorCallers(List<MethodDefinition> changed)
+        {
+            var targets = new HashSet<MethodDefinition>(changed.Where(m =>
+                (m.IsConstructor && !m.IsStatic) || m.HasGenericParameters || m.DeclaringType.HasGenericParameters));
+            // Their callers may sit in files a slim build left out; the baseline knows them.
+            var outside = targets.ToList();
+            // An edited iterator or async body lives in its state machine; the method that starts it is re-sent too.
+            // That method is in the same type, so a slim build has it.
+            foreach (var m in changed.Where(m => m.DeclaringType.Name.Contains(">d__")))
+                foreach (var ctor in m.DeclaringType.Methods.Where(x => x.IsConstructor && !x.IsStatic)) targets.Add(ctor);
+            if (targets.Count == 0) return;
+            bool Calls(Instruction i)
+            {
+                if (!(i.Operand is MethodReference mr) || (i.OpCode != OpCodes.Newobj && i.OpCode != OpCodes.Call && i.OpCode != OpCodes.Callvirt)) return false;
+                if (mr is MethodDefinition md) return targets.Contains(md);
+                try { return mr.Resolve() is MethodDefinition r && targets.Contains(r); }
+                catch (Exception) { return false; }
+            }
+            foreach (var t in existing.ToList())
+            foreach (var m in t.Methods)
+            {
+                if (!m.HasBody || changed.Contains(m) || newMethods.Contains(m) || !methodMap.ContainsKey(m)) continue;
+                if (m.HasGenericParameters || t.HasGenericParameters) continue;
+                if (m.Body.Instructions.Any(Calls))
+                {
+                    changed.Add(m);
+                    result.Members.Add(m.FullName);
+                }
+            }
+            if (slim) AddBaselineCallers(outside);
+        }
+
+        // Mono compiles one body for every reference type a generic method is closed over, so a detour cannot hand each its own
+        // code. A direct call names its type arguments, though: when every use of the method is such a call, in a caller this
+        // patch re-sends, the call goes to the holder closed over the same arguments and the shared body is not reached. Any
+        // other use (a delegate, a virtual call, a caller that passes on its own type parameter) leaves the change to a compile.
+        private void ResolveSharedConflicts(List<MethodDefinition> changed)
+        {
+            foreach (var m in changed.Where(m => m.HasGenericParameters || m.DeclaringType.HasGenericParameters).ToList())
+                if (methodMap.TryGetValue(m, out var original)) Instantiations(original, m);
+            var editedOf = new Dictionary<MethodDefinition, MethodDefinition>();
+            foreach (var pair in methodMap) editedOf[pair.Value] = pair.Key;
+            foreach (var (original, versions) in sharedConflicts.ToList())
+            {
+                if (!editedOf.TryGetValue(original, out var edited) || !CallsAreDirect(original, edited, changed, editedOf))
+                    sharedBodyConflicts.Add($"Changing {Normalize(original.FullName)} is not supported: Mono runs one copy of it for {string.Join(" and ", versions)}, which a patch cannot tell apart");
+                else callSiteRetargeted.Add(edited);
+                if (result.NeedsFull) return;
+            }
+        }
+
+        private bool CallsAreDirect(MethodDefinition original, MethodDefinition edited, List<MethodDefinition> changed, Dictionary<MethodDefinition, MethodDefinition> editedOf)
+        {
+            if (original.IsVirtual || original.IsAbstract) return false;
+            var visibleOutside = original.IsPublic || original.IsFamily || original.IsFamilyOrAssembly
+                || (original.IsAssembly && a.Assembly.CustomAttributes.Any(ca => ca.AttributeType.Name == "InternalsVisibleToAttribute"));
+            if (visibleOutside && referencedByOthers) return false;
+            foreach (var type in AllTypes(a.Types))
+            foreach (var caller in type.Methods.Where(x => x.HasBody))
+            foreach (var ins in caller.Body.Instructions)
+            {
+                if (!(ins.Operand is MethodReference mr)) continue;
+                var element = mr is GenericInstanceMethod gim ? gim.ElementMethod : mr;
+                MethodDefinition resolved;
+                try { resolved = element.Resolve(); }
+                catch (Exception) { continue; }
+                if (resolved != original) continue;
+                if (ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) return false;
+                var typeArgs = element.DeclaringType is GenericInstanceType git ? git.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
+                var methodArgs = mr is GenericInstanceMethod g ? g.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
+                if (typeArgs.Concat(methodArgs).Any(x => x.ContainsGenericParameter)) return false;
+                if (caller == original) continue;
+                if (!editedOf.TryGetValue(caller, out var resent))
+                {
+                    // The caller sits in a file a slim build left out: it needs a body in the patch, so the whole assembly is built.
+                    if (slim) { result.NeedsFull = true; result.FullReason = $"the callers of {original.FullName} must be rewritten"; return true; }
+                    return false;
+                }
+                if (!changed.Contains(resent)) return false;
+            }
+            return true;
+        }
+
+        // The callers in files a slim build did not compile keep their own code; they only have to be compiled again.
+        private void AddBaselineCallers(List<MethodDefinition> targets)
+        {
+            var inImage = new HashSet<TypeDefinition>(typeMap.Values);
+            foreach (var target in targets)
+            {
+                if (!methodMap.TryGetValue(target, out var original)) continue;
+                foreach (var token in baselineModule.CallersOf(original.MetadataToken.ToInt32()))
+                {
+                    if (!(a.LookupToken(new MetadataToken((uint)token)) is MethodDefinition caller) || inImage.Contains(caller.DeclaringType) || rejit.Contains(caller)) continue;
+                    rejit.Add(caller);
+                    result.Members.Add(caller.FullName);
+                }
+            }
+        }
+
+        // Mono inlines a method whose body is under 20 bytes of IL (more with AggressiveInlining), without exception handlers,
+        // that no virtual call reaches; the limit here is looser, since a method wrongly taken for one only costs a recompile.
+        private const int InlineLimit = 32;
+        // Each caller is a Harmony patch (tens of milliseconds for a large method); past this a compile is quicker.
+        private const int MaxInlineCallers = 30;
+
+        internal static bool IsInlineCandidate(MethodDefinition m) =>
+            m.HasBody && !m.IsConstructor && !m.IsVirtual && !m.HasGenericParameters && !m.DeclaringType.HasGenericParameters
+            && (m.ImplAttributes & MethodImplAttributes.NoInlining) == 0 && !m.Body.HasExceptionHandlers
+            && (m.Body.CodeSize <= InlineLimit || (m.ImplAttributes & MethodImplAttributes.AggressiveInlining) != 0);
+
+        // A small method an edit changes may already be inlined into its callers, which would keep the old body. The callers
+        // are compiled again (detoured with their own code) and meet the patched, NoInlining method. Returns the edited methods
+        // whose callers all could be reached this way; the Editor does not report those as inlined.
+        private HashSet<MethodDefinition> RejitInlineCallers(List<MethodDefinition> changed)
+        {
+            var covered = new HashSet<MethodDefinition>();
+            var candidates = new List<(MethodDefinition edited, MethodDefinition original)>();
+            var editedOf = new Dictionary<MethodDefinition, MethodDefinition>();
+            foreach (var pair in methodMap) editedOf[pair.Value] = pair.Key;
+            foreach (var m in changed.ToList())
+            {
+                // A constructor's caller re-sent unchanged is not an edit.
+                if (!methodMap.TryGetValue(m, out var original) || !IsInlineCandidate(original) || BodyEquals(original, m)) continue;
+                var visibleOutside = original.IsPublic || original.IsFamily || original.IsFamilyOrAssembly
+                    || (original.IsAssembly && a.Assembly.CustomAttributes.Any(ca => ca.AttributeType.Name == "InternalsVisibleToAttribute"));
+                if (visibleOutside && referencedByOthers) continue;
+                candidates.Add((m, original));
+            }
+            if (candidates.Count == 0) return covered;
+
+            var index = baselineModule ?? new BaselineModule(baselineImage, null);
+            foreach (var (edited, original) in candidates)
+            {
+                // A caller that is small itself is inlined in turn, so the code of the method sits in its callers too.
+                var found = new List<MethodDefinition>();
+                var seen = new HashSet<int> { original.MetadataToken.ToInt32() };
+                var queue = new Queue<int>();
+                queue.Enqueue(original.MetadataToken.ToInt32());
+                var reachable = true;
+                while (queue.Count > 0 && reachable)
+                {
+                    var key = queue.Dequeue();
+                    foreach (var token in index.CallersOf(key))
+                    {
+                        if (!seen.Add(token)) continue;
+                        if (!(a.LookupToken(new MetadataToken((uint)token)) is MethodDefinition caller) || found.Count >= MaxInlineCallers) { reachable = false; break; }
+                        if (index.IsGenericCaller(token) && Instantiations(caller, null).Count == 0) { reachable = false; break; }
+                        found.Add(caller);
+                        if (IsInlineCandidate(caller)) queue.Enqueue(token);
+                    }
+                }
+                if (!reachable) continue;
+                covered.Add(edited);
+                foreach (var caller in found)
+                {
+                    inlineWalked.Add(caller);
+                    if (caller == original || (editedOf.TryGetValue(caller, out var own) && changed.Contains(own)) || rejit.Contains(caller)) continue;
+                    rejit.Add(caller);
+                }
+            }
+            return covered;
+        }
+
+        private static string FieldKey(FieldDefinition f) => $"{f.DeclaringType.FullName}::{f.Name}:{f.FieldType.FullName}";
+
+        // `ldarg.0; <constant>; stfld f` in a constructor is f's initializer; existing objects start from that value.
+        private bool AddFieldDefault(FieldDefinition f)
+        {
+            foreach (var ctor in f.DeclaringType.Methods.Where(m => m.IsConstructor && !m.IsStatic && m.HasBody))
+            {
+                var ins = ctor.Body.Instructions;
+                for (var i = 2; i < ins.Count; i++)
+                {
+                    if (ins[i].OpCode != OpCodes.Stfld || ins[i].Operand != f) continue;
+                    // A widening conv after the constant (long x = 1 is ldc.i4.1; conv.i8) keeps the value.
+                    var at = ins[i - 1].OpCode.Code is Code.Conv_I8 or Code.Conv_R4 or Code.Conv_R8 ? i - 2 : i - 1;
+                    if (at < 1 || ins[at - 1].OpCode != OpCodes.Ldarg_0) continue;
+                    var value = ConstantText(ins[at]);
+                    if (value != null) { result.FieldDefaults.Add(FieldKey(f) + "\t" + value); return true; }
+                }
+            }
+            return false;
+        }
+
+        private static bool AssignedInConstructor(FieldDefinition f) =>
+            f.DeclaringType.Methods.Any(m => m.IsConstructor && !m.IsStatic && m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && i.Operand == f));
+
+        // `ldarg.0; <expression>; stfld f` is f's initializer. Objects built before the patch never ran it, so the engine
+        // runs this static copy of the expression the first time one of them is read. An expression that touches
+        // `this` or an argument, loops, or reads a local it did not store cannot run that way; the patch is then partial (a compile gives the field its value).
+        private MethodDefinition SynthesizeInitializer(FieldDefinition f)
+        {
+            var type = f.DeclaringType;
+            if (type.HasGenericParameters || type.IsValueType) return null;
+            foreach (var ctor in type.Methods.Where(m => m.IsConstructor && !m.IsStatic && m.HasBody))
+            {
+                var ins = ctor.Body.Instructions;
+                for (var s = 1; s < ins.Count; s++)
+                {
+                    if (ins[s].OpCode != OpCodes.Stfld || ins[s].Operand != f) continue;
+                    var start = s - 1;
+                    while (start >= 0 && ins[start].OpCode != OpCodes.Ldarg_0) start--;
+                    if (start < 0) continue;
+                    var expression = WithoutDelegateCache(ins.Skip(start + 1).Take(s - start - 1).ToList(), ins[s]);
+                    if (!IsSelfContained(expression, ins[s])) continue;
+
+                    var init = new MethodDefinition("<kw>init_" + f.Name, MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, f.FieldType);
+                    type.Methods.Add(init);
+                    init.Body.InitLocals = true;
+                    foreach (var v in ctor.Body.Variables) init.Body.Variables.Add(new VariableDefinition(v.VariableType));
+                    var copies = new Dictionary<Instruction, Instruction>();
+                    foreach (var i in expression)
+                    {
+                        var copy = Instruction.Create(OpCodes.Nop);
+                        copy.OpCode = i.OpCode;
+                        copy.Operand = i.Operand;
+                        copies[i] = copy;
+                        init.Body.Instructions.Add(copy);
+                    }
+                    var ret = Instruction.Create(OpCodes.Ret);
+                    init.Body.Instructions.Add(ret);
+                    copies[ins[s]] = ret;
+                    foreach (var c in init.Body.Instructions)
+                    {
+                        if (c.Operand is Instruction target) c.Operand = copies[target];
+                        else if (c.Operand is VariableDefinition v) c.Operand = init.Body.Variables[v.Index];
+                    }
+                    return init;
+                }
+            }
+            return null;
+        }
+
+        // A lambda that captures nothing is cached in a static field (load, test, build, store); the initializer runs once per
+        // object, so it can build the delegate every time and stay straight-line.
+        private static List<Instruction> WithoutDelegateCache(List<Instruction> expression, Instruction end)
+        {
+            var n = expression.Count;
+            for (var i = 0; i + 5 < n; i++)
+            {
+                if (expression[i].OpCode != OpCodes.Ldsfld || expression[i].Operand is not FieldReference cache
+                    || !cache.Name.StartsWith("<>9__", StringComparison.Ordinal)) continue;
+                if (expression[i + 1].OpCode != OpCodes.Dup || expression[i + 2].OpCode.Code is not (Code.Brtrue or Code.Brtrue_S)
+                    || expression[i + 2].Operand != end || expression[i + 3].OpCode != OpCodes.Pop) continue;
+                if (expression[n - 2].OpCode != OpCodes.Dup || expression[n - 1].OpCode != OpCodes.Stsfld
+                    || (expression[n - 1].Operand as FieldReference)?.FullName != cache.FullName) continue;
+                return expression.Take(i).Concat(expression.Skip(i + 4).Take(n - 2 - (i + 4))).ToList();
+            }
+            return expression;
+        }
+
+        private static int? LocalIndex(Instruction i) => i.OpCode.Code switch
+        {
+            Code.Ldloc_0 or Code.Stloc_0 => 0,
+            Code.Ldloc_1 or Code.Stloc_1 => 1,
+            Code.Ldloc_2 or Code.Stloc_2 => 2,
+            Code.Ldloc_3 or Code.Stloc_3 => 3,
+            Code.Ldloc or Code.Ldloc_S or Code.Ldloca or Code.Ldloca_S or Code.Stloc or Code.Stloc_S => ((VariableDefinition)i.Operand).Index,
+            _ => null,
+        };
+
+        // Code that leaves exactly one value and needs nothing from the object or an argument. With `end`, the instruction it
+        // flows into, it may also branch forward and use the locals it stored first (a temporary of a conditional); without, it is straight-line.
+        private static bool IsSelfContained(List<Instruction> expression, Instruction end = null)
+        {
+            var depth = 0;
+            var unreachable = false;
+            var written = new HashSet<int>();
+            var targets = new Dictionary<Instruction, int>();
+            for (var n = 0; n < expression.Count; n++)
+            {
+                var i = expression[n];
+                if (targets.TryGetValue(i, out var at))
+                {
+                    if (!unreachable && at != depth) return false;
+                    depth = at;
+                    unreachable = false;
+                }
+                else if (unreachable) return false;
+
+                int pops, pushes;
+                var code = i.OpCode.Code;
+                var name = i.OpCode.Name;
+                if (code == Code.Nop) continue;
+                if (i.OpCode.OperandType is OperandType.InlineBrTarget or OperandType.ShortInlineBrTarget)
+                {
+                    if (end == null || i.Operand is not Instruction target) return false;
+                    var conditional = i.OpCode.FlowControl == FlowControl.Cond_Branch;
+                    var unary = code is Code.Brtrue or Code.Brtrue_S or Code.Brfalse or Code.Brfalse_S;
+                    depth -= !conditional ? 0 : unary ? 1 : 2;
+                    if (depth < 0 || (target != end && expression.IndexOf(target) <= n)) return false;
+                    if (targets.TryGetValue(target, out var seen) && seen != depth) return false;
+                    targets[target] = depth;
+                    if (!conditional) unreachable = true;
+                    continue;
+                }
+                if (end != null && LocalIndex(i) is int local)
+                {
+                    if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3) { written.Add(local); pops = 1; pushes = 0; }
+                    else if (written.Contains(local)) { pops = 0; pushes = 1; }
+                    else return false;
+                }
+                else if (end != null && code is Code.Ceq or Code.Cgt or Code.Cgt_Un or Code.Clt or Code.Clt_Un) { pops = 2; pushes = 1; }
+                else if (code is Code.Ldnull or Code.Ldstr or Code.Ldsfld or Code.Ldtoken or Code.Ldftn or (>= Code.Ldc_I4_M1 and <= Code.Ldc_R8)) { pops = 0; pushes = 1; }
+                else if (name.StartsWith("conv", StringComparison.Ordinal) || code is Code.Box or Code.Unbox_Any or Code.Castclass or Code.Isinst or Code.Newarr or Code.Neg or Code.Not) { pops = 1; pushes = 1; }
+                else if (code is Code.Add or Code.Sub or Code.Mul or Code.Div or Code.Rem or Code.And or Code.Or or Code.Xor or Code.Shl or Code.Shr) { pops = 2; pushes = 1; }
+                else if (code == Code.Dup) { pops = 1; pushes = 2; }
+                else if (name.StartsWith("stelem", StringComparison.Ordinal)) { pops = 3; pushes = 0; }
+                else if (code is Code.Call or Code.Callvirt or Code.Newobj && i.Operand is MethodReference m)
+                {
+                    pops = m.Parameters.Count + (m.HasThis && code != Code.Newobj ? 1 : 0);
+                    pushes = code == Code.Newobj || m.ReturnType.MetadataType != MetadataType.Void ? 1 : 0;
+                }
+                else return false;
+                depth -= pops;
+                if (depth < 0) return false;
+                depth += pushes;
+            }
+            if (end != null && targets.TryGetValue(end, out var atEnd))
+            {
+                if (!unreachable && atEnd != depth) return false;
+                depth = atEnd;
+            }
+            return depth == 1;
+        }
+
+        private static string ConstantText(Instruction c) => c.OpCode.Code switch
+        {
+            Code.Ldc_I4_M1 => "-1",
+            >= Code.Ldc_I4_0 and <= Code.Ldc_I4_8 => ((int)(c.OpCode.Code - Code.Ldc_I4_0)).ToString(),
+            Code.Ldc_I4_S or Code.Ldc_I4 or Code.Ldc_I8 or Code.Ldc_R4 or Code.Ldc_R8 =>
+                Convert.ToString(c.Operand, System.Globalization.CultureInfo.InvariantCulture),
+            Code.Ldstr => (string)c.Operand,
+            _ => null,
+        };
+
+        private bool IsUnityObject(TypeDefinition t)
+        {
+            for (var b = t.BaseType; b != null;)
+            {
+                // Foo : Singleton<Foo> names the base as an instance; its FullName never matches or resolves.
+                if (b is GenericInstanceType generic) b = generic.ElementType;
+                if (b.FullName == "UnityEngine.MonoBehaviour" || b.FullName == "UnityEngine.ScriptableObject") return true;
+                var d = b as TypeDefinition;
+                // A slim image names the types of the files it left out only by reference; the baseline has them.
+                if (d == null && slim && aTypes.TryGetValue(b.FullName, out var known)) d = known;
+                // A base in another assembly cannot be followed up; UnityEngine.UI.Selectable and the like are components.
+                if (d == null) return b.FullName.StartsWith("UnityEngine.", StringComparison.Ordinal) || b.FullName.StartsWith("TMPro.", StringComparison.Ordinal);
+                b = d.BaseType;
+            }
+            return false;
+        }
+
+        // The patch is another assembly, so a lookup relative to the caller's assembly would no longer find the game's types.
+        // GetExecutingAssembly() and Type.GetType(name) are rewritten against the method's own type (RewriteAssemblyLookup);
+        // what cannot be is reported.
+        private bool ResolvesFromCallingAssembly(MethodDefinition m)
+        {
+            var ins = m.Body.Instructions;
+            for (var i = 0; i < ins.Count; i++)
+            {
+                if (ins[i].OpCode.Code != Code.Call && ins[i].OpCode.Code != Code.Callvirt) continue;
+                if (!(ins[i].Operand is MethodReference call)) continue;
+                var owner = call.DeclaringType.FullName;
+                if (owner == "System.Reflection.Assembly" && call.Name == "GetCallingAssembly") return true;
+                if (owner == "System.Reflection.Assembly" && call.Name == "GetExecutingAssembly")
+                {
+                    if (OriginType(m) == null) return true;
+                    continue;
+                }
+                if (owner != "System.Type" || call.Name != "GetType" || call.Parameters.Count == 0 || call.Parameters[0].ParameterType.FullName != "System.String") continue;
+                if (IsQualifiedLiteral(ins, i)) continue;
+                if (call.Parameters.Count != 1 || OriginType(m) == null) return true;
+            }
+            return false;
+        }
+
+        private static bool IsQualifiedLiteral(Mono.Collections.Generic.Collection<Instruction> ins, int call)
+        {
+            for (var back = call - 1; back >= 0 && back >= call - 4; back--)
+                if (ins[back].OpCode.Code == Code.Ldstr && ((string)ins[back].Operand).Contains(',')) return true;
+            return false;
+        }
+
+        // The type a lookup is made relative to: the outermost type of the method, which the baseline has under the same
+        // name (a closure class's own name carries an ordinal that a patch may renumber).
+        private TypeDefinition OriginType(MethodDefinition m)
+        {
+            var top = m.DeclaringType;
+            while (top.DeclaringType != null) top = top.DeclaringType;
+            return top.HasGenericParameters || !existing.Contains(top) ? null : top;
+        }
+
+        // The call is replaced by a lookup through the baseline assembly, where the game's types are:
+        //   Assembly.GetExecutingAssembly()  ->  typeof(Origin).Assembly
+        //   Type.GetType(name)               ->  Type.GetType(name) ?? typeof(Origin).Assembly.GetType(name)
+        private bool RewriteAssemblyLookup(MethodDefinition m, Instruction original, Instruction copy, MethodBody body, List<Instruction> il)
+        {
+            if (!(original.OpCode.Code == Code.Call || original.OpCode.Code == Code.Callvirt) || !(original.Operand is MethodReference call)) return false;
+            var executing = call.DeclaringType.FullName == "System.Reflection.Assembly" && call.Name == "GetExecutingAssembly";
+            var byName = call.DeclaringType.FullName == "System.Type" && call.Name == "GetType" && !call.HasThis && call.Parameters.Count == 1
+                && call.Parameters[0].ParameterType.FullName == "System.String" && !IsQualifiedLiteral(m.Body.Instructions, m.Body.Instructions.IndexOf(original));
+            if (!executing && !byName) return false;
+            var origin = OriginType(m);
+            if (origin == null) return false;
+            body.MaxStackSize += 3;
+
+            var core = p.TypeSystem.CoreLibrary;
+            var type = new TypeReference("System", "Type", p, core);
+            var assembly = new TypeReference("System.Reflection", "Assembly", p, core);
+            var handle = new TypeReference("System", "RuntimeTypeHandle", p, core) { IsValueType = true };
+            var fromHandle = new MethodReference("GetTypeFromHandle", type, type) { HasThis = false };
+            fromHandle.Parameters.Add(new ParameterDefinition(handle));
+            var getAssembly = new MethodReference("get_Assembly", assembly, type) { HasThis = true };
+
+            IEnumerable<Instruction> OriginAssembly()
+            {
+                yield return Instruction.Create(OpCodes.Ldtoken, Retarget(origin));
+                yield return Instruction.Create(OpCodes.Call, fromHandle);
+                yield return Instruction.Create(OpCodes.Callvirt, getAssembly);
+            }
+
+            if (executing)
+            {
+                var first = true;
+                foreach (var ins in OriginAssembly())
+                {
+                    if (first) { copy.OpCode = ins.OpCode; copy.Operand = ins.Operand; il.Add(copy); first = false; }
+                    else il.Add(ins);
+                }
+                return true;
+            }
+
+            var name = new VariableDefinition(p.TypeSystem.String);
+            body.Variables.Add(name);
+            var typeGetType = new MethodReference("GetType", type, type) { HasThis = false };
+            typeGetType.Parameters.Add(new ParameterDefinition(p.TypeSystem.String));
+            var assemblyGetType = new MethodReference("GetType", type, assembly) { HasThis = true };
+            assemblyGetType.Parameters.Add(new ParameterDefinition(p.TypeSystem.String));
+            var done = Instruction.Create(OpCodes.Nop);
+
+            copy.OpCode = OpCodes.Stloc;
+            copy.Operand = name;
+            il.Add(copy);
+            il.Add(Instruction.Create(OpCodes.Ldloc, name));
+            il.Add(Instruction.Create(OpCodes.Call, typeGetType));
+            il.Add(Instruction.Create(OpCodes.Dup));
+            il.Add(Instruction.Create(OpCodes.Brtrue, done));
+            il.Add(Instruction.Create(OpCodes.Pop));
+            il.AddRange(OriginAssembly());
+            il.Add(Instruction.Create(OpCodes.Ldloc, name));
+            il.Add(Instruction.Create(OpCodes.Callvirt, assemblyGetType));
+            il.Add(done);
+            return true;
+        }
+
+        private static MethodDefinition OverriddenMethod(MethodDefinition m)
+        {
+            try { return m.GetBaseMethod(); }
+            catch (AssemblyResolutionException) { return null; }
+        }
+
+        private static readonly string DefaultInitializerHash =
+            Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes("default")));
+
+        // A field whose initializer is gone goes back to its default, where a compile would have started it.
+        private void FlagRemovedInitializers(MethodDefinition baseline, MethodDefinition edited, TypeDefinition tp)
+        {
+            var oldSegments = InitializerSegments(baseline);
+            var newSegments = edited == null ? new List<(string key, List<Instruction> code)>() : InitializerSegments(edited);
+            if (oldSegments == null || newSegments == null) return;
+            string Target((string key, List<Instruction> code) s) => ((FieldReference)s.code[s.code.Count - 1].Operand).Name;
+            var kept = new HashSet<string>(newSegments.Select(Target));
+            foreach (var s in oldSegments.Where(s => !kept.Contains(Target(s)) && tp.Fields.Any(f => f.IsStatic && f.Name == Target(s))))
+            {
+                var field = baseline.DeclaringType.Fields.FirstOrDefault(f => f.IsStatic && f.Name == Target(s));
+                if (field == null) result.Partial.Add($"RemoveStaticInitializer: {tp.FullName}::{Target(s)}");
+                else if (!removedInitializers.Contains(field)) removedInitializers.Add(field);
+            }
+        }
+
+        // A static constructor of nothing but `<expression>; stsfld f` runs again only for the initializers that were
+        // edited: the others hold state the program has built since. Anything else in it runs as a whole.
+        private bool KeepEditedInitializers(MethodDefinition baseline, MethodDefinition edited)
+        {
+            var oldSegments = InitializerSegments(baseline);
+            var newSegments = InitializerSegments(edited);
+            if (oldSegments == null || newSegments == null) return true;
+
+            var oldKeys = new HashSet<string>(oldSegments.Select(s => s.key));
+            var unchanged = newSegments.Where(s => oldKeys.Contains(s.key) && !RanEarlier(edited, s.code)).ToList();
+            if (unchanged.Count == newSegments.Count) return false;
+            foreach (var segment in unchanged)
+                foreach (var ins in segment.code) edited.Body.Instructions.Remove(ins);
+            edited.DebugInformation.SequencePoints.Clear();
+            return true;
+        }
+
+        private bool RanEarlier(MethodDefinition cctor, List<Instruction> segment) =>
+            ranInits.Contains($"{cctor.DeclaringType.FullName}::{((FieldReference)segment[segment.Count - 1].Operand).Name}");
+
+        private bool RunsEarlierInitializer(MethodDefinition cctor) =>
+            ranInits.Count > 0 && InitializerSegments(cctor)?.Any(s => RanEarlier(cctor, s.code)) == true;
+
+        // Each initializer of a static constructor made only of `<expression>; stsfld f` gets a holder method of its own, so the
+        // Editor can tell the ones it has run from the new ones. A constructor of any other shape runs as a whole (false).
+        private bool SplitInitializers(MethodDefinition cctor)
+        {
+            if (cctor.DeclaringType.HasGenericParameters) return false;
+            var segments = InitializerSegments(cctor);
+            if (segments == null || segments.Count == 0) return false;
+            foreach (var (key, code) in segments)
+            {
+                var field = (FieldReference)code[code.Count - 1].Operand;
+                var part = new MethodDefinition("cctor_init_" + field.Name, MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, cctor.ReturnType)
+                {
+                    DeclaringType = cctor.DeclaringType,
+                };
+                part.Body.MaxStackSize = cctor.Body.MaxStackSize;
+                foreach (var ins in code)
+                {
+                    var copy = Instruction.Create(OpCodes.Nop);
+                    copy.OpCode = ins.OpCode;
+                    copy.Operand = ins.Operand;
+                    part.Body.Instructions.Add(copy);
+                }
+                part.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                holders[part] = CreateHolderSignature(part);
+                CopyBody(part, holders[part]);
+                result.Digests[part.FullName] = Digest(part);
+                var hash = Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
+                result.StaticInits.Add($"{cctor.DeclaringType.FullName}::{field.Name}\t{hash}\t{holders[part].Name}");
+            }
+            return true;
+        }
+
+        private static List<(string key, List<Instruction> code)> InitializerSegments(MethodDefinition m)
+        {
+            if (m.Body.Variables.Count > 0 || m.Body.ExceptionHandlers.Count > 0) return null;
+            var segments = new List<(string, List<Instruction>)>();
+            var code = new List<Instruction>();
+            var key = new System.Text.StringBuilder();
+            foreach (var ins in m.Body.Instructions)
+            {
+                if (ins.OpCode.Code == Code.Ret) return code.Count == 0 ? segments : null;
+                if (ins.OpCode.FlowControl != FlowControl.Next && ins.OpCode.FlowControl != FlowControl.Call) return null;
+                code.Add(ins);
+                key.Append(ins.OpCode.Code).Append(' ').Append(OperandKey(ins.Operand)).Append('\n');
+                if (ins.OpCode.Code != Code.Stsfld) continue;
+                // `A = B = 6` leaves a value for the second store: cut at the first one and a part would run on the wrong stack.
+                if (!IsSelfContained(code.Take(code.Count - 1).ToList())) return null;
+                segments.Add((key.ToString(), code));
+                code = new List<Instruction>();
+                key.Clear();
+            }
+            return null;
+        }
+
+        private static string Digest(MethodDefinition m)
+        {
+            if (!m.HasBody) return "";
+            var text = new System.Text.StringBuilder();
+            foreach (var v in m.Body.Variables) text.Append(Normalize(TypeKey(v.VariableType))).Append(';');
+            foreach (var ins in m.Body.Instructions) text.Append(ins.OpCode.Code).Append(' ').Append(OperandKey(ins.Operand)).Append('\n');
+            return Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
+        }
+
+        private static readonly bool DebugDiff = Environment.GetEnvironmentVariable("KW_DEBUG_DIFF") == "1";
+
+        private static bool Differs(MethodDefinition m, string why)
+        {
+            if (DebugDiff) Console.Error.WriteLine($"  body differs {m.FullName}: {why}");
+            return false;
+        }
+
+        private static bool BodyEquals(MethodDefinition x, MethodDefinition y)
+        {
+            var bx = x.Body;
+            var by = y.Body;
+            if (bx.Instructions.Count != by.Instructions.Count || bx.Variables.Count != by.Variables.Count
+                || bx.ExceptionHandlers.Count != by.ExceptionHandlers.Count || bx.InitLocals != by.InitLocals)
+                return Differs(x, $"counts {bx.Instructions.Count}/{by.Instructions.Count} instructions, {bx.Variables.Count}/{by.Variables.Count} locals");
+            for (var i = 0; i < bx.Variables.Count; i++)
+                if (Normalize(bx.Variables[i].VariableType.FullName) != Normalize(by.Variables[i].VariableType.FullName))
+                    return Differs(x, $"local {i}: {bx.Variables[i].VariableType.FullName} / {by.Variables[i].VariableType.FullName}");
+            for (var i = 0; i < bx.Instructions.Count; i++)
+            {
+                var ix = bx.Instructions[i];
+                var iy = by.Instructions[i];
+                if (ix.OpCode != iy.OpCode || OperandKey(ix.Operand) != OperandKey(iy.Operand))
+                    return Differs(x, $"instruction {i}: {ix.OpCode} {OperandKey(ix.Operand)} / {iy.OpCode} {OperandKey(iy.Operand)}");
+            }
+            for (var i = 0; i < bx.ExceptionHandlers.Count; i++)
+            {
+                var hx = bx.ExceptionHandlers[i];
+                var hy = by.ExceptionHandlers[i];
+                if (hx.HandlerType != hy.HandlerType || hx.TryStart?.Offset != hy.TryStart?.Offset || hx.HandlerStart?.Offset != hy.HandlerStart?.Offset
+                    || hx.CatchType?.FullName != hy.CatchType?.FullName) return false;
+            }
+            // Same IL laid out differently inside the method (columns, line breaks) is still an edit to the method.
+            // A whole method moved by lines elsewhere in the file is not, or one added line would re-send everything below it.
+            var sx = x.DebugInformation.SequencePoints.Where(s => !s.IsHidden).ToList();
+            var sy = y.DebugInformation.SequencePoints.Where(s => !s.IsHidden).ToList();
+            if (sx.Count != sy.Count) return Differs(x, $"sequence points {sx.Count}/{sy.Count}");
+            if (sx.Count == 0) return true;
+            // A constructor holds the field initializers of every file of its type: an added line above one of them is
+            // not an edit of the constructor, whatever it does to the lines between the initializers.
+            var byLine = !x.IsConstructor;
+            int bx0 = sx[0].StartLine, by0 = sy[0].StartLine;
+            for (var i = 0; i < sx.Count; i++)
+                if (sx[i].Offset != sy[i].Offset || sx[i].StartColumn != sy[i].StartColumn
+                    || (byLine && (sx[i].StartLine - bx0 != sy[i].StartLine - by0 || sx[i].EndLine - bx0 != sy[i].EndLine - by0 || sx[i].EndColumn != sy[i].EndColumn)))
+                    return Differs(x, $"sequence point {i}: offset {sx[i].Offset}/{sy[i].Offset}, line {sx[i].StartLine - bx0}/{sy[i].StartLine - by0}, column {sx[i].StartColumn}/{sy[i].StartColumn}");
+            return true;
+        }
+
+        private static string OperandKey(object o) => o switch
+        {
+            null => "",
+            Instruction i => "@" + i.Offset,
+            Instruction[] arr => string.Join(",", arr.Select(i => "@" + i.Offset)),
+            VariableDefinition v => "v" + v.Index,
+            ParameterDefinition pd => "p" + pd.Index,
+            TypeReference t => Normalize(TypeKey(t)),
+            MemberReference m => Normalize(MemberKey(m)),
+            CallSite cs => Normalize(cs.FullName),
+            _ => o.ToString(),
+        };
+
+        // Cecil prints a generic parameter by name or by position depending on whether the reference was resolved to a
+        // definition, so two builds of the same call would not read alike through FullName.
+        private static string TypeKey(TypeReference t)
+        {
+            switch (t)
+            {
+                case null: return "";
+                case GenericParameter gp: return (gp.Type == GenericParameterType.Type ? "!" : "!!") + gp.Position;
+                case ArrayType at: return TypeKey(at.ElementType) + "[" + new string(',', at.Rank - 1) + "]";
+                case ByReferenceType br: return TypeKey(br.ElementType) + "&";
+                case PointerType pt: return TypeKey(pt.ElementType) + "*";
+                case PinnedType pin: return TypeKey(pin.ElementType) + " pinned";
+                case RequiredModifierType rm: return TypeKey(rm.ElementType) + " modreq(" + TypeKey(rm.ModifierType) + ")";
+                case OptionalModifierType om: return TypeKey(om.ElementType) + " modopt(" + TypeKey(om.ModifierType) + ")";
+                case GenericInstanceType git: return TypeKey(git.ElementType) + "<" + string.Join(",", git.GenericArguments.Select(TypeKey)) + ">";
+                default: return t.FullName;
+            }
+        }
+
+        private static string MemberKey(MemberReference m) => m switch
+        {
+            GenericInstanceMethod g => MemberKey(g.ElementMethod) + "<" + string.Join(",", g.GenericArguments.Select(TypeKey)) + ">",
+            MethodReference mr => TypeKey(mr.ReturnType) + " " + TypeKey(mr.DeclaringType) + "::" + mr.Name + "("
+                + string.Join(",", mr.Parameters.Select(p => TypeKey(p.ParameterType))) + ")" + mr.GenericParameters.Count,
+            FieldReference fr => TypeKey(fr.FieldType) + " " + TypeKey(fr.DeclaringType) + "::" + fr.Name,
+            _ => m.FullName,
+        };
+
+        private MethodDefinition CreateHolderSignature(MethodDefinition m)
+        {
+            var name = $"{m.DeclaringType.FullName.Replace('.', '_').Replace('/', '_')}__{m.Name.Replace('.', '_')}__{holder.Methods.Count}";
+            var h = new MethodDefinition(name, MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, p.TypeSystem.Void);
+            holder.Methods.Add(h);
+
+            // The holder is a static method of a non-generic type: the type's parameters come first, then the method's.
+            var generics = new Dictionary<GenericParameter, GenericParameter>();
+            foreach (var gp in m.DeclaringType.GenericParameters.Concat(m.GenericParameters))
+            {
+                var hp = new GenericParameter(gp.Name, h) { Attributes = gp.Attributes };
+                h.GenericParameters.Add(hp);
+                generics[gp] = hp;
+            }
+            holderGenerics[m] = generics;
+            currentGenerics = generics;
+
+            h.ReturnType = Retarget(m.ReturnType);
+            if (m.HasThis)
+            {
+                TypeReference self = External(m.DeclaringType);
+                if (m.DeclaringType.HasGenericParameters)
+                {
+                    var git = new GenericInstanceType(self);
+                    foreach (var gp in m.DeclaringType.GenericParameters) git.GenericArguments.Add(generics[gp]);
+                    self = git;
+                }
+                h.Parameters.Add(new ParameterDefinition("this", ParameterAttributes.None, m.DeclaringType.IsValueType ? new ByReferenceType(self) : self));
+            }
+            foreach (var param in m.Parameters)
+                h.Parameters.Add(CopyParameter(param, Retarget(param.ParameterType)));
+            currentGenerics = null;
+            return h;
+        }
+
+        // HasDefault needs its Constant row: without one, Mono's GetParameters() on the holder hits an assertion ("implement me 0x00")
+        // and the Editor dies, so the default goes with the flag, or the flag goes.
+        private static ParameterDefinition CopyParameter(ParameterDefinition source, TypeReference type)
+        {
+            var copy = new ParameterDefinition(source.Name, source.Attributes, type);
+            if (source.HasConstant) copy.Constant = source.Constant;
+            else copy.Attributes &= ~ParameterAttributes.HasDefault;
+            return copy;
+        }
+
+        // `new T(args)` for a constructor the loaded type lacks: a bare object, then the holder runs the body on it.
+        private MethodDefinition CreateFactory(MethodDefinition ctor)
+        {
+            var body = holders[ctor];
+            var type = External(ctor.DeclaringType);
+            var factory = new MethodDefinition(body.Name + "_new", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, type);
+            holder.Methods.Add(factory);
+            foreach (var param in body.Parameters.Skip(1)) factory.Parameters.Add(CopyParameter(param, param.ParameterType));
+            var il = factory.Body.GetILProcessor();
+            if (ctor.DeclaringType.IsValueType)
+            {
+                var local = new VariableDefinition(type);
+                factory.Body.Variables.Add(local);
+                factory.Body.InitLocals = true;
+                il.Emit(OpCodes.Ldloca, local);
+                il.Emit(OpCodes.Initobj, type);
+                il.Emit(OpCodes.Ldloca, local);
+                foreach (var param in factory.Parameters) il.Emit(OpCodes.Ldarg, param);
+                il.Emit(OpCodes.Call, body);
+                il.Emit(OpCodes.Ldloc, local);
+                il.Emit(OpCodes.Ret);
+                return factory;
+            }
+            var core = p.TypeSystem.CoreLibrary;
+            var systemType = SystemType();
+            var fromHandle = new MethodReference("GetTypeFromHandle", systemType, systemType) { HasThis = false };
+            fromHandle.Parameters.Add(new ParameterDefinition(new TypeReference("System", "RuntimeTypeHandle", p, core) { IsValueType = true }));
+            var bare = new MethodReference("GetUninitializedObject", p.TypeSystem.Object, new TypeReference("System.Runtime.Serialization", "FormatterServices", p, core)) { HasThis = false };
+            bare.Parameters.Add(new ParameterDefinition(systemType));
+            il.Emit(OpCodes.Ldtoken, type);
+            il.Emit(OpCodes.Call, fromHandle);
+            il.Emit(OpCodes.Call, bare);
+            il.Emit(OpCodes.Castclass, type);
+            il.Emit(OpCodes.Dup);
+            foreach (var param in factory.Parameters) il.Emit(OpCodes.Ldarg, param);
+            il.Emit(OpCodes.Call, body);
+            il.Emit(OpCodes.Ret);
+            return factory;
+        }
+
+        // The detour of an override's base method: the instances of a type with an added override run its body, the rest the base's own.
+        private MethodDefinition CreateDispatcher(MethodDefinition baseMethod, List<MethodDefinition> overrides)
+        {
+            var original = holders[baseMethod];
+            var dispatcher = new MethodDefinition(original.Name + "_dispatch", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, original.ReturnType);
+            holder.Methods.Add(dispatcher);
+            foreach (var param in original.Parameters) dispatcher.Parameters.Add(new ParameterDefinition(param.Name, param.Attributes, param.ParameterType));
+            var il = dispatcher.Body.GetILProcessor();
+            // The most derived type first: an instance of it is also an instance of every type above.
+            foreach (var m in overrides.OrderByDescending(m => InheritanceDepth(m.DeclaringType)))
+            {
+                var next = Instruction.Create(OpCodes.Nop);
+                var type = External(m.DeclaringType);
+                il.Emit(OpCodes.Ldarg, dispatcher.Parameters[0]);
+                il.Emit(OpCodes.Isinst, type);
+                il.Emit(OpCodes.Brfalse, next);
+                il.Emit(OpCodes.Ldarg, dispatcher.Parameters[0]);
+                il.Emit(OpCodes.Castclass, type);
+                for (var i = 1; i < dispatcher.Parameters.Count; i++) il.Emit(OpCodes.Ldarg, dispatcher.Parameters[i]);
+                il.Emit(OpCodes.Call, holders[m]);
+                il.Emit(OpCodes.Ret);
+                il.Append(next);
+            }
+            foreach (var param in dispatcher.Parameters) il.Emit(OpCodes.Ldarg, param);
+            il.Emit(OpCodes.Call, original);
+            il.Emit(OpCodes.Ret);
+            return dispatcher;
+        }
+
+        private static int InheritanceDepth(TypeDefinition t)
+        {
+            var depth = 0;
+            try
+            {
+                for (var b = t.BaseType?.Resolve(); b != null; b = b.BaseType?.Resolve()) depth++;
+            }
+            catch (AssemblyResolutionException) { }
+            return depth;
+        }
+
+        // A call of something the loaded assembly lacks, or one that must skip a dispatcher: the operand it takes instead
+        // (and the opcode, for `new`), or null when the call is none of those.
+        private MethodReference NewMemberCall(Instruction ins, MethodDefinition md, MethodReference call)
+        {
+            if (ins.OpCode == OpCodes.Newobj && factories.TryGetValue(md, out var factory))
+            {
+                ins.OpCode = OpCodes.Call;
+                return factory;
+            }
+            // Through the virtual table, so a type below that overrides it again is still reached.
+            if ((ins.OpCode == OpCodes.Callvirt || ins.OpCode == OpCodes.Ldvirtftn) && overrideBase.TryGetValue(md, out var baseMethod))
+                return RetargetMethod(baseMethod);
+            // `base.M()` names the base's own code: the dispatcher would hand it back to the override that called it.
+            if (ins.OpCode == OpCodes.Call && overridesOf.ContainsKey(md)) return CloseLike(call, holders[md]);
+            return null;
+        }
+
+        // Closed instantiations the original assembly itself uses, plus System.Object, which stands for the code
+        // Mono shares between reference-type instantiations. Each one is a separate method to detour.
+        private List<string> Instantiations(MethodDefinition ma, MethodDefinition updated) => InstantiationsAndCode(ma, updated).Item1;
+
+        private (List<string>, Dictionary<string, string>) InstantiationsAndCode(MethodDefinition ma, MethodDefinition updated)
+        {
+            var ta = ma.DeclaringType;
+            var found = new List<string>();
+            var codeOf = new Dictionary<string, string>();
+            void Add(IEnumerable<TypeReference> args)
+            {
+                var list = args.ToList();
+                var names = list.Select(ReflectionName).ToList();
+                if (names.Any(n => n == null)) return;
+                var key = string.Join(";", names);
+                if (found.Contains(key)) return;
+                found.Add(key);
+                codeOf[key] = string.Join(";", list.Select((a, i) => a.IsValueType ? names[i] : "*"));
+            }
+
+            // An override is reached through its base class, so no call site names it: the closed types the assembly
+            // mentions anywhere (new, a local, a field, a base type) are the ones whose method has code of its own.
+            void Mentioned(TypeReference t)
+            {
+                if (t == null) return;
+                if (t is GenericInstanceType git)
+                {
+                    foreach (var arg in git.GenericArguments) Mentioned(arg);
+                    if (ma.GenericParameters.Count == 0 && git.GenericArguments.Count == ta.GenericParameters.Count && git.ElementType == ta)
+                        Add(git.GenericArguments);
+                }
+                else if (t is TypeSpecification spec) Mentioned(spec.ElementType);
+            }
+
+            foreach (var type in AllTypes(a.Types))
+            {
+                Mentioned(type.BaseType);
+                foreach (var i in type.Interfaces) Mentioned(i.InterfaceType);
+                foreach (var f in type.Fields) Mentioned(f.FieldType);
+            }
+
+            foreach (var method in AllTypes(a.Types).SelectMany(t => t.Methods).Where(x => x.HasBody))
+            {
+                foreach (var v in method.Body.Variables) Mentioned(v.VariableType);
+                foreach (var ins in method.Body.Instructions)
+                    switch (ins.Operand)
+                    {
+                        case TypeReference t: Mentioned(t); break;
+                        case FieldReference f: Mentioned(f.DeclaringType); Mentioned(f.FieldType); break;
+                        case MethodReference m: Mentioned(m.DeclaringType); break;
+                    }
+            }
+
+            foreach (var method in AllTypes(a.Types).SelectMany(t => t.Methods).Where(x => x.HasBody))
+            foreach (var ins in method.Body.Instructions)
+            {
+                if (!(ins.Operand is MethodReference mr)) continue;
+                var element = mr is GenericInstanceMethod gim ? gim.ElementMethod : mr;
+                MethodDefinition resolved;
+                try { resolved = element.Resolve(); }
+                catch (Exception) { continue; }
+                if (resolved != ma) continue;
+                var typeArgs = element.DeclaringType is GenericInstanceType git ? git.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
+                var methodArgs = mr is GenericInstanceMethod g ? g.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
+                if (typeArgs.Count() != ta.GenericParameters.Count || methodArgs.Count() != ma.GenericParameters.Count) continue;
+                var args = typeArgs.Concat(methodArgs).ToList();
+                if (args.Any(x => x is GenericParameter)) Forwarded(method, args);
+                else Add(args);
+            }
+
+            // A call from inside another generic method hands on that method's own type parameters: the versions it
+            // is closed over (a caller's, or the ones its own callers name) are the ones this method runs as.
+            void Forwarded(MethodDefinition caller, List<TypeReference> args)
+            {
+                var outer = caller.DeclaringType.GenericParameters.Count + caller.GenericParameters.Count;
+                if (outer == 0 || !instantiating.Add(caller)) return;
+                try
+                {
+                    var (entries, outerCode) = InstantiationsAndCode(caller, null);
+                    foreach (var entry in entries)
+                    {
+                        var parts = entry.Split(';');
+                        var codes = outerCode[entry].Split(';');
+                        if (parts.Length != outer) continue;
+                        var names = new List<string>();
+                        var shared = new List<string>();
+                        foreach (var arg in args)
+                        {
+                            if (arg is GenericParameter gp)
+                            {
+                                var at = gp.Type == GenericParameterType.Type ? gp.Position : caller.DeclaringType.GenericParameters.Count + gp.Position;
+                                if (at >= parts.Length) { names = null; break; }
+                                names.Add(parts[at]);
+                                shared.Add(codes[at]);
+                            }
+                            else
+                            {
+                                var name = ReflectionName(arg);
+                                if (name == null) { names = null; break; }
+                                names.Add(name);
+                                shared.Add(arg.IsValueType ? name : "*");
+                            }
+                        }
+                        if (names == null) continue;
+                        var key = string.Join(";", names);
+                        if (found.Contains(key)) continue;
+                        found.Add(key);
+                        codeOf[key] = string.Join(";", shared);
+                    }
+                }
+                finally { instantiating.Remove(caller); }
+            }
+
+            var all = ta.GenericParameters.Concat(ma.GenericParameters).ToList();
+            string fallback = null;
+            if (all.All(gp => !gp.HasNotNullableValueTypeConstraint && !gp.HasConstraints))
+            {
+                Add(all.Select(_ => p.TypeSystem.Object));
+                fallback = string.Join(";", all.Select(_ => "System.Object"));
+            }
+            return (OneVersionPerBody(ma, updated, found, codeOf, fallback), codeOf);
+        }
+
+        // Mono compiles one body for all the reference-type versions of a generic method, so detours to holders closed
+        // over different arguments overwrite each other and the last one runs for every caller. A specific version
+        // replaces the System.Object stand-in; two specific ones can only share the body when the code never looks at
+        // the type argument.
+        private List<string> OneVersionPerBody(MethodDefinition ma, MethodDefinition updated, List<string> found, Dictionary<string, string> codeOf, string fallback)
+        {
+            var kept = new List<string>();
+            foreach (var body in found.GroupBy(k => codeOf[k]))
+            {
+                var specific = body.Where(k => k != fallback).ToList();
+                if (specific.Count == 0) kept.AddRange(body);
+                else if (specific.Count == 1) kept.Add(specific[0]);
+                else
+                {
+                    if (UsesTypeArguments(updated)) sharedConflicts[ma] = specific;
+                    kept.Add(specific[0]);
+                }
+            }
+            return kept;
+        }
+
+        // The type arguments are read at run time by anything that needs the exact type: a type token, a cast, a
+        // new generic object, a static of a closed generic type. A call on an object, or a field of `this`, is not.
+        private static bool UsesTypeArguments(MethodDefinition m)
+        {
+            if (m == null || !m.HasBody) return false;
+            foreach (var ins in m.Body.Instructions)
+            {
+                var op = ins.OpCode;
+                switch (ins.Operand)
+                {
+                    case GenericInstanceMethod g when g.GenericArguments.Any(a => a.ContainsGenericParameter):
+                        return true;
+                    case MethodReference mr when mr.ContainsGenericParameter || mr.DeclaringType.ContainsGenericParameter:
+                        if (op == OpCodes.Newobj || op == OpCodes.Ldftn || op == OpCodes.Ldvirtftn || !mr.HasThis) return true;
+                        break;
+                    case FieldReference f when f.DeclaringType.ContainsGenericParameter:
+                        if (op == OpCodes.Ldsfld || op == OpCodes.Stsfld || op == OpCodes.Ldsflda) return true;
+                        break;
+                    case TypeReference t when t.ContainsGenericParameter:
+                        if (op != OpCodes.Box && op != OpCodes.Initobj && op != OpCodes.Constrained) return true;
+                        break;
+                }
+            }
+            return false;
+        }
+
+        // Cecil may hand out a separate GenericParameter object for the same !0 / !!0; match by kind and position.
+        private TypeReference HolderGeneric(GenericParameter gp)
+        {
+            if (currentGenerics == null) return gp;
+            if (currentGenerics.TryGetValue(gp, out var hp)) return hp;
+            foreach (var pair in currentGenerics)
+                if (pair.Key.Type == gp.Type && pair.Key.Position == gp.Position) return pair.Value;
+            return gp;
+        }
+
+        private static string ReflectionName(TypeReference t)
+        {
+            if (t.ContainsGenericParameter || t is GenericInstanceType || t is ArrayType || t is ByReferenceType || t is PointerType) return null;
+            return t.FullName.Replace('/', '+');
+        }
+
+        private void CopyBody(MethodDefinition m, MethodDefinition h)
+        {
+            currentGenerics = holderGenerics[m];
+            var src = m.Body;
+            var body = h.Body;
+            body.InitLocals = src.InitLocals;
+            body.MaxStackSize = src.MaxStackSize;
+            foreach (var v in src.Variables) body.Variables.Add(new VariableDefinition(Retarget(v.VariableType)));
+
+            var offset = m.HasThis ? 1 : 0;
+            var map = new Dictionary<Instruction, Instruction>();
+            var created = new List<(Instruction src, Instruction dst)>();
+            foreach (var ins in src.Instructions)
+            {
+                var copy = Instruction.Create(OpCodes.Nop);
+                copy.OpCode = ins.OpCode;
+                copy.Operand = ins.Operand;
+                map[ins] = copy;
+                created.Add((ins, copy));
+            }
+
+            var il = new List<Instruction>();
+            foreach (var (s, d) in created)
+            {
+                if (RewriteAssemblyLookup(m, s, d, body, il)) continue;
+                switch (s.Operand)
+                {
+                    case Instruction t: d.Operand = map[t]; break;
+                    case Instruction[] ts: d.Operand = ts.Select(t => map[t]).ToArray(); break;
+                    case VariableDefinition v: d.Operand = body.Variables[v.Index]; break;
+                    case ParameterDefinition pd:
+                        d.Operand = pd == src.ThisParameter ? h.Parameters[0] : h.Parameters[pd.Index + offset];
+                        break;
+                    case TypeReference tr: d.Operand = Retarget(tr); break;
+                    case CallSite cs: d.Operand = RetargetCallSite(cs); break;
+                }
+
+                if (s.Operand is FieldReference fr)
+                {
+                    var fd = fr as FieldDefinition ?? (fr.DeclaringType is GenericInstanceType ? fr.Resolve() : null);
+                    if (fd != null && newFields.Contains(fd))
+                    {
+                        il.AddRange(FieldStoreAccess(d, fd, fr.DeclaringType as GenericInstanceType));
+                        continue;
+                    }
+                    d.Operand = RetargetField(fr);
+                }
+                else if (s.Operand is MethodReference mr)
+                {
+                    var md = DefinitionOf(mr);
+                    if (md != null && NewMemberCall(d, md, mr) is MethodReference special) d.Operand = special;
+                    else if (md != null && holders.TryGetValue(md, out var target) && (newMethods.Contains(md) || callSiteRetargeted.Contains(md)))
+                    {
+                        if (d.OpCode == OpCodes.Callvirt) d.OpCode = OpCodes.Call;
+                        if (d.OpCode == OpCodes.Ldvirtftn) throw new NotSupportedException("ldvirtftn to a new method");
+                        d.Operand = CloseLike(mr, target);
+                    }
+                    else if (DependencyHolder(mr, d.OpCode == OpCodes.Newobj) is MethodReference viaDependency)
+                    {
+                        if (d.OpCode == OpCodes.Callvirt || d.OpCode == OpCodes.Newobj) d.OpCode = OpCodes.Call;
+                        d.Operand = viaDependency;
+                    }
+                    else d.Operand = RetargetMethod(mr);
+                }
+                il.Add(d);
+            }
+
+            currentGenerics = null;
+            foreach (var ins in il) body.Instructions.Add(ins);
+            foreach (var ins in il)
+                if (ins.OpCode.OperandType == OperandType.ShortInlineBrTarget) ins.OpCode = LongBranch(ins.OpCode);
+            foreach (var sp in m.DebugInformation.SequencePoints)
+            {
+                var at = src.Instructions.FirstOrDefault(i => i.Offset == sp.Offset);
+                if (at == null) continue;
+                h.DebugInformation.SequencePoints.Add(new SequencePoint(map[at], sp.Document)
+                {
+                    StartLine = sp.StartLine, StartColumn = sp.StartColumn, EndLine = sp.EndLine, EndColumn = sp.EndColumn,
+                });
+            }
+            foreach (var eh in src.ExceptionHandlers)
+            {
+                body.ExceptionHandlers.Add(new ExceptionHandler(eh.HandlerType)
+                {
+                    TryStart = map[eh.TryStart], TryEnd = eh.TryEnd == null ? null : map[eh.TryEnd],
+                    HandlerStart = map[eh.HandlerStart], HandlerEnd = eh.HandlerEnd == null ? null : map[eh.HandlerEnd],
+                    FilterStart = eh.FilterStart == null ? null : map[eh.FilterStart],
+                    CatchType = eh.CatchType == null ? null : Retarget(eh.CatchType),
+                });
+            }
+        }
+
+        private static OpCode LongBranch(OpCode op) => op.Code switch
+        {
+            Code.Br_S => OpCodes.Br, Code.Brfalse_S => OpCodes.Brfalse, Code.Brtrue_S => OpCodes.Brtrue,
+            Code.Beq_S => OpCodes.Beq, Code.Bge_S => OpCodes.Bge, Code.Bgt_S => OpCodes.Bgt, Code.Ble_S => OpCodes.Ble,
+            Code.Blt_S => OpCodes.Blt, Code.Bne_Un_S => OpCodes.Bne_Un, Code.Bge_Un_S => OpCodes.Bge_Un, Code.Bgt_Un_S => OpCodes.Bgt_Un,
+            Code.Ble_Un_S => OpCodes.Ble_Un, Code.Blt_Un_S => OpCodes.Blt_Un, Code.Leave_S => OpCodes.Leave,
+            _ => op,
+        };
+
+        // ldfld/stfld/ldflda (and the static forms) on an added field become FieldStore calls keyed by the field.
+        // The key goes last so it is pushed right before the call: the stack already holds the object (and value).
+        private IEnumerable<Instruction> FieldStoreAccess(Instruction original, FieldDefinition f, TypeReference owner = null)
+        {
+            var key = $"{f.DeclaringType.FullName}::{f.Name}:{f.FieldType.FullName}";
+            // Each closed type of a generic class has its own copy of a static, so the closed type is part of the slot.
+            var perType = f.IsStatic && f.DeclaringType.HasGenericParameters;
+            if (perType && owner == null) throw new NotSupportedException("a static field added to a generic type, used outside that type");
+            var method = original.OpCode.Code switch
+            {
+                Code.Ldfld => "Get", Code.Stfld => "Set", Code.Ldflda => "Ref",
+                Code.Ldsfld => perType ? "GetStaticOf" : "GetStatic", Code.Stsfld => perType ? "SetStaticOf" : "SetStatic",
+                Code.Ldsflda => perType ? "RefStaticOf" : "RefStatic",
+                _ => throw new NotSupportedException(original.OpCode + " on an added field"),
+            };
+            var call = FieldStoreMethod(method, Retarget(f.FieldType));
+            if (perType)
+            {
+                var core = p.TypeSystem.CoreLibrary;
+                var type = new TypeReference("System", "Type", p, core);
+                var fromHandle = new MethodReference("GetTypeFromHandle", type, type) { HasThis = false };
+                fromHandle.Parameters.Add(new ParameterDefinition(new TypeReference("System", "RuntimeTypeHandle", p, core) { IsValueType = true }));
+                original.OpCode = OpCodes.Ldtoken;
+                original.Operand = Retarget(owner);
+                yield return original;
+                yield return Instruction.Create(OpCodes.Call, fromHandle);
+                yield return Instruction.Create(OpCodes.Ldstr, key);
+            }
+            else
+            {
+                original.OpCode = OpCodes.Ldstr;
+                original.Operand = key;
+                yield return original;
+            }
+            yield return Instruction.Create(OpCodes.Call, call);
+        }
+
+        private TypeReference SystemType() => new TypeReference("System", "Type", p, p.TypeSystem.CoreLibrary);
+
+        private MethodReference FieldStoreMethod(string name, TypeReference fieldType)
+        {
+            if (runtimeRef == null)
+            {
+                runtimeRef = new AssemblyNameReference(RuntimeAssembly, new Version(0, 0, 0, 0));
+                p.AssemblyReferences.Add(runtimeRef);
+            }
+            var store = new TypeReference("KitWright.HotReload.Editor", "FieldStore", p, runtimeRef);
+            var m = new MethodReference(name, p.TypeSystem.Void, store) { HasThis = false };
+            var t = new GenericParameter("T", m);
+            m.GenericParameters.Add(t);
+            switch (name)
+            {
+                case "Get": m.ReturnType = t; m.Parameters.Add(new ParameterDefinition(p.TypeSystem.Object)); break;
+                case "Ref": m.ReturnType = new ByReferenceType(t); m.Parameters.Add(new ParameterDefinition(p.TypeSystem.Object)); break;
+                case "Set": m.Parameters.Add(new ParameterDefinition(p.TypeSystem.Object)); m.Parameters.Add(new ParameterDefinition(t)); break;
+                case "GetStatic": m.ReturnType = t; break;
+                case "RefStatic": m.ReturnType = new ByReferenceType(t); break;
+                case "SetStatic": m.Parameters.Add(new ParameterDefinition(t)); break;
+                case "GetStaticOf": m.ReturnType = t; m.Parameters.Add(new ParameterDefinition(SystemType())); break;
+                case "RefStaticOf": m.ReturnType = new ByReferenceType(t); m.Parameters.Add(new ParameterDefinition(SystemType())); break;
+                case "SetStaticOf": m.Parameters.Add(new ParameterDefinition(t)); m.Parameters.Add(new ParameterDefinition(SystemType())); break;
+            }
+            m.Parameters.Add(new ParameterDefinition(p.TypeSystem.String));
+            var inst = new GenericInstanceMethod(m);
+            inst.GenericArguments.Add(fieldType);
+            return inst;
+        }
+
+        private void RetargetAttributes(ICustomAttributeProvider provider)
+        {
+            if (!provider.HasCustomAttributes) return;
+            foreach (var ca in provider.CustomAttributes) ca.Constructor = RetargetMethod(ca.Constructor);
+        }
+
+        private void RetargetNewType(TypeDefinition t)
+        {
+            RetargetAttributes(t);
+            foreach (var gp in t.GenericParameters)
+                foreach (var c in gp.Constraints) c.ConstraintType = Retarget(c.ConstraintType);
+            foreach (var f in t.Fields) RetargetAttributes(f);
+            foreach (var m in t.Methods) { RetargetAttributes(m); RetargetAttributes(m.MethodReturnType); foreach (var prm in m.Parameters) RetargetAttributes(prm); }
+            foreach (var prop in t.Properties) RetargetAttributes(prop);
+            if (t.BaseType != null) t.BaseType = Retarget(t.BaseType);
+            foreach (var i in t.Interfaces) i.InterfaceType = Retarget(i.InterfaceType);
+            foreach (var f in t.Fields) f.FieldType = Retarget(f.FieldType);
+            foreach (var m in t.Methods)
+            {
+                m.ReturnType = Retarget(m.ReturnType);
+                foreach (var param in m.Parameters) param.ParameterType = Retarget(param.ParameterType);
+                foreach (var o in m.Overrides.ToList())
+                {
+                    m.Overrides.Remove(o);
+                    m.Overrides.Add(RetargetMethod(o));
+                }
+                if (!m.HasBody) continue;
+                foreach (var v in m.Body.Variables) v.VariableType = Retarget(v.VariableType);
+                foreach (var eh in m.Body.ExceptionHandlers) if (eh.CatchType != null) eh.CatchType = Retarget(eh.CatchType);
+                var il = m.Body.GetILProcessor();
+                foreach (var ins in m.Body.Instructions.ToList())
+                {
+                    switch (ins.Operand)
+                    {
+                        case FieldDefinition fd when newFields.Contains(fd):
+                            var replacement = FieldStoreAccess(Instruction.Create(ins.OpCode, fd), fd).ToList();
+                            ins.OpCode = replacement[0].OpCode;
+                            ins.Operand = replacement[0].Operand;
+                            il.InsertAfter(ins, replacement[1]);
+                            break;
+                        case FieldReference fr: ins.Operand = RetargetField(fr); break;
+                        case MethodReference mr:
+                            var md = DefinitionOf(mr);
+                            if (md != null && NewMemberCall(ins, md, mr) is MethodReference special) ins.Operand = special;
+                            else if (md != null && (newMethods.Contains(md) || callSiteRetargeted.Contains(md)))
+                            {
+                                if (ins.OpCode == OpCodes.Callvirt) ins.OpCode = OpCodes.Call;
+                                ins.Operand = CloseLike(mr, holders[md]);
+                            }
+                            else ins.Operand = RetargetMethod(mr);
+                            break;
+                        case TypeReference tr: ins.Operand = Retarget(tr); break;
+                        case CallSite cs: ins.Operand = RetargetCallSite(cs); break;
+                    }
+                }
+                foreach (var ins in m.Body.Instructions)
+                    if (ins.OpCode.OperandType == OperandType.ShortInlineBrTarget) ins.OpCode = LongBranch(ins.OpCode);
+            }
+            foreach (var prop in t.Properties) prop.PropertyType = Retarget(prop.PropertyType);
+            foreach (var ev in t.Events) ev.EventType = Retarget(ev.EventType);
+        }
+
+        // A top-level new type that an earlier patch declared and this edit left as it was is not declared again: this patch's code
+        // uses that patch's copy, so the type's statics, and the objects built from it, are the ones that already exist. A type that
+        // uses another new type is declared again, since the other one may be a different copy.
+        private void ChooseReusedTypes(List<TypeDefinition> newTypes)
+        {
+            var top = newTypes.Where(t => t.DeclaringType == null && !t.HasGenericParameters && !HasGenericNested(t)).ToList();
+            var texts = top.ToDictionary(t => t, TypeText);
+            foreach (var t in top)
+            {
+                var digest = Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(texts[t])));
+                if (earlierTypes.TryGetValue(t.FullName, out var earlier) && earlier.Digest == digest && !top.Any(u => u != t && texts[t].Contains(u.FullName)))
+                {
+                    reusedTypes[t] = earlier;
+                    result.Requires[earlier.Assembly] = earlier.Path;
+                }
+                else result.NewTypes[t.FullName] = digest;
+            }
+        }
+
+        private static bool HasGenericNested(TypeDefinition t) => t.NestedTypes.Any(n => n.HasGenericParameters || HasGenericNested(n));
+
+        private static string TypeText(TypeDefinition t)
+        {
+            var text = new System.Text.StringBuilder();
+            void Add(TypeDefinition type)
+            {
+                text.Append("t ").Append(type.FullName).Append('|').Append((int)type.Attributes).Append('|').Append(TypeKey(type.BaseType)).Append('|')
+                    .Append(Attributes(type.CustomAttributes)).Append('|')
+                    .Append(string.Join(",", type.Interfaces.Select(i => TypeKey(i.InterfaceType)).OrderBy(x => x, StringComparer.Ordinal))).Append('\n');
+                foreach (var f in type.Fields.OrderBy(f => f.Name, StringComparer.Ordinal))
+                    text.Append("f ").Append(f.Name).Append(':').Append(TypeKey(f.FieldType)).Append(':').Append((int)f.Attributes).Append(':').Append(Attributes(f.CustomAttributes)).Append('\n');
+                foreach (var m in type.Methods.OrderBy(m => m.FullName, StringComparer.Ordinal))
+                    text.Append("m ").Append(m.FullName).Append(':').Append((int)m.Attributes).Append(':').Append(Attributes(m.CustomAttributes)).Append(':').Append(Digest(m)).Append('\n');
+                foreach (var n in type.NestedTypes.OrderBy(n => n.FullName, StringComparer.Ordinal)) Add(n);
+            }
+            Add(t);
+            return text.ToString();
+        }
+
+        private bool IsReused(TypeDefinition t)
+        {
+            while (t.DeclaringType != null) t = t.DeclaringType;
+            return reusedTypes.ContainsKey(t);
+        }
+
+        // The earlier patch's copy of a type this patch reuses (null for any other type).
+        private TypeReference ReusedRef(TypeDefinition t)
+        {
+            if (reusedTypes.Count == 0) return null;
+            var root = t;
+            while (root.DeclaringType != null) root = root.DeclaringType;
+            if (!reusedTypes.TryGetValue(root, out var earlier)) return null;
+            if (reusedRefs.TryGetValue(t, out var r)) return r;
+            var scope = p.AssemblyReferences.FirstOrDefault(a => a.Name == earlier.Assembly);
+            if (scope == null) p.AssemblyReferences.Add(scope = new AssemblyNameReference(earlier.Assembly, earlier.Version));
+            r = t.DeclaringType != null
+                ? new TypeReference("", t.Name, p, scope) { DeclaringType = ReusedRef(t.DeclaringType) }
+                : new TypeReference(t.Namespace, t.Name, p, scope);
+            r.IsValueType = t.IsValueType;
+            reusedRefs[t] = r;
+            return r;
+        }
+
+        // A reference into the original assembly, by the baseline's names.
+        private TypeReference External(TypeDefinition pType) => ExternalOf(typeMap[pType]);
+
+        private TypeReference ExternalOf(TypeDefinition t)
+        {
+            if (externalTypes.TryGetValue(t, out var r)) return r;
+            r = t.DeclaringType != null
+                ? new TypeReference("", t.Name, p, originalRef) { DeclaringType = ExternalOf(t.DeclaringType) }
+                : new TypeReference(t.Namespace, t.Name, p, originalRef);
+            r.IsValueType = t.IsValueType;
+            foreach (var gp in t.GenericParameters) r.GenericParameters.Add(new GenericParameter(gp.Name, r));
+            externalTypes[t] = r;
+            return r;
+        }
+
+        private TypeReference Retarget(TypeReference t)
+        {
+            switch (t)
+            {
+                case null: return null;
+                case GenericParameter gp: return HolderGeneric(gp);
+                case ByReferenceType br: return new ByReferenceType(Retarget(br.ElementType));
+                case PointerType pt: return new PointerType(Retarget(pt.ElementType));
+                case PinnedType pin: return new PinnedType(Retarget(pin.ElementType));
+                case ArrayType at:
+                {
+                    var r = new ArrayType(Retarget(at.ElementType), at.Rank);
+                    if (at.Rank > 1) { r.Dimensions.Clear(); foreach (var d in at.Dimensions) r.Dimensions.Add(d); }
+                    return r;
+                }
+                case RequiredModifierType rm: return new RequiredModifierType(Retarget(rm.ModifierType), Retarget(rm.ElementType));
+                case OptionalModifierType om: return new OptionalModifierType(Retarget(om.ModifierType), Retarget(om.ElementType));
+                case GenericInstanceType git:
+                {
+                    var r = new GenericInstanceType(Retarget(git.ElementType));
+                    foreach (var arg in git.GenericArguments) r.GenericArguments.Add(Retarget(arg));
+                    return r;
+                }
+                case TypeDefinition td: return existing.Contains(td) ? External(td) : ReusedRef(td) ?? td;
+                default: return t;
+            }
+        }
+
+        private FieldReference RetargetField(FieldReference f)
+        {
+            var declaring = Retarget(f.DeclaringType);
+            if (ReferenceEquals(declaring, f.DeclaringType) && !(f is FieldDefinition fd && existing.Contains(fd.DeclaringType))) return f;
+            var def = f as FieldDefinition;
+            var name = def != null && fieldMap.TryGetValue(def, out var fa) ? fa.Name : f.Name;
+            return new FieldReference(name, RetargetSignature(def != null ? def.FieldType : f.FieldType), declaring);
+        }
+
+        private MethodReference RetargetMethod(MethodReference m)
+        {
+            if (m is GenericInstanceMethod gim)
+            {
+                var r = new GenericInstanceMethod(RetargetMethod(gim.ElementMethod));
+                foreach (var arg in gim.GenericArguments) r.GenericArguments.Add(Retarget(arg));
+                return r;
+            }
+            var declaring = Retarget(m.DeclaringType);
+            var def = m as MethodDefinition;
+            if (ReferenceEquals(declaring, m.DeclaringType) && !(def != null && existing.Contains(def.DeclaringType))) return m;
+
+            var name = def != null && methodMap.TryGetValue(def, out var ma) ? ma.Name : m.Name;
+            var copy = new MethodReference(name, p.TypeSystem.Void, declaring)
+            {
+                HasThis = m.HasThis, ExplicitThis = m.ExplicitThis, CallingConvention = m.CallingConvention,
+            };
+            foreach (var gp in m.GenericParameters) copy.GenericParameters.Add(new GenericParameter(gp.Name, copy));
+            TypeReference Sig(TypeReference t) => RetargetSignature(MapMethodGenerics(t, m, copy));
+            copy.ReturnType = Sig(m.ReturnType);
+            foreach (var param in m.Parameters) copy.Parameters.Add(new ParameterDefinition(param.Name, param.Attributes, Sig(param.ParameterType)));
+            return copy;
+        }
+
+        // A signature that names the method's own type parameters must name the copy's.
+        private static TypeReference MapMethodGenerics(TypeReference t, MethodReference from, MethodReference to)
+        {
+            switch (t)
+            {
+                case GenericParameter gp when gp.Owner == from && gp.Position < to.GenericParameters.Count: return to.GenericParameters[gp.Position];
+                case ByReferenceType br: return new ByReferenceType(MapMethodGenerics(br.ElementType, from, to));
+                case ArrayType at when at.Rank == 1: return new ArrayType(MapMethodGenerics(at.ElementType, from, to));
+                case GenericInstanceType git:
+                {
+                    var r = new GenericInstanceType(git.ElementType);
+                    foreach (var arg in git.GenericArguments) r.GenericArguments.Add(MapMethodGenerics(arg, from, to));
+                    return r;
+                }
+                default: return t;
+            }
+        }
+
+        // A member's own signature: existing types point at the original assembly, but !0 / !!0 stay as they are,
+        // since they are the callee's type parameters, not the holder's.
+        private TypeReference RetargetSignature(TypeReference t)
+        {
+            var saved = currentGenerics;
+            currentGenerics = null;
+            try { return Retarget(t); }
+            finally { currentGenerics = saved; }
+        }
+
+        // A call to a generic method names its type arguments; the call to its holder must name the same ones.
+        // The definition a call names, also when the call is on a closed generic type (`Box<!0>::M`), which Cecil keeps as a reference.
+        private static MethodDefinition DefinitionOf(MethodReference mr)
+        {
+            if (mr is MethodDefinition own) return own;
+            var element = mr is GenericInstanceMethod g ? g.ElementMethod : mr;
+            if (element is MethodDefinition definition) return definition;
+            if (element.DeclaringType is GenericInstanceType owner && owner.ElementType is TypeDefinition)
+            {
+                try { return element.Resolve(); }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        // A method another edited assembly gained exists only in that assembly's patch: the loaded dll has no such method.
+        private MethodReference DependencyHolder(MethodReference mr, bool creating = false)
+        {
+            if (dependencies == null || mr.IsDefinition || mr is GenericInstanceMethod || mr.DeclaringType is GenericInstanceType) return null;
+            if (!(mr.DeclaringType.Scope is AssemblyNameReference scope) || !dependencies.TryGetValue(scope.Name, out var dependency)) return null;
+            if (!dependency.NewMethodHolders.TryGetValue((creating ? "new:" : "") + mr.FullName, out var name)) return null;
+            if (mr.HasGenericParameters || (mr.HasThis && !creating && mr.DeclaringType.IsValueType)) throw new NotSupportedException("a generic or struct method added to another assembly");
+
+            var reference = p.AssemblyReferences.FirstOrDefault(r => r.Name == dependency.PatchAssembly);
+            if (reference == null) p.AssemblyReferences.Add(reference = new AssemblyNameReference(dependency.PatchAssembly, dependency.PatchVersion));
+            var split = dependency.HolderType.LastIndexOf('.');
+            var holderType = new TypeReference(dependency.HolderType.Substring(0, split), dependency.HolderType.Substring(split + 1), p, reference);
+
+            var call = new MethodReference(name, RetargetSignature(creating ? mr.DeclaringType : mr.ReturnType), holderType);
+            if (mr.HasThis && !creating) call.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+            foreach (var param in mr.Parameters) call.Parameters.Add(new ParameterDefinition(param.Name, param.Attributes, RetargetSignature(param.ParameterType)));
+            return call;
+        }
+
+        private MethodReference CloseLike(MethodReference call, MethodDefinition holderMethod)
+        {
+            // The holder's type parameters are the type's, then the method's: close it over the same arguments in that order.
+            var arguments = new List<TypeReference>();
+            if (call.DeclaringType is GenericInstanceType owner) arguments.AddRange(owner.GenericArguments);
+            if (call is GenericInstanceMethod gim) arguments.AddRange(gim.GenericArguments);
+            if (arguments.Count == 0) return holderMethod;
+            var closed = new GenericInstanceMethod(holderMethod);
+            foreach (var arg in arguments) closed.GenericArguments.Add(Retarget(arg));
+            return closed;
+        }
+
+        private CallSite RetargetCallSite(CallSite cs)
+        {
+            var r = new CallSite(Retarget(cs.ReturnType)) { CallingConvention = cs.CallingConvention, HasThis = cs.HasThis, ExplicitThis = cs.ExplicitThis };
+            foreach (var param in cs.Parameters) r.Parameters.Add(new ParameterDefinition(Retarget(param.ParameterType)));
+            return r;
+        }
+    }
+}

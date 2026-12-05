@@ -4,6 +4,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
+using KitWright.Editor.Interop;
 using KitWright.Editor.Settings;
 
 namespace KitWright.Editor.MCP.Server
@@ -50,6 +51,16 @@ namespace KitWright.Editor.MCP.Server
             autostartToggle.RegisterValueChangedCallback(value => _settingsController.MCPAutostartEnabled = value);
             autostartSection.Add(autostartToggle);
             settingsFoldout.Add(autostartSection);
+
+            AddToggleCard(settingsFoldout,
+                "Hot reload",
+                "Patches saved .cs edits into the running Editor without a domain reload. Off: edits compile as usual, and Unity compiles what was already patched. It also stays off by itself after an Editor crash inside a patch (see get_code_patching_status).",
+                !EditorPrefs.GetBool(KitWrightEngine.OffKey, false),
+                value =>
+                {
+                    var why = KitWrightEngine.SetEnabled(value);
+                    if (value && why != null) Debug.LogWarning("[KitWright MCP] Hot reload stays off: " + why);
+                });
 
             AddToggleCard(settingsFoldout,
                 "Default execute_code safety checks",

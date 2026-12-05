@@ -1,0 +1,370 @@
+// Copyright (C) KitWright. Licensed under MIT.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using HarmonyLib;
+
+namespace KitWright.HotReload.Editor
+{
+    [Serializable]
+    internal sealed class DetourInfo
+    {
+        public int token;
+        public string original;
+        public string holder;
+        public string[] instantiations = new string[0];
+        // The server detoured every caller the JIT may have inlined this method into, so none keeps its old code.
+        public bool callers;
+    }
+
+    [Serializable]
+    internal sealed class Outcome
+    {
+        public int seq;
+        public string verdict;
+        public string message;
+        public string assembly;
+        public string baseline;
+        public string created_at;
+        // slim, full, verified or corrected: how the server built the patch.
+        public string mode;
+        // Written here, not by the server: how long the outcome waited for the Editor, and how long applying it took.
+        public long delay_ms;
+        public long apply_ms;
+        public string patch;
+        public string holder;
+        public string[] files = new string[0];
+        public string[] members = new string[0];
+        public string[] partial = new string[0];
+        public string[] details = new string[0];
+        public string[] run_once = new string[0];
+        public string[] static_inits = new string[0];
+        public string[] field_defaults = new string[0];
+        public string[] field_initializers = new string[0];
+        public string[] unity_messages = new string[0];
+        // "method\tholder" of each method the patch adds to an existing type.
+        public string[] new_methods = new string[0];
+        // "assembly\tfile" of each earlier patch whose new types this one's code uses.
+        public string[] requires = new string[0];
+        public DetourInfo[] detours = new DetourInfo[0];
+    }
+
+    /// <summary>
+    /// Loads a patch assembly and points each edited method of the loaded assembly at its new body through a
+    /// Harmony transpiler that only forwards the arguments. A newer patch of the same assembly replaces the older
+    /// one as a whole: every patch is relative to the baseline, not to the previous patch.
+    /// </summary>
+    internal static class PatchApplier
+    {
+        private const string HarmonyId = "kitwright.hotreload";
+        private static readonly Harmony harmony = new Harmony(HarmonyId);
+        private static readonly Dictionary<MethodBase, MethodInfo> targets = new Dictionary<MethodBase, MethodInfo>();
+        private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
+        private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
+        private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
+        // Static initializers this domain has run, by assembly and field, with the hash of the code that ran.
+        private static readonly Dictionary<string, string> initsRun = new Dictionary<string, string>();
+        // Every copy the patches of an assembly made of a new method, by method: a delegate made from one keeps calling it.
+        private static readonly Dictionary<string, Dictionary<string, List<MethodInfo>>> newMethodCopies = new Dictionary<string, Dictionary<string, List<MethodInfo>>>();
+
+        // The first Harmony patch JITs its whole stack, seconds the first real edit would otherwise wait for.
+        public static void Warm()
+        {
+            var id = HarmonyId + ".warm";
+            var scratch = new Harmony(id);
+            scratch.Patch(typeof(PatchApplier).GetMethod(nameof(WarmTarget), BindingFlags.Static | BindingFlags.NonPublic),
+                transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(nameof(WarmForward), BindingFlags.Static | BindingFlags.NonPublic)));
+            scratch.UnpatchAll(id);
+        }
+
+        private static void WarmTarget() { }
+
+        private static IEnumerable<CodeInstruction> WarmForward(IEnumerable<CodeInstruction> instructions)
+        {
+            yield return new CodeInstruction(OpCodes.Ret);
+        }
+
+        /// <summary>Returns the originals the JIT had already inlined somewhere: their callers keep the old code.</summary>
+        public static List<string> Apply(Outcome outcome)
+        {
+            Step("load");
+            var original = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == outcome.assembly);
+            if (original == null) throw new InvalidOperationException($"{outcome.assembly} is not loaded");
+
+            foreach (var entry in outcome.field_defaults)
+            {
+                var tab = entry.IndexOf('\t');
+                if (tab > 0) FieldStore.SetDefault(entry.Substring(0, tab), entry.Substring(tab + 1));
+            }
+            // After a domain reload only the newest patch comes back, and it may use types an earlier one declared.
+            foreach (var entry in outcome.requires)
+            {
+                var tab = entry.IndexOf('\t');
+                var name = entry.Substring(0, tab);
+                if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == name)) continue;
+                var file = entry.Substring(tab + 1);
+                if (!File.Exists(file)) throw new FileNotFoundException($"{name} holds types this patch uses, and its file is gone", file);
+                MonoMethodFlags.SkipVisibility(Load(file));
+            }
+            var patch = Load(outcome.patch);
+            MonoMethodFlags.SkipVisibility(patch);
+            var holder = patch.GetType(outcome.holder, true);
+            foreach (var entry in outcome.field_initializers)
+            {
+                var tab = entry.IndexOf('\t');
+                var init = tab > 0 ? holder.GetMethod(entry.Substring(tab + 1), BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+                if (init != null) FieldStore.SetInitializer(entry.Substring(0, tab), init);
+            }
+
+            // Every patch is relative to the baseline, so the newest one brings the whole list of messages to call.
+            UnityMessageBridge.Clear(outcome.assembly);
+            foreach (var entry in outcome.unity_messages)
+            {
+                var parts = entry.Split('\t');
+                if (parts.Length != 3) continue;
+                var component = original.GetType(parts[0].Replace('/', '+'));
+                var method = component == null ? null : holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (method != null) UnityMessageBridge.Register(outcome.assembly, component, parts[1], method);
+            }
+
+            var inlined = new List<string>();
+            var now = new HashSet<MethodBase>();
+            try
+            {
+                foreach (var (older, current) in EarlierCopiesOfNewMethods(outcome, holder))
+                {
+                    if (targets.ContainsKey(older)) harmony.Unpatch(older, HarmonyPatchType.Transpiler, HarmonyId);
+                    targets[older] = current;
+                    now.Add(older);
+                    harmony.Patch(older, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+                }
+                foreach (var d in outcome.detours)
+                {
+                    var from = original.ManifestModule.ResolveMethod(d.token);
+                    var at = d.original.IndexOf("::", StringComparison.Ordinal) + 2;
+                    if (at < 2 || d.original.Substring(at, d.original.IndexOf('(', at) - at) != from.Name)
+                        throw new InvalidOperationException($"Token {d.token} is {from.Name} in the loaded {outcome.assembly}, not {d.original}");
+                    // No holder: the method's own code stands, it only has to be compiled again so it stops inlining the original it calls.
+                    var recompileOnly = string.IsNullOrEmpty(d.holder);
+                    var to = recompileOnly ? null : holder.GetMethod(d.holder, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (!recompileOnly && to == null) throw new MissingMethodException(outcome.holder, d.holder);
+                    foreach (var (closedFrom, closedTo) in Versions(from, to, d.instantiations))
+                    {
+                        Step("detour " + d.original);
+                        // Once patched the method is NoInlining, so the bit only speaks of the JIT before the first patch.
+                        // A constructor's callers are detoured with it (the server re-sends them), so they JIT again.
+                        if (!closedFrom.IsConstructor && !d.callers)
+                        {
+                            // The callers that inlined the original keep it for good, so every later patch of it says so too.
+                            if (inlinedOnce.Contains(closedFrom)) inlined.Add(d.original);
+                            else if (!targets.ContainsKey(closedFrom) && !everPatched.Contains(closedFrom) && MonoMethodFlags.WasInlined(closedFrom))
+                            {
+                                inlined.Add(d.original);
+                                inlinedOnce.Add(closedFrom);
+                            }
+                        }
+                        everPatched.Add(closedFrom);
+                        MonoMethodFlags.DisableInlining(closedFrom);
+                        if (targets.ContainsKey(closedFrom)) harmony.Unpatch(closedFrom, HarmonyPatchType.Transpiler, HarmonyId);
+                        targets[closedFrom] = closedTo;
+                        now.Add(closedFrom);
+                        harmony.Patch(closedFrom, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(recompileOnly ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+                    }
+                }
+            }
+            catch
+            {
+                // Half of a patch mixes two versions of the code; fall back to the compiled one as a whole.
+                foreach (var m in now)
+                {
+                    harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
+                    targets.Remove(m);
+                }
+                Revert(outcome.assembly);
+                throw;
+            }
+
+            if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
+                foreach (var stale in before.Where(m => !now.Contains(m)))
+                {
+                    harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
+                    targets.Remove(stale);
+                }
+            patchedByAssembly[outcome.assembly] = now;
+
+            Step("initializers");
+            try
+            {
+                foreach (var name in outcome.run_once)
+                    holder.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                foreach (var entry in outcome.static_inits)
+                {
+                    var parts = entry.Split('\t');
+                    if (parts.Length != 3) continue;
+                    var key = outcome.assembly + ":" + parts[0];
+                    if (initsRun.TryGetValue(key, out var ran) && ran == parts[1]) continue;
+                    holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                    initsRun[key] = parts[1];
+                }
+            }
+            catch
+            {
+                // The detours are already in: an initializer that threw must not leave them standing under a not_applied verdict.
+                Revert(outcome.assembly);
+                throw;
+            }
+            return inlined;
+        }
+
+        // Set by the engine to its applying flag: the last line left there names the step an Editor that died inside Apply was on.
+        internal static string TraceFile;
+
+        private static void Step(string step)
+        {
+            if (TraceFile != null) File.AppendAllText(TraceFile, "\n" + step);
+        }
+
+        private static Assembly Load(string dll)
+        {
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            return File.Exists(pdb) ? Assembly.Load(File.ReadAllBytes(dll), File.ReadAllBytes(pdb)) : Assembly.Load(File.ReadAllBytes(dll));
+        }
+
+        // A delegate made from a new method before this patch still points at the copy an earlier patch made of it, so
+        // every earlier copy hands over to this patch's.
+        private static List<(MethodInfo older, MethodInfo current)> EarlierCopiesOfNewMethods(Outcome outcome, Type holder)
+        {
+            var pairs = new List<(MethodInfo, MethodInfo)>();
+            if (!newMethodCopies.TryGetValue(outcome.assembly, out var byMethod))
+                newMethodCopies[outcome.assembly] = byMethod = new Dictionary<string, List<MethodInfo>>();
+            foreach (var entry in outcome.new_methods)
+            {
+                var tab = entry.IndexOf('\t');
+                var current = tab > 0 ? holder.GetMethod(entry.Substring(tab + 1), BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+                if (current == null || current.IsGenericMethodDefinition) continue;
+                var key = entry.Substring(0, tab);
+                if (!byMethod.TryGetValue(key, out var copies)) byMethod[key] = copies = new List<MethodInfo>();
+                foreach (var older in copies) pairs.Add((older, current));
+                copies.Add(current);
+            }
+            return pairs;
+        }
+
+        // A generic method has no code of its own: each closed version (and Mono's shared reference-type code,
+        // reached through the System.Object one) is detoured to the holder closed over the same arguments.
+        private static IEnumerable<(MethodBase from, MethodInfo to)> Versions(MethodBase from, MethodInfo to, string[] instantiations)
+        {
+            var typeArity = from.DeclaringType.IsGenericTypeDefinition ? from.DeclaringType.GetGenericArguments().Length : 0;
+            var methodArity = from.IsGenericMethodDefinition ? from.GetGenericArguments().Length : 0;
+            if (typeArity + methodArity == 0)
+            {
+                yield return (from, to);
+                yield break;
+            }
+            foreach (var entry in instantiations)
+            {
+                var args = entry.Split(';').Select(FindType).ToArray();
+                if (args.Length != typeArity + methodArity || args.Any(a => a == null)) continue;
+                var closed = from;
+                if (typeArity > 0)
+                {
+                    var type = from.DeclaringType.MakeGenericType(args.Take(typeArity).ToArray());
+                    closed = MethodBase.GetMethodFromHandle(from.MethodHandle, type.TypeHandle);
+                }
+                if (methodArity > 0) closed = ((MethodInfo)closed).MakeGenericMethod(args.Skip(typeArity).ToArray());
+                yield return (closed, to?.MakeGenericMethod(args));
+            }
+        }
+
+        private static Type FindType(string name)
+        {
+            var type = Type.GetType(name);
+            if (type != null) return type;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                type = assembly.GetType(name);
+                if (type != null) return type;
+            }
+            return null;
+        }
+
+        // The files are back to what the loaded assembly was compiled from: the original bodies are current again.
+        public static void Revert(string assembly)
+        {
+            UnityMessageBridge.Clear(assembly);
+            // Once the original is back, a callers' inlined copy of it is the original too: nothing is stale any more.
+            inlinedOnce.RemoveWhere(m => m.Module.Assembly.GetName().Name == assembly);
+            // An edit made again after the files went back to the baseline is a new edit: its initializer runs again.
+            foreach (var key in initsRun.Keys.Where(k => k.StartsWith(assembly + ":", StringComparison.Ordinal)).ToList()) initsRun.Remove(key);
+            if (!patchedByAssembly.TryGetValue(assembly, out var patched)) return;
+            foreach (var m in patched)
+            {
+                harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
+                targets.Remove(m);
+            }
+            patchedByAssembly.Remove(assembly);
+        }
+
+        private static IEnumerable<CodeInstruction> Unchanged(IEnumerable<CodeInstruction> instructions) => instructions;
+
+        // The new body takes `this` first, so forwarding the arguments in order is the whole method.
+        private static IEnumerable<CodeInstruction> Forward(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            var to = targets[original];
+            var count = to.GetParameters().Length;
+            for (var i = 0; i < count; i++) yield return CodeInstruction.LoadArgument(i);
+            yield return new CodeInstruction(OpCodes.Call, to);
+            yield return new CodeInstruction(OpCodes.Ret);
+        }
+    }
+
+    /// <summary>
+    /// Bits of Mono's _MonoMethod (class-internals.h): the word after flags, iflags, token, klass, signature and
+    /// name holds inline_info (bit 0) and skip_visibility (bit 13). Mono only, which is all the Editor runs.
+    /// </summary>
+    internal static unsafe class MonoMethodFlags
+    {
+        private const ushort InlineInfo = 1 << 0;
+        private const ushort SkipVisibilityBit = 1 << 13;
+        private static readonly int Offset = 8 + IntPtr.Size * 3;
+
+        private static ushort* Bits(MethodBase m) => (ushort*)((byte*)m.MethodHandle.Value + Offset);
+
+        // Writing at a wrong offset corrupts the runtime, so the fields that sit before the bits are read back first;
+        // the name pointer is only followed once the two plain fields in front of it have matched.
+        public static string SelfTest()
+        {
+            var probe = typeof(MonoMethodFlags).GetMethod(nameof(SelfTestProbe), BindingFlags.Static | BindingFlags.NonPublic);
+            var p = (byte*)probe.MethodHandle.Value;
+            if (*(ushort*)(p + 2) != (ushort)probe.GetMethodImplementationFlags()) return "implementation flags";
+            if (*(int*)(p + 4) != probe.MetadataToken) return "metadata token";
+            if (Marshal.PtrToStringUTF8(*(IntPtr*)(p + 8 + IntPtr.Size * 2)) != probe.Name) return "method name";
+            return null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void SelfTestProbe() { }
+
+        // Patch code reaches private members of the original assembly; Mono checks access when it JITs a method.
+        public static void SkipVisibility(Assembly assembly)
+        {
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (var type in assembly.GetTypes())
+            {
+                foreach (var m in type.GetMethods(all)) *Bits(m) |= SkipVisibilityBit;
+                foreach (var c in type.GetConstructors(all)) *Bits(c) |= SkipVisibilityBit;
+            }
+        }
+
+        public static bool WasInlined(MethodBase m) => (*Bits(m) & InlineInfo) != 0;
+
+        // iflags (offset 2) NoInlining: callers JIT-compiled from now on call the method instead of copying its old IL.
+        public static void DisableInlining(MethodBase m) => *(ushort*)((byte*)m.MethodHandle.Value + 2) |= (ushort)MethodImplAttributes.NoInlining;
+    }
+}
