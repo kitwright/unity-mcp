@@ -7,6 +7,11 @@ using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
+#if UNITY_6000_6_OR_NEWER
+using ObjectId = UnityEngine.EntityId;
+#else
+using ObjectId = System.Int32;
+#endif
 
 namespace KitWright.HotReload.Editor
 {
@@ -38,7 +43,7 @@ namespace KitWright.HotReload.Editor
         // The types whose OnValidate already ran on the instances of this domain: a later patch brings the entry again.
         private static readonly HashSet<Type> validated = new HashSet<Type>();
         // An OnValidate that marks its object changed would report a change again, one call per event for ever.
-        private static readonly Dictionary<int, double> lastValidated = new Dictionary<int, double>();
+        private static readonly Dictionary<ObjectId, double> lastValidated = new Dictionary<ObjectId, double>();
         private static double nextRefresh;
 
         // A patch can be applied from the background thread while the main thread ticks.
@@ -133,20 +138,32 @@ namespace KitWright.HotReload.Editor
             if (entries.Length == 0) return;
             for (var i = 0; i < stream.length; i++)
             {
-                int id;
+                ObjectId id;
                 switch (stream.GetEventType(i))
                 {
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var component);
+#if UNITY_6000_6_OR_NEWER
+                        id = component.entityId;
+#else
                         id = component.instanceId;
+#endif
                         break;
                     case ObjectChangeKind.ChangeAssetObjectProperties:
                         stream.GetChangeAssetObjectPropertiesEvent(i, out var asset);
+#if UNITY_6000_6_OR_NEWER
+                        id = asset.entityId;
+#else
                         id = asset.instanceId;
+#endif
                         break;
                     default: continue;
                 }
+#if UNITY_6000_6_OR_NEWER
+                var target = EditorUtility.EntityIdToObject(id);
+#else
                 var target = EditorUtility.InstanceIDToObject(id);
+#endif
                 if (target == null) continue;
                 var now = EditorApplication.timeSinceStartup;
                 if (lastValidated.TryGetValue(id, out var last) && now - last < ValidateCooldownSeconds) continue;
