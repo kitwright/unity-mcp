@@ -62,6 +62,35 @@ jobs:
             - name: Check generated docs are in sync
               run: python scripts~/generate_tools_doc.py --check
 
+    # Server~/bin is committed on purpose (a package installed from git has no .NET SDK), so the committed
+    # dll proves nothing about the source. This job builds into a fresh folder, where a failed build leaves
+    # no dll, and keeps the result as an artifact.
+    server:
+        name: Patch Server Build
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Set up .NET
+              uses: actions/setup-dotnet@v4
+              with:
+                  dotnet-version: 8.0.x
+
+            - name: Build the patch server
+              run: |
+                  set -euo pipefail
+                  bash Server~/build.sh "$RUNNER_TEMP/patch-server"
+                  test -f "$RUNNER_TEMP/patch-server/KitWright.PatchServer.dll"
+
+            - name: Upload the patch server
+              uses: actions/upload-artifact@v4
+              with:
+                  name: patch-server
+                  path: ${{ runner.temp }}/patch-server/
+
     # ────────────────────────────────────────────────────────────────
     # Unity EditMode Tests
     # ────────────────────────────────────────────────────────────────

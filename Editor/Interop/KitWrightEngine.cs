@@ -15,7 +15,7 @@ using UnityEngine;
 namespace KitWright.Editor.Interop
 {
     /// <summary>
-    /// Reflection-only link to the KitWright patch engine of unity-mcp-pro, so the core needs no reference to it.
+    /// Reflection-only link to the KitWright patch engine (Editor/HotReload), so the core needs no reference to it.
     /// While the engine is enabled it patches saved edits itself: an asset refresh would only import the
     /// script and compile it over the patch.
     /// </summary>
@@ -24,6 +24,8 @@ namespace KitWright.Editor.Interop
     {
         internal const string EngineAssembly = "KitWright.HotReload.Editor";
         internal const string EngineType = "KitWright.HotReload.Editor.HotReloadEngine";
+        // The engine's own switch (HotReloadEngine.OffKey); the engine reads it at domain reload.
+        internal const string OffKey = "KitWright.HotReload.Off";
         private const string ActivityName = "Hot Reload";
         private const string DisplayName = "KitWright patch engine";
 
@@ -69,6 +71,26 @@ namespace KitWright.Editor.Interop
                     return false;
                 }
             }
+        }
+
+        /// <summary>Turns the engine on or off now. Returns why it stays off (null when it runs); null too when the engine is not installed.</summary>
+        internal static string SetEnabled(bool on)
+        {
+            try
+            {
+                var method = FindEngine()?.GetMethod("SetEnabled", BindingFlags.Public | BindingFlags.Static);
+                if (method != null)
+                    return method.Invoke(null, new object[] { on }) as string;
+            }
+            catch (Exception ex)
+            {
+                LogFailureOnce("SetEnabled", ex);
+            }
+
+            // An engine without the method reads the switch at its next domain reload.
+            if (on) EditorPrefs.DeleteKey(OffKey);
+            else EditorPrefs.SetBool(OffKey, true);
+            return null;
         }
 
         /// <summary>The engine's own status (status, why_off, server, last_verdict...); null when the engine is not installed.</summary>

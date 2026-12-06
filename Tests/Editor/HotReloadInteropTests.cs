@@ -13,6 +13,9 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tests
 {
+    // The engine's namespace KitWright.HotReload would otherwise win over the core's HotReload class.
+    using HotReload = KitWright.Editor.Interop.HotReload;
+
     public sealed class HotReloadInteropTests
     {
         [Test]

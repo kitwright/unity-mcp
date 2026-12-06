@@ -14,6 +14,7 @@
 .vs/
 .vscode/
 *.csproj
+!Server~/**/*.csproj
 *.sln
 *.suo
 *.tmp
@@ -48,6 +49,14 @@ CLAUDE.md.meta
 # internal docs (not shipped)
 docs/
 docs.meta
+
+# Patch server (Unity skips folders ending in ~). Server~/bin is committed on purpose: a package installed
+# from git has no .NET SDK to build it, and without it the engine stays off.
+Server~/KitWright.PatchServer/bin/
+Server~/bin/*
+!Server~/bin/KitWright.PatchServer.dll
+!Server~/bin/KitWright.PatchServer.runtimeconfig.json
+!Server~/bin/Mono.Cecil*.dll
 
 # python tooling
 __pycache__/
