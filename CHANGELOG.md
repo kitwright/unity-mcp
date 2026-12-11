@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added
