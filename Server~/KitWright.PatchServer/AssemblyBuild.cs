@@ -53,7 +53,7 @@ namespace KitWright.PatchServer
         public Mono.Cecil.IAssemblyResolver CecilResolver(bool background)
         {
             if (background ? verifyResolver != null : mainResolver != null) return background ? verifyResolver : mainResolver;
-            var resolver = new Mono.Cecil.DefaultAssemblyResolver();
+            var resolver = new InMemoryResolver();
             foreach (var reference in Rsp.References)
             {
                 var directory = Path.GetDirectoryName(Rsp.Resolve(ToRealDll(reference)));
@@ -62,6 +62,16 @@ namespace KitWright.PatchServer
             if (background) verifyResolver = resolver;
             else mainResolver = resolver;
             return resolver;
+        }
+
+        // Cecil keeps a file-opened module's stream open for good; Unity then cannot rewrite that dll (CS2012).
+        internal sealed class InMemoryResolver : Mono.Cecil.DefaultAssemblyResolver
+        {
+            public override Mono.Cecil.AssemblyDefinition Resolve(Mono.Cecil.AssemblyNameReference name, Mono.Cecil.ReaderParameters parameters)
+            {
+                parameters.InMemory = true;
+                return base.Resolve(name, parameters);
+            }
         }
 
         // A slim compile names the baseline assembly's internals through this friend assembly.
