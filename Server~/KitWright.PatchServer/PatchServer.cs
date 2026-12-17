@@ -523,6 +523,7 @@ namespace KitWright.PatchServer
                 foreach (var init in result.StaticInits) w.InitFields.Add(init.Substring(0, init.IndexOf('\t')));
                 outcome["field_defaults"] = result.FieldDefaults;
                 outcome["field_initializers"] = result.FieldInitializers;
+                outcome["field_carry_overs"] = result.FieldCarryOvers;
                 outcome["unity_messages"] = result.UnityMessages;
                 outcome["new_methods"] = result.NewMethodHolders.Select(pair => pair.Key + "\t" + pair.Value).ToList();
                 outcome["detours"] = result.Detours.Select(d => new Dictionary<string, object> { ["token"] = d.Token, ["original"] = d.Original, ["holder"] = d.HolderMethod, ["instantiations"] = d.Instantiations, ["callers"] = d.Callers }).ToList();

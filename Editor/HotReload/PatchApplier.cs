@@ -47,6 +47,7 @@ namespace KitWright.HotReload.Editor
         public string[] static_inits = new string[0];
         public string[] field_defaults = new string[0];
         public string[] field_initializers = new string[0];
+        public string[] field_carry_overs = new string[0];
         public string[] unity_messages = new string[0];
         // "method\tholder" of each method the patch adds to an existing type.
         public string[] new_methods = new string[0];
@@ -102,6 +103,7 @@ namespace KitWright.HotReload.Editor
                 var tab = entry.IndexOf('\t');
                 if (tab > 0) FieldStore.SetDefault(entry.Substring(0, tab), entry.Substring(tab + 1));
             }
+            foreach (var key in outcome.field_carry_overs) FieldStore.SetCarryOver(key);
             // After a domain reload only the newest patch comes back, and it may use types an earlier one declared.
             foreach (var entry in outcome.requires)
             {

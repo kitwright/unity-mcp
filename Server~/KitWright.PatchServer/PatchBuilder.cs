@@ -173,6 +173,8 @@ namespace KitWright.PatchServer
         public readonly List<string> FieldDefaults = new List<string>();
         // Other initializers of added instance fields: key, then the holder method that computes the value, for objects that already exist.
         public readonly List<string> FieldInitializers = new List<string>();
+        // Keys of instance fields whose type changed: an object that already exists starts from its old slot's value when it fits the new type.
+        public readonly List<string> FieldCarryOvers = new List<string>();
         // Component type, message and holder method, tab-separated, for the messages the Editor has to call.
         public readonly List<string> UnityMessages = new List<string>();
         public string HolderType;
@@ -199,6 +201,7 @@ namespace KitWright.PatchServer
                 .Concat(Sorted(Detours.Select(d => d.Original))).Concat(new[] { "--" })
                 // The holder methods are numbered by the build, so only what they belong to is compared.
                 .Concat(Sorted(FieldDefaults)).Concat(Sorted(FieldInitializers.Select(f => f.Substring(0, f.LastIndexOf('\t')))))
+                .Concat(Sorted(FieldCarryOvers))
                 .Concat(Sorted(StaticInits.Select(s => s.Substring(0, s.LastIndexOf('\t')))))
                 .Concat(Sorted(UnityMessages.Select(u => u.Substring(0, u.LastIndexOf('\t')))))
                 .Concat(Digests.Select(d => d.Key + "=" + d.Value)));
@@ -262,6 +265,7 @@ namespace KitWright.PatchServer
         private readonly List<(MethodDefinition removed, TypeDefinition type, MethodDefinition overridden)> removedStubs =
             new List<(MethodDefinition, TypeDefinition, MethodDefinition)>();
         private readonly List<FieldDefinition> removedInitializers = new List<FieldDefinition>();
+        private readonly HashSet<FieldDefinition> retypedFields = new HashSet<FieldDefinition>();
         // A loaded type gains no constructor: the body is a holder, and `new` becomes a call of a factory that makes the object bare.
         private readonly HashSet<MethodDefinition> newConstructors = new HashSet<MethodDefinition>();
         private readonly Dictionary<MethodDefinition, MethodDefinition> factories = new Dictionary<MethodDefinition, MethodDefinition>();
@@ -435,12 +439,14 @@ namespace KitWright.PatchServer
             var initializers = new List<(FieldDefinition field, MethodDefinition init)>();
             foreach (var f in newFields.Where(f => !f.IsStatic))
             {
+                // Its value was set long ago, often outside a constructor (an injection, Awake): the old slot holds it, not an initializer.
+                if (retypedFields.Contains(f)) result.FieldCarryOvers.Add(FieldKey(f));
                 if (AddFieldDefault(f)) continue;
                 var init = SynthesizeInitializer(f);
                 if (init == null)
                 {
                     // Objects built before the patch would keep the type's default where the constructor sets a value.
-                    if (AssignedInConstructor(f)) result.Partial.Add($"AddFieldInitializer: {FieldKey(f)}");
+                    if (AssignedInConstructor(f) && !retypedFields.Contains(f)) result.Partial.Add($"AddFieldInitializer: {FieldKey(f)}");
                     continue;
                 }
                 initializers.Add((f, init));
@@ -681,7 +687,10 @@ namespace KitWright.PatchServer
             var fields = Match(tp.Fields, ta.Fields, f => f.Name, f => f.Name);
             // A field whose type changed is a new field: the old slot holds a value of the old type.
             foreach (var pair in fields.Where(x => Normalize(x.Value.FieldType.FullName) != Normalize(x.Key.FieldType.FullName)).ToList())
+            {
                 fields.Remove(pair.Key);
+                if (!pair.Key.IsStatic && !pair.Value.IsStatic) retypedFields.Add(pair.Key);
+            }
             // Likewise one that became static or instance: the loaded slot is the other kind, and the new one starts from its initializer.
             foreach (var pair in fields.Where(x => x.Value.IsStatic != x.Key.IsStatic).ToList())
                 fields.Remove(pair.Key);
