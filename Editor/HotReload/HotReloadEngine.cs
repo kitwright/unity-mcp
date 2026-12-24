@@ -31,6 +31,10 @@ namespace KitWright.HotReload.Editor
         private const long SlowMs = 3000;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
 
+        // One file per Editor process, not an EditorPrefs list: an Editor keeps returning the string it last read or wrote there.
+        private static readonly string HoldersDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KitWright", "AutoRefreshHolders");
+
         private static readonly string OutDir = Path.GetFullPath(Path.Combine("Library", "KitWright", "HotReload"));
         private static readonly List<Outcome> history = new List<Outcome>();
         private static readonly object applyLock = new object();
@@ -93,6 +97,8 @@ namespace KitWright.HotReload.Editor
 
         static HotReloadEngine()
         {
+            // A worker does not see the package folder, so it would take the server for missing and hand Auto Refresh back under the Editor.
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             whyOff = CheckOff();
             if (whyOff != null)
             {
@@ -165,6 +171,7 @@ namespace KitWright.HotReload.Editor
                 AssemblyReloadEvents.beforeAssemblyReload -= BeforeReload;
             }
             StopServer();
+            File.Delete(HoldFile(HoldersDir));
             RestoreAutoRefresh();
             EditorApplication.delayCall += () => AssetDatabase.Refresh();
             return whyOff;
@@ -579,14 +586,14 @@ namespace KitWright.HotReload.Editor
             return Path.Combine(root, "Server~", "bin", "KitWright.PatchServer.dll");
         }
 
-        // Process 0 is Windows' idle process, and a pid is reused once its process has gone: the name has to be the server's host.
-        private static bool IsAlive(int pid)
+        // Process 0 is Windows' idle process, and a pid is reused once its process has gone: the name has to match, by default the server's host.
+        private static bool IsAlive(int pid, string name = "dotnet")
         {
             if (pid <= 0) return false;
             try
             {
                 using (var process = Process.GetProcessById(pid))
-                    return !process.HasExited && process.ProcessName.StartsWith("dotnet", StringComparison.OrdinalIgnoreCase);
+                    return !process.HasExited && process.ProcessName.StartsWith(name, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) { return false; }
         }
@@ -601,8 +608,31 @@ namespace KitWright.HotReload.Editor
                     string.Join(",", AutoRefreshKeys.Select(k => EditorPrefs.HasKey(k) ? EditorPrefs.GetInt(k).ToString() : "-")));
             foreach (var key in AutoRefreshKeys)
                 EditorPrefs.SetInt(key, 0);
-            EditorApplication.quitting -= RestoreAutoRefresh;
-            EditorApplication.quitting += RestoreAutoRefresh;
+            Directory.CreateDirectory(HoldersDir);
+            File.WriteAllText(HoldFile(HoldersDir), "");
+            EditorApplication.quitting -= ReleaseAutoRefresh;
+            EditorApplication.quitting += ReleaseAutoRefresh;
+        }
+
+        // Another open Editor still patches under the same machine-wide prefs: the last one to quit hands them back.
+        private static void ReleaseAutoRefresh()
+        {
+            File.Delete(HoldFile(HoldersDir));
+            if (!AnotherEditorHolds(HoldersDir))
+                RestoreAutoRefresh();
+        }
+
+        internal static string HoldFile(string dir) => Path.Combine(dir, Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture));
+
+        internal static bool AnotherEditorHolds(string dir)
+        {
+            var held = false;
+            foreach (var file in Directory.GetFiles(dir))
+            {
+                if (int.TryParse(Path.GetFileName(file), out var pid) && IsAlive(pid, "Unity")) held = true;
+                else File.Delete(file);
+            }
+            return held;
         }
 
         private static void RestoreAutoRefresh()
