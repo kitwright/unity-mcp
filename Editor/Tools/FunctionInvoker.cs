@@ -228,17 +228,8 @@ namespace KitWright.Editor.Tools
         private static bool IsEnvelopeJson(string s)
         {
             var trimmed = s.TrimStart();
-            if (trimmed.Length == 0 || trimmed[0] != '{')
-                return false;
-            try
-            {
-                var obj = JObject.Parse(s);
-                return obj.TryGetValue("success", out var token) && token.Type == JTokenType.Boolean;
-            }
-            catch
-            {
-                return false;
-            }
+            return trimmed.Length > 0 && trimmed[0] == '{' &&
+                   JsonParse.Member(s, "success", wholeDocument: true)?.Type == JTokenType.Boolean;
         }
 
         private static string FindMissingManualParameter(

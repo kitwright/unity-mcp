@@ -9,6 +9,8 @@
 - `execute_code` returns collections and plain objects as JSON (1000 items at most) instead of their type name.
 - `run_tests` and `get_test_job` are in the `core` tool profile.
 - `delete_all_player_prefs` needs `confirm=true`.
+- `remove_sorting_layer` needs `confirm=true`.
+- A large tool result is answered much sooner: the result is no longer parsed several times on the way out (about 1 MB took 0.3 s or more in the Editor, now about 50 ms).
 - The typed settings tools (`set_time_settings`, `set_quality_settings`, `set_player_settings`, `set_graphics_settings`, `set_input_settings`, `set_tags_layers`, `set_build_settings`) refuse an unknown key (`UNKNOWN_SETTING`) and a value of the wrong type (`INVALID_PARAM`). Both were skipped under a success answer.
 - `set_component_properties` refuses a Color, Quaternion or Rect with a missing or misspelt member. It wrote 0 for it, so `{"a":0.5}` turned a white color black. A color without `a` is still opaque.
 - `create_game_object`, `instantiate_prefab`, `create_terrain` and `create_volume` put the object into the prefab that is open in Prefab Mode; it went into the scene behind it.
@@ -28,6 +30,12 @@
 - A script saved while the patch server builds its assembly's baseline is patched afterwards; the edit was dropped.
 - `execute_code` says so when hot reload gave no verdict on a fresh edit or its server is gone, instead of running against old code in silence.
 - Calls to an Editor that was closed or crashed are answered within seconds. The broker held them for up to 32 minutes.
+- `close_prefab_stage(save=false)` says when Prefab Mode's Auto Save may already have written earlier edits, instead of only answering "edits discarded".
+- `set_active_scene` and `close_scene` refuse a name that several open scenes share (`AMBIGUOUS_SCENE`, with their paths); they took the first.
+- `set_component_properties`, `set_scriptable_object_properties` and `set_project_settings` warn about a field Unity does not serialize, whose value is lost on reload.
+- `set_animation_curve` and `remove_animation_curve` refuse a clip imported from a model or otherwise read-only (`CLIP_READ_ONLY`); the edit was lost on reimport.
+- On macOS and Linux, a file the tools rewrite keeps its permissions.
+- A recompile or a stop while an answer is being sent no longer logs "Broker push failed" as a Console error.
 - The Editor starts a new broker when its broker process is gone; the MCP server stayed unreachable until a restart.
 - The broker program is rebuilt when its source differs, not when its date is older, so a package downgrade no longer runs the newer broker.
 - The Console warning about a config left alone no longer prints the access token.

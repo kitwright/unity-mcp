@@ -41,8 +41,6 @@ namespace KitWright.Editor.Tests
             // pins rendering, or drives the real editor GUI
             "frame_debugger_enable",
             // replaces the scene the run is in
-            "close_scene",
-            "set_active_scene",
             // wipes state that belongs to whoever owns the project
             // clear_console is named by CoreProfileCoversWhatTheShippedSkillsCall now, so it is off
             // this list; nothing calls it in a test, and nothing should.

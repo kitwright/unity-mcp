@@ -313,8 +313,9 @@ namespace KitWright.Editor.MCP.Server
                     _pushGate.Release();
                 }
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (ct.IsCancellationRequested)
             {
+                // Stop aborts the push, which surfaces as a WebException and not as a cancellation.
                 // The broker will make this request available to the next Unity session.
                 if (notified)
                     MCPToolListChangeNotifier.RestorePending(pull.McpSessionId);

@@ -84,17 +84,8 @@ namespace KitWright.Editor.Tools.Helpers
             if (string.IsNullOrEmpty(result))
                 return false;
 
-            try
-            {
-                var obj = JObject.Parse(result);
-                return obj.TryGetValue("success", out var successToken) &&
-                    successToken.Type == JTokenType.Boolean &&
-                    !successToken.Value<bool>();
-            }
-            catch
-            {
-                return false;
-            }
+            var success = JsonParse.Member(result, "success");
+            return success?.Type == JTokenType.Boolean && !success.Value<bool>();
         }
     }
 }
