@@ -7,6 +7,7 @@
 
 ### Fixed
 - Hot reload patches an async method whose edit changes the type of an existing await (say `await Num()` to `await Flag()`) instead of refusing it with "Adding instance field <>u__2 to struct ... is not supported" and waiting for a compile.
+- Hot reload patches a second edit of a method that was itself added by hot reload when the method is async or captures variables in closures; it was refused with "Value cannot be null. Parameter name: localType", and every later edit of that assembly with it until a compile.
 - The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.
 
 ## [1.1.0] - 2026-12-08

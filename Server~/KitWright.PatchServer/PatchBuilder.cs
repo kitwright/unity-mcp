@@ -530,7 +530,8 @@ namespace KitWright.PatchServer
                 var outer = t.DeclaringType;
                 outer.NestedTypes.Remove(t);
                 t.Namespace = outer.Namespace;
-                t.Name = outer.Name + "+" + t.Name;
+                // Not '+': reflection reads it as nesting, so Harmony found no such type when it copied a method with a local of it.
+                t.Name = outer.Name + "$" + t.Name;
                 t.Attributes = (t.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.Public;
                 p.Types.Add(t);
             }
