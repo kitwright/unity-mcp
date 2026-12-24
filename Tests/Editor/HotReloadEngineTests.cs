@@ -27,6 +27,22 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("NoSuchKey: x", HotReloadReasons.Explain("NoSuchKey: x"));
         }
 
+        [TestCase("partial", "", false, "EditAsyncMethod: Foo")]
+        [TestCase("partial", "", false, "EditAsyncMethod: Foo", "EditCoroutine: Bar")]
+        [TestCase("partial", "", true, "EditAsyncMethod: Foo", "AddFieldInitializer: Foo::list")]
+        [TestCase("partial", "", true, "EditAsyncMethod: Foo", "Inlined into its callers, which keep the old code: Foo::Small")]
+        [TestCase("partial", "", true, "AddLambdaCapture: Foo")]
+        [TestCase("applied", "", false)]
+        [TestCase("no_change", "", false)]
+        [TestCase("inlined", "", true)]
+        [TestCase("not_applied", "", true)]
+        [TestCase("compile_error", "full", false)]
+        [TestCase("compile_error", "corrected", true)]
+        public void OnlyALimitOfCallsAlreadyRunningIsLeftWithoutACompile(string verdict, string mode, bool compiles, params string[] partial)
+        {
+            Assert.AreEqual(compiles, HotReloadEngine.NeedsRecompile(new Outcome { verdict = verdict, mode = mode, partial = partial }));
+        }
+
         [Test]
         public void AServerStateIsDroppedWhenItsProcessIsGone()
         {

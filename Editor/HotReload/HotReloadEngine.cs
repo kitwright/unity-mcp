@@ -253,9 +253,8 @@ namespace KitWright.HotReload.Editor
             if (!Enabled) status = "off";
             else if (server != "" && server != "ready") status = "busy";
             else if (!current || last.verdict == "no_change") status = "idle";
-            else if (last.verdict == "applied") status = "patched";
             else if (last.verdict == "compile_error") status = "compile_error";
-            else status = "needs_recompile";
+            else status = NeedsRecompile(last) ? "needs_recompile" : "patched";
             return JsonUtility.ToJson(new StatusData
             {
                 status = status,
@@ -425,11 +424,13 @@ namespace KitWright.HotReload.Editor
                     try
                     {
                         var inlined = ApplyGuarded(outcome);
+                        var stale = inlined.Select(m => "Inlined into its callers, which keep the old code: " + m);
                         if (inlined.Count > 0 && outcome.verdict == "applied")
                         {
                             outcome.verdict = "inlined";
-                            outcome.details = outcome.details.Concat(inlined.Select(m => "Inlined into its callers, which keep the old code: " + m)).ToArray();
+                            outcome.details = outcome.details.Concat(stale).ToArray();
                         }
+                        else if (outcome.verdict == "partial") outcome.partial = outcome.partial.Concat(stale).ToArray();
                     }
                     catch (Exception e)
                     {
@@ -456,13 +457,27 @@ namespace KitWright.HotReload.Editor
             }
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
-            // The running code then differs from the file somewhere the patch could not reach; Unity compiles it once
-            // that is safe (Play Mode waits for its end).
-            if (outcome.verdict == "not_applied" || outcome.verdict == "partial" || outcome.verdict == "inlined"
-                || (outcome.mode == "corrected" && outcome.verdict == "compile_error")) RequestRecompile();
+            if (NeedsRecompile(outcome)) RequestRecompile();
             try { OutcomeRecorded?.Invoke(outcome.verdict, ActivityText(outcome), outcome.created_at); }
             catch (Exception) { }
         }
+
+        // An async method or coroutine already running finishes on the old code while every later call runs the new one,
+        // which is not worth a domain reload.
+        private static readonly string[] LimitsOfRunningCalls = { "EditAsyncMethod:", "EditCoroutine:" };
+
+        /// <summary>
+        /// Whether the running code differs from the file somewhere the patch could not reach; Unity compiles it once
+        /// that is safe (Play Mode waits for its end).
+        /// </summary>
+        internal static bool NeedsRecompile(Outcome outcome) => outcome.verdict switch
+        {
+            "not_applied" => true,
+            "inlined" => true,
+            "partial" => !outcome.partial.All(p => LimitsOfRunningCalls.Any(limit => p.StartsWith(limit, StringComparison.Ordinal))),
+            "compile_error" => outcome.mode == "corrected",
+            _ => false,
+        };
 
         private static string ActivityText(Outcome o)
         {
@@ -472,7 +487,7 @@ namespace KitWright.HotReload.Editor
             {
                 case "applied": return "Patched " + members + file;
                 case "inlined": return "Patched " + members + ", callers that inlined it keep the old code" + file + " · Unity will recompile";
-                case "partial": return "Patched with limits: " + string.Join("; ", o.partial.Take(2).Select(HotReloadReasons.Explain)) + file + " · Unity will recompile";
+                case "partial": return "Patched with limits: " + string.Join("; ", o.partial.Take(2).Select(HotReloadReasons.Explain)) + file + (NeedsRecompile(o) ? " · Unity will recompile" : "");
                 case "no_change": return "No code change to patch" + file;
                 case "compile_error": return "Compile error: " + (o.details.FirstOrDefault() ?? o.message) + file;
                 case "not_applied": return o.message + file + " · Unity will recompile";

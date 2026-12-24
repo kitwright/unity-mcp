@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
+
 ### Fixed
+- Hot reload patches an async method whose edit changes the type of an existing await (say `await Num()` to `await Flag()`) instead of refusing it with "Adding instance field <>u__2 to struct ... is not supported" and waiting for a compile.
 - The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.
 
 ## [1.1.0] - 2026-12-08

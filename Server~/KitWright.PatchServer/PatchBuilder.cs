@@ -578,8 +578,9 @@ namespace KitWright.PatchServer
             } while (progress);
         }
 
-        // An async state machine that gained a field (a new await or local) has no slot for it in the loaded struct, so the
-        // edited one is a new type: calls made after the patch run it, awaits already in flight finish on the old code.
+        // An async state machine that gained a field (a new await or local) or retyped one (<>u__2 now holds another awaiter)
+        // has no slot for it in the loaded struct, so the edited one is a new type: calls made after the patch run it, awaits
+        // already in flight finish on the old code.
         // Likewise an iterator whose resume points changed, and a closure that gained a captured variable.
         private void UnpairGrownStateMachines()
         {
@@ -601,7 +602,7 @@ namespace KitWright.PatchServer
                     continue;
                 }
                 if (!tp.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")) continue;
-                if (!tp.Fields.Any(f => !f.IsStatic && ta.Fields.All(x => x.Name != f.Name))) continue;
+                if (!tp.Fields.Any(f => !f.IsStatic && ta.Fields.All(x => x.Name != f.Name || Normalize(x.FieldType.FullName) != Normalize(f.FieldType.FullName)))) continue;
                 typeMap.Remove(tp);
                 grownStateMachines.Add(tp);
                 result.Partial.Add($"EditAsyncMethod: {tp.DeclaringType?.FullName ?? tp.FullName}");
