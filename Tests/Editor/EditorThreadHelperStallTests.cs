@@ -126,6 +126,7 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("21s", message);
             StringAssert.Contains("modal dialog", message);
             StringAssert.Contains("Scene(s) Have Been Modified", message);
+            StringAssert.Contains("ask the user", message, "an agent told to dismiss the dialog itself polled the blocked editor instead");
         }
 
         [Test]

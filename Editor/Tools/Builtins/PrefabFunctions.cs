@@ -4,6 +4,7 @@ using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System.IO;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -78,6 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (instance == null)
                 return Response.Error("PREFAB_INSTANTIATE_FAILED", new { prefab_path });
 
+            StageUtility.PlaceGameObjectInCurrentStage(instance);
             Undo.RegisterCreatedObjectUndo(instance, "Instantiate prefab");
 
             if (!string.IsNullOrEmpty(name))

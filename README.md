@@ -250,7 +250,7 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 - This package is **Editor-only**. It does not add runtime components to your built game.
 - The MCP server starts on `http://127.0.0.1:8765/` by default.
 - Local MCP server settings are stored in `UserSettings/KitWrightMcpSettings.json`.
-- The package defaults to the `core` MCP tool profile to reduce tool-list noise for AI clients. `core` exposes a compact set of high-signal tools centered on `execute_code`, play mode control, input simulation, screenshots, performance inspection, logs, compilation checks, structured object location and component editing, editor selection / prefab-stage state, live C# API reflection, Unity documentation lookup, and `execute_menu_item` as a low-friction fallback. Switch to `full` in the **Server** tab if you want every tool exposed. A profile only shortens the tool list for the client; it is not an access control, since any client can switch it with `set_tool_profile` and `execute_code` is in every profile. Restrict a tool through your client's tool-approval prompt.
+- The package defaults to the `core` MCP tool profile to reduce tool-list noise for AI clients. `core` exposes a compact set of high-signal tools centered on `execute_code`, play mode control, input simulation, screenshots, performance inspection, logs, compilation checks, test runs, structured object location and component editing, editor selection / prefab-stage state, live C# API reflection, Unity documentation lookup, and `execute_menu_item` as a low-friction fallback. Switch to `full` in the **Server** tab if you want every tool exposed. A profile only shortens the tool list for the client; it is not an access control, since any client can switch it with `set_tool_profile` and `execute_code` is in every profile. Restrict a tool through your client's tool-approval prompt.
 - `execute_code` safety checks and the stricter filesystem guard are enabled by default from the **Settings** tab. The guard blocks obvious destructive snippets, broad `System.IO` writes, raw file streams, and absolute/user/system/traversal paths. It catches accidents, not intent: `safety_checks` is a tool argument, so any client that can call `execute_code` can pass `safety_checks=false` and skip both the source blocklist and the compiled-assembly guard. It is neither a sandbox nor a security boundary — see [SECURITY.md](./SECURITY.md).
 - Plugin debug logging is off by default and can also be enabled from the **Settings** tab. Warnings and errors are always written to the Unity Console.
 - All exposed MCP tools run directly. There is no extra approval toggle.
@@ -274,7 +274,7 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 - **Resources & Prompts** — Live project context, scene/selection/error resources, resource templates, and reusable workflow prompts
 - **Input Simulation + Screenshots** — Drive play mode with keyboard/mouse simulation and verify results with game/scene captures
 - **Built-in Updating** — The MCP Window surfaces new releases and either re-pulls the Git package or auto-imports the latest `unitypackage`
-- **Hot Reload Engine** — A code edit is compiled by a bundled patch server and applied to the running Editor by detouring the changed methods, so Unity does not reload the domain; what it cannot patch falls back to a normal recompile. Off with the `EditorPrefs` boolean `KitWright.HotReload.Off`
+- **Hot Reload Engine** — A code edit is compiled by a bundled patch server and applied to the running Editor by detouring the changed methods, so Unity does not reload the domain; what it cannot patch falls back to a normal recompile. Off with the `EditorPrefs` boolean `KitWright.HotReload.Off`. Comes with the Git and OpenUPM installs only: a `.unitypackage` cannot carry the patch server's folder (`Server~`)
 - **Integrations Tab** — Detects Hot Reload, Memory Profiler, Addressables, Input System, Timeline, URP, and Test Framework, and shows which tools each one unlocks
 - **One-Click Client Configuration** — Write MCP config entries for 19 targets directly from the Unity window: Claude Code, Cursor, VS Code (+ Insiders), Codex, Windsurf, Cline, Kiro, Trae, Rider (+ Junie), Kimi Code, Qwen Code, Antigravity, Kilo Code, OpenCode, GitHub Copilot CLI, CodeBuddy CLI, and Roo Code
 - **Tool Exposure Control** — Edit the exact tools exposed by `core` and `full`
@@ -374,7 +374,7 @@ The current open-source package exposes four high-value capability layers:
 ## Built-in Tools
 
 <!-- tools-summary:start -->
-KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 51 of them).
+KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 53 of them).
 
 | Module | Tools | Module | Tools |
 |--------|-------|--------|-------|

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEngine;
@@ -46,6 +47,22 @@ namespace KitWright.Editor.Tests
             AtomicFile.WriteAllText(path, "﻿b");
 
             CollectionAssert.AreEqual(Bom.Concat(new[] { (byte)'b' }).ToArray(), File.ReadAllBytes(path));
+        }
+
+        [Test]
+        public void AFileInAnotherEncodingIsRefusedAndKeepsItsBytes()
+        {
+            var path = Path.Combine(_root, "Latin1.txt");
+            var bytes = new byte[] { (byte)'c', (byte)'a', (byte)'f', 0xE9, (byte)' ', (byte)'x' };
+            File.WriteAllBytes(path, bytes);
+
+            StringAssert.Contains("NOT_UTF8", CodeFunctions.PatchScript(path, "x", "y"));
+            StringAssert.Contains("NOT_UTF8", FileFunctions.WriteFile(path, "new", CodeFunctions.ComputeSha256(File.ReadAllText(path))));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+
+            File.WriteAllBytes(path, Bom.Concat(System.Text.Encoding.UTF8.GetBytes("caf\u00e9")).ToArray());
+            Assert.IsTrue(AtomicFile.TryReadUtf8(path, out var text));
+            Assert.AreEqual("caf\u00e9", text);
         }
 
         [Test]

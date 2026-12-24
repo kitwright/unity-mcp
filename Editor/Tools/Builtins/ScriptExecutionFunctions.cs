@@ -15,6 +15,7 @@ using KitWright.Editor.Settings;
 using KitWright.Editor.Tools.Helpers;
 using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -102,6 +103,10 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            var staleCode = !skip_refresh && Interop.KitWrightEngine.IsEnabled
+                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
+                : null;
+
             var className = "TempScript_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
                 code,
@@ -115,7 +120,7 @@ namespace KitWright.Editor.Tools.Builtins
                     () => CompileAndExecute(fullCode, actualClassName, effectiveSafetyChecks, SnippetPlacement.Of(code, fullCode),
                         LoopBudgetFor(timeout_seconds), cancellation));
                 AppendHistory(code, IsSuccess(result), SummarizeResult(result));
-                return result;
+                return staleCode == null ? result : WithStaleCode(result, staleCode);
             }
             catch (Exception ex)
             {
@@ -130,6 +135,21 @@ namespace KitWright.Editor.Tools.Builtins
                     outer_exception_type = ReferenceEquals(root, ex) ? null : ex.GetType().FullName,
                     outer_message = ReferenceEquals(root, ex) ? null : ex.Message
                 });
+            }
+        }
+
+        internal static object WithStaleCode(object result, string staleCode)
+        {
+            try
+            {
+                var response = JObject.FromObject(result);
+                response["stale_code"] = staleCode;
+                return response;
+            }
+            catch (JsonException)
+            {
+                // A return value Json.NET cannot walk is described by the invoker; the note is not worth losing it.
+                return result;
             }
         }
 
@@ -378,14 +398,96 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string UndoGroupName(string code)
         {
-            var match = Regex.Match(code ?? string.Empty, @"class\s+(\w+)");
-            if (match.Success)
-                return "execute_code: " + match.Groups[1].Value;
+            var declaredClass = DeclaredClassName(code);
+            if (declaredClass != null)
+                return "execute_code: " + declaredClass;
 
             var firstLine = (code ?? string.Empty).Split('\n')
                 .Select(line => line.Trim())
                 .FirstOrDefault(line => line.Length > 0);
             return "execute_code: " + Preview(firstLine, 60);
+        }
+
+        private static readonly Regex CommentsAndLiterals = new Regex(
+            @"//[^\n]*|/\*.*?\*/|(?:@\$?|\$@)""(?:[^""]|"""")*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])+'",
+            RegexOptions.Singleline);
+
+        // The first class the snippet declares; null for a bare body, also one that only mentions the word.
+        internal static string DeclaredClassName(string code)
+        {
+            var match = Regex.Match(CommentsAndLiterals.Replace(code ?? string.Empty, " "), @"\bclass\s+(\w+)");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        private const int MaxReturnedItems = 1000;
+
+        /// <summary>
+        /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
+        /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
+        /// </summary>
+        internal static object DescribeReturnValue(object value)
+        {
+            if (value == null)
+                return "OK";
+
+            try
+            {
+                var token = ToToken(value, 0);
+                return token.Type == JTokenType.Object || token.Type == JTokenType.Array ? token : (object)value.ToString();
+            }
+            catch (Exception)
+            {
+                return value.ToString();
+            }
+        }
+
+        private static JToken ToToken(object value, int depth)
+        {
+            if (value == null)
+                return JValue.CreateNull();
+            if (value is string || value is decimal || value.GetType().IsPrimitive)
+                return new JValue(value);
+            if (value is UnityEngine.Object || value is JToken || depth > 8)
+                return value.ToString();
+
+            if (value is System.Collections.IDictionary map)
+            {
+                var result = new JObject();
+                foreach (System.Collections.DictionaryEntry entry in map)
+                {
+                    if (result.Count == MaxReturnedItems)
+                    {
+                        result["…"] = $"{map.Count - MaxReturnedItems} more";
+                        break;
+                    }
+
+                    result[entry.Key.ToString()] = ToToken(entry.Value, depth + 1);
+                }
+
+                return result;
+            }
+
+            if (value is System.Collections.IEnumerable items)
+            {
+                var result = new JArray();
+                foreach (var item in items)
+                {
+                    if (result.Count == MaxReturnedItems)
+                    {
+                        result.Add($"… cut at {MaxReturnedItems} items");
+                        break;
+                    }
+
+                    result.Add(ToToken(item, depth + 1));
+                }
+
+                return result;
+            }
+
+            var text = value.ToString();
+            return text == value.GetType().ToString()
+                ? JToken.FromObject(value, JsonSerializer.Create(new JsonSerializerSettings { ReferenceLoopHandling = ReferenceLoopHandling.Ignore }))
+                : text;
         }
 
         internal static TimeSpan LoopBudgetFor(int timeoutSeconds)
@@ -489,7 +591,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                var result = method.Invoke(null, null)?.ToString() ?? "OK";
+                var result = DescribeReturnValue(method.Invoke(null, null));
                 return Response.Success("Executed (legacy Run()).", warnings.Count == 0
                     ? (object)new { result, compiler = compilerName }
                     : new { result, compiler = compilerName, warnings = Capped(warnings), warning_count = warnings.Count });
@@ -611,12 +713,10 @@ namespace KitWright.Editor.Tools.Builtins
             actualClassName = className;
             var projectUsings = injectProjectNamespaces ? GetReachableProjectNamespaceUsings() : string.Empty;
 
-            if (code.Contains("class "))
+            var declaredClass = DeclaredClassName(code);
+            if (declaredClass != null)
             {
-                var match = Regex.Match(code, @"class\s+(\w+)");
-                if (match.Success)
-                    actualClassName = match.Groups[1].Value;
-
+                actualClassName = declaredClass;
                 var requiredUsings = GetRequiredSnippetUsings(code);
                 var withUsings = PrependMissingUsings(code, requiredUsings + projectUsings);
                 return NeedsObjectAlias(code) ? "using Object = UnityEngine.Object;\n" + withUsings : withUsings;

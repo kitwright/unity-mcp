@@ -33,6 +33,8 @@ namespace KitWright.Editor.MCP.Server
         public string Method { get; set; }
         public Dictionary<string, object> Params { get; set; }
         public bool IsBrokerRedelivery { get; set; }
+        /// <summary>When the client's request reached the broker; null when no broker said so.</summary>
+        public DateTime? BrokerEnqueuedAtUtc { get; set; }
         public string SessionId { get; set; }
     }
 

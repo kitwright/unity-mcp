@@ -31,6 +31,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void StrictSafety_BlocksUncPathsButNotALoneBackslash()
+        {
+            AssertBlocked("var path = \"\\\\\\\\server\\\\share\";", true, "Absolute");
+            AssertBlocked("var path = @\"\\\\server\\share\";", true, "UNC");
+            AssertBlocked("var path = $@\"\\\\{host}\\share\";", true, "UNC");
+            AssertAllowed("path.Replace(\"\\\\\", \"/\");", true);
+            AssertAllowed("Regex.IsMatch(s, \"\\\\d+\");", true);
+            AssertAllowed("Regex.IsMatch(s, @\"\\d+\");", true);
+        }
+
+        [Test]
         public void NonStrictSafety_DoesNotApplyStrictFilesystemRules()
         {
             AssertAllowed("File.WriteAllText(\"Assets/test.txt\", \"x\");", false);

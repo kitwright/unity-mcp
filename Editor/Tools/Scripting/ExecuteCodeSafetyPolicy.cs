@@ -53,7 +53,9 @@ namespace KitWright.Editor.Tools.Builtins
             new SafetyRule(@"(?<![\w.])(?:System\.IO\.)?StreamWriter\s*\(", "Raw StreamWriter construction blocked by strict filesystem safety", "The write_file tool."),
             new SafetyRule(@"(?<![\w.])(?:System\.IO\.)?StreamReader\s*\(", "Raw StreamReader construction blocked by strict filesystem safety", "File.ReadAllText (not blocked) or the read_file tool."),
             new SafetyRule("\"(?:~|%USERPROFILE%|%APPDATA%|%LOCALAPPDATA%|\\$HOME)(?:/|\\\\|\\\\\\\\|\"|$)", "User home/config path blocked by strict filesystem safety", ProjectPathAlternative),
-            new SafetyRule("\"(?:[A-Za-z]:\\\\|\\\\\\\\|/Users/|/home/|/root/|/System/|/Library/|/Applications/|/bin/|/sbin/|/usr/|/etc/|/var/|/private/|/tmp/)", "Absolute or system path blocked by strict filesystem safety", ProjectPathAlternative),
+            new SafetyRule("\"(?:[A-Za-z]:\\\\|\\\\\\\\\\\\\\\\|/Users/|/home/|/root/|/System/|/Library/|/Applications/|/bin/|/sbin/|/usr/|/etc/|/var/|/private/|/tmp/)", "Absolute or system path blocked by strict filesystem safety", ProjectPathAlternative),
+            // Verbatim UNC path. A plain "\\..." literal is one backslash: Replace("\\", "/"), a regex.
+            new SafetyRule("@\\$?\"\\\\\\\\(?:[{\"]|[\\w.$-]+\\\\)", "UNC path blocked by strict filesystem safety", ProjectPathAlternative),
             new SafetyRule("\"[^\"]*(?:\\.\\./|\\.\\.\\\\)[^\"]*\"", "Path traversal blocked by strict filesystem safety", "Use a path inside the project, built from Application.dataPath, instead of `..`."),
         };
 

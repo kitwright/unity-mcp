@@ -1519,13 +1519,23 @@ namespace KitWright.PatchServer
             return false;
         }
 
+        // By opcode: once one instruction is extra, every branch target after it differs too.
+        private static string FirstDifference(MethodBody x, MethodBody y)
+        {
+            if (!DebugDiff) return "";
+            var i = 0;
+            while (i < x.Instructions.Count && i < y.Instructions.Count && x.Instructions[i].OpCode == y.Instructions[i].OpCode) i++;
+            string At(MethodBody body) => string.Join(", ", body.Instructions.Skip(Math.Max(0, i - 3)).Take(7).Select(c => c.OpCode + " " + OperandKey(c.Operand)));
+            return $"; from {i}: {At(x)} / {At(y)}";
+        }
+
         private static bool BodyEquals(MethodDefinition x, MethodDefinition y)
         {
             var bx = x.Body;
             var by = y.Body;
             if (bx.Instructions.Count != by.Instructions.Count || bx.Variables.Count != by.Variables.Count
                 || bx.ExceptionHandlers.Count != by.ExceptionHandlers.Count || bx.InitLocals != by.InitLocals)
-                return Differs(x, $"counts {bx.Instructions.Count}/{by.Instructions.Count} instructions, {bx.Variables.Count}/{by.Variables.Count} locals");
+                return Differs(x, $"counts {bx.Instructions.Count}/{by.Instructions.Count} instructions, {bx.Variables.Count}/{by.Variables.Count} locals{FirstDifference(bx, by)}");
             for (var i = 0; i < bx.Variables.Count; i++)
                 if (Normalize(bx.Variables[i].VariableType.FullName) != Normalize(by.Variables[i].VariableType.FullName))
                     return Differs(x, $"local {i}: {bx.Variables[i].VariableType.FullName} / {by.Variables[i].VariableType.FullName}");

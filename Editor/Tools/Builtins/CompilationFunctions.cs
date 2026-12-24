@@ -354,7 +354,8 @@ namespace KitWright.Editor.Tools.Builtins
         /// </summary>
         private static async Task<string> AwaitEnginePatchAsync(int timeoutSeconds, bool inPlayMode)
         {
-            var since = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true).NewestChangeUtc;
+            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
+            var since = state.NewestChangeUtc;
             if (since == null)
             {
                 return inPlayMode
@@ -383,7 +384,9 @@ namespace KitWright.Editor.Tools.Builtins
                 while (!Interop.KitWrightEngine.ServerIdle() && DateTime.UtcNow < deadline)
                     await Task.Delay(100);
                 await Task.Delay(300);
-                outcomes = Interop.KitWrightEngine.OutcomesSince(since.Value) ?? outcomes;
+                var oldest = state.StaleAssemblies.Values.Append(since.Value).Min();
+                outcomes = Interop.KitWrightEngine.Current(
+                    Interop.KitWrightEngine.OutcomesSince(oldest) ?? outcomes, since.Value, state.StaleAssemblies);
             }
 
             if (outcomes == null)
@@ -396,11 +399,12 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var (verdicts, details) = Interop.KitWrightEngine.Summarize(outcomes);
-            switch (Interop.KitWrightEngine.Classify(verdicts))
+            switch (Interop.KitWrightEngine.Classify(outcomes))
             {
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
-                        "The KitWright patch engine patched the change: the running code matches the file. Unity did not recompile.",
+                        "The KitWright patch engine patched the change: the running code matches the file. Unity did not recompile." +
+                        (verdicts.Contains("partial") ? " Async calls and coroutines that were already running finish on the old code; new ones run the edit." : ""),
                         new { verdicts, changed_at = changedAt },
                         "The engine imports other assets edited outside the Editor (prefabs, shaders, textures) about 0.3 s after the last save, and asks Unity to recompile for a new or removed script, an asmdef or a plugin. " +
                         "Scenes are not imported: Assets > Refresh imports them, and compiles the scripts over the patch.");
@@ -412,6 +416,71 @@ namespace KitWright.Editor.Tools.Builtins
                             "The KitWright patch engine could not fully apply the change, so the running code does not match the file. " +
                             "A full recompile ends Play Mode: call request_recompile with exit_play_mode=true.")
                         : null;
+            }
+        }
+
+        private static readonly TimeSpan SnippetPatchWait = TimeSpan.FromSeconds(15);
+
+        /// <summary>
+        /// For a snippet about to run while the KitWright patch engine is on: waits for the patch of an edit just saved,
+        /// and returns what the snippet will not see. Null when the running code matches the files.
+        /// </summary>
+        internal static async Task<string> WaitForPatchBeforeSnippetAsync()
+        {
+            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            if (state.NewestChangeUtc == null)
+                return null;
+
+            // An edit stays newer than its dll until Unity compiles, so a patch made minutes ago must cost nothing here.
+            var since = state.NewestChangeUtc.Value;
+            bool Recent() => DateTime.UtcNow - since < EngineIdleGrace;
+            var deadline = DateTime.UtcNow + SnippetPatchWait;
+            var outcomes = Interop.KitWrightEngine.OutcomesSince(since);
+            do
+            {
+                // A verdict may be the one of a file saved just before the newest, whose own patch is still being built.
+                while ((outcomes == null && Recent()) || !Interop.KitWrightEngine.ServerIdle())
+                {
+                    if (CompilationService.IsActuallyCompiling)
+                        return null;
+                    if (DateTime.UtcNow >= deadline)
+                        return "The patch of the script saved last was not ready after 15 s, so this ran without that edit.";
+                    await Task.Delay(100);
+                    outcomes = Interop.KitWrightEngine.OutcomesSince(since);
+                }
+
+                if (!Recent())
+                    break;
+                await Task.Delay(300);
+            } while (!Interop.KitWrightEngine.ServerIdle());
+
+            if (Interop.KitWrightEngine.OutcomesSince(since) == null &&
+                LacksVerdict(DateTime.UtcNow - since, Interop.KitWrightEngine.ServerRuns()))
+                return "The patch engine gave no verdict on the script saved last, so this may have run without that edit; " +
+                       "call request_recompile first to run it on the new one.";
+
+            var oldest = state.StaleAssemblies.Values.Append(since).Min();
+            return DescribeStaleCode(Interop.KitWrightEngine.Current(
+                Interop.KitWrightEngine.OutcomesSince(oldest) ?? new JArray(), since, state.StaleAssemblies));
+        }
+
+        // A file whose text did not change (a branch switched and back) stays newer than its dll with no verdict for
+        // good, so with a server running only an edit of the last minutes counts.
+        internal static bool LacksVerdict(TimeSpan sinceEdit, bool serverRuns) =>
+            !serverRuns || sinceEdit < TimeSpan.FromMinutes(10);
+
+        internal static string DescribeStaleCode(JArray outcomes)
+        {
+            var details = string.Join(" | ", Interop.KitWrightEngine.Summarize(outcomes).Details.Take(3));
+            switch (Interop.KitWrightEngine.Classify(outcomes))
+            {
+                case Interop.KitWrightEngine.PatchResult.Patched:
+                    return null;
+                case Interop.KitWrightEngine.PatchResult.CompileError:
+                    return "A script on disk does not compile, so this ran on the code from before that edit: " + details;
+                default:
+                    return "The last script edits are not all in the running code, so this ran on the older version of them; " +
+                           "call request_recompile first to run it on the new one. " + details;
             }
         }
 

@@ -58,6 +58,24 @@ namespace KitWright.Editor.Tools.Helpers
             });
         }
 
+        // File.ReadAllText turns every byte that is not UTF-8 into U+FFFD, and WriteAllText would then save
+        // those characters over the original text. False means the file must not be rewritten from its text.
+        internal static bool TryReadUtf8(string fullPath, out string content)
+        {
+            var bytes = File.ReadAllBytes(fullPath);
+            var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            try
+            {
+                content = new UTF8Encoding(false, true).GetString(bytes, start, bytes.Length - start);
+                return true;
+            }
+            catch (DecoderFallbackException)
+            {
+                content = null;
+                return false;
+            }
+        }
+
         internal static void WriteAllBytes(string fullPath, byte[] bytes)
         {
             Write(fullPath, stream => stream.Write(bytes, 0, bytes.Length));

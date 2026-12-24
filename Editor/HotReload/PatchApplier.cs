@@ -36,6 +36,8 @@ namespace KitWright.HotReload.Editor
         public string mode;
         // Written here, not by the server: how long the outcome waited for the Editor, and how long applying it took.
         public long delay_ms;
+        // Written here too: whether the running code still differs from the file once the patch is in.
+        public bool needs_recompile;
         public long apply_ms;
         public string patch;
         public string holder;
@@ -179,26 +181,21 @@ namespace KitWright.HotReload.Editor
                         harmony.Patch(closedFrom, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(recompileOnly ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
                     }
                 }
+                if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
+                    foreach (var stale in before.Where(m => !now.Contains(m)))
+                    {
+                        harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
+                        targets.Remove(stale);
+                    }
+                patchedByAssembly[outcome.assembly] = now;
             }
             catch
             {
                 // Half of a patch mixes two versions of the code; fall back to the compiled one as a whole.
-                foreach (var m in now)
-                {
-                    harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
-                    targets.Remove(m);
-                }
+                foreach (var m in now) Restore(m);
                 Revert(outcome.assembly);
                 throw;
             }
-
-            if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
-                foreach (var stale in before.Where(m => !now.Contains(m)))
-                {
-                    harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
-                    targets.Remove(stale);
-                }
-            patchedByAssembly[outcome.assembly] = now;
 
             Step("initializers");
             try
@@ -305,12 +302,17 @@ namespace KitWright.HotReload.Editor
             // An edit made again after the files went back to the baseline is a new edit: its initializer runs again.
             foreach (var key in initsRun.Keys.Where(k => k.StartsWith(assembly + ":", StringComparison.Ordinal)).ToList()) initsRun.Remove(key);
             if (!patchedByAssembly.TryGetValue(assembly, out var patched)) return;
-            foreach (var m in patched)
-            {
-                harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
-                targets.Remove(m);
-            }
+            foreach (var m in patched) Restore(m);
             patchedByAssembly.Remove(assembly);
+        }
+
+        // Harmony rebuilds a method to unpatch it, so the one it could not patch throws here again: that must not
+        // leave the rest of the patch standing, nor hide the error that started the revert.
+        private static void Restore(MethodBase method)
+        {
+            try { harmony.Unpatch(method, HarmonyPatchType.Transpiler, HarmonyId); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning($"[KitWright] hot reload could not restore {method}: {e.Message}"); }
+            targets.Remove(method);
         }
 
         private static IEnumerable<CodeInstruction> Unchanged(IEnumerable<CodeInstruction> instructions) => instructions;

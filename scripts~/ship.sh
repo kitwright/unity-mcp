@@ -104,7 +104,7 @@ NODE
 
   local sha total bad
   sha="$(git rev-parse HEAD)"
-  read -r total bad < <(gh run list --repo "$REPO" --commit "$sha" --json status,conclusion \
+  read -r total bad < <(gh run list --repo "$REPO" --workflow ci.yml --commit "$sha" --json status,conclusion \
     --jq 'length as $n | [.[] | select(.status != "completed" or .conclusion != "success")] | "\($n) \(length)"')
   (( total > 0 )) || fail "no CI run found for $sha; push it and let CI finish first"
   (( bad == 0 )) || fail "CI is not green on $sha ($bad of $total runs failed or are still running)"

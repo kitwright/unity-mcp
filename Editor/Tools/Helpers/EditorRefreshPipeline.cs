@@ -150,6 +150,38 @@ namespace KitWright.Editor.Tools.Helpers
                 await WaitForEditorReadyAsync(timeout);
         }
 
+        /// <summary>
+        /// Lets Unity see a file a tool just wrote. While the KitWright patch engine runs, a refresh would compile the
+        /// script over the patch it is about to get, and end in a domain reload: the engine takes scripts itself.
+        /// </summary>
+        public static void ImportWrittenFile(string fullPath)
+        {
+            if (!Interop.KitWrightEngine.IsEnabled)
+            {
+                AssetDatabase.Refresh();
+                return;
+            }
+
+            var assetPath = EngineImportPath(fullPath, GetProjectRoot());
+            if (assetPath != null)
+                AssetDatabase.ImportAsset(assetPath);
+        }
+
+        // Null for a script, and for a file Unity does not import.
+        internal static string EngineImportPath(string fullPath, string projectRoot)
+        {
+            var path = NormalizePath(fullPath);
+            var root = NormalizePath(projectRoot).TrimEnd('/') + "/";
+            if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var relative = path.Substring(root.Length);
+            return relative.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ||
+                   relative.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
+                ? relative
+                : null;
+        }
+
         public static Task WaitForEditorReadyAsync(TimeSpan timeout)
         {
             var tcs = new TaskCompletionSource<bool>();
@@ -204,6 +236,7 @@ namespace KitWright.Editor.Tools.Helpers
                 if (outputTime > newestOutputTime)
                     newestOutputTime = outputTime;
 
+                var outOfDateBefore = state.OutOfDateSourceCount;
                 foreach (var source in artifact.SourceFiles)
                 {
                     knownSources.Add(source);
@@ -221,6 +254,9 @@ namespace KitWright.Editor.Tools.Helpers
                         state.AddOutOfDateSource(source, GetSourceWriteTimeUtc(source));
                     }
                 }
+
+                if (state.OutOfDateSourceCount > outOfDateBefore)
+                    state.StaleAssemblies[Path.GetFileNameWithoutExtension(artifact.OutputPath)] = outputTime;
             }
 
             foreach (var scriptPath in projectScriptFiles ?? Enumerable.Empty<string>())
@@ -647,6 +683,8 @@ namespace KitWright.Editor.Tools.Helpers
             OutOfDateSourceCount > 0 || UnknownProjectScriptCount > 0 || !string.IsNullOrEmpty(AnalysisError);
         /// <summary>When the newest pending script was written; null when none is pending or its time is unknown.</summary>
         public DateTime? NewestChangeUtc { get; private set; }
+        /// <summary>Each assembly with a pending source, and when Unity last compiled it.</summary>
+        public readonly Dictionary<string, DateTime> StaleAssemblies = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         public void AddOutOfDateSource(string path, DateTime? writeTimeUtc = null)
         {

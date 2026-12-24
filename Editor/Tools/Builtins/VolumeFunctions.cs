@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using UnityEditor.SceneManagement;
 using UnityEngine.Rendering;
 #endif
 
@@ -56,6 +57,7 @@ namespace KitWright.Editor.Tools.Builtins
             Undo.RegisterCreatedObjectUndo(profile, $"Create {name}");
 
             var go = new GameObject(name);
+            StageUtility.PlaceGameObjectInCurrentStage(go);
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
             var volume = Undo.AddComponent<Volume>(go);
             volume.isGlobal = global;

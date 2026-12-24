@@ -1,7 +1,10 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -140,6 +143,62 @@ namespace KitWright.Editor.Tests
 
             Refused("remove_component", "target", Subject, "component_type", "Camera");
             Refused("remove_component", "target", Subject, "component_type", "Transform");
+        }
+
+        // Undo.DestroyObjectImmediate only logs when it refuses, and the tool answered "Removed".
+        [Test]
+        public void RemoveComponentSaysWhenUnityKeptTheComponent()
+        {
+            subject.AddComponent<TextMesh>(); // requires a MeshRenderer
+            LogAssert.ignoreFailingMessages = true;
+            try
+            {
+                Assert.AreEqual("REMOVE_COMPONENT_FAILED", Code("remove_component", "target", Subject, "component_type", "MeshRenderer"));
+            }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = false;
+            }
+            Assert.IsNotNull(subject.GetComponent<MeshRenderer>());
+        }
+
+        [Test]
+        public void DuplicateKeepsThePrefabConnection()
+        {
+            const string path = "Assets/KwMutationPrefab.prefab";
+            try
+            {
+                PrefabUtility.SaveAsPrefabAssetAndConnect(subject, path, InteractionMode.AutomatedAction);
+
+                Ok("duplicate_game_object", "target", Subject, "new_name", Copy);
+
+                Assert.AreEqual(path, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(GameObject.Find(Copy)));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void CreateGoesIntoTheOpenPrefab()
+        {
+            const string path = "Assets/KwMutationPrefab.prefab";
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(subject, path);
+                var stage = PrefabStageUtility.OpenPrefab(path);
+
+                Ok("create_game_object", "name", Orphan);
+
+                Assert.IsNotNull(stage.prefabContentsRoot.transform.Find(Orphan), "It went into the scene behind the prefab.");
+                stage.ClearDirtiness();
+            }
+            finally
+            {
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
         }
 
         // The object used to be created before the parent was looked up, so a name nobody owns came

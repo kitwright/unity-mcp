@@ -57,6 +57,7 @@ Server~/bin/*
 !Server~/bin/KitWright.PatchServer.dll
 !Server~/bin/KitWright.PatchServer.runtimeconfig.json
 !Server~/bin/Mono.Cecil*.dll
+!Server~/bin/source.sha
 
 # python tooling
 __pycache__/

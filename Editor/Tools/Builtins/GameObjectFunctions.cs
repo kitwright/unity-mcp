@@ -4,6 +4,7 @@ using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -72,6 +73,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
                 go = new GameObject(name);
+            if (parentGo == null) StageUtility.PlaceGameObjectInCurrentStage(go);
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
 
             if (parentGo != null)
@@ -112,8 +114,13 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            var dup = Object.Instantiate(go, go.transform.parent, false);
-            Undo.RegisterCreatedObjectUndo(dup, $"Duplicate {go.name}");
+            // What Ctrl+D runs: Instantiate would unpack every prefab instance in the copy.
+            Selection.activeGameObject = go;
+            Unsupported.DuplicateGameObjectsUsingPasteboard();
+            var dup = Selection.activeGameObject;
+            if (dup == null || dup == go)
+                return Response.Error("DUPLICATE_FAILED", new { target = go.name }, "Unity did not duplicate it; see get_console_logs.");
+
             dup.transform.SetSiblingIndex(go.transform.GetSiblingIndex() + 1);
             dup.name = string.IsNullOrEmpty(new_name) ? go.name + " (Copy)" : new_name;
             Selection.activeGameObject = dup;
@@ -310,6 +317,10 @@ namespace KitWright.Editor.Tools.Builtins
 
             var comp = matches[index];
             Undo.DestroyObjectImmediate(comp);
+            // Unity refuses with only a console message, for example when another component requires this one.
+            if (comp != null)
+                return Response.Error("REMOVE_COMPONENT_FAILED", new { component_type, target = go.name },
+                    "Unity kept the component, usually because another component on the object requires it; get_console_logs names it.");
 
             return Response.Success($"Removed {component_type} from '{go.name}'.",
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), type = type.Name, remaining = matches.Length - 1 });

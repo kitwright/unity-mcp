@@ -120,6 +120,12 @@ namespace KitWright.Editor.Tools.Builtins
             if (!System.IO.File.Exists(path))
                 return ToolResultFormatter.Error("SCENE_FILE_NOT_FOUND", new { path });
 
+            // Both make OpenScene throw, which is too late: the open scenes have lost their unsaved changes by then.
+            if (!path.EndsWith(".unity", System.StringComparison.OrdinalIgnoreCase))
+                return ToolResultFormatter.Error("NOT_A_SCENE", new { path }, "open_scene takes a .unity file.");
+            if (EditorApplication.isPlaying)
+                return ToolResultFormatter.Error("EDIT_MODE_REQUIRED", new { path }, "Call exit_play_mode first.");
+
             if (additive)
             {
                 var added = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);

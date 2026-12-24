@@ -102,7 +102,8 @@ namespace KitWright.Editor.Tools.Builtins
                         "sha256 as expected_sha256, so an edit made since you read it is not discarded. If read_file " +
                         "reported the file as truncated, use patch_script or edit_script_members instead.");
 
-                var original = File.ReadAllText(fullPath);
+                if (!AtomicFile.TryReadUtf8(fullPath, out var original)) return CodeFunctions.NotUtf8(path);
+
                 var staleError = CodeFunctions.CheckPrecondition(path, original, expected_sha256);
                 if (staleError != null) return staleError;
 
@@ -119,7 +120,7 @@ namespace KitWright.Editor.Tools.Builtins
                 Directory.CreateDirectory(directory);
 
             AtomicFile.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            EditorRefreshPipeline.ImportWrittenFile(fullPath);
             return $"Written {content.Length} chars to {path} (sha256: {CodeFunctions.ComputeSha256(content)})";
         }
 

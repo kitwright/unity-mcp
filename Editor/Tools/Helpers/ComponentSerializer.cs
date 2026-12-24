@@ -322,39 +322,13 @@ namespace KitWright.Editor.Tools.Helpers
                         { p.vector4Value = new Vector4(v4arr[0], v4arr[1], v4arr[2], v4arr[3]); return true; }
                         break;
                     case SerializedPropertyType.Quaternion:
-                        if (value is JObject qo)
-                        {
-                            if (qo.ContainsKey("w"))
-                            {
-                                p.quaternionValue = new Quaternion(
-                                    FiniteMember(qo, "x"), FiniteMember(qo, "y"),
-                                    FiniteMember(qo, "z"), FiniteMember(qo, "w"));
-                            }
-                            else
-                            {
-                                // Treat as Euler
-                                p.quaternionValue = Quaternion.Euler(
-                                    FiniteMember(qo, "x"), FiniteMember(qo, "y"), FiniteMember(qo, "z"));
-                            }
-                            return true;
-                        }
+                        if (value is JObject qo) { p.quaternionValue = ToQuaternion(qo); return true; }
                         break;
                     case SerializedPropertyType.Color:
-                        if (value is JObject co)
-                        {
-                            float a = co.ContainsKey("a") ? FiniteMember(co, "a") : 1f;
-                            p.colorValue = new Color(FiniteMember(co, "r"), FiniteMember(co, "g"),
-                                                     FiniteMember(co, "b"), a);
-                            return true;
-                        }
+                        if (value is JObject co) { p.colorValue = ToColor(co); return true; }
                         break;
                     case SerializedPropertyType.Rect:
-                        if (value is JObject ro)
-                        {
-                            p.rectValue = new Rect(FiniteMember(ro, "x"), FiniteMember(ro, "y"),
-                                                   FiniteMember(ro, "width"), FiniteMember(ro, "height"));
-                            return true;
-                        }
+                        if (value is JObject ro) { p.rectValue = ToRect(ro); return true; }
                         break;
                     case SerializedPropertyType.Vector2Int:
                         if (TryParseVector(value, 2, out var v2int))
@@ -604,11 +578,22 @@ namespace KitWright.Editor.Tools.Helpers
             return value;
         }
 
+        // A missing or misspelt member was written as 0, so {"a":0.5} turned a white color black.
         private static float FiniteMember(JObject obj, string key) =>
-            obj.TryGetValue(key, out var member) ? ToFiniteFloat(member) : 0f;
+            obj.TryGetValue(key, out var member)
+                ? ToFiniteFloat(member)
+                : throw new ArgumentException($"'{key}' is missing; pass every member (only a color's 'a' may be left out). Keys are lower case.");
 
-        private static bool IsFinite(params float[] values) =>
-            values.All(v => !float.IsNaN(v) && !float.IsInfinity(v));
+        private static Color ToColor(JObject o) =>
+            new Color(FiniteMember(o, "r"), FiniteMember(o, "g"), FiniteMember(o, "b"), o.ContainsKey("a") ? FiniteMember(o, "a") : 1f);
+
+        // Without w the three members are Euler angles.
+        private static Quaternion ToQuaternion(JObject o) => o.ContainsKey("w")
+            ? new Quaternion(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"), FiniteMember(o, "w"))
+            : Quaternion.Euler(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"));
+
+        private static Rect ToRect(JObject o) =>
+            new Rect(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "width"), FiniteMember(o, "height"));
 
         private static ArgumentException NonFinite(JToken token) =>
             new ArgumentException($"'{token}' is not a finite number: NaN, Infinity and values beyond the field's range are refused.");
@@ -688,12 +673,13 @@ namespace KitWright.Editor.Tools.Helpers
                     return loaded ?? throw new ArgumentException($"No {targetType.Name} at '{path}'.");
                 }
             }
-            var converted = token.ToObject(targetType);
-            if ((converted is Color c && !IsFinite(c.r, c.g, c.b, c.a)) ||
-                (converted is Quaternion q && !IsFinite(q.x, q.y, q.z, q.w)) ||
-                (converted is Rect r && !IsFinite(r.x, r.y, r.width, r.height)))
-                throw NonFinite(token);
-            return converted;
+            if (token is JObject members)
+            {
+                if (targetType == typeof(Color)) return ToColor(members);
+                if (targetType == typeof(Quaternion)) return ToQuaternion(members);
+                if (targetType == typeof(Rect)) return ToRect(members);
+            }
+            return token.ToObject(targetType);
         }
     }
 }

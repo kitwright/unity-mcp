@@ -64,7 +64,7 @@ jobs:
 
     # Server~/bin is committed on purpose (a package installed from git has no .NET SDK), so the committed
     # dll proves nothing about the source. This job builds into a fresh folder, where a failed build leaves
-    # no dll, and keeps the result as an artifact.
+    # no dll, checks that the committed dll came from the same source, and keeps the result as an artifact.
     server:
         name: Patch Server Build
         runs-on: ubuntu-latest
@@ -84,6 +84,8 @@ jobs:
                   set -euo pipefail
                   bash Server~/build.sh "$RUNNER_TEMP/patch-server"
                   test -f "$RUNNER_TEMP/patch-server/KitWright.PatchServer.dll"
+                  cmp "$RUNNER_TEMP/patch-server/source.sha" Server~/bin/source.sha ||
+                      { echo "::error::Server~/bin is older than its source: run bash Server~/build.sh and commit Server~/bin"; exit 1; }
 
             - name: Upload the patch server
               uses: actions/upload-artifact@v4

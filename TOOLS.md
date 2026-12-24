@@ -449,9 +449,9 @@
 | Tool | Description |
 |------|-------------|
 | `cancel_test_run` | Cancel a running test run. |
-| `get_test_job` | Get the status and results of a test run started by run_tests. |
+| `get_test_job` *(core)* | Get the status and results of a test run started by run_tests. |
 | `list_tests` | List the available tests (EditMode and/or PlayMode) without running them: full name, assembly and categories. |
-| `run_tests` | Run Unity Test Runner tests (EditMode or PlayMode) asynchronously. |
+| `run_tests` *(core)* | Run Unity Test Runner tests (EditMode or PlayMode) asynchronously. |
 
 ## Console (3)
 

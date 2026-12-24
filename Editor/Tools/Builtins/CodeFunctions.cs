@@ -59,7 +59,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!File.Exists(fullPath))
                 return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
-            var content = File.ReadAllText(fullPath);
+            if (!AtomicFile.TryReadUtf8(fullPath, out var content)) return NotUtf8(path);
 
             var staleError = CheckPrecondition(path, content, expected_sha256);
             if (staleError != null) return staleError;
@@ -96,7 +96,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (syntaxError != null) return syntaxError;
 
             AtomicFile.WriteAllText(fullPath, newContent);
-            AssetDatabase.Refresh();
+            EditorRefreshPipeline.ImportWrittenFile(fullPath);
 
             string replacedInfo = replace_all
                 ? $"Replaced all {occurrences} occurrence(s)"
@@ -141,7 +141,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (parsed.Count == 0)
                 return ToolResultFormatter.Error("INVALID_EDITS", new { path, message = "The edits array is empty." });
 
-            var original = File.ReadAllText(fullPath);
+            if (!AtomicFile.TryReadUtf8(fullPath, out var original)) return NotUtf8(path);
+
             var staleError = CheckPrecondition(path, original, expected_sha256);
             if (staleError != null) return staleError;
 
@@ -154,7 +155,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (syntaxError != null) return syntaxError;
 
             AtomicFile.WriteAllText(fullPath, outcome.Source);
-            AssetDatabase.Refresh();
+            EditorRefreshPipeline.ImportWrittenFile(fullPath);
 
             return $"Applied {parsed.Count} member edit(s) to {path} (sha256: {ComputeSha256(outcome.Source)})";
         }
@@ -191,6 +192,11 @@ namespace KitWright.Editor.Tools.Builtins
             return $"{path} is structurally sound ({source.Length} chars). " +
                    "Call request_recompile for the compiler's own verdict.";
         }
+
+        internal static string NotUtf8(string path) =>
+            ToolResultFormatter.Error("NOT_UTF8", new { path },
+                "This file is saved in another encoding, and writing it back would destroy its non-ASCII characters. " +
+                "Convert it to UTF-8 first; nothing was written.");
 
         private static List<CSharpMemberEditor.MemberEdit> ParseEdits(string edits)
         {

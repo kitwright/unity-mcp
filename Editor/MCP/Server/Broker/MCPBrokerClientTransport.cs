@@ -19,6 +19,7 @@ namespace KitWright.Editor.MCP.Server
         private const int AttachTimeoutMs = 1000;
         private const int DetachTimeoutMs = 750;
         private const int ReconnectBackoffMs = 500;
+        private const int LostBrokerSeconds = 10;
         private const int RequestExecutionTimeoutSeconds = 300;
         private const int MaxConcurrentPushes = 8;
 
@@ -31,6 +32,7 @@ namespace KitWright.Editor.MCP.Server
         private readonly string _clientToken;
         private readonly string _baseUrl;
         private readonly string _sessionId;
+        private readonly string _unityPid;
         private CancellationTokenSource _cts;
         private volatile bool _isRunning;
 
@@ -100,11 +102,17 @@ namespace KitWright.Editor.MCP.Server
             _clientToken = clientToken ?? string.Empty;
             _baseUrl = "http://127.0.0.1:" + _port;
             _sessionId = Guid.NewGuid().ToString("N");
+            using (var process = System.Diagnostics.Process.GetCurrentProcess())
+                _unityPid = process.Id.ToString();
         }
 
         public bool IsRunning => _isRunning;
         public bool IsAttachedToExistingServer => true;
         public event Action<MCPRequest, Action<MCPResponse>> OnRequestReceived;
+
+        /// <summary>Raised once, off the editor thread, when the broker has not taken a connection for about
+        /// <see cref="LostBrokerSeconds"/> s: it exited or was killed, and nothing else starts another one.</summary>
+        public event Action OnBrokerLost;
 
         public Task<bool> StartAsync(CancellationToken ct = default)
         {
@@ -154,19 +162,33 @@ namespace KitWright.Editor.MCP.Server
 
         private async Task PollLoopAsync(CancellationToken ct)
         {
+            DateTime? refusedSince = null;
             while (!ct.IsCancellationRequested && _isRunning)
             {
                 BrokerPullResult pull;
                 try
                 {
                     pull = await Task.Run(() => PullOnce(), ct);
+                    refusedSince = null;
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    if (ex is WebException web && web.Status == WebExceptionStatus.ConnectFailure)
+                    {
+                        refusedSince = refusedSince ?? DateTime.UtcNow;
+                        if (DateTime.UtcNow - refusedSince.Value > TimeSpan.FromSeconds(LostBrokerSeconds))
+                        {
+                            OnBrokerLost?.Invoke();
+                            return;
+                        }
+                    }
+                    else
+                        refusedSince = null;
+
                     await DelaySafe(ReconnectBackoffMs, ct);
                     continue;
                 }
@@ -207,6 +229,7 @@ namespace KitWright.Editor.MCP.Server
                 if (request != null)
                 {
                     request.IsBrokerRedelivery = pull.IsRedelivery;
+                    request.BrokerEnqueuedAtUtc = pull.EnqueuedAtUtc;
                     request.SessionId = pull.McpSessionId;
                 }
 
@@ -315,6 +338,7 @@ namespace KitWright.Editor.MCP.Server
             request.Headers[MCPBrokerProtocol.TokenHeader] = _token;
             request.Headers[MCPBrokerProtocol.SessionHeader] = _sessionId;
             request.Headers[MCPBrokerProtocol.ClientTokenHeader] = _clientToken;
+            request.Headers[MCPBrokerProtocol.UnityPidHeader] = _unityPid;
 
             Track(request);
             if (!_isRunning)
@@ -339,7 +363,9 @@ namespace KitWright.Editor.MCP.Server
 
                     var redeliveryText = response.Headers[MCPBrokerProtocol.RedeliveryHeader];
                     var acceptsSseText = response.Headers[MCPBrokerProtocol.AcceptSseHeader];
-                    int.TryParse(response.Headers[MCPBrokerProtocol.ClientPortHeader], out var clientPort);
+                    var enqueuedAtUtc = long.TryParse(response.Headers[MCPBrokerProtocol.AgeHeader], out var ageMs)
+                        ? DateTime.UtcNow.AddMilliseconds(-ageMs)
+                        : (DateTime?)null;
                     using (var stream = response.GetResponseStream())
                     using (var reader = new StreamReader(stream ?? Stream.Null, Encoding.UTF8))
                     {
@@ -348,7 +374,7 @@ namespace KitWright.Editor.MCP.Server
                             RequestId = reqId,
                             IsRedelivery = string.Equals(redeliveryText, "1", StringComparison.Ordinal),
                             AcceptsSse = string.Equals(acceptsSseText, "1", StringComparison.Ordinal),
-                            ClientPort = clientPort,
+                            EnqueuedAtUtc = enqueuedAtUtc,
                             McpSessionId = response.Headers[MCPBrokerProtocol.McpSessionHeader] ?? string.Empty,
                             Body = reader.ReadToEnd()
                         };
@@ -465,6 +491,7 @@ namespace KitWright.Editor.MCP.Server
                 request.Headers[MCPBrokerProtocol.TokenHeader] = _token;
                 request.Headers[MCPBrokerProtocol.SessionHeader] = _sessionId;
                 request.Headers[MCPBrokerProtocol.ClientTokenHeader] = _clientToken;
+                request.Headers[MCPBrokerProtocol.UnityPidHeader] = _unityPid;
 
                 Track(request);
                 try
@@ -583,7 +610,7 @@ namespace KitWright.Editor.MCP.Server
             public long RequestId;
             public bool IsRedelivery;
             public bool AcceptsSse;
-            public int ClientPort;
+            public DateTime? EnqueuedAtUtc;
             public string McpSessionId;
             public string Body;
         }

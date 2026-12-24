@@ -44,7 +44,7 @@ namespace KitWright.HotReload.Editor
         private static volatile bool recompileWanted;
         private static long recompileDueTicks;
 
-        private const string OffKey = "KitWright.HotReload.Off";
+        public const string OffKey = "KitWright.HotReload.Off";
         private const string AutoRecompileKey = "KitWright.HotReload.AutoRecompile";
         private static readonly string ApplyingFlag = Path.Combine(OutDir, "applying.flag");
         private static volatile string whyOff;
@@ -181,16 +181,6 @@ namespace KitWright.HotReload.Editor
             SessionState.SetInt(ServerPidKey, 0);
             SessionState.SetInt(ServerRestartsKey, 0);
             SessionState.SetBool(ServerGaveUpKey, false);
-        }
-
-        /// <summary>The first verdict recorded for an edit at or after <paramref name="sinceUtcIso"/>, as JSON; null while none.</summary>
-        public static string OutcomeSince(string sinceUtcIso)
-        {
-            var since = ParseUtc(sinceUtcIso);
-            Outcome hit;
-            lock (historyLock)
-                hit = history.FirstOrDefault(o => ParseUtc(o.created_at) >= since);
-            return hit == null ? null : JsonUtility.ToJson(hit);
         }
 
         /// <summary>Every verdict recorded at or after <paramref name="sinceUtcIso"/>, oldest first, as {"items":[...]}; null while none.</summary>
@@ -450,6 +440,7 @@ namespace KitWright.HotReload.Editor
             if (outcome.delay_ms > SlowMs || outcome.apply_ms > SlowMs)
                 Debug.LogWarning($"[KitWright Hot Reload] Slow patch #{outcome.seq}: it waited {outcome.delay_ms / 1000.0:F1} s for the Editor and took {outcome.apply_ms / 1000.0:F1} s to apply.");
             if (string.IsNullOrEmpty(outcome.message)) outcome.message = Describe(outcome);
+            outcome.needs_recompile = NeedsRecompile(outcome);
             lock (historyLock)
             {
                 history.Add(outcome);
@@ -457,7 +448,7 @@ namespace KitWright.HotReload.Editor
             }
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
-            if (NeedsRecompile(outcome)) RequestRecompile();
+            if (outcome.needs_recompile) RequestRecompile();
             try { OutcomeRecorded?.Invoke(outcome.verdict, ActivityText(outcome), outcome.created_at); }
             catch (Exception) { }
         }

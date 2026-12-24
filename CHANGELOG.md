@@ -4,11 +4,39 @@
 
 ### Changed
 - Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
+- A tool call that takes longer than 10 s is answered as an event stream opened early and kept alive, when the client accepts one. Claude Code drops a call whose response headers have not come after 60 s ("The operation timed out"), so a long recompile or `execute_code` lost its result.
+- `execute_code` waits (up to 15 s) for the hot reload patch of the scripts saved just before it, and says so in `stale_code` when the running code still does not match the files.
+- `execute_code` returns collections and plain objects as JSON (1000 items at most) instead of their type name.
+- `run_tests` and `get_test_job` are in the `core` tool profile.
+- `delete_all_player_prefs` needs `confirm=true`.
+- The typed settings tools (`set_time_settings`, `set_quality_settings`, `set_player_settings`, `set_graphics_settings`, `set_input_settings`, `set_tags_layers`, `set_build_settings`) refuse an unknown key (`UNKNOWN_SETTING`) and a value of the wrong type (`INVALID_PARAM`). Both were skipped under a success answer.
+- `set_component_properties` refuses a Color, Quaternion or Rect with a missing or misspelt member. It wrote 0 for it, so `{"a":0.5}` turned a white color black. A color without `a` is still opaque.
+- `create_game_object`, `instantiate_prefab`, `create_terrain` and `create_volume` put the object into the prefab that is open in Prefab Mode; it went into the scene behind it.
+- The patch server builds a patch from fewer files when an edited type is used through types in other files, where it compiled the whole assembly before, and stops checking a build that a newer save has replaced. It gives back the memory the baselines took: on a project with 113 assemblies it holds about 590 MB, it was 870 to 1,040 MB.
 
 ### Fixed
 - Hot reload patches an async method whose edit changes the type of an existing await (say `await Num()` to `await Flag()`) instead of refusing it with "Adding instance field <>u__2 to struct ... is not supported" and waiting for a compile.
 - Hot reload patches a second edit of a method that was itself added by hot reload when the method is async or captures variables in closures; it was refused with "Value cannot be null. Parameter name: localType", and every later edit of that assembly with it until a compile.
 - The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.
+- An upgrade that changes the broker's protocol replaces the running broker on its own port. The server took the old broker for another program and moved to the next port, which cut off every connected client.
+- The broker keeps a call that arrives while Unity reloads for the session that comes back, does not run a call whose client has left, and answers a redelivered call only with a recovery record written after the call was sent.
+- Hot reload no longer patches an `x is Type` test as always false for the seconds until the background check corrects it. It happened when the base class was compiled with the edited file and `Type` was not.
+- Hot reload puts back every method it can when a patch fails halfway, and reports the error that caused it.
+- `request_recompile` no longer reports success from an older patch when a newer one of the same assembly failed or is still missing.
+- `write_file` and the script tools leave importing a script to the hot reload engine when it patches it, instead of starting a compile as well.
+- A patch that the check of the whole assembly takes back is reported as such, so `request_recompile` no longer keeps its earlier success.
+- A script saved while the patch server builds its assembly's baseline is patched afterwards; the edit was dropped.
+- `execute_code` says so when hot reload gave no verdict on a fresh edit or its server is gone, instead of running against old code in silence.
+- Calls to an Editor that was closed or crashed are answered within seconds. The broker held them for up to 32 minutes.
+- The Editor starts a new broker when its broker process is gone; the MCP server stayed unreachable until a restart.
+- The broker program is rebuilt when its source differs, not when its date is older, so a package downgrade no longer runs the newer broker.
+- The Console warning about a config left alone no longer prints the access token.
+- `patch_script`, `edit_script_members` and `write_file` refuse to rewrite a file that is not UTF-8 (`NOT_UTF8`). Its accented characters were replaced for good.
+- `duplicate_game_object` keeps prefab connections, as Ctrl+D does.
+- `remove_component` answers `REMOVE_COMPONENT_FAILED` when Unity keeps the component because another one requires it.
+- `open_scene` refuses a file that is not a scene, and Play Mode, before it saves or drops unsaved changes.
+- `execute_code` no longer blocks a string that starts with an escaped backslash, such as `Replace("\\", "/")`, as a network path.
+- When a modal dialog blocks the Editor, the error tells the agent to ask the user to close it instead of retrying.
 
 ## [1.1.0] - 2026-12-08
 

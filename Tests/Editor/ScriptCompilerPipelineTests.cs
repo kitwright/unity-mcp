@@ -398,9 +398,63 @@ public class CommandSyntax : IKitWrightCommand
 
         [TestCase("public class Snippet : IKitWrightCommand { }", "execute_code: Snippet")]
         [TestCase("\n  return 1 + 2;\n", "execute_code: return 1 + 2;")]
+        [TestCase("return \"class Foo\";", "execute_code: return \"class Foo\";")]
         public void UndoGroupName_NamesTheStepAfterTheSnippet(string code, string expected)
         {
             Assert.AreEqual(expected, ScriptExecutionFunctions.UndoGroupName(code));
+        }
+
+        [TestCase("return 1; // the class name does not matter", null)]
+        [TestCase("/* a class here */ return 1;", null)]
+        [TestCase("return @\"a \"\"class Quoted\"\" name\";", null)]
+        [TestCase("return $\"class {1} x\";", null)]
+        [TestCase("var quote = '\"'; class Real { }", "Real")]
+        [TestCase("// class Commented\npublic static class Real { }", "Real")]
+        public void DeclaredClassName_IgnoresCommentsAndLiterals(string code, string expected)
+        {
+            Assert.AreEqual(expected, ScriptExecutionFunctions.DeclaredClassName(code));
+        }
+
+        private sealed class ReturnedData
+        {
+            public int Count = 2;
+        }
+
+        [Test]
+        public void DescribeReturnValue_ShowsCollectionsAndDataInsteadOfTheirTypeName()
+        {
+            string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeReturnValue(value));
+
+            Assert.AreEqual("OK", ScriptExecutionFunctions.DescribeReturnValue(null));
+            Assert.AreEqual("3", ScriptExecutionFunctions.DescribeReturnValue(3));
+            Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeReturnValue(Vector3.one));
+            Assert.AreEqual("[1,2]", Json(new System.Collections.Generic.List<int> { 1, 2 }));
+            Assert.AreEqual("[1,null,[\"a\"]]", Json(new object[] { 1, null, new[] { "a" } }));
+            Assert.AreEqual("{\"a\":1}", Json(new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1 }));
+            Assert.AreEqual("{\"Count\":2}", Json(new ReturnedData()));
+            Assert.AreEqual(1001, ((Newtonsoft.Json.Linq.JArray)ScriptExecutionFunctions.DescribeReturnValue(new int[5000])).Count);
+
+            var go = new GameObject("ReturnedObject");
+            try
+            {
+                Assert.AreEqual(go.transform.ToString(), ScriptExecutionFunctions.DescribeReturnValue(go.transform));
+                StringAssert.Contains("ReturnedObject", Json(new[] { go }));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void WithStaleCode_KeepsTheAnswerAndSaysWhatTheSnippetDidNotSee()
+        {
+            var response = (Newtonsoft.Json.Linq.JObject)ScriptExecutionFunctions.WithStaleCode(
+                KitWright.Editor.Tools.Helpers.Response.Success("Executed.", new { result = "3" }), "ran on the older version");
+
+            Assert.IsTrue((bool)response["success"]);
+            Assert.AreEqual("3", (string)response["data"]["result"]);
+            Assert.AreEqual("ran on the older version", (string)response["stale_code"]);
         }
 
         // Paths are built with Path.Combine rather than written literally: a backslash is an

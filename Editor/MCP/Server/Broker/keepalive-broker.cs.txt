@@ -29,6 +29,10 @@ namespace KitWright.UnityMcp.Broker
         private const long HoldDeadlineMs = 1920000;
         private const long ReloadGraceMs = 45000;
         private const long IdleExitMs = 600000;
+        // Claude Code gives up on a POST whose response headers have not come within 60 s, while a stream it has the
+        // headers of may take as long as the tool does.
+        private const long StreamAfterMs = 10000;
+        private const long StreamBeatMs = 15000;
         private const int MaxHeaderBytes = 64 * 1024;
         private const int MaxBodyBytes = 32 * 1024 * 1024;
         private const int BackendUnavailableCode = -32001;
@@ -37,6 +41,11 @@ namespace KitWright.UnityMcp.Broker
         private const string BackendReloadingNotice =
             "Unity is recompiling scripts, so this tool did not run. This is not a failure: " +
             "wait a few seconds and call it again.";
+        private const string UnityNotRunningNotice =
+            "The Unity Editor is not running, so this tool did not run. Open the project in Unity, then call it again.";
+        private const string UnityExitedNotice =
+            "The Unity Editor closed or crashed while this tool was running, so what it did is unknown. " +
+            "Open the project in Unity again and check before calling it again.";
         private const string TokenHeader = "X-KitWright-Broker-Token";
         private const string SessionHeader = "X-KitWright-Broker-Session";
         private const string ReqIdHeader = "X-KitWright-Broker-ReqId";
@@ -45,7 +54,8 @@ namespace KitWright.UnityMcp.Broker
         private const string AcceptSseHeader = "X-KitWright-Broker-Accept-SSE";
         private const string ContentTypeHeader = "X-KitWright-Broker-Content-Type";
         private const string StatusHeader = "X-KitWright-Broker-Status";
-        private const string ClientPortHeader = "X-KitWright-Broker-Client-Port";
+        private const string AgeHeader = "X-KitWright-Broker-Age-Ms";
+        private const string UnityPidHeader = "X-KitWright-Broker-Unity-Pid";
         private const string McpSessionHeader = "X-KitWright-Broker-Mcp-Session";
         private const string ClientTokenHeader = "X-KitWright-Broker-Client-Token";
         // Writes to a client happen under Gate, so one that stops reading would otherwise park the
@@ -72,17 +82,23 @@ namespace KitWright.UnityMcp.Broker
         private static long LastActivityMs;
         private static long LastAttachAtMs;
 
+        // The Editor's process, sent with every pull and attach; 0 while no Editor has said, or once it has gone.
+        private static int UnityPid;
+        private static bool UnityExited;
+
         private sealed class PendingRequest
         {
             public TcpClient Client;
             public NetworkStream Stream;
             public string Body;
             public long EnqueuedAt;
-            public int ClientPort;
             public string ActiveSession;
             public bool Redelivered;
             public bool AcceptsSse;
             public bool HeldForReload;
+
+            // When the last byte went out on an answer opened as an event stream; 0 while it is not open.
+            public long StreamBeatAt;
 
             // The client's own Mcp-Session-Id, carried through so Unity keeps per-session state
             // (negotiated protocol revision, logging level) per client instead of pooling every
@@ -291,7 +307,7 @@ namespace KitWright.UnityMcp.Broker
                 if (string.IsNullOrEmpty(session))
                     session = "unknown";
                 ClientToken = HeaderOrEmpty(headers, ClientTokenHeader);
-                HandlePull(client, stream, session);
+                HandlePull(client, stream, session, HeaderOrEmpty(headers, UnityPidHeader));
                 return;
             }
 
@@ -336,7 +352,7 @@ namespace KitWright.UnityMcp.Broker
                 string session;
                 headers.TryGetValue(SessionHeader.ToLowerInvariant(), out session);
                 ClientToken = HeaderOrEmpty(headers, ClientTokenHeader);
-                HandleAttach(session);
+                HandleAttach(session, HeaderOrEmpty(headers, UnityPidHeader));
                 WriteResponse(stream, 200, "OK", "application/json", BrokerHeaderLine(), "{\"ok\":true}");
                 SafeClose(client);
                 return;
@@ -409,12 +425,11 @@ namespace KitWright.UnityMcp.Broker
             HandleClientRequest(client, stream, body, acceptsSse, mcpSession);
         }
 
-        private static void HandlePull(TcpClient client, NetworkStream stream, string session)
+        private static void HandlePull(TcpClient client, NetworkStream stream, string session, string unityPid)
         {
             lock (Gate)
             {
-                AttachedSessions.Add(session);
-                LastAttachAtMs = NowMs();
+                Attach(session, unityPid);
 
                 if (WaitingPull != null)
                 {
@@ -466,7 +481,7 @@ namespace KitWright.UnityMcp.Broker
                         statusCode = requestedStatus;
                         statusReason = requestedStatus == 404 ? "Not Found" : "Error";
                     }
-                    WriteResponse(pending.Stream, statusCode, statusReason, responseContentType, extraHeaders, body ?? string.Empty);
+                    Answer(pending, statusCode, statusReason, responseContentType, extraHeaders, body ?? string.Empty);
                 }
                 catch (Exception ex)
                 {
@@ -477,16 +492,74 @@ namespace KitWright.UnityMcp.Broker
             }
         }
 
-        private static void HandleAttach(string session)
+        private static void HandleAttach(string session, string unityPid)
         {
             if (string.IsNullOrEmpty(session))
                 return;
 
             lock (Gate)
+                Attach(session, unityPid);
+        }
+
+        // One Editor owns this broker, so a new session means the one before went with its domain, which leaves
+        // without a detach. Kept, it would make a dead backend look attached for good.
+        private static void Attach(string session, string unityPid)
+        {
+            AttachedSessions.Clear();
+            AttachedSessions.Add(session);
+            LastAttachAtMs = NowMs();
+            int.TryParse(unityPid, out UnityPid);
+            UnityExited = false;
+        }
+
+        private static bool IsAlive(int pid)
+        {
+            try
             {
-                AttachedSessions.Add(session);
-                LastAttachAtMs = NowMs();
+                using (var process = Process.GetProcessById(pid))
+                    return !process.HasExited;
             }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        // A crashed Editor sends no detach: without this a call waited out the whole hold deadline.
+        private static void ReleaseCallsOfExitedUnity()
+        {
+            Log("Unity (pid " + UnityPid + ") has gone; releasing " + Pending.Count + " call(s)");
+            UnityPid = 0;
+            UnityExited = true;
+            AttachedSessions.Clear();
+            LastAttachAtMs = 0;
+            if (WaitingPull != null)
+            {
+                SafeClose(WaitingPull.Client);
+                WaitingPull = null;
+            }
+
+            foreach (var pending in Pending.Values)
+            {
+                try
+                {
+                    // Redelivered: an earlier session had started it before its domain reloaded.
+                    var ran = !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered;
+                    Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
+                        BackendUnavailableBody(pending.Body, ran ? UnityExitedNotice : UnityNotRunningNotice, ran));
+                }
+                catch
+                {
+                }
+                SafeClose(pending.Client);
+            }
+
+            Pending.Clear();
+            Queue.Clear();
         }
 
         private static void HandleDetach(string session)
@@ -536,7 +609,7 @@ namespace KitWright.UnityMcp.Broker
                     Queue.Remove(reqId);
                     try
                     {
-                        WriteBackendUnavailableResponse(pending.Stream, pending.Body);
+                        AnswerBackendUnavailable(pending);
                     }
                     catch
                     {
@@ -563,7 +636,7 @@ namespace KitWright.UnityMcp.Broker
                                     NowMs() - LastAttachAtMs <= ReloadGraceMs;
                     if (!heldForReload)
                     {
-                        WriteBackendUnavailableResponse(stream, body);
+                        WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(), BackendUnavailableBody(body));
                         SafeClose(client);
                         return;
                     }
@@ -576,27 +649,12 @@ namespace KitWright.UnityMcp.Broker
                     Stream = stream,
                     Body = body ?? string.Empty,
                     EnqueuedAt = NowMs(),
-                    // Unity resolves the owning process from this port for its client approval
-                    // gate; this process cannot reference the package assembly to do it here.
-                    ClientPort = ClientPortOf(client),
                     AcceptsSse = acceptsSse,
                     HeldForReload = heldForReload,
                     McpSession = mcpSession ?? string.Empty
                 };
                 Queue.Add(reqId);
                 TryDispatch();
-            }
-        }
-
-        private static int ClientPortOf(TcpClient client)
-        {
-            try
-            {
-                return ((IPEndPoint)client.Client.RemoteEndPoint).Port;
-            }
-            catch
-            {
-                return 0;
             }
         }
 
@@ -640,6 +698,15 @@ namespace KitWright.UnityMcp.Broker
             var waiter = WaitingPull;
             WaitingPull = null;
 
+            // A domain reload aborts the pull without a detach, so a waiter can be dead for up to
+            // PullTimeoutMs. Keep the requests for the session that pulls next.
+            if (!IsOpen(waiter.Client))
+            {
+                SafeClose(waiter.Client);
+                HoldQueueForReload();
+                return;
+            }
+
             while (Queue.Count > 0)
             {
                 var reqId = Queue[0];
@@ -652,30 +719,31 @@ namespace KitWright.UnityMcp.Broker
                 if (!string.IsNullOrEmpty(pending.ActiveSession))
                     continue;
 
+                if (!IsOpen(pending.Client))
+                {
+                    Log("#" + reqId + " dropped: the client left before it was dispatched");
+                    Pending.Remove(reqId);
+                    SafeClose(pending.Client);
+                    continue;
+                }
+
                 var headers = BrokerHeaderLine() +
                               ReqIdHeader + ": " + reqId + "\r\n" +
                               RedeliveryHeader + ": " + (pending.Redelivered ? "1" : "0") + "\r\n" +
                               AcceptSseHeader + ": " + (pending.AcceptsSse ? "1" : "0") + "\r\n" +
-                              ClientPortHeader + ": " + pending.ClientPort + "\r\n" +
+                              AgeHeader + ": " + (NowMs() - pending.EnqueuedAt) + "\r\n" +
                               McpSessionHeader + ": " + (pending.McpSession ?? string.Empty) + "\r\n";
                 try
                 {
                     WriteResponse(waiter.Stream, 200, "OK", "application/json; charset=utf-8", headers, pending.Body);
                     pending.ActiveSession = waiter.Session;
+                    pending.HeldForReload = false;
                 }
                 catch (Exception ex)
                 {
-                    Log("dispatch failed for #" + reqId + ": " + ex.Message);
-                    pending.ActiveSession = null;
-                    Pending.Remove(reqId);
-                    try
-                    {
-                        WriteBackendUnavailableResponse(pending.Stream, pending.Body);
-                    }
-                    catch
-                    {
-                    }
-                    SafeClose(pending.Client);
+                    Log("dispatch failed for #" + reqId + ", kept for the next pull: " + ex.Message);
+                    Queue.Insert(0, reqId);
+                    HoldQueueForReload();
                 }
                 finally
                 {
@@ -687,18 +755,48 @@ namespace KitWright.UnityMcp.Broker
             WaitingPull = waiter;
         }
 
+        private static void HoldQueueForReload()
+        {
+            foreach (var reqId in Queue)
+            {
+                PendingRequest pending;
+                if (Pending.TryGetValue(reqId, out pending) && !pending.Redelivered)
+                    pending.HeldForReload = true;
+            }
+        }
+
+        // Readable with nothing to read is how a socket reports that its peer closed it.
+        private static bool IsOpen(TcpClient client)
+        {
+            try
+            {
+                return !(client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static void SweepLoop()
         {
+            var lastTick = NowMs();
             while (!Stopping)
             {
                 Thread.Sleep(1000);
                 lock (Gate)
                 {
                     var now = NowMs();
+                    // A machine that slept is not an Editor that went silent.
+                    if (now - lastTick > 60000)
+                        LastActivityMs = now;
+                    lastTick = now;
+
+                    if (UnityPid > 0 && !IsAlive(UnityPid))
+                        ReleaseCallsOfExitedUnity();
 
                     // A live Unity long-polls every ~25s, so total HTTP silence for this long
                     // means Unity crashed or is gone -- self-terminate instead of orphaning.
-                    // (Crash leaves ghost sessions in AttachedSessions, so don't check that.)
                     // A held request is the exception: Unity went quiet because it is busy with
                     // the work we handed it, and exiting there throws away the answer the caller
                     // is still waiting for. Pending always drains -- the two sweeps below expire
@@ -724,7 +822,7 @@ namespace KitWright.UnityMcp.Broker
                     foreach (var item in Pending)
                     {
                         if (item.Value.HeldForReload && string.IsNullOrEmpty(item.Value.ActiveSession) &&
-                            now - LastAttachAtMs > ReloadGraceMs)
+                            now - Math.Max(LastAttachAtMs, item.Value.EnqueuedAt) > ReloadGraceMs)
                             abandoned.Add(item.Key);
                     }
 
@@ -735,7 +833,7 @@ namespace KitWright.UnityMcp.Broker
                         Queue.Remove(reqId);
                         try
                         {
-                            WriteBackendUnavailableResponse(pending.Stream, pending.Body);
+                            AnswerBackendUnavailable(pending);
                         }
                         catch
                         {
@@ -757,7 +855,7 @@ namespace KitWright.UnityMcp.Broker
                         Queue.Remove(reqId);
                         try
                         {
-                            WriteResponse(pending.Stream, 504, "Gateway Timeout", "application/json",
+                            Answer(pending, 504, "Gateway Timeout", "application/json",
                                 null, "{\"error\":\"broker_hold_deadline_exceeded\"}");
                         }
                         catch
@@ -765,6 +863,9 @@ namespace KitWright.UnityMcp.Broker
                         }
                         SafeClose(pending.Client);
                     }
+
+                    foreach (var item in Pending)
+                        KeepStreamAlive(item.Value, now);
                 }
             }
         }
@@ -875,22 +976,81 @@ namespace KitWright.UnityMcp.Broker
             stream.Flush();
         }
 
-        private static void WriteBackendUnavailableResponse(NetworkStream stream, string requestBody)
+        private static void KeepStreamAlive(PendingRequest pending, long now)
+        {
+            if (!pending.AcceptsSse || now - pending.EnqueuedAt < StreamAfterMs || now - pending.StreamBeatAt < StreamBeatMs ||
+                ExtractTopLevelLiteral(pending.Body, "method") != "\"tools/call\"")
+                return;
+
+            var opening = pending.StreamBeatAt == 0
+                ? "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+                : string.Empty;
+            pending.StreamBeatAt = now;
+            try
+            {
+                WriteText(pending.Stream, opening + ": working\n\n");
+            }
+            catch
+            {
+                // The client left. Dispatch drops the request if it is still queued; a push to it fails and is logged.
+            }
+        }
+
+        private static void Answer(PendingRequest pending, int status, string reason, string contentType,
+            string extraHeaders, string body)
+        {
+            if (pending.StreamBeatAt == 0)
+            {
+                WriteResponse(pending.Stream, status, reason, contentType, extraHeaders, body);
+                return;
+            }
+
+            if (contentType.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteText(pending.Stream, body);
+                return;
+            }
+
+            // The status line went out with the stream, so a refusal has to arrive as the call's own error.
+            if (status != 200)
+                body = "{\"jsonrpc\":\"2.0\",\"id\":" + ExtractTopLevelLiteral(pending.Body, "id") +
+                       ",\"error\":{\"code\":-32000,\"message\":\"" + EscapeJson("HTTP " + status + " " + reason + ": " + body) + "\"}}";
+            // A line break in JSON is only ever layout, and it would end the event's data line.
+            WriteText(pending.Stream, "data: " + body.Replace("\r", "").Replace("\n", "") + "\n\n");
+        }
+
+        private static void WriteText(NetworkStream stream, string text)
+        {
+            var bytes = Encoding.UTF8.GetBytes(text);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush();
+        }
+
+        private static void AnswerBackendUnavailable(PendingRequest pending)
+        {
+            Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(), BackendUnavailableBody(pending.Body));
+        }
+
+        private static string BackendUnavailableBody(string requestBody)
+        {
+            return BackendUnavailableBody(requestBody, UnityExited ? UnityNotRunningNotice : BackendReloadingNotice, false);
+        }
+
+        private static string BackendUnavailableBody(string requestBody, string toolNotice, bool isError)
         {
             var idLiteral = ExtractTopLevelLiteral(requestBody, "id");
 
             // A tool call that lands mid-reload is a wait, not a failure, so it comes back as
             // ordinary tool output telling the agent to retry. Protocol calls (initialize,
             // tools/list) still error: a fake result for those would corrupt the handshake.
-            var body = ExtractTopLevelLiteral(requestBody, "method") == "\"tools/call\""
+            return ExtractTopLevelLiteral(requestBody, "method") == "\"tools/call\""
                 ? "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral +
-                  ",\"result\":{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"" +
-                  EscapeJson(BackendReloadingNotice) + "\"}]}}"
+                  ",\"result\":{\"isError\":" + (isError ? "true" : "false") + ",\"content\":[{\"type\":\"text\",\"text\":\"" +
+                  EscapeJson(toolNotice) + "\"}]}}"
                 : "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral +
                   ",\"error\":{\"code\":" + BackendUnavailableCode +
                   ",\"message\":\"" + EscapeJson(BackendUnavailableMessage) +
                   "\",\"data\":{\"retryable\":true,\"reason\":\"unity_backend_reloading\"}}}";
-            WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(), body);
         }
 
         private static string ExtractTopLevelLiteral(string json, string property)

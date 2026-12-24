@@ -50,6 +50,13 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("SCENE_EXISTS", SceneFunctions.CreateNewScene("Occupied", TestFolder).ToString());
         }
 
+        // OpenScene throws on such a file, after the open scenes were saved or lost their unsaved changes.
+        [Test]
+        public void OpenScene_OfAFileThatIsNoSceneIsRefusedFirst()
+        {
+            StringAssert.Contains("NOT_A_SCENE", SceneFunctions.OpenScene("Packages/manifest.json", save_first: false));
+        }
+
         [Test]
         public void CreateNewScene_UnknownTemplate_IsRefusedBeforeAnySceneIsMade()
         {

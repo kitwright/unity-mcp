@@ -77,6 +77,18 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Json(UnityCliSettingsFunctions.SetRuntimePipelineSettings("{\"port\":0}", dry_run: true)).ContainsKey("success"));
         }
 
+        // Both were skipped, and the answer was a success with nothing applied.
+        [Test]
+        public void SettingsTools_RefuseAnUnknownKeyAndAValueOfTheWrongType()
+        {
+            Error(UnityCliSettingsFunctions.SetTimeSettings("{\"timescale\":2}", dry_run: true), "UNKNOWN_SETTING");
+            Error(UnityCliSettingsFunctions.SetPlayerSettings("{\"version\":\"1.0\"}", dry_run: true), "UNKNOWN_SETTING");
+            Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":\"abc\"}", dry_run: true), "INVALID_PARAM");
+            Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":1.5}", dry_run: true), "INVALID_PARAM");
+            Error(UnityCliSettingsFunctions.SetBuildSettings("{\"developmentBuild\":\"true\"}", dry_run: true), "INVALID_PARAM");
+            Error(UnityCliSettingsFunctions.SetTagsLayers("{\"addTags\":\"KwTag\"}", dry_run: true), "INVALID_PARAM");
+        }
+
         [Test]
         public void TagsAndLayers_AreAddedAndRemovedThroughTheTypedTool()
         {

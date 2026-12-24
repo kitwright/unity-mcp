@@ -291,6 +291,240 @@ namespace KitWright.Editor
             }
         }
 
+        // A domain reload aborts the long poll without a detach, so the broker still holds the dead
+        // pull when the next call comes in.
+        [UnityTest]
+        public IEnumerator BrokerTransport_KeepsACallForTheNextSessionWhenThePullDiedInAReload()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            MCPBrokerClientTransport transport = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+
+                SendRawAndLeave(port, "GET " + MCPBrokerProtocol.PullPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                                      MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                                      MCPBrokerProtocol.SessionHeader + ": reloading\r\n\r\n");
+                yield return new WaitForSecondsRealtime(0.25f);
+
+                const string abandonedBody =
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"gone\",\"method\":\"tools/call\",\"params\":{\"name\":\"abandoned\",\"arguments\":{}}}";
+                SendRawAndLeave(port, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: " + abandonedBody.Length +
+                                      "\r\n\r\n" + abandonedBody);
+                yield return new WaitForSecondsRealtime(0.25f);
+
+                var sentAt = DateTime.UtcNow;
+                var call = SendToolCallBodyAsync(port, "execute_code");
+                yield return new WaitForSecondsRealtime(1f);
+                Assert.IsFalse(call.IsCompleted, "the call was answered although no session had run it");
+
+                var received = new List<MCPRequest>();
+                transport = new MCPBrokerClientTransport(port, connection.Token);
+                transport.OnRequestReceived += (request, sendResponse) =>
+                {
+                    lock (received)
+                        received.Add(request);
+                    sendResponse(CreateToolTextResponse(request.Id, "served"));
+                };
+                var start = transport.StartAsync();
+                yield return WaitForTask(start);
+                yield return WaitForTask(call, 8f);
+
+                Assert.That(call.Result, Does.Contain("served"));
+                Assert.AreEqual(1, received.Count, "a call whose client had left was run anyway");
+                Assert.IsFalse(received[0].IsBrokerRedelivery, "no session had this call, so it must run, not be reported as interrupted");
+                Assert.That(received[0].BrokerEnqueuedAtUtc, Is.EqualTo(sentAt).Within(TimeSpan.FromMilliseconds(700)));
+            }
+            finally
+            {
+                transport?.Dispose();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        // Claude Code drops a POST that has had no response headers for 60 s, so a slow call gets them early.
+        [UnityTest]
+        public IEnumerator BrokerTransport_OpensAStreamForACallThatTakesLong()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            MCPBrokerClientTransport transport = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+
+                Action finish = null;
+                transport = new MCPBrokerClientTransport(port, connection.Token);
+                transport.OnRequestReceived += (request, sendResponse) =>
+                    finish = () => sendResponse(CreateToolTextResponse(request.Id, "slow result"));
+                yield return WaitForTask(transport.StartAsync());
+
+                using (var client = new HttpClient())
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/"))
+                {
+                    request.Headers.Add("Accept", "application/json, text/event-stream");
+                    request.Content = new StringContent(
+                        "{\"jsonrpc\":\"2.0\",\"id\":\"slow\",\"method\":\"tools/call\",\"params\":{\"name\":\"slow\",\"arguments\":{}}}",
+                        Encoding.UTF8, "application/json");
+
+                    var headers = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                    yield return WaitForTask(headers, 15f);
+                    Assert.AreEqual("text/event-stream", headers.Result.Content.Headers.ContentType.MediaType);
+
+                    Assert.IsNotNull(finish, "the call never reached the editor");
+                    finish();
+                    var body = headers.Result.Content.ReadAsStringAsync();
+                    yield return WaitForTask(body);
+                    var data = Array.Find(body.Result.Split('\n'), line => line.StartsWith("data: "));
+                    Assert.That(data, Does.Contain("slow result").And.Contain("\"id\":\"slow\""));
+                }
+            }
+            finally
+            {
+                transport?.Dispose();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        // A crashed Editor sends no detach, and its calls used to wait half an hour for it to come back.
+        [UnityTest]
+        public IEnumerator BrokerTransport_AnswersCallsOnceTheEditorProcessIsGone()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+
+                SendRawAndLeave(port, "GET " + MCPBrokerProtocol.PullPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                                      MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                                      MCPBrokerProtocol.UnityPidHeader + ": 999999999\r\n" +
+                                      MCPBrokerProtocol.SessionHeader + ": crashed\r\n\r\n");
+
+                var call = SendToolCallBodyAsync(port, "get_scene_info");
+                yield return WaitForTask(call, 8f);
+                Assert.That(call.Result, Does.Contain("not running"));
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BrokerTransport_ReportsABrokerThatIsGone()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            MCPBrokerClientTransport transport = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+
+                var lost = 0;
+                transport = new MCPBrokerClientTransport(port, connection.Token);
+                transport.OnBrokerLost += () => Interlocked.Increment(ref lost);
+                yield return WaitForTask(transport.StartAsync());
+
+                MCPBrokerProcessManager.Stop(paths);
+                for (var i = 0; i < 60 && Volatile.Read(ref lost) == 0; i++)
+                    yield return new WaitForSecondsRealtime(0.5f);
+
+                Assert.AreEqual(1, lost, "nothing starts a new broker unless the transport says that the old one is gone");
+            }
+            finally
+            {
+                transport?.Dispose();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        // The port used to move by one on a package upgrade, which cut off every client that was connected.
+        [Test]
+        public void BrokerProcess_OfAnOlderProtocolIsReplacedOnItsOwnPort()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            Process old = null;
+
+            try
+            {
+                var mono = MCPBrokerProcessManager.ResolveMono(string.Empty);
+                Assume.That(!string.IsNullOrEmpty(mono), "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                MCPBrokerProcessManager.Stop(paths);
+                Assert.IsFalse(MCPBrokerProcessManager.HoldsPort(paths, port));
+
+                var exe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
+                old = Process.Start(new ProcessStartInfo
+                {
+                    FileName = mono,
+                    Arguments = MCPBrokerProcessManager.BuildSpawnArguments(exe, port, "oldtoken", "pin")
+                        .Replace("--protocol " + MCPBrokerProtocol.Version, "--protocol 1"),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                File.WriteAllText(paths.PidFilePath, old.Id + "\n" + port + "\noldtoken\n1\n");
+                for (var i = 0; i < 50 && !MCPBrokerProcessManager.HoldsPort(paths, port); i++) Thread.Sleep(100);
+
+                Assert.IsTrue(MCPBrokerProcessManager.HoldsPort(paths, port));
+                Assert.IsFalse(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out _));
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                Assert.AreNotEqual(old.Id, connection.Pid);
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                if (old != null && !old.HasExited) old.Kill();
+                old?.Dispose();
+                DeleteTempRoot(root);
+            }
+        }
+
+        private static void SendRawAndLeave(int port, string request)
+        {
+            using (var client = new TcpClient())
+            {
+                client.Connect(IPAddress.Loopback, port);
+                var bytes = Encoding.ASCII.GetBytes(request);
+                client.GetStream().Write(bytes, 0, bytes.Length);
+                Thread.Sleep(200);
+            }
+        }
+
         [UnityTest]
         public IEnumerator BrokerTransport_TellsToolCallsToRetryButErrorsProtocolCallsWhenBackendIsUnavailable()
         {
@@ -688,6 +922,22 @@ namespace KitWright.Editor
             Assert.NotNull(result);
             Assert.AreEqual(false, result["isError"]);
             Assert.That(JsonCodec.Serialize(result), Does.Contain("Compilation finished after reload."));
+        }
+
+        [Test]
+        public void BrokerRedeliveryResponse_IgnoresARecordOlderThanTheCall()
+        {
+            DomainReloadHandler.StoreRecoveryInfo("execute_code", MCPToolCallStatus.Success.ToString(), "an earlier call's outcome");
+
+            var request = Redelivery("execute_code");
+            request.BrokerEnqueuedAtUtc = DateTime.UtcNow.AddSeconds(1);
+            var stale = JsonCodec.Serialize(MCPServerService.TryCreateBrokerRedeliveryResponse(request).Result);
+            Assert.That(stale, Does.Not.Contain("an earlier call's outcome"));
+            Assert.That(stale, Does.Contain("was not re-run automatically"));
+
+            request.BrokerEnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-5);
+            Assert.That(JsonCodec.Serialize(MCPServerService.TryCreateBrokerRedeliveryResponse(request).Result),
+                Does.Contain("an earlier call's outcome"));
         }
 
         [Test]

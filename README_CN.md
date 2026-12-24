@@ -375,7 +375,7 @@ Unity 在 2026 年 7 月发布了 Unity CLI 与实验性的 `com.unity.pipeline`
 ## 内置工具
 
 <!-- tools-summary:start -->
-KitWright MCP for Unity 当前提供 **298 个工具函数，覆盖 36 个模块**（`core` profile 暴露其中 51 个）。
+KitWright MCP for Unity 当前提供 **298 个工具函数，覆盖 36 个模块**（`core` profile 暴露其中 53 个）。
 
 | 模块 | 工具数 | 模块 | 工具数 |
 |------|--------|------|--------|

@@ -8,6 +8,7 @@ using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -66,6 +67,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var go = Terrain.CreateTerrainGameObject(data);
             go.name = name;
+            StageUtility.PlaceGameObjectInCurrentStage(go);
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
             go.transform.position = pos;
 

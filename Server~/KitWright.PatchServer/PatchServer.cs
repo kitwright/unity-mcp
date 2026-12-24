@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -114,6 +115,7 @@ namespace KitWright.PatchServer
             foreach (var name in discovered.Where(HasAssetsSources)) Rebase(name);
             foreach (var name in discovered.Where(n => !assemblies.ContainsKey(n))) QueueBaseline(name);
             WriteStatus("ready");
+            FreeBaselineGarbage();
 
             while (true)
             {
@@ -140,6 +142,7 @@ namespace KitWright.PatchServer
                 while (compiled.TryDequeue(out var n)) names.Add(n);
                 foreach (var n in names.Where(n => assemblies.ContainsKey(n) || IsProjectAssembly(n))) Rebase(n);
                 WriteStatus("ready");
+                FreeBaselineGarbage();
             }
             if (rebaseRetries.Count > 0)
             {
@@ -201,6 +204,15 @@ namespace KitWright.PatchServer
             if (!assemblies.ContainsKey(name) && !rebaseRetries.ContainsKey(name)) Rebase(name);
             if (pendingBaselines.Count == 0) { pendingSources.Clear(); Log("every baseline is built"); }
             WriteStatus("ready");
+            FreeBaselineGarbage();
+        }
+
+        // The server then idles for minutes, and an idle process never collects what building the baselines left behind.
+        private void FreeBaselineGarbage()
+        {
+            if (pendingBaselines.Count > 0) return;
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
         }
 
         private FileSystemWatcher Watch(string folder)
@@ -340,7 +352,11 @@ namespace KitWright.PatchServer
             var image = Emit(build, out var errors);
             if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
             var dll = Path.Combine(root, "Library", "ScriptAssemblies", name + ".dll");
-            if (assemblies.TryGetValue(name, out var previous)) previous.Replaced = true;
+            if (assemblies.TryGetValue(name, out var previous))
+            {
+                previous.Replaced = true;
+                CancelVerification(previous);
+            }
             assemblies[name] = new Watched
             {
                 Name = name, Build = build, Baseline = image,
@@ -413,11 +429,14 @@ namespace KitWright.PatchServer
                 }
                 var text = File.Exists(full) ? ReadShared(full) : null;
                 if (owner.Edited.TryGetValue(full, out var previous) && previous == text) continue;
-                if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text) continue;
+                // A file saved after Unity's compile but before the baseline was read is already the baseline's text: Unity
+                // still has to compile it.
+                if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full)) continue;
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
                 owner.Edited[full] = text;
                 owner.Build.SetSource(full, text);
                 owner.EditStamp++;
+                CancelVerification(owner);
                 if (!touched.Contains(owner)) touched.Add(owner);
                 files.Add(Path.GetRelativePath(root, full).Replace('\\', '/'));
             }
@@ -439,7 +458,7 @@ namespace KitWright.PatchServer
                 {
                     WriteOutcome(new Dictionary<string, object>
                     {
-                        ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files,
+                        ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp,
                         ["message"] = $"{w.Name} was compiled before {w.Stale.Count} of its files were last saved; recompile it in Unity first",
                         ["details"] = w.Stale.Take(10).Select(f => Path.GetRelativePath(root, f)).ToList(),
                     });
@@ -469,7 +488,7 @@ namespace KitWright.PatchServer
                 if (note != null) Log($"slim fallback in {w.Name}: {note}");
                 if (result == null)
                 {
-                    WriteFailure(w, files, errors);
+                    WriteFailure(w, files, errors, mode);
                     continue;
                 }
 
@@ -479,20 +498,22 @@ namespace KitWright.PatchServer
             }
         }
 
-        private void WriteFailure(Watched w, List<string> files, List<string> errors)
+        // The Editor takes a fast patch back only for a "corrected" failure, and reports a verdict only while its baseline
+        // is the loaded one, so a failure carries both like any other outcome.
+        private void WriteFailure(Watched w, List<string> files, List<string> errors, string mode)
         {
             // The errors may come from the other assembly's new members, which this one is still compiled against the old of.
             var dependency = EditedDependency(w);
             WriteOutcome(dependency != null
                 ? new Dictionary<string, object>
                 {
-                    ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files,
+                    ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
                     ["message"] = $"{w.Name} does not compile against the loaded {dependency}, which has edits Unity has not compiled yet; recompile it in Unity",
                     ["details"] = errors.Take(20).ToList(),
                 }
                 : new Dictionary<string, object>
                 {
-                    ["verdict"] = "compile_error", ["assembly"] = w.Name, ["files"] = files,
+                    ["verdict"] = "compile_error", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
                     ["message"] = $"{errors.Count} compile error(s)", ["details"] = errors.Take(20).ToList(),
                 });
         }
@@ -544,6 +565,7 @@ namespace KitWright.PatchServer
             public (Microsoft.CodeAnalysis.Compilation compilation, Microsoft.CodeAnalysis.GeneratorDriver driver) Snapshot;
             public List<string> Files;
             public DateTime Due;
+            public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
         }
 
         private sealed class Correction
@@ -557,6 +579,7 @@ namespace KitWright.PatchServer
         private static readonly TimeSpan VerifyDelay = TimeSpan.FromMilliseconds(1500);
         private readonly object verifyGate = new object();
         private readonly Dictionary<Watched, Verification> verifications = new Dictionary<Watched, Verification>();
+        private Verification verifying;
         private readonly ConcurrentQueue<Correction> corrections = new ConcurrentQueue<Correction>();
         private readonly ManualResetEventSlim verifyWake = new ManualResetEventSlim(false);
         // Holder names of a verification build must not meet the ones of the outcomes the server numbers itself.
@@ -582,6 +605,17 @@ namespace KitWright.PatchServer
             verifyWake.Set();
         }
 
+        // An answer about edits that are no longer the current ones is thrown away, and building it takes seconds of
+        // every core from the build of the new ones.
+        private void CancelVerification(Watched w)
+        {
+            lock (verifyGate)
+            {
+                verifications.Remove(w);
+                if (verifying?.W == w) verifying.Cancel.Cancel();
+            }
+        }
+
         private void VerifyLoop()
         {
             while (true)
@@ -592,6 +626,7 @@ namespace KitWright.PatchServer
                     var now = DateTime.UtcNow;
                     next = verifications.Values.Where(v => v.Due <= now).OrderBy(v => v.Due).FirstOrDefault();
                     if (next != null) verifications.Remove(next.W);
+                    verifying = next;
                 }
                 if (next == null)
                 {
@@ -600,6 +635,7 @@ namespace KitWright.PatchServer
                     continue;
                 }
                 try { Verify(next); }
+                catch (OperationCanceledException) { }
                 catch (Exception e)
                 {
                     try { Log("verification failed: " + e); }
@@ -612,7 +648,8 @@ namespace KitWright.PatchServer
         {
             if (v.W.Replaced) return;
             var sw = Stopwatch.StartNew();
-            var image = v.W.Build.EmitSnapshot(v.Snapshot, out var diagnostics);
+            var image = v.W.Build.EmitSnapshot(v.Snapshot, v.Cancel.Token, out var diagnostics);
+            v.Cancel.Token.ThrowIfCancellationRequested();
             if (image == null)
             {
                 corrections.Enqueue(new Correction { Of = v, Errors = diagnostics.Select(Format).ToList(), Ms = sw.ElapsedMilliseconds });
@@ -637,7 +674,7 @@ namespace KitWright.PatchServer
                 // Edited again since, or rebuilt by Unity's compile: that state has an outcome of its own.
                 if (!assemblies.TryGetValue(w.Name, out var current) || current != w || w.EditStamp != c.Of.Stamp) continue;
                 WriteStatus("busy");
-                if (c.Result == null) WriteFailure(w, c.Of.Files, c.Errors);
+                if (c.Result == null) WriteFailure(w, c.Of.Files, c.Errors, "corrected");
                 else WriteResult(w, c.Result, c.Of.Files, "corrected", c.Ms);
                 WriteStatus("ready");
             }

@@ -76,7 +76,8 @@ namespace KitWright.Editor.Threading
 
             return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s, " +
                    $"so this call is queued and cannot run. {cause} " +
-                   "Bring Unity to the front and dismiss it, then retry. " +
+                   "Every call fails the same way until someone answers it, so do not retry or poll: stop and ask the " +
+                   "user to bring Unity to the front and dismiss it, and retry once they say it is done. " +
                    "The queued call is dropped rather than left to run once the editor resumes, so a " +
                    "retry applies it once - unless it had already started, which no cancellation stops.";
         }

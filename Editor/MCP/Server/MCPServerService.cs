@@ -623,8 +623,7 @@ namespace KitWright.Editor.MCP.Server
         // domain), fall forward to the next free port instead of failing to start.
         private int ResolveStartupPort(int basePort)
         {
-            if (_settings.MCPBrokerModeEnabled &&
-                MCPBrokerProcessManager.TryGetConnectionInfo(basePort, out _))
+            if (_settings.MCPBrokerModeEnabled && MCPBrokerProcessManager.HoldsPort(basePort))
             {
                 return basePort;
             }
@@ -674,7 +673,9 @@ namespace KitWright.Editor.MCP.Server
                 if (brokerReady &&
                     MCPBrokerProcessManager.TryGetConnectionInfo(startupPort, out var broker))
                 {
-                    return new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
+                    var transport = new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
+                    transport.OnBrokerLost += () => _threadHelper.ExecuteOnEditorThreadAsync(() => RestartAfterLosingTheBroker(transport));
+                    return transport;
                 }
 
                 Debug.LogWarning(
@@ -748,7 +749,8 @@ namespace KitWright.Editor.MCP.Server
             if (recovery != null &&
                 (string.IsNullOrEmpty(toolName) ||
                  string.Equals(recovery.ToolName, toolName, StringComparison.OrdinalIgnoreCase)) &&
-                (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10)
+                (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10 &&
+                !(recovery.TimestampUtc < request.BrokerEnqueuedAtUtc))
             {
                 summary =
                     "Broker mode recovered a tool call that was interrupted by Unity domain reload.\n" +
@@ -810,6 +812,20 @@ namespace KitWright.Editor.MCP.Server
         private static int NormalizePort(int port)
         {
             return port > 0 && port <= 65535 ? port : 8765;
+        }
+
+        private bool RestartAfterLosingTheBroker(IMCPTransport lost)
+        {
+            lock (_lifecycleLock)
+            {
+                if (_disposed || !ReferenceEquals(_transport, lost))
+                    return false;
+            }
+
+            Debug.LogWarning("[KitWright MCP Server] The broker process has gone, starting another one.");
+            PreferredStartupPort = Port;
+            ScheduleRestart();
+            return true;
         }
 
         private void ScheduleRestart()

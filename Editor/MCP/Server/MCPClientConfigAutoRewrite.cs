@@ -216,7 +216,7 @@ namespace KitWright.Editor.MCP.Server
         {
             Debug.LogWarning(
                 $"[KitWright MCP Server] Left the '{ClientConfigPanel.ServerEntryName}' entry in '{configPath}' alone: " +
-                $"'{existingUrl}' is pinned to a different project. If this project moved, press Configure to claim " +
+                $"'{ServerToken.Redact(existingUrl)}' is pinned to a different project. If this project moved, press Configure to claim " +
                 "the entry for its current path.");
         }
 

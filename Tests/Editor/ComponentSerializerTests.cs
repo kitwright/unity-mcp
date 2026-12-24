@@ -631,6 +631,36 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Members left out were written as 0, so {"a":0.5} made a white light black and answered success.
+        [Test]
+        public void WriteProperties_AColorWithAMissingOrMisspeltMemberIsRefused()
+        {
+            var go = new GameObject("KwPartialColor");
+            try
+            {
+                var light = go.AddComponent<Light>();
+                light.color = Color.white;
+
+                var results = ComponentSerializer.WriteProperties(light, new JObject
+                {
+                    ["m_Color"] = new JObject { ["a"] = 0.5f },
+                    ["color"] = new JObject { ["R"] = 1, ["g"] = 0, ["b"] = 0 }
+                });
+
+                Assert.IsFalse(results[0].Success);
+                Assert.IsFalse(results[1].Success);
+                Assert.AreEqual(Color.white, light.color);
+
+                results = ComponentSerializer.WriteProperties(light, new JObject { ["m_Color"] = new JObject { ["r"] = 1, ["g"] = 0, ["b"] = 0 } });
+                Assert.IsTrue(results[0].Success, results[0].Error);
+                Assert.AreEqual(Color.red, light.color);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void WriteProperties_NonFiniteVectorAndQuaternionAreRefusedWithoutTouchingTheTransform()
         {

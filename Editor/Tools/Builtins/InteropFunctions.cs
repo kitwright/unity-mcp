@@ -2,7 +2,6 @@
 
 using System;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
-using KitWright.Editor.Interop;
 using KitWright.Editor.Tools.Helpers;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -26,10 +25,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             try
             {
-                var hotReload = HotReload.IsSuppressingCompilation;
-                var engine = KitWrightEngine.GetStatus();
+                var hotReload = Interop.HotReload.IsSuppressingCompilation;
+                var engine = Interop.KitWrightEngine.GetStatus();
                 var engineOn = engine?.Value<bool>("suppresses_compilation") == true;
-                var plugins = engine == null ? new object[] { HotReload.GetStatus() } : new object[] { HotReload.GetStatus(), engine };
+                var plugins = engine == null ? new object[] { Interop.HotReload.GetStatus() } : new object[] { Interop.HotReload.GetStatus(), engine };
                 return Response.Success(
                     hotReload
                         ? "A code-patching plugin is active: it detours refresh/compile, so editor scripts cannot start a Unity compilation. Ordinary method-body edits are hot-patched; for a change it cannot patch (const values, signatures, new types, lambda closures, attributes, field initializers) it runs its own full recompile, so read the timeline below rather than assuming either outcome."

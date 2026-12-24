@@ -301,7 +301,25 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        /// <summary>
+        /// Whether the port is held by the broker this project started, of whatever protocol version: only it knows the
+        /// recorded token. One left from before a package upgrade is replaced on its port, where every client expects it.
+        /// </summary>
+        internal static bool HoldsPort(int port) => HoldsPort(DefaultPaths, port);
+
+        internal static bool HoldsPort(MCPBrokerRuntimePaths paths, int port) =>
+            TryReadState(paths.PidFilePath, out var state) && state.Port == port && TryReadHealth(port, state.Token, out _);
+
         internal static bool TryProbeBroker(int port, string token, out BrokerHealth health)
+        {
+            if (TryReadHealth(port, token, out health) && health.Protocol == MCPBrokerProtocol.Version)
+                return true;
+
+            health = null;
+            return false;
+        }
+
+        private static bool TryReadHealth(int port, string token, out BrokerHealth health)
         {
             health = null;
             if (port <= 0 || string.IsNullOrEmpty(token))
@@ -324,10 +342,6 @@ namespace KitWright.Editor.MCP.Server
                     if (response.StatusCode != HttpStatusCode.OK)
                         return false;
 
-                    if (!string.Equals(response.Headers[MCPBrokerProtocol.BrokerHeader],
-                            MCPBrokerProtocol.Version.ToString(), StringComparison.Ordinal))
-                        return false;
-
                     var json = reader.ReadToEnd();
                     var dict = JsonCodec.Deserialize(json) as Dictionary<string, object>;
                     if (dict == null)
@@ -342,7 +356,6 @@ namespace KitWright.Editor.MCP.Server
                     };
 
                     return string.Equals(health.Name, MCPBrokerProtocol.Name, StringComparison.Ordinal) &&
-                           health.Protocol == MCPBrokerProtocol.Version &&
                            health.Pid > 0;
                 }
             }
@@ -404,9 +417,12 @@ namespace KitWright.Editor.MCP.Server
                 Directory.CreateDirectory(paths.CacheDirectory);
                 var cacheSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.cs");
                 var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
+                // The source the exe was built from, written only after a good build. Not the file dates: a package
+                // unpacked before this exe was built carries an older date than the exe of the version it replaces.
+                var builtSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.built.txt");
 
-                if (File.Exists(cacheExe) &&
-                    File.GetLastWriteTimeUtc(cacheExe) >= File.GetLastWriteTimeUtc(paths.SourcePath))
+                if (File.Exists(cacheExe) && File.Exists(builtSource) &&
+                    File.ReadAllText(builtSource) == File.ReadAllText(paths.SourcePath))
                 {
                     return cacheExe;
                 }
@@ -464,6 +480,7 @@ namespace KitWright.Editor.MCP.Server
                     }
                 }
 
+                File.Copy(cacheSource, builtSource, true);
                 return cacheExe;
             }
             catch (Exception ex)

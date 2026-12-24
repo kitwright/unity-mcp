@@ -57,6 +57,8 @@ namespace KitWright.Editor.MCP.Server
             "request_recompile",
             "get_compilation_errors",
             "get_reload_recovery_status",
+            "run_tests",
+            "get_test_job",
             "enter_play_mode",
             "exit_play_mode",
             "save_scene",
