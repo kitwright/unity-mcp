@@ -140,6 +140,19 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(0.1f, condition.threshold, 0.0001f);
         }
 
+        [Test]
+        public void AddAnimatorTransition_WithExitTimeWaitsForTheWholeClip()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Attack");
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Idle");
+
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "Attack", "Idle", has_exit_time: true);
+
+            var transition = FindState(StateMachine(), "Attack").transitions.Single();
+            Assert.IsTrue(transition.hasExitTime);
+            Assert.AreEqual(1f, transition.exitTime, 0.0001f);
+        }
+
         // Unity drops a condition naming an unknown parameter without a word, leaving a transition that
         // never fires. Refusing the call is the whole reason the guard exists.
         [Test]

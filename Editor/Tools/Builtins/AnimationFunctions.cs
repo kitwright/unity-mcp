@@ -429,6 +429,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             transition.hasExitTime = has_exit_time;
+            // AddTransition leaves the raw default, which is short of the clip's end.
+            if (has_exit_time) transition.exitTime = 1f;
             transition.duration = duration;
 
             if (parsedConditions != null)
