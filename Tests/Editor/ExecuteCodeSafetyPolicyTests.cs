@@ -121,24 +121,6 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void HintForCompileErrors_NamesTheCommandSignatureAndStaysQuietOtherwise()
-        {
-            var wrongSignature = new[]
-            {
-                new ScriptCompilationError
-                {
-                    code = "CS0738",
-                    text = "'A' does not implement interface member 'IKitWrightCommand.Execute(ExecutionContext)'."
-                }
-            };
-            var unrelated = new[] { new ScriptCompilationError { code = "CS0103", text = "The name 'x' does not exist" } };
-
-            StringAssert.Contains("void Execute(ExecutionContext ctx)",
-                ScriptExecutionFunctions.HintForCompileErrors(wrongSignature));
-            Assert.IsNull(ScriptExecutionFunctions.HintForCompileErrors(unrelated));
-        }
-
-        [Test]
         public void ReachableProjectNamespaceUsings_AreDerivedFromLoadedScriptAssemblies()
         {
             var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));

@@ -513,6 +513,74 @@ namespace KitWright.Editor.Tools.Builtins
                 .ToArray();
         }
 
+        internal static IReadOnlyList<Type> TypesNamed(string shortName)
+        {
+            EnsureIndex();
+            return ExactCase(shortName) ?? (IReadOnlyList<Type>)Array.Empty<Type>();
+        }
+
+        /// <summary>Namespaces with a public extension method of that name; for any type when the receiver is not known.</summary>
+        internal static IEnumerable<string> NamespacesExtending(Type receiver, string method)
+        {
+            EnsureIndex();
+            return s_extensionMethods
+                .Where(m => m.Name == method && (receiver == null || ExtendsType(m, receiver)))
+                .Select(m => m.DeclaringType?.Namespace)
+                .Where(ns => ns != null)
+                .Distinct();
+        }
+
+        private static readonly HashSet<Type> CommonBases = new HashSet<Type>
+        {
+            typeof(object), typeof(ValueType), typeof(UnityEngine.Object), typeof(UnityEngine.Component),
+            typeof(UnityEngine.Behaviour), typeof(UnityEngine.MonoBehaviour), typeof(UnityEngine.ScriptableObject)
+        };
+
+        /// <summary>
+        /// The public members of a type and its own bases, the ones spelled most like <paramref name="member"/> first.
+        /// What every component or object has is left out.
+        /// </summary>
+        internal static List<string> MembersNear(Type type, string member)
+        {
+            // Reflecting over members of an open generic definition segfaults Mono.
+            if (type.ContainsGenericParameters)
+                return new List<string>();
+
+            var names = new HashSet<string>(type.IsEnum ? Enum.GetNames(type) : Array.Empty<string>());
+            var declaring = type.IsInterface ? type.GetInterfaces().Prepend(type) : BasesOf(type);
+            foreach (var m in type.IsEnum ? Enumerable.Empty<MemberInfo>() : declaring.SelectMany(t => t.GetMembers(DeclaredMembers)))
+            {
+                if (!(m is MethodBase method && method.IsSpecialName) && !IsObsolete(m))
+                    names.Add(m is MethodInfo ? m.Name + "()" : m.Name);
+            }
+
+            return names.OrderByDescending(name => SharedRun(name, member)).ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static IEnumerable<Type> BasesOf(Type type)
+        {
+            yield return type;
+            for (var t = type.BaseType; t != null && !CommonBases.Contains(t); t = t.BaseType)
+                yield return t;
+        }
+
+        private static int SharedRun(string a, string b)
+        {
+            var longest = 0;
+            for (var i = 0; i < a.Length; i++)
+            {
+                for (var j = 0; j < b.Length; j++)
+                {
+                    var run = 0;
+                    while (i + run < a.Length && j + run < b.Length && char.ToUpperInvariant(a[i + run]) == char.ToUpperInvariant(b[j + run]))
+                        run++;
+                    longest = Math.Max(longest, run);
+                }
+            }
+
+            return longest < 3 ? 0 : longest;
+        }
+
         private static object Header(Type type, object extra)
         {
             var header = new Dictionary<string, object>

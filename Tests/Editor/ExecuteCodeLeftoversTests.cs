@@ -144,6 +144,91 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual("7", (string)answer["data"]["result"], answer.ToString());
         }
 
+        // Each of these used to cost the caller a second call with the using it had left out.
+        [UnityTest]
+        public IEnumerator AMissingUsing_IsAddedWhenOnlyOneNamespaceFits()
+        {
+            foreach (var (code, usings, result) in new[]
+            {
+                ("public class Snippet { public static object Run() => new[] { 3, 1 }.OrderBy(x => x).First() + (int)Vector3.one.x; }",
+                    "System.Linq UnityEngine", "2"),
+                ("using System;\npublic class Snippet { public static object Run() => Object.ReferenceEquals(null, GameObject.Find(\"no such object\")) ? 1 : 0; }",
+                    "UnityEngine", "1"),
+                ("using System.Collections.Generic;\npublic class Snippet { static IEnumerator Steps() { yield return 5; }\n" +
+                 "public static object Run() { var steps = Steps(); steps.MoveNext(); return steps.Current; } }",
+                    "System.Collections", "5"),
+                ("return Regex.Replace(\"a1\", \"[a-z]\", \"\") + typeof(string).GetProperty(\"Length\", BindingFlags.Instance | BindingFlags.Public).Name;",
+                    "System.Reflection System.Text.RegularExpressions", "1Length")
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual(result, (string)answer["data"]["result"], answer.ToString());
+                CollectionAssert.AreEquivalent(usings.Split(' '), answer["data"]["added_usings"].Values<string>(), answer.ToString());
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AnErrorLeftAfterAddingAUsing_KeepsTheCallersLine()
+        {
+            foreach (var code in new[]
+            {
+                "public class Snippet {\npublic static object Run() { var o = GameObject.Find(\"x\");\n  return nothing; } }",
+                "var r = new Regex(\"x\");\n\n  return nothing;"
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var data = JObject.FromObject(task.Result)["data"];
+                Assert.AreEqual(1, data["added_usings"].Count(), data.ToString());
+                var error = data["errors"].Single();
+                Assert.AreEqual("CS0103 3:10", $"{error["code"]} {error["line"]}:{error["column"]}", data.ToString());
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ACompileError_SaysWhichNamesThereAre()
+        {
+            foreach (var (code, expected) in new[]
+            {
+                ("return Task.Delay(0) == null;", new[] { "System.Threading.Tasks.Task", " or UnityEditor.VersionControl.Task" }),
+                ("return new GameObject().tranform;", new[] { "GameObject has no tranform", "transform" }),
+                ("return new List<int>().Length;", new[] { "List<int> has no Length", "Count" }),
+                ("GateFitMode mode = 0; return mode;", new[] { "UnityEngine.Camera.GateFitMode" }),
+                ("ctx.Log(\"x\");", new[] { "IKitWrightCommand" })
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual("COMPILATION_FAILED", (string)answer["code"], answer.ToString());
+                Assert.IsNull(answer["data"]["added_usings"], answer.ToString());
+                foreach (var part in expected)
+                    StringAssert.Contains(part, (string)answer["hint"], answer.ToString());
+            }
+        }
+
+        [Test]
+        public void CompileErrorHint_NamesTheCommandSignature_AndStaysQuietAboutAVariable()
+        {
+            StringAssert.Contains("void Execute(ExecutionContext ctx)", CompileErrorHelp.Hint(string.Empty, new[]
+            {
+                new ScriptCompilationError
+                {
+                    code = "CS0738",
+                    text = "'A' does not implement interface member 'IKitWrightCommand.Execute(ExecutionContext)'."
+                }
+            }));
+            Assert.IsNull(CompileErrorHelp.Hint("return x;", new[]
+            {
+                new ScriptCompilationError { code = "CS0103", text = "The name 'x' does not exist", line = 1, column = 8 }
+            }));
+        }
+
         [UnityTest]
         public IEnumerator ACleanCommandsAnswer_HoldsNothingEmptyButWhatItReturned()
         {

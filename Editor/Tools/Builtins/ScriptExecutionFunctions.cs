@@ -600,21 +600,22 @@ namespace KitWright.Editor.Tools.Builtins
             SnippetPlacement placement = default, TimeSpan? loopBudget = null,
             System.Threading.CancellationToken cancellation = default)
         {
-            var compilation = ScriptCompilerPipeline.Compile(LoopGuardInjector.Inject(code));
+            var source = LoopGuardInjector.Inject(code);
+            var compilation = CompileAddingUsings(ref source, ref placement, out var addedUsings);
             if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
             {
-                var errors = compilation.Errors.Select(placement.ToSnippet).ToList();
-                var hint = HintForCompileErrors(errors);
+                var data = new Dictionary<string, object>
+                {
+                    ["compiler"] = compilation.CompilerName,
+                    ["errors"] = compilation.Errors.Select(placement.ToSnippet).ToList()
+                };
+                if (addedUsings.Count > 0)
+                    data["added_usings"] = addedUsings;
                 // The attempts only say something when one compiler failed over to another; a lone
                 // Roslyn attempt repeated what "compiler" already says, on every compile error.
-                return compilation.Attempts.Count > 1
-                    ? Response.Error("COMPILATION_FAILED", new
-                    {
-                        compiler = compilation.CompilerName,
-                        errors,
-                        compiler_attempts = compilation.Attempts
-                    }, hint)
-                    : Response.Error("COMPILATION_FAILED", new { compiler = compilation.CompilerName, errors }, hint);
+                if (compilation.Attempts.Count > 1)
+                    data["compiler_attempts"] = compilation.Attempts;
+                return Response.Error("COMPILATION_FAILED", data, CompileErrorHelp.Hint(source, compilation.Errors));
             }
 
             if (compilation.Status != ScriptCompilationStatus.Success || compilation.Assembly == null)
@@ -652,6 +653,7 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     Assembly = compilation.Assembly,
                     Compiler = compilation.CompilerName,
+                    AddedUsings = addedUsings,
                     Warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList()
                 });
             }
@@ -661,10 +663,48 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        private const int MaxUsingRounds = 3;
+
+        // A name with one possible namespace does not cost the caller a round trip. More than one round because a name is
+        // looked for in the members of a type only once that type is found.
+        private static ScriptCompilationResult CompileAddingUsings(
+            ref string source, ref SnippetPlacement placement, out List<string> added)
+        {
+            added = new List<string>();
+            var compilation = ScriptCompilerPipeline.Compile(source);
+            for (var round = 0; round < MaxUsingRounds && compilation.Status == ScriptCompilationStatus.CompilationFailed; round++)
+            {
+                var missing = CompileErrorHelp.MissingNamespaces(source, compilation.Errors);
+                if (missing.Count == 0)
+                    break;
+
+                var namespaces = missing.Select(found => found.Namespace).Distinct().ToList();
+                var usings = string.Concat(namespaces.Select(ns => $"using {ns};\n"));
+                if (NeedsObjectAlias(usings + source))
+                    usings = "using Object = UnityEngine.Object;\n" + usings;
+                var lines = usings.Count(c => c == '\n');
+
+                var retry = ScriptCompilerPipeline.Compile(usings + source);
+                bool IsStillThere(ScriptCompilationError error) => retry.Errors.Any(e =>
+                    e.code == error.code && e.line == error.line + lines && e.column == error.column);
+                if (retry.Status != ScriptCompilationStatus.Success &&
+                    (retry.Status != ScriptCompilationStatus.CompilationFailed || missing.All(found => IsStillThere(found.Error))))
+                    break;
+
+                compilation = retry;
+                source = usings + source;
+                placement = placement.Below(lines);
+                added.AddRange(namespaces);
+            }
+
+            return compilation;
+        }
+
         private sealed class CompiledSnippet
         {
             public Assembly Assembly;
             public string Compiler;
+            public List<string> AddedUsings;
             public List<ScriptCompilationError> Warnings;
 
             // Only what has something to say: a clean command's answer carried seven empty fields on every call.
@@ -675,6 +715,7 @@ namespace KitWright.Editor.Tools.Builtins
                 foreach (var (name, value) in fields.Concat(new (string, object)[]
                 {
                     ("compiler", Compiler),
+                    ("added_usings", AddedUsings),
                     ("warnings", Capped(Warnings)),
                     ("warning_count", Warnings.Count > MaxWarnings ? (object)Warnings.Count : null)
                 }))
@@ -945,6 +986,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return new SnippetPlacement(linesBefore, at - lineStart, snippetLines);
             }
 
+            internal SnippetPlacement Below(int lines) => new SnippetPlacement(_linesBefore + lines, _firstLineIndent, _snippetLines);
+
             // The wrapper adds code after a bare body too (its trailing "return null;" is unreachable behind the
             // snippet's own return, CS0162), so a mapped line past the snippet is not the caller's either.
             internal bool IsInSnippet(ScriptCompilationError mapped) =>
@@ -994,16 +1037,7 @@ namespace KitWright.Editor.Tools.Builtins
                 ? string.Empty
                 : "using Object = UnityEngine.Object;";
             var awaits = Regex.IsMatch(CommentsAndLiterals.Replace(code, " "), @"\bawait\b");
-            return $@"using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Text;
-using UnityEngine;
-using UnityEngine.SceneManagement;
-using UnityEditor;
-using UnityEditor.SceneManagement;
+            return $@"{string.Join("\n", CompileErrorHelp.CommonNamespaces.Select(ns => $"using {ns};"))}
 {objectAlias}
 using {KitWrightScriptingNamespace};
 {projectUsings}
@@ -1151,18 +1185,6 @@ public static class {className}
                    Regex.IsMatch(code, @"^\s*using\s+System\s*;", RegexOptions.Multiline) &&
                    Regex.IsMatch(code, @"^\s*using\s+UnityEngine\s*;", RegexOptions.Multiline) &&
                    !Regex.IsMatch(code, @"^\s*using\s+Object\s*=", RegexOptions.Multiline);
-        }
-
-        internal static string HintForCompileErrors(IEnumerable<ScriptCompilationError> errors)
-        {
-            foreach (var error in errors)
-            {
-                if ((error.code == "CS0535" || error.code == "CS0738") &&
-                    error.text != null && error.text.Contains("IKitWrightCommand"))
-                    return "IKitWrightCommand requires `void Execute(ExecutionContext ctx)`; return data through ctx.ReturnValue.";
-            }
-
-            return null;
         }
 
         internal static bool UsesUnqualifiedIKitWrightCommand(string code)

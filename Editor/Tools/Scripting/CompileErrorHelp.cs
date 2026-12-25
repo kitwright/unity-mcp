@@ -1,0 +1,247 @@
+// Copyright (C) KitWright. Licensed under MIT.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using KitWright.Editor.Tools.Builtins;
+
+namespace KitWright.Editor.Tools.Scripting
+{
+    /// <summary>
+    /// What the loaded assemblies know about a snippet's compile errors: the namespace an unknown name needs, and the
+    /// names a type does have. Without it each of those costs the caller another round trip.
+    /// </summary>
+    internal static class CompileErrorHelp
+    {
+        private const int MaxHints = 3;
+        private const int MaxMembers = 40;
+        private const int MaxNestedTypes = 5;
+
+        private const string CommandShape =
+            "IKitWrightCommand requires `void Execute(ExecutionContext ctx)`; return data through ctx.ReturnValue.";
+
+        /// <summary>What a bare body imports. Of several types with one name, the one found there is the one a snippet means.</summary>
+        internal static readonly string[] CommonNamespaces =
+        {
+            "System", "System.Collections", "System.Collections.Generic", "System.IO", "System.Linq", "System.Text",
+            "UnityEngine", "UnityEngine.SceneManagement", "UnityEditor", "UnityEditor.SceneManagement"
+        };
+
+        /// <summary>The errors that an import would fix, each with the namespace to import; only where that is certain.</summary>
+        internal static List<(ScriptCompilationError Error, string Namespace)> MissingNamespaces(
+            string source, IEnumerable<ScriptCompilationError> errors) =>
+            Try(() => errors.Select(error => (error, MissingNamespace(source, error))).Where(found => found.Item2 != null).ToList())
+            ?? new List<(ScriptCompilationError, string)>();
+
+        /// <summary>What the caller most likely meant, or null when there is nothing to say.</summary>
+        internal static string Hint(string source, IEnumerable<ScriptCompilationError> errors)
+        {
+            var hints = Try(() => errors.Select(error => HintFor(source, error)).Where(hint => hint != null).Distinct().Take(MaxHints).ToList());
+            return hints == null || hints.Count == 0 ? null : string.Join("\n", hints);
+        }
+
+        // Reflection throws on an assembly whose own references are missing. The compile error is the answer, this only adds to it.
+        private static T Try<T>(Func<T> help) where T : class
+        {
+            try { return help(); }
+            catch (Exception) { return null; }
+        }
+
+        private static string MissingNamespace(string source, ScriptCompilationError error)
+        {
+            var name = NameAt(source, error);
+            if (name == null)
+                return null;
+
+            string found;
+            switch (error.code)
+            {
+                case "CS0246":
+                case "CS0103":
+                case "CS0305": // IEnumerator, with only the generic one imported
+                    found = TypeCalled(name, out _)?.Namespace;
+                    break;
+                case "CS0308": // IEnumerable<T>, with only the other one imported, or Resolve<T>() that is an extension method
+                    found = TypeCalled(name, out _)?.Namespace ?? NamespaceExtending(source, error, name);
+                    break;
+                case "CS1061":
+                    found = NamespaceExtending(source, error, name);
+                    break;
+                default:
+                    return null;
+            }
+
+            return string.IsNullOrEmpty(found) || Imports(source, found) ? null : found;
+        }
+
+        private static string HintFor(string source, ScriptCompilationError error)
+        {
+            var quoted = Regex.Matches(error.text ?? string.Empty, "'([^']+)'");
+            switch (error.code)
+            {
+                case "CS0535":
+                case "CS0738":
+                    return error.text != null && error.text.Contains("IKitWrightCommand") ? CommandShape : null;
+
+                case "CS8805":
+                    return "A snippet is either a bare method body or classes, not both. Turn the helper class into a local function, " +
+                           "or move the statements into a `public static object Run()` of a class.";
+
+                case "CS0246":
+                case "CS0103":
+                    return UnknownNameHint(NameAt(source, error), error.code == "CS0246");
+
+                case "CS0234":
+                    return quoted.Count == 0 ? null : UnknownNameHint(quoted[0].Groups[1].Value, true);
+
+                case "CS1061":
+                case "CS0117":
+                    return quoted.Count < 2 ? null : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value);
+
+                default:
+                    return null;
+            }
+        }
+
+        private static string UnknownNameHint(string name, bool isType)
+        {
+            if (name == null)
+                return null;
+            if (name == "ctx")
+                return "A bare body has no ctx: return the data, or write a class that implements IKitWrightCommand.";
+            if (Regex.IsMatch(name, @"^I?(KitWright|Execution)\w*Context$"))
+                return CommandShape;
+
+            var type = TypeCalled(name, out var candidates);
+            if (type != null)
+                return $"{Written(name)} is {Written(type.FullName)}.";
+            if (candidates.Count > 0)
+                return $"{Written(name)} is {string.Join(" or ", candidates.Select(t => Written(t.FullName)))}; write the one you mean in full.";
+
+            var nested = ReflectionFunctions.TypesNamed(name).Where(t => t.IsNested).Select(t => Written(t.FullName)).Distinct().ToList();
+            if (nested.Count > 0)
+                return nested.Count > MaxNestedTypes ? null : $"{Written(name)} is {string.Join(" or ", nested)}.";
+
+            // A lower-case name that does not exist is a variable; types spelled like it say nothing.
+            if (!isType && !char.IsUpper(name[0]))
+                return null;
+            ReflectionFunctions.Resolve(name, out var similar, out _);
+            return similar.Length == 0
+                ? null
+                : $"No loaded type is called {Written(name)}; close to it: {string.Join(", ", similar.Select(Written))}.";
+        }
+
+        // By its exact name, unlike reflect_api, which also takes another casing and picks Unity's type of several.
+        private static Type TypeCalled(string name, out List<Type> candidates)
+        {
+            var all = ReflectionFunctions.TypesNamed(name).Where(t => !t.IsNested && t.Namespace != null)
+                .GroupBy(t => t.FullName).Select(same => same.First()).ToList();
+            // Without the copies packages embed, such as Unity.Plastic.Newtonsoft.Json.Linq.JObject.
+            candidates = all.Where(t => !all.Any(original => t.FullName.EndsWith("." + original.FullName, StringComparison.Ordinal))).ToList();
+            if (candidates.Count < 2)
+                return candidates.FirstOrDefault();
+            if (name == nameof(UnityEngine.Object))
+                return typeof(UnityEngine.Object);
+
+            var common = candidates.Where(t => CommonNamespaces.Contains(t.Namespace)).ToList();
+            return common.Count == 1 ? common[0] : null;
+        }
+
+        private static string NamespaceExtending(string source, ScriptCompilationError error, string method)
+        {
+            var receiver = TypeWritten(source, Regex.Match(error.text ?? string.Empty, @"'([^'(]+?)(?:\.\w+\([^']*)?'").Groups[1].Value);
+            var namespaces = ReflectionFunctions.NamespacesExtending(receiver, method.Split('`')[0]).Where(ns => !Imports(source, ns)).ToList();
+            return namespaces.Contains("System.Linq") ? "System.Linq" : namespaces.Count == 1 ? namespaces[0] : null;
+        }
+
+        private static string MembersHint(string source, string typeName, string member)
+        {
+            var type = TypeWritten(source, typeName);
+            var members = type == null ? new List<string>() : ReflectionFunctions.MembersNear(type, member);
+            if (members.Count == 0)
+                return null;
+
+            return $"{typeName} has no {member}. It has: {string.Join(", ", members.Take(MaxMembers))}" +
+                   (members.Count > MaxMembers ? $" (+{members.Count - MaxMembers} more, see reflect_api)." : ".");
+        }
+
+        /// <summary>A type as a compiler message writes it: without its namespace, and with type arguments.</summary>
+        private static Type TypeWritten(string source, string written)
+        {
+            var generic = Regex.Match(written, @"^([\w.]+)<(.+)>$");
+            var arity = generic.Success ? GenericArity(written, generic.Groups[2].Index - 1) : 0;
+            var type = ReflectionFunctions.Resolve(arity == 0 ? written : generic.Groups[1].Value + "`" + arity, out var others, out var ambiguous);
+            if (ambiguous || (type != null && others.Length > 0))
+            {
+                var meant = ReflectionFunctions.TypesNamed(written).Where(t => t.Namespace != null && source.Contains(t.Namespace)).ToList();
+                type = meant.Count == 1 ? meant[0] : null;
+            }
+
+            if (type == null || !type.IsGenericTypeDefinition)
+                return type;
+
+            try
+            {
+                // Its members have the same names whatever the arguments are, and an open definition cannot be read.
+                return type.MakeGenericType(Enumerable.Repeat(typeof(object), type.GetGenericArguments().Length).ToArray());
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        internal static bool Imports(string source, string ns) =>
+            Regex.IsMatch(source, @"^\s*using\s+" + Regex.Escape(ns) + @"\s*;", RegexOptions.Multiline);
+
+        // From the source rather than the message, which shortens names. A generic name comes back as reflection writes it: List`1.
+        internal static string NameAt(string source, ScriptCompilationError error)
+        {
+            var lineStart = 0;
+            for (var line = 1; line < error.line; line++)
+            {
+                lineStart = source.IndexOf('\n', lineStart) + 1;
+                if (lineStart == 0)
+                    return null;
+            }
+
+            var at = lineStart + error.column - 1;
+            if (error.line < 1 || at < 0 || at > source.Length)
+                return null;
+
+            var name = new Regex(@"\G\.?([A-Za-z_]\w*)").Match(source, at);
+            if (!name.Success)
+                return null;
+
+            var arity = GenericArity(source, name.Index + name.Length);
+            return arity == 0 ? name.Groups[1].Value : name.Groups[1].Value + "`" + arity;
+        }
+
+        private static int GenericArity(string source, int at)
+        {
+            if (at >= source.Length || source[at] != '<')
+                return 0;
+
+            var depth = 0;
+            var arity = 1;
+            for (; at < source.Length; at++)
+            {
+                var c = source[at];
+                if (c == '<')
+                    depth++;
+                else if (c == '>' && --depth == 0)
+                    return arity;
+                else if (c == ',' && depth == 1)
+                    arity++;
+                else if (c == ';' || c == '{' || c == '"')
+                    return 0;
+            }
+
+            return 0;
+        }
+
+        // Camera+GateFitMode and List`1 as C# writes them.
+        private static string Written(string name) => Regex.Replace(name.Replace('+', '.'), @"`\d+", "<>");
+    }
+}

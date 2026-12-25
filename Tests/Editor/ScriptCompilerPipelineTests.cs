@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -620,12 +621,11 @@ public class CommandSyntax : IKitWrightCommand
             yield return ExecuteCodeAndAssert("var a = 1;\nvar b = 2;\nnotDeclaredAnywhere();\nreturn a + b;", result =>
             {
                 AssertError(result, "COMPILATION_FAILED");
-                var data = result.GetType().GetProperty("data").GetValue(result);
-                var errors = ((System.Collections.IEnumerable)data.GetType().GetProperty("errors").GetValue(data))
-                    .Cast<ScriptCompilationError>().ToList();
+                var data = GetProperty<Dictionary<string, object>>(result, "data");
+                var errors = (List<ScriptCompilationError>)data["errors"];
                 Assert.AreEqual(3, errors[0].line, Describe(result));
                 Assert.AreEqual(1, errors[0].column, Describe(result));
-                Assert.IsNull(data.GetType().GetProperty("compiler_attempts"),
+                Assert.IsFalse(data.ContainsKey("compiler_attempts"),
                     "one Roslyn attempt repeats what \"compiler\" already says");
             }, skipRefresh: true);
         }
