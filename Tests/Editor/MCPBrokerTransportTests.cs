@@ -1368,8 +1368,9 @@ namespace KitWright.Editor
             {
                 DomainReloadHandler.SetWaiting(key, true);
                 Assert.IsNull(MCPServerService.TryCreateBrokerRedeliveryResponse(request));
-                Assert.IsFalse(DomainReloadHandler.IsWaiting(key), "a second redelivery must not run it again");
+                Assert.IsNull(MCPServerService.TryCreateBrokerRedeliveryResponse(request), "a second reload came before it started");
 
+                DomainReloadHandler.SetWaiting(key, false);
                 var started = (Dictionary<string, object>)MCPServerService.TryCreateBrokerRedeliveryResponse(request).Result;
                 Assert.AreEqual(true, started["isError"], "an interrupted call is not a success");
             }

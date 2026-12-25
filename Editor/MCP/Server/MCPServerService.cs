@@ -426,7 +426,8 @@ namespace KitWright.Editor.MCP.Server
                 using (var clientCts = new CancellationTokenSource())
                 using (var ceilingCts = new CancellationTokenSource())
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(clientCts.Token, ceilingCts.Token))
-                using (RequestCancellation.Register(request?.SessionId, request?.Id, clientCts, callCts.Token, ceilingCts.Token))
+                using (RequestCancellation.Register(request?.SessionId, request?.Id, clientCts, callCts.Token, ceilingCts.Token,
+                           request?.IsBrokerRedelivery == true))
                 {
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     var editorThreadTask = _threadHelper.ExecuteAsyncOnEditorThreadAsync(
@@ -775,12 +776,9 @@ namespace KitWright.Editor.MCP.Server
                 return null;
 
             // It was still queued when the domain went: it changed nothing, and any record is another call's.
-            var callKey = RequestCancellation.CallKey(request.SessionId, request.Id);
-            if (DomainReloadHandler.IsWaiting(callKey))
-            {
-                DomainReloadHandler.SetWaiting(callKey, false);
+            // The bridge takes the mark off as it starts the call, so one more reload before that still runs it.
+            if (DomainReloadHandler.IsWaiting(RequestCancellation.CallKey(request.SessionId, request.Id)))
                 return null;
-            }
 
             var recovery = DomainReloadHandler.GetLastRecoveryInfo(false);
             string summary;

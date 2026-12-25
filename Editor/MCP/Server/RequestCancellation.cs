@@ -13,8 +13,8 @@ namespace KitWright.Editor.MCP.Server
     // MutatingToolGate: both transports and every session go through one MCPServerService.
     internal static class RequestCancellation
     {
-        private static readonly ConcurrentDictionary<string, (CancellationTokenSource Cts, CancellationToken Call)> Running =
-            new ConcurrentDictionary<string, (CancellationTokenSource, CancellationToken)>();
+        private static readonly ConcurrentDictionary<string, (CancellationTokenSource Cts, CancellationToken Call, bool Redelivered)> Running =
+            new ConcurrentDictionary<string, (CancellationTokenSource, CancellationToken, bool)>();
 
         // A tool runs on the editor thread through reflection and cannot take a token parameter, so the
         // bridge sets this around the synchronous start of the call; a tool that honours cancellation
@@ -31,18 +31,19 @@ namespace KitWright.Editor.MCP.Server
             new ConcurrentDictionary<CancellationToken, CancellationToken>();
 
         internal static IDisposable Register(string sessionId, object requestId, CancellationTokenSource cts,
-            CancellationToken callToken = default, CancellationToken ceilingToken = default)
+            CancellationToken callToken = default, CancellationToken ceilingToken = default, bool redelivered = false)
         {
             if (callToken.CanBeCanceled)
                 Ceilings[callToken] = ceilingToken;
             // Without a session, two clients reusing an id would cancel each other's calls; every MCP client
             // initializes and gets one, so only a bare JSON-RPC caller goes without cancellation.
             if (requestId == null || string.IsNullOrEmpty(sessionId))
-                return new Unregister(null, null, callToken);
+                return new Unregister(null, default, callToken);
 
             var key = Key(sessionId, requestId);
-            Running[key] = (cts, callToken);
-            return new Unregister(key, cts, callToken);
+            var call = (cts, callToken, redelivered);
+            Running[key] = call;
+            return new Unregister(key, call, callToken);
         }
 
         internal static CancellationToken CeilingFor(CancellationToken callToken) =>
@@ -61,9 +62,11 @@ namespace KitWright.Editor.MCP.Server
         internal static bool TryAbandon(CancellationToken callToken) =>
             Ceilings.ContainsKey(callToken) && Claims.TryAdd(callToken, false);
 
-        // The calls a domain reload is about to drop without having run them or told their clients so.
+        // The calls a domain reload is about to drop without having run them or told their clients so. A redelivered one
+        // may have run in the domain before, and keeps the mark it came with if it did not.
         internal static IEnumerable<string> KeysNotStarted() =>
-            Running.Where(call => !Claims.ContainsKey(call.Value.Call) && !call.Value.Call.IsCancellationRequested)
+            Running.Where(call => !call.Value.Redelivered && !Claims.ContainsKey(call.Value.Call) &&
+                                  !call.Value.Call.IsCancellationRequested && Running.ContainsKey(call.Key))
                 .Select(call => call.Key);
 
         internal static bool Cancel(string sessionId, object requestId)
@@ -101,27 +104,28 @@ namespace KitWright.Editor.MCP.Server
         private sealed class Unregister : IDisposable
         {
             private readonly string _key;
-            private readonly CancellationTokenSource _cts;
+            private readonly (CancellationTokenSource, CancellationToken, bool) _call;
             private readonly CancellationToken _callToken;
 
-            internal Unregister(string key, CancellationTokenSource cts, CancellationToken callToken)
+            internal Unregister(string key, (CancellationTokenSource, CancellationToken, bool) call, CancellationToken callToken)
             {
                 _key = key;
-                _cts = cts;
+                _call = call;
                 _callToken = callToken;
             }
 
             public void Dispose()
             {
+                // Removes only this registration: a reused request id may already map to a newer call. Before its claim,
+                // or a reload in between would take a call that ran for one that did not start.
+                if (_key != null)
+                    ((ICollection<KeyValuePair<string, (CancellationTokenSource, CancellationToken, bool)>>)Running)
+                        .Remove(new KeyValuePair<string, (CancellationTokenSource, CancellationToken, bool)>(_key, _call));
                 if (_callToken.CanBeCanceled)
                 {
                     Ceilings.TryRemove(_callToken, out _);
                     Claims.TryRemove(_callToken, out _);
                 }
-                // Removes only this registration: a reused request id may already map to a newer call.
-                if (_key != null)
-                    ((ICollection<KeyValuePair<string, (CancellationTokenSource, CancellationToken)>>)Running)
-                        .Remove(new KeyValuePair<string, (CancellationTokenSource, CancellationToken)>(_key, (_cts, _callToken)));
             }
         }
 

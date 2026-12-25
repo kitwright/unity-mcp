@@ -578,12 +578,16 @@ namespace KitWright.Editor.Tests
                 var bridge = new MCP.Server.MCPExecutionBridge(
                     threadHelper, new SettingsController(tempRoot), new StateController(), new FunctionInvoker(), null);
                 var noArgs = new Dictionary<string, object>();
+                DomainReloadHandler.SetWaiting(runningKey, true);
+                DomainReloadHandler.SetWaiting(waitingKey, true);
 
                 var first = bridge.ExecuteToolAsync(writeProbe, noArgs, runningCall.Token, runningKey);
                 var second = bridge.ExecuteToolAsync(writeProbe, noArgs, waitingCall.Token, waitingKey);
 
                 Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(runningKey));
                 Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Contain(waitingKey));
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(runningKey), "the mark an earlier reload left goes once the call starts");
+                Assert.IsTrue(DomainReloadHandler.IsWaiting(waitingKey), "and stays until then");
 
                 ToolGateProbeProvider.Finish.SetResult(true);
                 var all = Task.WhenAll(first, second);
@@ -594,10 +598,13 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(all.IsCompleted);
                 Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(waitingKey),
                     "it has run, so a redelivery must not run it again");
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(waitingKey));
             }
             finally
             {
                 ToolGateProbeProvider.Finish.TrySetResult(true);
+                DomainReloadHandler.SetWaiting(runningKey, false);
+                DomainReloadHandler.SetWaiting(waitingKey, false);
                 foreach (var registration in registrations)
                     registration.Dispose();
                 threadHelper.Dispose();

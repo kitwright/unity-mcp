@@ -82,6 +82,8 @@ namespace KitWright.Editor.Tests
             using (var started = new CancellationTokenSource())
             using (var givenUp = new CancellationTokenSource())
             using (var cancelled = new CancellationTokenSource())
+            using (var redelivered = new CancellationTokenSource())
+            using (RequestCancellation.Register("kw-reload", 5L, redelivered, redelivered.Token, redelivered.Token, redelivered: true))
             using (RequestCancellation.Register("kw-reload", 1L, queued, queued.Token, queued.Token))
             using (RequestCancellation.Register("kw-reload", 2L, started, started.Token, started.Token))
             using (RequestCancellation.Register("kw-reload", 3L, givenUp, givenUp.Token, givenUp.Token))

@@ -134,7 +134,7 @@ namespace KitWright.Editor.MCP.Server
             var method = ToolRegistry.GetMethod(toolName);
             var answersWithoutRunning = !isAllowed || (method == null && !ToolRegistry.IsManualTool(toolName));
             if (answersWithoutRunning || (method != null && RunsBesideChanges(method)))
-                return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct);
+                return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct, callKey);
 
             // Calls run side by side in both transports, and a tool that awaits lets another one run
             // in the gap: batch_execute's undo collapse would swallow the other call's undo entries.
@@ -273,7 +273,7 @@ namespace KitWright.Editor.MCP.Server
             method == null || !RunsBesideChanges(method);
 
         private Task<string> InvokeOnEditorThreadAsync(string toolName, Dictionary<string, object> arguments,
-            bool isAllowed, string profileKey, CancellationToken ct, string callKey = null)
+            bool isAllowed, string profileKey, CancellationToken ct, string callKey)
         {
             return _threadHelper.ExecuteAsyncOnEditorThreadAsync(async () =>
             {
@@ -281,6 +281,7 @@ namespace KitWright.Editor.MCP.Server
                 ct.ThrowIfCancellationRequested();
                 if (!RequestCancellation.TryStart(ct))
                     throw new OperationCanceledException(ct);
+                DomainReloadHandler.SetWaiting(callKey, false);
 
                 var marksPending = false;
                 try
