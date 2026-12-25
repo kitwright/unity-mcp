@@ -646,12 +646,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (_fdReflectionResolved)
                 return _fdGetFrameEvents != null && _fdWindowOpen != null;
 
-            System.Type fdUtilType = null;
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                var found = asm.GetType("UnityEditorInternal.FrameDebuggerInternal.FrameDebuggerUtility");
-                if (found != null) { fdUtilType = found; break; }
-            }
+            var fdUtilType = TypeResolver.FindType("UnityEditorInternal.FrameDebuggerInternal.FrameDebuggerUtility");
             if (fdUtilType == null)
             {
                 error = "FrameDebuggerUtility type not found in this Unity version.";
@@ -663,11 +658,7 @@ namespace KitWright.Editor.Tools.Builtins
             _fdGetFrameEventInfoName = fdUtilType.GetMethod("GetFrameEventInfoName", staticPublic);
             _fdGetFrameEventObject = fdUtilType.GetMethod("GetFrameEventObject", staticPublic);
 
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                var found = asm.GetType("UnityEditor.FrameDebuggerWindow");
-                if (found != null) { _fdWindowType = found; break; }
-            }
+            _fdWindowType = TypeResolver.FindType("UnityEditor.FrameDebuggerWindow");
             if (_fdWindowType == null)
             {
                 error = "FrameDebuggerWindow type not found in this Unity version.";

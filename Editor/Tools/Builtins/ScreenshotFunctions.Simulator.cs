@@ -97,9 +97,9 @@ namespace KitWright.Editor.Tools.Builtins
             simulatorWindow = null;
             errorDetail = null;
 
-            var simulatorWindowType = ResolveType(
-                "UnityEditor.DeviceSimulation.SimulatorWindow",
-                "UnityEditor.DeviceSimulatorModule");
+            const string typeName = "UnityEditor.DeviceSimulation.SimulatorWindow";
+            var simulatorWindowType = Type.GetType(typeName + ",UnityEditor.DeviceSimulatorModule")
+                                      ?? TypeResolver.FindType(typeName);
             if (simulatorWindowType == null)
             {
                 errorDetail = new
@@ -395,33 +395,6 @@ namespace KitWright.Editor.Tools.Builtins
                    safeArea.yMin >= -1f &&
                    safeArea.xMax <= maxWidth &&
                    safeArea.yMax <= maxHeight;
-        }
-
-        private static Type ResolveType(string fullName, string assemblyName)
-        {
-            var type = Type.GetType($"{fullName},{assemblyName}") ?? Type.GetType(fullName);
-            if (type != null)
-                return type;
-
-            try
-            {
-                var assembly = Assembly.Load(assemblyName);
-                type = assembly?.GetType(fullName);
-                if (type != null)
-                    return type;
-            }
-            catch
-            {
-            }
-
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                type = assembly.GetType(fullName);
-                if (type != null)
-                    return type;
-            }
-
-            return null;
         }
 
         private static T GetPropertyOrField<T>(object instance, string name)

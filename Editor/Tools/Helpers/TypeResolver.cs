@@ -97,6 +97,19 @@ namespace KitWright.Editor.Tools.Helpers
             return null;
         }
 
+        /// <summary>The first loaded type with this full name, of any kind, or null.</summary>
+        internal static Type FindType(string fullName)
+        {
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var type = assembly.GetType(fullName);
+                if (type != null)
+                    return type;
+            }
+
+            return null;
+        }
+
         /// <summary>
         /// Resolve a Component type by name. Returns null if the name resolves to a non-Component type.
         /// </summary>
