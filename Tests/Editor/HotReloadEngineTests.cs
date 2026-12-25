@@ -105,6 +105,28 @@ namespace KitWright.Editor.Tests
             finally { Directory.Delete(dir, true); }
         }
 
+        [Test]
+        public void TheFolderWatchWorksOnANetworkShare()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var share = @"\\localhost\" + dir[0] + "$" + dir.Substring(2);
+                if (!Directory.Exists(share)) Assert.Ignore("This machine does not share its drive.");
+                using (var watch = new WindowsFolderWatch(share))
+                {
+                    var found = false;
+                    for (var i = 0; !found && i < 500; i++, Thread.Sleep(10))
+                    {
+                        if (i % 50 == 0) File.WriteAllText(Path.Combine(dir, i + ".txt"), "");
+                        watch.Read((_, __, ___) => found = true);
+                    }
+                    Assert.IsTrue(found);
+                }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
         private static void WatchedFolder(Action<string, Func<string, bool, bool>> test)
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;

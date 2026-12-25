@@ -237,10 +237,11 @@ namespace KitWright.HotReload.Editor
     /// </summary>
     internal sealed unsafe class WindowsFolderWatch : IDisposable
     {
-        private const int BufferBytes = 256 * 1024;
+        // A network share refuses a larger request than the small one, and says so only when the request ends.
+        private const int BufferBytes = 256 * 1024, ShareBufferBytes = 64 * 1024;
         private const uint ListDirectory = 0x1, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000, Overlapped = 0x40000000;
         private const uint NamesSizesAndWrites = 0x1 | 0x2 | 0x8 | 0x10;
-        private const int ErrorIoIncomplete = 996;
+        private const int ErrorInvalidParameter = 87, ErrorIoIncomplete = 996;
         private const int ActionModified = 3;
 
         private readonly string dir;
@@ -248,6 +249,7 @@ namespace KitWright.HotReload.Editor
         private byte* buffer;
         private NativeOverlapped* pending;
         private bool listening;
+        private int size = BufferBytes;
 
         public WindowsFolderWatch(string dir)
         {
@@ -274,7 +276,9 @@ namespace KitWright.HotReload.Editor
             for (var turn = 0; listening && turn < 16; turn++)
             {
                 var ended = GetOverlappedResult(handle, pending, out var bytes, false);
-                if (!ended && Marshal.GetLastWin32Error() == ErrorIoIncomplete) break;
+                var error = ended ? 0 : Marshal.GetLastWin32Error();
+                if (error == ErrorIoIncomplete) break;
+                if (error == ErrorInvalidParameter) size = ShareBufferBytes;
                 if (ended && bytes > 0) Report(changed);
                 else complete = false;
                 Listen();
@@ -296,7 +300,7 @@ namespace KitWright.HotReload.Editor
         private void Listen()
         {
             *pending = default;
-            listening = ReadDirectoryChangesW(handle, buffer, BufferBytes, true, NamesSizesAndWrites, IntPtr.Zero, pending, IntPtr.Zero);
+            listening = ReadDirectoryChangesW(handle, buffer, size, true, NamesSizesAndWrites, IntPtr.Zero, pending, IntPtr.Zero);
         }
 
         public void Dispose()
