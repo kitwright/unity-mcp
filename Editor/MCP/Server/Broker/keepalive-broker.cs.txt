@@ -631,6 +631,13 @@ namespace KitWright.UnityMcp.Broker
         {
             lock (Gate)
             {
+                if (CancelQueuedCall(body, mcpSession))
+                {
+                    WriteAccepted(stream);
+                    SafeClose(client);
+                    return;
+                }
+
                 var heldForReload = false;
                 if (WaitingPull == null && !HasActiveRequestLocked() && AttachedSessions.Count == 0)
                 {
@@ -666,6 +673,41 @@ namespace KitWright.UnityMcp.Broker
                 Queue.Add(reqId);
                 TryDispatch();
             }
+        }
+
+        // The TypeScript SDK cancels with a notification and leaves the POST open, so a call still queued
+        // behind a compile would run after its user had given up on it. Without a session there is no telling
+        // whose request id it is.
+        private static bool CancelQueuedCall(string body, string mcpSession)
+        {
+            if (string.IsNullOrEmpty(mcpSession) ||
+                ExtractTopLevelLiteral(body, "method") != "\"notifications/cancelled\"")
+                return false;
+
+            var requestId = ExtractTopLevelLiteral(body, "requestId", 2);
+            foreach (var item in Pending)
+            {
+                var pending = item.Value;
+                if (requestId == "null" || !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered ||
+                    pending.McpSession != mcpSession || ExtractTopLevelLiteral(pending.Body, "id") != requestId)
+                    continue;
+
+                Pending.Remove(item.Key);
+                Queue.Remove(item.Key);
+                try
+                {
+                    Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
+                        "{\"jsonrpc\":\"2.0\",\"id\":" + requestId +
+                        ",\"error\":{\"code\":-32800,\"message\":\"Request cancelled; it did not run.\"}}");
+                }
+                catch
+                {
+                }
+                SafeClose(pending.Client);
+                return true;
+            }
+
+            return false;
         }
 
         private static bool HasActiveRequestLocked()
@@ -1159,7 +1201,7 @@ namespace KitWright.UnityMcp.Broker
                   "\",\"data\":{\"retryable\":true,\"reason\":\"unity_backend_reloading\"}}}";
         }
 
-        private static string ExtractTopLevelLiteral(string json, string property)
+        private static string ExtractTopLevelLiteral(string json, string property, int atDepth = 1)
         {
             if (string.IsNullOrEmpty(json))
                 return "null";
@@ -1191,7 +1233,7 @@ namespace KitWright.UnityMcp.Broker
 
                 if (ch == '"')
                 {
-                    if (depth == 1 && IsPropertyNameAt(json, i, property, out var valueStart))
+                    if (depth == atDepth && IsPropertyNameAt(json, i, property, out var valueStart))
                         return ReadJsonValueLiteral(json, valueStart);
 
                     inString = true;

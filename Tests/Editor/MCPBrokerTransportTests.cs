@@ -844,6 +844,47 @@ namespace KitWright.Editor
             }
         }
 
+        // The call used to stay queued and ran once the editor was back.
+        [UnityTest]
+        public IEnumerator BrokerTransport_DropsAQueuedCallItsClientCancels()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                // A backend that is attached and not asking for work, as during a compile.
+                SendRawAndLeave(port, "POST " + MCPBrokerProtocol.AttachPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                                      MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                                      MCPBrokerProtocol.SessionHeader + ": busy\r\nContent-Length: 0\r\n\r\n");
+
+                var call = SendToolCallAsync(port, "delete_asset", mcpSessionId: "client-1");
+                yield return new WaitForSecondsRealtime(0.5f);
+                Assert.IsFalse(call.IsCompleted, "the call should be queued");
+
+                var cancel = SendRawForReplyAsync(port, RawPost(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"test\"}}",
+                    "Mcp-Session-Id: client-1\r\n"));
+                yield return WaitForTask(cancel, 10f);
+                StringAssert.StartsWith("HTTP/1.1 202", cancel.Result);
+                yield return WaitForTask(call, 10f);
+                var body = call.Result.Content.ReadAsStringAsync();
+                yield return WaitForTask(body);
+                StringAssert.Contains("-32800", body.Result);
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         private static Task<string> SendRawForReplyAsync(int port, string request) => Task.Run(() =>
         {
             using (var client = new TcpClient())
