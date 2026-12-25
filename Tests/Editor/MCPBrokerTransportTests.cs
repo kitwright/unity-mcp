@@ -391,8 +391,9 @@ namespace KitWright.Editor
                     finish();
                     var body = headers.Result.Content.ReadAsStringAsync();
                     yield return WaitForTask(body);
-                    var data = Array.Find(body.Result.Split('\n'), line => line.StartsWith("data: "));
-                    Assert.That(data, Does.Contain("slow result").And.Contain("\"id\":\"slow\""));
+                    // A tools/list_changed notification may come first on the same stream.
+                    var data = Array.Find(body.Result.Split('\n'), line => line.StartsWith("data: ") && line.Contains("\"id\":\"slow\""));
+                    Assert.That(data, Does.Contain("slow result"), body.Result);
                 }
             }
             finally
