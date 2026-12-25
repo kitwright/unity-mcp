@@ -60,7 +60,7 @@ namespace KitWright.Editor.Tools.Builtins
             var idle = surfaces.Where(s => !manager.IsSurfaceBaking(s)).ToArray();
             var running = surfaces.Length - idle.Length;
             var runningNote = running == 0 ? "" :
-                $" {running} surface(s) were already baking; call again after this finishes if you changed the scene since.";
+                $" {running} surface(s) were already baking and were not restarted; if the scene changed since that bake began, call again once it has finished.";
             manager.StartBakingSurfaces(idle.Cast<UnityEngine.Object>().ToArray());
 
             if (!wait)
