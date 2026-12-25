@@ -82,7 +82,8 @@ namespace KitWright.Editor.Tools.Builtins
             var filter = new Filter { testMode = testMode };
             if (!string.IsNullOrWhiteSpace(test_names)) filter.testNames = SplitList(test_names);
             if (!string.IsNullOrWhiteSpace(category_names)) filter.categoryNames = SplitList(category_names);
-            if (!string.IsNullOrWhiteSpace(assembly_names)) filter.assemblyNames = SplitList(assembly_names);
+            if (!string.IsNullOrWhiteSpace(assembly_names))
+                filter.assemblyNames = Array.ConvertAll(SplitList(assembly_names), BareAssemblyName);
             var hasFilters =
                 (filter.testNames != null && filter.testNames.Length > 0) ||
                 (filter.categoryNames != null && filter.categoryNames.Length > 0) ||
@@ -355,6 +356,10 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static JToken JArrayOrNull(string[] values) =>
             values == null || values.Length == 0 ? (JToken)JValue.CreateNull() : new JArray(values);
+
+        // NUnit names an assembly node after its file; the Test Framework filter wants it without the extension.
+        internal static string BareAssemblyName(string name) =>
+            name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
 
         // A parameterised test name has commas of its own: Add(1,2), Parse("a,b"), Fixture<int,string>.
         internal static string[] SplitList(string csv)

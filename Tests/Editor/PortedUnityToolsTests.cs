@@ -258,6 +258,8 @@ namespace KitWright.Editor.Tests
 
             var data = AssertSuccess(task.Result)["data"];
             Assert.Greater((int)data["total"], 0);
+            foreach (var test in data["tests"])
+                StringAssert.DoesNotEndWith(".dll", (string)test["assembly"], "run_tests matches the bare name");
         }
 
         [UnityTest]

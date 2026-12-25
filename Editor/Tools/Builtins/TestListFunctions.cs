@@ -59,7 +59,7 @@ namespace KitWright.Editor.Tools.Builtins
                             {
                                 fullName = test.FullName,
                                 mode = testMode.ToString(),
-                                assembly = assembly.Name,
+                                assembly = TestRunnerFunctions.BareAssemblyName(assembly.Name),
                                 categories = test.Categories
                             });
                     }
