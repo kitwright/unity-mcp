@@ -87,7 +87,7 @@ openupm add com.kitwright.unity.mcp
 
 导入 Asset Store 包时会弹出 **This Unity Package has Package Manager dependencies** 对话框，请选择 **Install/Upgrade**。本包需要 `com.unity.nuget.newtonsoft-json`，跳过该提示会导致项目缺少该依赖，KitWright 的所有脚本都无法编译。
 
-如果已经点了 Skip，插件会在下一次域重载时询问是否自动安装该依赖；你也可以自己从 **Window → Package Manager → + → Add package by name** 添加：
+如果已经点了 Skip，插件会在下一次域重载时自动安装该依赖，并在 Console 中记录；如果安装失败，请自己从 **Window → Package Manager → + → Add package by name** 添加：
 
 ```
 com.unity.nuget.newtonsoft-json

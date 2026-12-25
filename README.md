@@ -87,7 +87,7 @@ If you installed from a Git URL before, remove the Git dependency first, then in
 
 Importing the Asset Store package shows a **This Unity Package has Package Manager dependencies** dialog. Choose **Install/Upgrade** — the package needs `com.unity.nuget.newtonsoft-json`, and skipping the prompt leaves the project without it, which stops every KitWright script from compiling.
 
-If you already chose Skip, the package offers to install the dependency for you on the next domain reload; you can also add it yourself from **Window → Package Manager → + → Add package by name**:
+If you already chose Skip, the package installs the dependency itself on the next domain reload and logs that it did. If that fails, add it yourself from **Window → Package Manager → + → Add package by name**:
 
 ```
 com.unity.nuget.newtonsoft-json
