@@ -70,6 +70,28 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("GAME_OBJECT_NOT_FOUND", Code("create_lod_group", "target", "KwNothingCalledThis"));
         }
 
+        [Test]
+        public void CreateLodGroupKeepsRenderersAlreadySplitAcrossLevels()
+        {
+            var near = subject.GetComponentInChildren<MeshRenderer>();
+            var farObject = new GameObject("KwLodFar");
+            farObject.transform.SetParent(subject.transform, false);
+            var far = farObject.AddComponent<MeshRenderer>();
+            var group = subject.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { near }), new LOD(0.1f, new Renderer[] { far }) });
+
+            var made = Ok("create_lod_group", "target", Subject, "levels", "3");
+
+            var lods = group.GetLODs();
+            Assert.AreEqual(3, lods.Length);
+            CollectionAssert.AreEqual(new Renderer[] { near }, lods[0].renderers);
+            CollectionAssert.AreEqual(new Renderer[] { far }, lods[1].renderers);
+            Assert.AreEqual(1, (int)made["data"]["lod0RendererCount"]);
+
+            Assert.AreEqual("LOD_LEVELS_ASSIGNED", Code("create_lod_group", "target", Subject, "levels", "1"));
+            Assert.AreEqual(3, group.GetLODs().Length, "A refused call must not change the group.");
+        }
+
 #if KITWRIGHT_ANIMATION
         [Test]
         public void AddConstraintBindsItsSourceAndLeavesNothingBehindWhenTheSourceIsMissing()

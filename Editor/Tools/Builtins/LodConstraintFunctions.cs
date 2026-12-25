@@ -16,7 +16,7 @@ namespace KitWright.Editor.Tools.Builtins
     {
         // ----- LOD -----
 
-        [Description("Create or reconfigure a LODGroup on a GameObject with N evenly-spaced LOD levels. Existing child Renderers are assigned to LOD0; other levels start empty.")]
+        [Description("Create or reconfigure a LODGroup on a GameObject with N evenly-spaced LOD levels. Child Renderers go to LOD0, unless a level above 0 already has renderers: then each level keeps its own.")]
         public static object CreateLodGroup(
             [ToolParam("GameObject name, hierarchy path, or instance ID")] string target,
             [ToolParam("Number of LOD levels (1-8)", Required = false)] int levels = 3)
@@ -28,6 +28,15 @@ namespace KitWright.Editor.Tools.Builtins
             // `== null`, not `??`: a missing component comes back from GetComponent as a stub that
             // Unity's == calls null and reference comparison does not, so ?? never added it.
             var group = go.GetComponent<LODGroup>();
+            var existing = group != null ? group.GetLODs() : Array.Empty<LOD>();
+            int populated = Array.FindLastIndex(existing, l => l.renderers.Any(r => r != null)) + 1;
+            // An imported model's meshes are already split by level; piling them on LOD0 draws them all at once,
+            // and a dropped level's mesh would either overlap another or leave the group and always draw.
+            bool keep = populated > 1;
+            if (keep && levels < populated)
+                return Response.Error("LOD_LEVELS_ASSIGNED", new { target, levels, populatedLevels = populated },
+                    $"Pass levels={populated} or more, or remove the LODGroup with remove_component to reassign from scratch.");
+
             if (group == null)
                 group = Undo.AddComponent<LODGroup>(go);
             Undo.RecordObject(group, "Configure LODGroup");
@@ -41,7 +50,9 @@ namespace KitWright.Editor.Tools.Builtins
                 // cull height above the level before it makes Unity reject the whole SetLODs call.
                 float geometric = Mathf.Pow(0.5f, i + 1);
                 float height = (i == levels - 1) ? Mathf.Min(0.01f, geometric) : geometric;
-                lods[i] = new LOD(height, i == 0 ? renderers : Array.Empty<Renderer>());
+                lods[i] = keep && i < existing.Length ? existing[i] : new LOD(height, Array.Empty<Renderer>());
+                lods[i].screenRelativeTransitionHeight = height;
+                if (!keep && i == 0) lods[i].renderers = renderers;
             }
             group.SetLODs(lods);
             group.RecalculateBounds();
@@ -50,7 +61,8 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"LODGroup with {levels} level(s) on '{go.name}'.", new
             {
                 levels,
-                lod0RendererCount = renderers.Length,
+                lod0RendererCount = lods[0].renderers.Length,
+                keptAssignments = keep,
                 transitionHeights = lods.Select(l => l.screenRelativeTransitionHeight).ToArray()
             });
         }
