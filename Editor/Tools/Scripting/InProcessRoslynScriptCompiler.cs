@@ -236,6 +236,7 @@ namespace KitWright.Editor.Tools.Scripting
             private Type _referenceListType;
             private Type _syntaxTreeType;
             private object _compilationOptions;
+            private object _emitOptions;
             private MethodInfo _create;
 
             public static RoslynApi Load(string directory)
@@ -276,6 +277,13 @@ namespace KitWright.Editor.Tools.Scripting
                 api._compilationOptions = Invoke(
                     optionsType.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First(), null,
                     ("outputKind", Enum.Parse(core.GetType("Microsoft.CodeAnalysis.OutputKind", true), "DynamicallyLinkedLibrary")));
+                var emitType = core.GetType("Microsoft.CodeAnalysis.Emit.EmitOptions", true);
+                var plain = Invoke(emitType.GetConstructors().Where(c => c.GetParameters().All(p => p.HasDefaultValue))
+                    .OrderByDescending(c => c.GetParameters().Length).First(), null);
+                api._emitOptions = emitType.GetMethod("WithDebugInformationFormat").Invoke(plain, new[]
+                {
+                    Enum.Parse(core.GetType("Microsoft.CodeAnalysis.Emit.DebugInformationFormat", true), "Embedded")
+                });
                 api._create = csharp.GetType("Microsoft.CodeAnalysis.CSharp.CSharpCompilation", true).GetMethods()
                     .Single(m => m.Name == "Create" && m.GetParameters().Length == 4);
                 return api;
@@ -287,7 +295,9 @@ namespace KitWright.Editor.Tools.Scripting
 
             public byte[] Compile(string code, IList references, CancellationToken cancellation, out List<Diagnostic> diagnostics)
             {
-                var tree = Invoke(_parse, null, ("text", code), ("options", _parseOptions), ("cancellationToken", cancellation));
+                // A path and an encoding are what debug information needs; a runtime stack then names the line.
+                var tree = Invoke(_parse, null, ("text", code), ("options", _parseOptions), ("path", "snippet"),
+                    ("encoding", System.Text.Encoding.UTF8), ("cancellationToken", cancellation));
                 var trees = Array.CreateInstance(_syntaxTreeType, 1);
                 trees.SetValue(tree, 0);
                 var compilation = Invoke(_create, null,
@@ -300,7 +310,8 @@ namespace KitWright.Editor.Tools.Scripting
 
                 using (var peStream = new MemoryStream())
                 {
-                    var result = Invoke(emit, compilation, ("peStream", peStream), ("cancellationToken", cancellation));
+                    var result = Invoke(emit, compilation, ("peStream", peStream), ("options", _emitOptions),
+                        ("cancellationToken", cancellation));
                     diagnostics = ReadDiagnostics((IEnumerable)result.GetType().GetProperty("Diagnostics").GetValue(result));
                     return (bool)result.GetType().GetProperty("Success").GetValue(result) ? peStream.ToArray() : null;
                 }

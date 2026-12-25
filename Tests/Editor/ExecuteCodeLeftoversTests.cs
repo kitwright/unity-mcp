@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -68,6 +69,33 @@ namespace KitWright.Editor.Tests
 
             var answer = JObject.FromObject(task.Result);
             Assert.AreEqual("2", (string)answer["data"]["result"], answer.ToString());
+        }
+
+        [Test]
+        public void RuntimeStack_NamesTheSnippetsOwnLine()
+        {
+            var placement = ScriptExecutionFunctions.SnippetPlacement.Of("a();\nb();", "class W\n{\n    a();\nb();\n}");
+
+            Assert.AreEqual("at W.Run () in snippet:2", placement.ToSnippetStack("at W.Run () in snippet:4"));
+            Assert.AreEqual("at W.Run ()", placement.ToSnippetStack("at W.Run () in snippet:5"));
+        }
+
+        // Without debug code optimization the stack has no line at all, which passes too.
+        [Test]
+        public void RuntimeStackOfAFileEntry_DoesNotCountTheDefinesAboveIt()
+        {
+            var path = Path.GetFullPath("Temp/KwEntryLineProbe.cs");
+            File.WriteAllText(path, "public static class KwEntryLineProbe\n{\n" +
+                "    public static void Boom() => throw new System.Exception(\"boom\");\n}\n");
+            try
+            {
+                var reply = JObject.FromObject(EditorUtilityFunctions.ExecuteCodeFile(path,
+                    entry: "KwEntryLineProbe.Boom", defines: "[\"A\",\"B\"]").GetAwaiter().GetResult());
+
+                Assert.AreEqual("RUN_FAILED", (string)reply["code"]);
+                StringAssert.DoesNotContain("snippet:5", (string)reply["data"]["stack"]);
+            }
+            finally { File.Delete(path); }
         }
 
         [Test]

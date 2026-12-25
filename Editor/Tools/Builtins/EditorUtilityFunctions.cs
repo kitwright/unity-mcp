@@ -160,7 +160,8 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var cancellation = MCP.Server.RequestCancellation.EntryToken;
             var defineList = Defines(defines).ToList();
-            var source = string.Concat(defineList.Select(d => "#define " + d + "\n")) + File.ReadAllText(path);
+            var file = File.ReadAllText(path);
+            var source = string.Concat(defineList.Select(d => "#define " + d + "\n")) + file;
             if (ExecuteCodeSafetyPolicy.TryFindViolation(source, true, out var pattern, out var reason, out var alternative))
                 return Response.Error("SAFETY_CHECK_BLOCKED", new { pattern, reason, alternative });
 
@@ -190,6 +191,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryArguments(method, args, out var values, out var argError))
                 return argError;
 
+            var placement = ScriptExecutionFunctions.SnippetPlacement.Of(file, source);
             object result;
             // Armed across the await too: a loop after the first await runs on the main thread just the same.
             LoopBudgetGuard.Begin(ScriptExecutionFunctions.LoopBudgetFor(timeoutMs / 1000), cancellation);
@@ -201,7 +203,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 catch (TargetInvocationException ex)
                 {
-                    return RunFailed(ex.InnerException ?? ex);
+                    return RunFailed(ex.InnerException ?? ex, placement);
                 }
 
                 if (result is Task task)
@@ -211,9 +213,9 @@ namespace KitWright.Editor.Tools.Builtins
                         return Response.Error("RUN_TIMEOUT", new { timeout_ms = timeoutMs }, "The entry's task is still running detached.");
                     // A faulted non-generic Task has no Result to throw from, so it would otherwise read as a success.
                     if (task.IsFaulted)
-                        return RunFailed(task.Exception.GetBaseException());
+                        return RunFailed(task.Exception.GetBaseException(), placement);
                     if (task.IsCanceled)
-                        return RunFailed(new TaskCanceledException(task));
+                        return RunFailed(new TaskCanceledException(task), placement);
 
                     result = task.GetType().IsGenericType ? task.GetType().GetProperty("Result")?.GetValue(task) : null;
                 }
@@ -247,8 +249,9 @@ namespace KitWright.Editor.Tools.Builtins
                 : new { result = resultToken, warnings = ScriptExecutionFunctions.Capped(warnings), warning_count = warnings.Count });
         }
 
-        private static object RunFailed(Exception ex) =>
-            Response.Error("RUN_FAILED", new { type = ex.GetType().Name, message = ex.Message, stack = ex.StackTrace });
+        private static object RunFailed(Exception ex, ScriptExecutionFunctions.SnippetPlacement placement) =>
+            Response.Error("RUN_FAILED",
+                new { type = ex.GetType().Name, message = ex.Message, stack = placement.ToSnippetStack(ex.StackTrace) });
 
         private static IEnumerable<string> Defines(string json)
         {

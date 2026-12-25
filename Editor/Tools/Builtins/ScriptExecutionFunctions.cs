@@ -655,6 +655,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return ExecuteCompiledAssembly(className, new CompiledSnippet
                 {
                     Assembly = compilation.Assembly,
+                    Placement = placement,
                     Compiler = compilation.CompilerName,
                     AddedUsings = addedUsings,
                     Warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList()
@@ -732,6 +733,7 @@ namespace KitWright.Editor.Tools.Builtins
         private sealed class CompiledSnippet
         {
             public Assembly Assembly;
+            public SnippetPlacement Placement;
             public string Compiler;
             public List<string> AddedUsings;
             public List<ScriptCompilationError> Warnings;
@@ -789,7 +791,7 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("stack", inner.StackTrace)));
+                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("stack", snippet.Placement.ToSnippetStack(inner.StackTrace))));
             }
 
             // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
@@ -914,7 +916,8 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("stack", inner.StackTrace)));
+                return Response.Error("COMMAND_RUNTIME_ERROR",
+                    Data(("message", inner.Message), ("stack", snippet.Placement.ToSnippetStack(inner.StackTrace))));
             }
 
             try
@@ -1021,6 +1024,21 @@ namespace KitWright.Editor.Tools.Builtins
             // snippet's own return, CS0162), so a mapped line past the snippet is not the caller's either.
             internal bool IsInSnippet(ScriptCompilationError mapped) =>
                 mapped.line >= 1 && (_snippetLines == 0 || mapped.line <= _snippetLines);
+
+            // A stack names lines of the compiled source, which starts above the snippet with the wrapper and its usings.
+            internal string ToSnippetStack(string stack)
+            {
+                if (stack == null || _snippetLines == 0)
+                    return stack;
+
+                var linesBefore = _linesBefore;
+                var snippetLines = _snippetLines;
+                return Regex.Replace(stack, @" in snippet:(\d+)", match =>
+                {
+                    var line = int.Parse(match.Groups[1].Value) - linesBefore;
+                    return line >= 1 && line <= snippetLines ? $" in snippet:{line}" : string.Empty;
+                });
+            }
 
             // Lines inside the generated wrapper come back as 0: there is no snippet line to point at.
             internal ScriptCompilationError ToSnippet(ScriptCompilationError error)
