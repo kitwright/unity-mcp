@@ -19,11 +19,9 @@ namespace KitWright.Editor.Tools.Builtins
         private const int MaxAssetsScanned = 200000;
 
         [Description("Find asset references in both directions. 'depends_on' = the target's direct forward " +
-                     "dependencies (AssetDatabase.GetDependencies(path, recursive:false)). 'referenced_by' = assets that " +
-                     "depend on the target, answered from Unity's Search dependency index when available (milliseconds, " +
-                     "complete) and otherwise by a bounded reverse scan of 'Assets/' paths (the response reports the " +
-                     "method used and whether the scan was truncated). Set include_referenced_by=false for a fast " +
-                     "forward-only query.")]
+                     "dependencies. 'referenced_by' = assets that depend on it, from a bounded scan of 'Assets/'; if " +
+                     "the scan stops at its time or asset limit, Unity's Search index adds possibly stale hits. " +
+                     "Set include_referenced_by=false for a fast forward-only query.")]
         [ReadOnlyTool]
         public static async Task<object> FindReferences(
             [ToolParam("Project-relative asset path (e.g. 'Assets/Art/hero.prefab')")] string path,
@@ -32,7 +30,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Whether to also scan currently loaded scenes for GameObjects/components that reference the target asset (finds scene usages the asset index cannot see).", Required = false)] bool include_scene = true,
             [ToolParam("Maximum asset files to inspect during the reverse scan (default and max 200000).", Required = false)] int max_assets_scanned = MaxAssetsScanned,
             [ToolParam("Maximum wall-clock seconds for the reverse scan, and again for the scene scan (default 10, range 1-60).", Required = false)] int max_scan_seconds = 10,
-            [ToolParam("Skip Unity's Search dependency index and always use the bounded manual scan (honors max_assets_scanned/max_scan_seconds). Default false.", Required = false)] bool prefer_manual_scan = false)
+            [ToolParam("Leave Unity's Search index out of the answer. Default false.", Required = false)] bool prefer_manual_scan = false)
         {
             try
             {
@@ -63,26 +61,17 @@ namespace KitWright.Editor.Tools.Builtins
                     dependsOn.Add(d);
                 }
 
-                // Reverse: prefer Unity's Search dependency index (fast + complete); fall back
-                // to a bounded manual scan when the index is unavailable or empty.
                 var referencedBy = new List<string>();
+                var fromIndex = new List<string>();
                 int scanned = 0;
                 bool referencedByTruncated = false;
                 string reverseScanStopReason = null;
                 string reverseScanMethod = null;
                 int scanCandidates = 0;
                 var stopwatch = Stopwatch.StartNew();
-                // In batch mode the index is built inside the synchronous query: minutes on the main thread.
-                if (include_referenced_by && !prefer_manual_scan && !Application.isBatchMode &&
-                    TrySearchIndexReferencedBy(target, max_results, referencedBy, ref referencedByTruncated))
-                {
-                    reverseScanMethod = "search_index";
-                }
-                else if (include_referenced_by)
+                if (include_referenced_by)
                 {
                     reverseScanMethod = "manual_scan";
-                    // A failed index query must not eat the scan's time budget.
-                    stopwatch.Restart();
                     long lastYieldMs = 0;
                     var candidates = Array.FindAll(AssetDatabase.GetAllAssetPaths(),
                         x => !string.IsNullOrEmpty(x) && x.StartsWith("Assets/", StringComparison.Ordinal));
@@ -131,6 +120,19 @@ namespace KitWright.Editor.Tools.Builtins
                             lastYieldMs = stopwatch.ElapsedMilliseconds;
                         }
                     }
+
+                    // The index lags behind the project, so it never stands in for a scan that finished.
+                    if (!prefer_manual_scan && (reverseScanStopReason == "asset_limit" || reverseScanStopReason == "time_limit"))
+                    {
+                        var seen = new HashSet<string>(referencedBy, StringComparer.Ordinal) { target };
+                        foreach (var hit in SearchIndex(target))
+                        {
+                            if (referencedBy.Count >= max_results) break;
+                            if (!seen.Add(hit)) continue;
+                            referencedBy.Add(hit);
+                            fromIndex.Add(hit);
+                        }
+                    }
                 }
 
                 // Scene usages: the asset index only covers files on disk, so a GameObject in a
@@ -149,10 +151,11 @@ namespace KitWright.Editor.Tools.Builtins
                     message += $" INCOMPLETE: the reverse scan stopped ({reverseScanStopReason}) after {scanned} of about {scanCandidates} path(s), " +
                                "so this does not show the asset is unused. Call again with a larger " +
                                (reverseScanStopReason == "time_limit" ? "max_scan_seconds." : "max_assets_scanned.");
+                if (fromIndex.Count > 0)
+                    message += $" {fromIndex.Count} of the referencing asset(s) come from Unity's Search index and may be stale.";
                 if (sceneTimedOut)
                     message += $" INCOMPLETE: the scene scan ran out of time after {sceneObjectsScanned} object(s). Call again with a larger max_scan_seconds.";
-                if (dependsOnTruncated || reverseScanStopReason == "result_limit" || (referencedBySceneTruncated && !sceneTimedOut) ||
-                    (referencedByTruncated && reverseScanStopReason == null))
+                if (dependsOnTruncated || reverseScanStopReason == "result_limit" || (referencedBySceneTruncated && !sceneTimedOut))
                     message += " Truncated at max_results; there may be more.";
 
                 return Response.Success(
@@ -162,6 +165,7 @@ namespace KitWright.Editor.Tools.Builtins
                         target,
                         depends_on = dependsOn,
                         referenced_by = referencedBy,
+                        from_search_index = fromIndex.Count > 0 ? fromIndex : null,
                         referenced_by_scene = referencedByScene,
                         reverse_scan_requested = include_referenced_by,
                         reverse_scan_method = reverseScanMethod,
@@ -291,16 +295,16 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
-        // Query Unity's Search dependency index for assets referencing the target.
-        // Returns false when the index is unavailable/empty so the caller falls back
-        // to the manual scan. The index can also return the target itself and
-        // duplicates -- both filtered out here.
-        private static bool TrySearchIndexReferencedBy(string target, int maxResults,
-            List<string> referencedBy, ref bool truncated)
+        // Replaced by tests. Empty when the index is unavailable.
+        internal static Func<string, IReadOnlyList<string>> SearchIndex = QuerySearchIndex;
+
+        private static IReadOnlyList<string> QuerySearchIndex(string target)
         {
+            var hits = new List<string>();
+            // In batch mode the index is built inside the synchronous query: minutes on the main thread.
+            if (Application.isBatchMode) return hits;
             try
             {
-                var seen = new HashSet<string>(StringComparer.Ordinal);
                 using (var context = UnityEditor.Search.SearchService.CreateContext(
                            "asset", "ref=\"" + target + "\""))
                 using (var request = UnityEditor.Search.SearchService.Request(
@@ -310,27 +314,15 @@ namespace KitWright.Editor.Tools.Builtins
                     {
                         if (item == null) continue;
                         var p = UnityEditor.Search.SearchUtils.GetAssetPath(item);
-                        if (string.IsNullOrEmpty(p) || p == target || !seen.Add(p)) continue;
-
-                        if (referencedBy.Count >= maxResults)
-                        {
-                            truncated = true;
-                            break;
-                        }
-                        referencedBy.Add(p);
+                        if (!string.IsNullOrEmpty(p)) hits.Add(p);
                     }
                 }
-
-                // 0 hits is ambiguous (truly unreferenced vs index not built yet),
-                // so fall back to the manual scan in that case.
-                return referencedBy.Count > 0;
             }
             catch
             {
-                referencedBy.Clear();
-                truncated = false;
-                return false;
+                hits.Clear();
             }
+            return hits;
         }
 
         // Entering only what can hold a reference: Next(true) visits every number of a large array and

@@ -1,6 +1,12 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System.IO;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using KitWright.Editor.Tools.Builtins;
+using Newtonsoft.Json.Linq;
+using UnityEngine.TestTools;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -130,6 +136,42 @@ namespace KitWright.Editor.Tests
                 $"Expected an asset at {path}. Tool said: {created}");
 
             Refused("create_asset", "type", "KwTypeNobodyDeclared", "path", Folder + "/kw_nope.asset");
+        }
+
+        // Unity's index answers with what it last saw, so a test stands in for it with a wrong answer.
+        [UnityTest]
+        public IEnumerator FindReferences_ScansEvenWhenTheIndexAnswers_AndUsesItOnlyPastTheScanLimit()
+        {
+            var target = Folder + "/texture.asset";
+            var user = Folder + "/user.mat";
+            var stale = Folder + "/stale.mat";
+            var texture = new Texture2D(2, 2);
+            AssetDatabase.CreateAsset(texture, target);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")) { mainTexture = texture }, user);
+            AssetDatabase.SaveAssets();
+
+            var index = ReferenceFunctions.SearchIndex;
+            ReferenceFunctions.SearchIndex = _ => new List<string> { stale };
+            try
+            {
+                var full = ReferenceFunctions.FindReferences(target, include_scene: false);
+                while (!full.IsCompleted) yield return null;
+                var data = JObject.FromObject(full.Result)["data"];
+                CollectionAssert.AreEqual(new[] { user }, data["referenced_by"].Values<string>().ToArray());
+                Assert.AreEqual("manual_scan", (string)data["reverse_scan_method"]);
+
+                var cut = ReferenceFunctions.FindReferences(target, include_scene: false, max_assets_scanned: 1);
+                while (!cut.IsCompleted) yield return null;
+                var answer = JObject.FromObject(cut.Result);
+                CollectionAssert.Contains(answer["data"]["from_search_index"].Values<string>().ToArray(), stale);
+                CollectionAssert.Contains(answer["data"]["referenced_by"].Values<string>().ToArray(), stale);
+                StringAssert.Contains("may be stale", (string)answer["message"]);
+                Assert.IsTrue((bool)answer["data"]["truncated"]);
+            }
+            finally
+            {
+                ReferenceFunctions.SearchIndex = index;
+            }
         }
     }
 }
