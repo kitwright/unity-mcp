@@ -129,6 +129,29 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetRectTransformReleasesAStaleLayoutDriveAndWarnsAboutALiveOne()
+        {
+            Ok("create_canvas", "name", Canvas);
+            Ok("create_image", "name", Image, "parent_name", Canvas);
+            Ok("create_image", "name", "KwDrivenChild", "parent_name", Image);
+            Ok("add_component", "target", Image, "component_type", "VerticalLayoutGroup");
+            UnityEngine.Canvas.ForceUpdateCanvases();
+
+            var driven = Ok("set_rect_transform", "target", "KwDrivenChild", "size", "10,10");
+            StringAssert.Contains("VerticalLayoutGroup", driven.ToString(), "The layout overwrites this write.");
+
+            Ok("add_component", "target", "KwDrivenChild", "component_type", "LayoutElement");
+            Ok("set_component_properties", "target", "KwDrivenChild", "component", "LayoutElement",
+                "properties", "{\"ignoreLayout\":true}");
+            var freed = Ok("set_rect_transform", "target", "KwDrivenChild", "anchor", "top-right");
+
+            var rect = (RectTransform)Find("KwDrivenChild").transform;
+            Assert.IsNull(rect.drivenByObject, "A rect still driven is saved as zeros.");
+            Assert.AreEqual(Vector2.one, rect.anchorMin);
+            StringAssert.DoesNotContain("Warning", freed.ToString());
+        }
+
+        [Test]
         public void SetRectTransformAppliesTheAnchorPositionAndSizeItWasGiven()
         {
             Ok("create_canvas", "name", Canvas);

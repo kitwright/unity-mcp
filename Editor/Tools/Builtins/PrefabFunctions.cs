@@ -53,6 +53,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 Directory.CreateDirectory(directory);
 
+            Canvas.ForceUpdateCanvases();
             var source = PrefabUtility.GetCorrespondingObjectFromSource(go);
             var prefab = PrefabUtility.SaveAsPrefabAssetAndConnect(go, fullPath, InteractionMode.UserAction);
             if (prefab == null)

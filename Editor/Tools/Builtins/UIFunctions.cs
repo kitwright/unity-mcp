@@ -414,6 +414,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "anchor/anchored_position/size/pivot" },
                     "Give at least one of anchor, anchored_position, size, pivot.");
 
+            // A pending layout rebuild still drives a rect that has just opted out, and a save in that state writes zeros.
+            Canvas.ForceUpdateCanvases();
             Undo.RecordObject(rect, $"Set RectTransform of {go.name}");
 
             if (!string.IsNullOrEmpty(anchor) || !string.IsNullOrEmpty(pivot))
@@ -423,7 +425,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrEmpty(size))
                 rect.sizeDelta = ValueConverter.ParseVector2(size, Vector2.zero);
 
-            return $"RectTransform on '{go.name}': anchoredPos={rect.anchoredPosition}, sizeDelta={rect.sizeDelta}, pivot={rect.pivot}";
+            var driver = rect.drivenByObject as Component;
+            var note = driver == null
+                ? ""
+                : $". Warning: {driver.GetType().Name} on '{driver.name}' drives this RectTransform and may overwrite these values";
+            return $"RectTransform on '{go.name}': anchoredPos={rect.anchoredPosition}, sizeDelta={rect.sizeDelta}, pivot={rect.pivot}{note}";
         }
 
         private static readonly string[] AnchorPresets =
