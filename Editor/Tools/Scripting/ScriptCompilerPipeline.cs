@@ -205,8 +205,8 @@ namespace KitWright.Editor.Tools.Scripting
             "System.Collections"
         };
 
-        private static string[] _loadedPaths;
-        private static int _fileBackedCount;
+        // The paths and the count they were read at. One reference, since the compiler's warm-up fills it off the main thread.
+        private static Tuple<int, string[]> _loaded;
 
         // Mono loads BCL assemblies lazily, so the set grows between domain reloads. The count of
         // file-backed assemblies says when it did; a compiled snippet is loaded from bytes, has no
@@ -214,8 +214,9 @@ namespace KitWright.Editor.Tools.Scripting
         internal static string[] GetLoadedPaths()
         {
             var assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(IsFileBacked).ToArray();
-            if (_loadedPaths != null && assemblies.Length == _fileBackedCount)
-                return _loadedPaths;
+            var loaded = _loaded;
+            if (loaded?.Item1 == assemblies.Length)
+                return loaded.Item2;
 
             var best = new Dictionary<string, KeyValuePair<Version, string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var assembly in assemblies)
@@ -238,12 +239,12 @@ namespace KitWright.Editor.Tools.Scripting
                 }
             }
 
-            _loadedPaths = best.Values
+            var paths = best.Values
                 .Select(entry => entry.Value)
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            _fileBackedCount = assemblies.Length;
-            return _loadedPaths;
+            _loaded = Tuple.Create(assemblies.Length, paths);
+            return paths;
         }
 
         private static bool IsFileBacked(Assembly assembly)

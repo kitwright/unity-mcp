@@ -103,6 +103,20 @@ namespace KitWright.Editor.Tests
             Assert.Less(timings[timings.Length / 2], 60, "median ms: " + string.Join(",", timings));
         }
 
+        // The warm-up falls back to an empty class when this stops compiling, and the first real snippet pays for it.
+        [Test]
+        public void InProcessRoslyn_WarmsUpOnASnippetThatCompiles()
+        {
+            var compiler = WarmInProcessCompiler();
+            var code = ScriptExecutionFunctions.BuildCodeForCompilation(
+                InProcessRoslynScriptCompiler.TypicalSnippet, "WarmUpSnippet", false, out _);
+
+            var result = compiler.Compile(LoopGuardInjector.Inject(code));
+
+            Assert.AreEqual(ScriptCompilationStatus.Success, result.Status,
+                result.Message + string.Join("; ", (result.Errors ?? new List<ScriptCompilationError>()).Select(e => e.text)));
+        }
+
         [Test]
         public void InProcessRoslyn_SyntaxItDoesNotKnow_CompilesWithCsc()
         {

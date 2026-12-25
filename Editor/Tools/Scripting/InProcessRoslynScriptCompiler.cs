@@ -47,7 +47,28 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static volatile bool _warm;
         private static volatile bool _referencesStale;
-        private static int _warming;
+        private static Task _warmUp = Task.CompletedTask;
+
+        // What snippets are made of. Most of a first compile is Roslyn itself being jitted, and an empty class
+        // left that to the first real snippet.
+        internal const string TypicalSnippet = @"
+            var names = new List<string>();
+            foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
+            {
+                if (t == null || !t.gameObject.scene.IsValid()) continue;
+                names.Add($""{t.name} {t.position.x:F2}"");
+            }
+            for (var i = 0; i < names.Count; i++)
+                names[i] = names[i].Trim() + i;
+            var longest = names.Where(n => n.Length > 0).OrderBy(n => n).Select(n => new { n, size = n.Length }).FirstOrDefault();
+            try
+            {
+                var go = GameObject.Find(""x"");
+                if (go != null && go.TryGetComponent<Camera>(out var camera))
+                    camera.fieldOfView = Mathf.Clamp(camera.fieldOfView, 1f, 90f);
+            }
+            catch (Exception e) { Debug.LogWarning(e.Message); }
+            return new { count = names.Count, longest, scene = SceneManager.GetActiveScene().name };";
 
         internal const string CompilerName = "RoslynInProcess";
 
@@ -57,10 +78,11 @@ namespace KitWright.Editor.Tools.Scripting
 
         static InProcessRoslynScriptCompiler()
         {
-            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that
-            // used execute_code warms it in the background; one that never did loads no Roslyn at all.
+            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that used
+            // execute_code warms it in the background, alongside the rest of the reload; one that never did loads no
+            // Roslyn at all.
             if (SessionState.GetBool(UsedThisSessionKey, false))
-                EditorApplication.delayCall += WarmUp;
+                WarmUp();
 
             // A compile without a domain reload after it (deferred in Play Mode, reloads locked) rewrites DLLs
             // the cached references were read from.
@@ -99,23 +121,27 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        // Paths are resolved on the main thread: EditorApplication.applicationContentsPath is main-thread only.
-        private static void WarmUp()
+        /// <summary>Done when snippets compile in-process, or when that turned out not to work.</summary>
+        internal static Task WarmUp()
         {
-            if (_warm || _disabledReason != null || Interlocked.Exchange(ref _warming, 1) == 1)
-                return;
+            if (_warm || _disabledReason != null || !_warmUp.IsCompleted)
+                return _warmUp;
 
+            // EditorApplication.applicationContentsPath, which the paths start from, is main-thread only.
             var directory = DefaultRoslynDirectory();
-            var paths = ReferencePaths();
+            var monoLibRoot = RoslynCscScriptCompiler.ResolveMonoLibRoot();
             _defines = UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines;
-            Task.Run(() =>
+            return _warmUp = Task.Run(() =>
             {
+                Builtins.ExecuteCodeSafetyPolicy.TryFindViolation(TypicalSnippet, true, out _, out _);
+                var typical = LoopGuardInjector.Inject(
+                    Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(TypicalSnippet, "KitWrightWarmUp", false, out _));
+                var paths = RoslynCscScriptCompiler.GetReferencePaths(ScriptCompilerReferences.GetLoadedPaths(), monoLibRoot);
+                bool Compiles(string code) =>
+                    CompileLocked(code, directory, paths, load: false, CancellationToken.None).Status == ScriptCompilationStatus.Success;
+
                 lock (Gate)
-                {
-                    var result = CompileLocked("internal static class KitWrightWarmUp {}", directory, paths, load: false, CancellationToken.None);
-                    _warm = result.Status == ScriptCompilationStatus.Success;
-                }
-                Interlocked.Exchange(ref _warming, 0);
+                    _warm = Compiles(typical) || Compiles("internal static class KitWrightWarmUp {}");
             });
         }
 

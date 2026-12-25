@@ -32,6 +32,7 @@ namespace KitWright.Editor.Tools.Builtins
         private const int HistoryMaxCodeChars = 32 * 1024;
         private const string KitWrightScriptingNamespace = "KitWright.Editor.Tools.Scripting";
         private const string RefreshDidNotStartCompilationCode = "REFRESH_DID_NOT_START_COMPILATION";
+        private const int WarmUpWaitMilliseconds = 5000;
 
         [Description("Run a C# snippet in the Editor (compiled in memory, on the main thread); use it for whatever no dedicated " +
                      "tool does. Write one of:\n" +
@@ -109,6 +110,11 @@ namespace KitWright.Editor.Tools.Builtins
                 : null;
             staleCode = WithCompileFailure(staleCode,
                 EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
+
+            // csc, which compiles until Roslyn is warm, takes longer than the rest of the warm-up and holds the editor meanwhile.
+            var warmUp = InProcessRoslynScriptCompiler.WarmUp();
+            if (!warmUp.IsCompleted)
+                await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
 
             var className = "TempScript_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
