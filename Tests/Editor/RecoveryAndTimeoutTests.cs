@@ -473,6 +473,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SimulatedInput_RunsBesideChangesAndIsNotCalledReadOnlyWhenInterrupted()
+        {
+            var method = ToolRegistry.GetMethod("simulate_mouse_click");
+            Assert.IsFalse(ToolRegistry.IsReadOnly(method), "it presses the game's buttons");
+            Assert.IsTrue(MCPExecutionBridge.RunsBesideChanges(method));
+            DomainReloadHandler.GetLastRecoveryInfo(consume: true);
+
+            var text = JsonConvert.SerializeObject(
+                MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("simulate_mouse_click")).Result);
+
+            StringAssert.Contains("may have reached the game", text);
+            StringAssert.DoesNotContain("changed nothing", text);
+        }
+
+        [Test]
         public void BatchExecute_RefusesABatchInsideABatch()
         {
             var batch = BatchFunctions.BatchExecute(

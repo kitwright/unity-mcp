@@ -797,7 +797,8 @@ namespace KitWright.Editor.MCP.Server
             else
             {
                 var method = string.IsNullOrEmpty(toolName) ? null : ToolRegistry.GetMethod(toolName);
-                summary = DescribeInterruptedCall(toolName, method != null && !MCPExecutionBridge.MarksPendingFunction(method));
+                summary = DescribeInterruptedCall(toolName, method != null && !MCPExecutionBridge.MarksPendingFunction(method),
+                    method != null && method.IsDefined(typeof(SimulatesInputAttribute), false));
                 isError = true;
             }
 
@@ -820,9 +821,16 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // A read-only call saves no pending marker, so the recovery status has nothing to say about it.
-        internal static string DescribeInterruptedCall(string toolName, bool readOnly)
+        internal static string DescribeInterruptedCall(string toolName, bool readOnly, bool simulatesInput = false)
         {
             var name = string.IsNullOrEmpty(toolName) ? "unknown" : toolName;
+            if (simulatesInput)
+            {
+                return "Tool '" + name + "' was interrupted by Unity domain reload before it could answer and was not re-run " +
+                       "automatically: the input may have reached the game, fully or in part. It left no recovery record: " +
+                       "check the game, and send it again only if nothing happened.";
+            }
+
             if (readOnly)
             {
                 return "Tool '" + name + "' is read-only and was interrupted by Unity domain reload before it could send a response. " +

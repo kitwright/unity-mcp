@@ -20,7 +20,7 @@ namespace KitWright.Editor.Tools.Builtins
     {
         [Description("Click in Play Mode by dispatching UI and physics events (no Input System needed). Screen pixels, origin " +
                      "bottom-left; for capture_game_view image pixels pass image_width.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static string SimulateMouseClick(
             [ToolParam("Screen X")] int x,
             [ToolParam("Screen Y")] int y,

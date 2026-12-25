@@ -264,6 +264,7 @@ namespace KitWright.Editor.MCP.Server
         // the very call that would satisfy it. They are not [ReadOnlyTool]: that would tell clients to auto-approve them.
         internal static bool RunsBesideChanges(MethodInfo method) =>
             ToolRegistry.IsReadOnly(method) ||
+            method.IsDefined(typeof(Tools.SimulatesInputAttribute), false) ||
             method.DeclaringType == typeof(Tools.Builtins.WaitFunctions) &&
             (method.Name == nameof(Tools.Builtins.WaitFunctions.WaitFor) || method.Name == nameof(Tools.Builtins.WaitFunctions.WaitCancel));
 

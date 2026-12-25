@@ -41,7 +41,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Dictionary<int, SemaphoreSlim> TouchDragGates = new Dictionary<int, SemaphoreSlim>();
 
         [Description("Send a key to the Input System in Play Mode.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static string SimulateKeyPress(
             [ToolParam("Key name, e.g. W, Space, LeftShift, Escape, 1")] string key,
             [ToolParam("Seconds held, up to 5. Default 0: a quick tap, or for press held until release.", Required = false)] float duration = 0f,
@@ -72,7 +72,7 @@ namespace KitWright.Editor.Tools.Builtins
                         {
                             var hold = Mathf.Clamp(duration, 0.01f, 5f);
                             ReleaseAfter(hold, () => QueueKeys(keyboard, false, keyControl));
-                            return $"Key '{key}' pressed and held for {hold:F2}s" + PausedNote();
+                            return FormattableString.Invariant($"Key '{key}' pressed and held for {hold:F2}s") + PausedNote();
                         }
 
                         return $"Key '{key}' pressed (held down until action=release)" + PausedNote();
@@ -90,7 +90,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Simulate multiple keys held simultaneously in Play Mode, for example W plus LeftShift.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static string SimulateKeyCombo(
             [ToolParam("Comma-separated key names, for example 'W,LeftShift' or 'A,Space'")] string keys,
             [ToolParam("Duration in seconds to hold the combo", Required = false)] float duration = 0.5f)
@@ -126,7 +126,7 @@ namespace KitWright.Editor.Tools.Builtins
                 QueueKeys(keyboard, true, controls);
                 ReleaseAfter(duration, () => QueueKeys(keyboard, false, controls));
 
-                return $"Keys [{keys}] held for {duration:F2}s" + PausedNote();
+                return FormattableString.Invariant($"Keys [{keys}] held for {duration:F2}s") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -135,7 +135,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Drag the Input System mouse in Play Mode; returns once the button is up. Screen pixels, origin bottom-left.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static async Task<string> SimulateMouseDrag(
             [ToolParam("Start X")] int start_x,
             [ToolParam("Start Y")] int start_y,
@@ -189,7 +189,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // The release has to be read before the reply, or the next gesture's press lands in the same frame.
                 await NextFrameAfter(0f);
 
-                return $"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)" + PausedNote();
+                return FormattableString.Invariant($"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -203,7 +203,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Touch the Input System Touchscreen in Play Mode. Use it for code reading Touch.activeTouches or touch " +
                      "InputActions; simulate_mouse_click produces no touch.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static string SimulateTouch(
             [ToolParam("Screen pixels from the left")] int x,
             [ToolParam("Screen pixels from the bottom")] int y,
@@ -234,17 +234,17 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     case "press":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
-                        return $"Touch {touch_id} began at ({position.x:0.#},{position.y:0.#}) and is still down" + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} began at ({position.x:0.#},{position.y:0.#}) and is still down") + PausedNote();
 
                     case "release":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position);
-                        return $"Touch {touch_id} ended at ({position.x:0.#},{position.y:0.#})" + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} ended at ({position.x:0.#},{position.y:0.#})") + PausedNote();
 
                     default:
                         var hold = Mathf.Clamp(duration <= 0f ? 0.05f : duration, 0.05f, 5f);
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
                         ReleaseAfter(hold, () => QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position));
-                        return $"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s" + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s") + PausedNote();
                 }
             }
             catch (Exception ex)
@@ -255,7 +255,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Swipe one finger on the Input System Touchscreen in Play Mode, for code reading touch. " +
                      "Screen pixels, origin bottom-left.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static async Task<string> SimulateTouchDrag(
             [ToolParam("Start X")] int start_x,
             [ToolParam("Start Y")] int start_y,
@@ -310,7 +310,7 @@ namespace KitWright.Editor.Tools.Builtins
 
                 await NextFrameAfter(0f);
 
-                return $"Touch {touch_id} swiped from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)" + PausedNote();
+                return FormattableString.Invariant($"Touch {touch_id} swiped from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -323,7 +323,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Play Mode: press or hold a virtual gamepad button and set sticks and triggers. Omitted values stay as they were.")]
-        [ReadOnlyTool]
+        [SimulatesInput]
         public static string SimulateGamepad(
             [ToolParam("south/a, east/b, west/x, north/y, start, select, left_shoulder, right_shoulder, left_trigger, right_trigger, " +
                        "dpad_up/down/left/right, left_stick, right_stick.", Required = false)] string button = null,
@@ -381,9 +381,9 @@ namespace KitWright.Editor.Tools.Builtins
 
                 // From what was sent, not from the device: the game has not read the event yet.
                 if (target == null)
-                    return $"Gamepad updated (left stick {new Vector2(Sent(gamepad.leftStick.x), Sent(gamepad.leftStick.y))}, " +
-                           $"right stick {new Vector2(Sent(gamepad.rightStick.x), Sent(gamepad.rightStick.y))}, " +
-                           $"triggers {Sent(gamepad.leftTrigger):F2}/{Sent(gamepad.rightTrigger):F2})" + PausedNote();
+                    return FormattableString.Invariant($"Gamepad updated (left stick {new Vector2(Sent(gamepad.leftStick.x), Sent(gamepad.leftStick.y))}, ") +
+                           FormattableString.Invariant($"right stick {new Vector2(Sent(gamepad.rightStick.x), Sent(gamepad.rightStick.y))}, ") +
+                           FormattableString.Invariant($"triggers {Sent(gamepad.leftTrigger):F2}/{Sent(gamepad.rightTrigger):F2})") + PausedNote();
 
                 if (verb == "press")
                     return $"Gamepad button '{button}' pressed (held down)" + PausedNote();
@@ -395,7 +395,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var held = gamepad[target.Value];
                 ReleaseAfter(holdFor, () => QueueState(gamepad, null, (held, 0f)));
 
-                return $"Gamepad button '{button}' tapped for {holdFor:F2}s" + PausedNote();
+                return FormattableString.Invariant($"Gamepad button '{button}' tapped for {holdFor:F2}s") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -701,7 +701,7 @@ namespace KitWright.Editor.Tools.Builtins
             var hold = duration <= 0f ? 0f : Mathf.Clamp(duration, 0.01f, 5f);
             QueueKeys(keyboard, true, keyControl);
             ReleaseAfter(hold, () => QueueKeys(keyboard, false, keyControl));
-            return hold > 0f ? $"Key '{key}' held for {hold:F2}s" : $"Key '{key}' tapped";
+            return hold > 0f ? FormattableString.Invariant($"Key '{key}' held for {hold:F2}s") : $"Key '{key}' tapped";
         }
 
         private static Keyboard EnsureKeyboard()

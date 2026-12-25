@@ -241,13 +241,6 @@ namespace KitWright.Editor.Tests
             "reflect_api",
             "search_files",
             "show_dialog",
-            "simulate_gamepad",
-            "simulate_key_combo",
-            "simulate_key_press",
-            "simulate_mouse_click",
-            "simulate_mouse_drag",
-            "simulate_touch",
-            "simulate_touch_drag",
             "validate_script"
         };
 
