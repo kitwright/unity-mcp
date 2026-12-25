@@ -145,7 +145,8 @@ namespace KitWright.Editor.Services
 
             var lines = filtered.Select(message =>
             {
-                var location = string.IsNullOrEmpty(message.file)
+                // Unity's own message already opens with "path(line,column): ".
+                var location = string.IsNullOrEmpty(message.file) || message.message.StartsWith(message.file, StringComparison.Ordinal)
                     ? string.Empty
                     : $" ({message.file}:{message.line})";
                 return $"- [{message.type}] {message.message}{location}";

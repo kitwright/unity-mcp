@@ -113,10 +113,14 @@ namespace KitWright.Editor.Tests
                 messages.Add(new CompilerMessage { message = "unused variable", type = CompilerMessageType.Warning });
                 Assert.IsNull(CompilationFunctions.CompileFailure(CompilationService.Instance));
 
-                messages.Add(new CompilerMessage { message = "missing semicolon", type = CompilerMessageType.Error });
+                messages.Add(new CompilerMessage
+                {
+                    message = "Assets/Fake.cs(7,3): error CS1002: ; expected", file = "Assets/Fake.cs", line = 7, type = CompilerMessageType.Error
+                });
                 var failure = CompilationFunctions.CompileFailure(CompilationService.Instance);
                 StringAssert.Contains("COMPILATION_FAILED", failure);
-                StringAssert.Contains("missing semicolon", failure);
+                StringAssert.Contains("Assets/Fake.cs(7,3): error CS1002: ; expected", failure);
+                Assert.AreEqual(2, failure.Split(new[] { "Assets/Fake.cs" }, System.StringSplitOptions.None).Length, "the location is said once");
             }
             finally
             {
