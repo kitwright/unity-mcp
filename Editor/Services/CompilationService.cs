@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.Compilation;
 
@@ -17,6 +18,8 @@ namespace KitWright.Editor.Services
         private static readonly List<CompilerMessage> LatestMessages = new List<CompilerMessage>();
         private static TaskCompletionSource<bool> _compilationFinishedTcs = CreateCompletionSource();
         private static bool _subscribed;
+        // The reload after a successful compile drops LatestMessages, and the warnings with it.
+        private const string WarningsKey = "KitWright.Compilation.Warnings";
         private static volatile bool _pipelineCompilationRunning;
 
         public static CompilationService Instance { get; private set; }
@@ -162,6 +165,19 @@ namespace KitWright.Editor.Services
             CompilationPipeline.compilationStarted += HandleCompilationStarted;
             CompilationPipeline.assemblyCompilationFinished += HandleAssemblyCompilationFinished;
             CompilationPipeline.compilationFinished += HandleCompilationFinished;
+            RestoreWarnings();
+        }
+
+        internal static void RestoreWarnings()
+        {
+            var json = SessionState.GetString(WarningsKey, string.Empty);
+            if (json.Length == 0)
+                return;
+
+            lock (SyncRoot)
+            {
+                LatestMessages.AddRange(JsonConvert.DeserializeObject<CompilerMessage[]>(json));
+            }
         }
 
         private static async Task<bool> WaitForCompilationToStartAsync(int timeoutSeconds)
@@ -187,6 +203,7 @@ namespace KitWright.Editor.Services
             lock (SyncRoot)
             {
                 LatestMessages.Clear();
+                SessionState.EraseString(WarningsKey);
 
                 // A waiter that got here first is holding the current source, and only the source
                 // live when compilationFinished fires is completed - replacing it would leave that
@@ -216,6 +233,8 @@ namespace KitWright.Editor.Services
             lock (SyncRoot)
             {
                 waitSource = _compilationFinishedTcs;
+                SessionState.SetString(WarningsKey, JsonConvert.SerializeObject(
+                    LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
             }
 
             waitSource?.TrySetResult(true);

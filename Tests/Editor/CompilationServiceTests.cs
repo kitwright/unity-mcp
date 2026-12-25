@@ -123,6 +123,37 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void Warnings_SurviveTheDomainReloadThatFollowsACompile()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            var backup = messages.ToList();
+
+            try
+            {
+                messages.Clear();
+                messages.Add(new CompilerMessage
+                {
+                    message = "unused variable", file = "Assets/Fake.cs", line = 7, type = CompilerMessageType.Warning
+                });
+                finished.Invoke(null, new object[] { null });
+
+                messages.Clear(); // what the reload does to the static list
+                CompilationService.RestoreWarnings();
+
+                StringAssert.Contains("unused variable (Assets/Fake.cs:7)",
+                    CompilationService.Instance.GetCompilationErrors(includeWarnings: true));
+            }
+            finally
+            {
+                messages.Clear();
+                messages.AddRange(backup);
+                finished.Invoke(null, new object[] { null });
+            }
+        }
+
         // Blocking on a task that is still waiting would deadlock the editor thread it resumes on.
         private static string AnsweredAtOnce(Task<string> pending)
         {
