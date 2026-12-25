@@ -27,6 +27,27 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(File.Exists(ShaderFunctions.ResolvePaths("9Lives", "Shaders").fullPath));
         }
 
+        // Compiled from memory: no .shader is imported.
+        [Test]
+        public void CompileErrors_NamesTheLineOfAShaderThatDoesNotCompile()
+        {
+            var shader = ShaderUtil.CreateShaderAsset(
+                "Shader \"Hidden/KwBrokenShaderProbe\" { SubShader { Pass { HLSLPROGRAM\n#pragma vertex vert\n" +
+                "#pragma fragment frag\nfloat4 vert(float4 v : POSITION) : SV_POSITION { return v; }\n" +
+                "float4 frag() : SV_Target { return nope; }\nENDHLSL } } }");
+            try
+            {
+                var errors = ShaderFunctions.CompileErrors(shader);
+
+                Assert.IsNotEmpty(errors);
+                StringAssert.Contains("line =", errors[0].ToString());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(shader);
+            }
+        }
+
         [Test]
         public void ResolvePaths_DefaultFolderIsShaders()
         {

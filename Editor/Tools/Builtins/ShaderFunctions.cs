@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.Rendering;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -37,7 +38,13 @@ namespace KitWright.Editor.Tools.Builtins
                 AtomicFile.WriteAllText(fullPath, contents ?? DefaultShader(name));
                 AssetDatabase.ImportAsset(relativePath);
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-                return Response.Success($"Shader '{name}.shader' created.", new { path = relativePath });
+
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(relativePath);
+                var errors = shader == null ? null : CompileErrors(shader);
+                var message = $"Shader '{name}.shader' created.";
+                if (errors == null || errors.Length > 0)
+                    message = $"Shader '{name}.shader' created, but it does not compile; fix the errors with write_file.";
+                return Response.Success(message, new { path = relativePath, shaderName = shader == null ? null : shader.name, errors });
             }
             catch (Exception e)
             {
@@ -69,10 +76,19 @@ namespace KitWright.Editor.Tools.Builtins
                 renderQueue = shader.renderQueue,
                 maximumLOD = shader.maximumLOD,
                 assetPath = AssetDatabase.GetAssetPath(shader),
+                errors = CompileErrors(shader),
                 propertyCount = propCount,
                 properties = props
             });
         }
+
+        // get_compilation_errors reads C# only, so a shader that renders magenta is reported nowhere else.
+        internal static object[] CompileErrors(Shader shader) => ShaderUtil.GetShaderMessages(shader)
+            .Where(m => m.severity == ShaderCompilerMessageSeverity.Error)
+            .Select(m => (object)new { m.message, m.line, m.file })
+            .Distinct()
+            .Take(10)
+            .ToArray();
 
         internal static (string fullPath, string relativePath) ResolvePaths(string name, string path)
         {
