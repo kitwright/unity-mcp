@@ -561,6 +561,8 @@ namespace KitWright.Editor.MCP.Server
                 // plain "kitwright" name and no suffix is needed to separate sibling projects.
                 new MCPConfigTarget
                 {
+                    // Claude Code drops an HTTP call that stays silent for five minutes; builds and long waits do.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 },
                     Name = "Claude Code",
                     ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".claude.json"),
@@ -1082,7 +1084,7 @@ namespace KitWright.Editor.MCP.Server
 
             if (found && TomlUrlLine.IsMatch(section))
             {
-                content = content.Substring(0, start) + SetTomlUrl(section, url) + content.Substring(end);
+                content = content.Substring(0, start) + AddTomlTimeouts(SetTomlUrl(section, url)) + content.Substring(end);
             }
             else
             {
@@ -1368,7 +1370,20 @@ namespace KitWright.Editor.MCP.Server
 
         private static string TomlSection(string url)
         {
-            return $"[mcp_servers.{ServerEntryName}]\nurl = \"{url}\"\n";
+            return AddTomlTimeouts($"[mcp_servers.{ServerEntryName}]\nurl = \"{url}\"\n");
+        }
+
+        // Codex gives a tool call 60 s and a server start 10 s by default; a recompile with its domain
+        // reload passes both. A value the user set stays.
+        private static string AddTomlTimeouts(string section)
+        {
+            var keys = ScanToml(section).Keys;
+            var headerEnd = section.IndexOf('\n') + 1;
+            var newline = headerEnd > 1 && section[headerEnd - 2] == '\r' ? "\r\n" : "\n";
+            var missing = string.Concat(new[] { ("startup_timeout_sec", 60), ("tool_timeout_sec", 1800) }
+                .Where(timeout => !keys.Any(key => key.Key.Length == 1 && key.Key[0] == timeout.Item1))
+                .Select(timeout => $"{timeout.Item1} = {timeout.Item2}{newline}"));
+            return section.Insert(headerEnd, missing);
         }
 
         // Per-project entry name so configuring from two Unity editors does not overwrite each

@@ -779,5 +779,25 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("a", (string)servers["kitwright"]["autoApprove"][0]);
             Assert.AreEqual("http://127.0.0.1:8975/", (string)servers["kitwright"]["url"]);
         }
+
+        private static ClientConfigPanel.MCPConfigTarget Target(string name)
+            => ClientConfigPanel.GetAllTargets().Single(t => t.Name == name);
+
+        [Test]
+        public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
+        {
+            Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);
+
+            const string url = "http://127.0.0.1:8975/";
+            var fresh = ClientConfigPanel.MergeTomlConfig(string.Empty, url, "config.toml");
+            StringAssert.Contains("tool_timeout_sec = 1800\n", fresh);
+            StringAssert.Contains("startup_timeout_sec = 60\n", fresh);
+
+            var kept = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright]\r\nurl = \"http://127.0.0.1:1/\"\r\ntool_timeout_sec = 90\r\n", url, "config.toml");
+            StringAssert.Contains("tool_timeout_sec = 90\r\n", kept);
+            StringAssert.Contains("]\r\nstartup_timeout_sec = 60\r\nurl", kept);
+            Assert.AreEqual(1, Occurrences(kept, "tool_timeout_sec"));
+        }
     }
 }
