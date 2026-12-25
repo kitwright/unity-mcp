@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace KitWright.Editor.Tools.Scripting
 {
@@ -19,6 +20,10 @@ namespace KitWright.Editor.Tools.Scripting
     internal static class LoopGuardInjector
     {
         private const string CheckOpen = "global::KitWright.Editor.Tools.Scripting.LoopBudgetGuard.Check(";
+
+        // `x is T t` and `out var t` assign t only when the condition is true, and a call's argument has no
+        // "when true": wrapped like any other condition, the loop body failed with CS0165 on t.
+        private static readonly Regex DeclaresVariable = new Regex(@"\b(?:is|out)\b");
 
         public static string Inject(string source)
         {
@@ -46,7 +51,7 @@ namespace KitWright.Editor.Tools.Scripting
                 var open = cursor;
                 if (!TryFindMatchingBracket(source, open, out var close)) continue;
 
-                if (word == "while") WrapSpan(insertions, open + 1, close);
+                if (word == "while") WrapSpan(source, insertions, open + 1, close);
                 else WrapForCondition(source, insertions, open, close);
 
                 i = open + 1;
@@ -84,12 +89,13 @@ namespace KitWright.Editor.Tools.Scripting
             if (source.Substring(start, end2 - start).Trim().Length == 0)
                 insertions.Add((start, CheckOpen + "true)"));
             else
-                WrapSpan(insertions, start, end2);
+                WrapSpan(source, insertions, start, end2);
         }
 
-        private static void WrapSpan(List<(int, string)> insertions, int start, int end)
+        private static void WrapSpan(string source, List<(int, string)> insertions, int start, int end)
         {
-            insertions.Add((start, CheckOpen));
+            var declares = DeclaresVariable.IsMatch(source.Substring(start, end - start));
+            insertions.Add((start, declares ? CheckOpen + "true) && (" : CheckOpen));
             insertions.Add((end, ")"));
         }
 

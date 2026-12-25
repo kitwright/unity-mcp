@@ -50,6 +50,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void KeepsAVariableTheConditionDeclaresAssignedInTheBody()
+        {
+            Assert.AreEqual("while (" + Check + "true) && (queue.TryDequeue(out var x))) Use(x);",
+                Inject("while (queue.TryDequeue(out var x)) Use(x);"));
+            Assert.AreEqual("for (;" + Check + "true) && ( node is Leaf leaf); node = leaf.Next) { }",
+                Inject("for (; node is Leaf leaf; node = leaf.Next) { }"));
+        }
+
+        [Test]
         public void LeavesForeachAlone()
         {
             const string source = "foreach (var x in items) { }";
