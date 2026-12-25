@@ -338,9 +338,10 @@ namespace KitWright.Editor.Tools.Builtins
 
             var esGo = new GameObject("EventSystem");
             StageUtility.PlaceGameObjectInCurrentStage(esGo);
+            // Registered before its components, or undo leaves it behind.
+            Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
             esGo.AddComponent<EventSystem>();
             ObjectFactory.AddComponent(esGo, ChooseInputModuleType(ActiveInputHandler(), TypeResolver.Resolve(InputSystemModuleTypeName)));
-            Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
             return " Added an EventSystem.";
         }
 

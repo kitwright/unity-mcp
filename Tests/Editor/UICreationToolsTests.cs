@@ -2,6 +2,7 @@
 
 using System.Linq;
 using KitWright.Editor.Tools;
+using UnityEditor;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -169,6 +170,19 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(new Vector2(0f, 1f), rect.pivot);
 
             Refused("set_rect_transform", "target", "KwNothingCalledThis", "size", "10,10");
+        }
+
+        [Test]
+        public void UndoingCreateCanvasRemovesTheEventSystemItAdded()
+        {
+            if (_preexistingEventSystem != null)
+                Assert.Ignore("The open scene already has an EventSystem.");
+
+            Undo.IncrementCurrentGroup();
+            Ok("create_canvas", "name", Canvas);
+            Undo.PerformUndo();
+
+            Assert.IsTrue(Object.FindAnyObjectByType<EventSystem>() == null);
         }
     }
 }
