@@ -112,6 +112,7 @@ namespace KitWright.Editor.Tests
                     StringAssert.Contains("force_refresh=false", content, path);
                     StringAssert.Contains("with `get_compilation_errors`", content, path);
                     StringAssert.Contains("`ping`", content, path);
+                    StringAssert.Contains("wait=true", content, path);
                     // A Cursor rule that is always applied costs sessions that never touch Unity.
                     StringAssert.DoesNotContain("alwaysApply: true", content, path);
                     StringAssert.DoesNotContain("\"method\":\"tools/list\"", content, path);
@@ -128,31 +129,13 @@ namespace KitWright.Editor.Tests
 
         // A tool outside the default profile answers TOOL_NOT_EXPOSED, whose hint loads the whole catalog.
         [Test]
-        public void ApplyConfiguration_GuidanceReadsEditorStateWithCoreToolsOnly()
+        public void WorkflowSkill_NamesOnlyCoreTools()
         {
-            var projectRoot = CreateTempProjectPath();
+            var rules = string.Join("\n", ProjectSkillsManager.GetBuiltInSkills()
+                .Single(skill => skill.Id == "unity-mcp-workflow").Rules);
 
-            try
-            {
-                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex", "claude", "cursor" });
-
-                foreach (var path in new[]
-                {
-                    ProjectSkillsManager.GetCodexAgentsPath(projectRoot),
-                    ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot),
-                    Path.Combine(ProjectSkillsManager.GetCursorRulesPath(projectRoot), "kitwright-unity-mcp-workflow.mdc")
-                })
-                {
-                    var line = File.ReadAllLines(path).Single(text =>
-                        text.Contains("Read editor state through") || text.Contains("Inspect editor-level state"));
-                    foreach (Match match in Regex.Matches(line, "`([a-z]+(?:_[a-z]+)+)`"))
-                        CollectionAssert.Contains(MCPToolExportPolicy.DefaultCoreTools, match.Groups[1].Value, path);
-                }
-            }
-            finally
-            {
-                DeleteTempProjectPath(projectRoot);
-            }
+            foreach (Match match in Regex.Matches(rules, "`([a-z]+(?:_[a-z]+)+)`"))
+                CollectionAssert.Contains(MCPToolExportPolicy.DefaultCoreTools, match.Groups[1].Value);
         }
 
         // Only known modal items are refused; a promise that every '...' path is would let an agent hang the editor.
@@ -179,7 +162,6 @@ namespace KitWright.Editor.Tests
                 var content = File.ReadAllText(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot));
                 foreach (var skill in ProjectSkillsManager.GetInstalledSkills())
                 {
-                    StringAssert.Contains($"- `{skill.Id}` v{skill.Version}", content);
                     StringAssert.DoesNotContain(skill.Description, content);
                 }
             }

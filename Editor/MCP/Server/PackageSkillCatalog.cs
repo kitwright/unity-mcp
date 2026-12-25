@@ -101,7 +101,6 @@ namespace KitWright.Editor.MCP.Server
                 string.IsNullOrEmpty(description) ? id : description,
                 false,
                 null,
-                null,
                 body,
                 FrontMatterExtras(markdown),
                 sourceDirectory);
