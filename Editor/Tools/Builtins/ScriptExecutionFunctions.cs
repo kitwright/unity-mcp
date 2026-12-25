@@ -510,14 +510,14 @@ namespace KitWright.Editor.Tools.Builtins
         private const int MaxReturnedValues = 10000;
         private const int MaxReturnedDepth = 8;
 
-        /// <summary>
-        /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
-        /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
-        /// </summary>
         // What a bare body without a return hands back, told apart from a null the snippet returned.
         private const string NothingSource = "global::System.Reflection.Missing.Value";
         private static readonly object Nothing = System.Reflection.Missing.Value;
 
+        /// <summary>
+        /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
+        /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
+        /// </summary>
         internal static object DescribeReturnValue(object value)
         {
             if (value == Nothing)
