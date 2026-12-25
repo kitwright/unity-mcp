@@ -19,7 +19,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal const int MaxClickCount = 10;
 
         [Description("Click inside any open EditorWindow (Inspector, Console, Project, custom tool windows...) as a real user would. " +
-                     "Coordinates are in pixels with 0,0 at the TOP-LEFT of the window, matching what capture_editor_window returns. " +
+                     "Coordinates are in pixels with 0,0 at the TOP-LEFT of the window; for a point read off a capture_editor_window image also pass image_width. " +
                      "Dispatches pointer-down + pointer-up into the window's UI Toolkit panel, so UI Toolkit controls react. " +
                      "A point that lands on legacy IMGUI is refused with IMGUI_CLICK_UNSUPPORTED, and one outside the window's panel with NOTHING_AT_POINT, rather than reported as a click that did nothing.")]
         public static string SimulateEditorWindowClick(
@@ -28,8 +28,11 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Y coordinate in pixels from the window's top edge")] int y,
             [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
             [ToolParam("Number of clicks, 1 to 10 (2 for a double-click)", Required = false)] int click_count = 1,
-            [ToolParam("Focus the window before clicking", Required = false)] bool focus = true)
+            [ToolParam("Focus the window before clicking", Required = false)] bool focus = true,
+            [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
+            if (image_width < 0)
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "image_width", provided = image_width, valid = "0 or a positive width" });
             if (click_count < 1 || click_count > MaxClickCount)
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "click_count", provided = click_count, valid = $"1 to {MaxClickCount}" });
             if (!TryParseButton(button, out var mouseButton))
@@ -41,7 +44,8 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
-                var point = new Vector2(x / pixelsPerPoint, y / pixelsPerPoint);
+                var pointsPerPixel = image_width > 0 ? target.position.width / image_width : 1f / pixelsPerPoint;
+                var point = new Vector2(x, y) * pointsPerPixel;
 
                 // Panel coordinates belong to the whole host view, so a docked window's own origin sits
                 // below the tab bar: (0,0) in the window is not (0,0) in the panel.

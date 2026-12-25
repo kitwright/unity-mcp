@@ -52,13 +52,13 @@ namespace KitWright.Editor.Tools.Builtins
         /// write-to-disk + JSON path result when the caller asked for a file (or when the
         /// payload is too large to send inline, in which case it auto-falls back to a file).
         /// </summary>
-        private static string FinishCapture(byte[] pngBytes, bool saveToFile, string outputPath, string defaultBaseName)
+        private static string FinishCapture(byte[] pngBytes, bool saveToFile, string outputPath, string defaultBaseName, string note = null)
         {
             var spillToFile = ShouldSpillScreenshotToFile(pngBytes.Length, saveToFile);
             var autoFallback = spillToFile && !saveToFile;
 
             if (!spillToFile)
-                return ImagePrefix + Convert.ToBase64String(pngBytes);
+                return ImageDataUri(pngBytes, note);
 
             if (!TrySaveScreenshotBytes(pngBytes, outputPath, defaultBaseName, out var savedPath, out var error))
                 return ToolResultFormatter.Error(SaveErrorCode(error, "SCREENSHOT_SAVE_FAILED"), error);
@@ -67,7 +67,22 @@ namespace KitWright.Editor.Tools.Builtins
                 autoFallback
                     ? $"Screenshot ({pngBytes.Length} bytes) exceeded the inline transport limit and was saved to a file instead. Read the file to view it."
                     : "Screenshot saved to file.",
-                new { path = savedPath, bytes = pngBytes.Length, fell_back_to_file = autoFallback }));
+                new { path = savedPath, bytes = pngBytes.Length, fell_back_to_file = autoFallback, note }));
+        }
+
+        // The note travels as a data URI parameter, the only channel a bare image result has.
+        internal static string ImageDataUri(byte[] pngBytes, string note) =>
+            (note == null ? ImagePrefix : "data:image/png;note=" + Uri.EscapeDataString(note) + ";base64,") +
+            Convert.ToBase64String(pngBytes);
+
+        private static string ScreenNote(int width, int height)
+        {
+            if (!InputInteractionFunctions.TryGetGameViewRenderSize(out var screen))
+                return null;
+
+            return $"Image {width}x{height} of a {screen.x:0}x{screen.y:0} screen. To act on a point read off it, pass its x,y " +
+                   $"and image_width={width} to the simulate_mouse_* or simulate_touch* tools " +
+                   $"(raycast_at_point: normalized=true, origin=top_left, x/{width}, y/{height}).";
         }
 
         private static bool TrySaveScreenshotBytes(byte[] pngBytes, string outputPath, string baseName, out string savedPath, out object error)
@@ -165,7 +180,8 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static string CaptureTexture(Texture sourceTexture, int width, int height, Rect? safeAreaOverlay,
-            bool flipVertically = false, bool saveToFile = false, string outputPath = null, string defaultBaseName = "capture")
+            bool flipVertically = false, bool saveToFile = false, string outputPath = null, string defaultBaseName = "capture",
+            bool noteScreen = false)
         {
             Texture2D screenshot = null;
 
@@ -180,7 +196,8 @@ namespace KitWright.Editor.Tools.Builtins
                 if (safeAreaOverlay.HasValue)
                     DrawSafeAreaOverlay(screenshot, safeAreaOverlay.Value, sourceWidth, sourceHeight);
 
-                return FinishCapture(screenshot.EncodeToPNG(), saveToFile, outputPath, defaultBaseName);
+                return FinishCapture(screenshot.EncodeToPNG(), saveToFile, outputPath, defaultBaseName,
+                    noteScreen ? ScreenNote(width, height) : null);
             }
             catch (Exception ex)
             {

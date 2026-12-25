@@ -32,6 +32,20 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("left, right, middle", refused);
         }
 
+        [Test]
+        public void FromImagePoint_ScalesUpAndFlipsAScreenshotPoint()
+        {
+            var screen = new Vector2(1080f, 1920f);
+
+            Assert.AreEqual(new Vector2(540f, 420f), InputInteractionFunctions.FromImagePoint(new Vector2(144f, 400f), 288, screen));
+            Assert.AreEqual(new Vector2(0f, 1920f), InputInteractionFunctions.FromImagePoint(Vector2.zero, 288, screen));
+
+            var untouched = new Vector2(10f, 20f);
+            Assert.IsNull(InputInteractionFunctions.MapFromImage(0, ref untouched));
+            Assert.AreEqual(new Vector2(10f, 20f), untouched);
+            StringAssert.Contains("INVALID_PARAM", InputInteractionFunctions.MapFromImage(-1, ref untouched));
+        }
+
         // One Play Mode session for every case: simulate_mouse_click refuses outside it, and each
         // entry costs seconds. The canvas sorts above anything the open scene brings along.
         [UnityTest]

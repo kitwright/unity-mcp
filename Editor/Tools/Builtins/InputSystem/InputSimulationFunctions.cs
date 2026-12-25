@@ -143,7 +143,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("End X coordinate in pixels")] int end_x,
             [ToolParam("End Y coordinate in pixels")] int end_y,
             [ToolParam("Duration of the drag in seconds. The steps are spread over it, one per frame.", Required = false)] float duration = 0.5f,
-            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left")
+            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
+            [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateMouseDrag only works in Play Mode.");
@@ -162,10 +163,17 @@ namespace KitWright.Editor.Tools.Builtins
                 int steps = Mathf.Max(5, Mathf.RoundToInt(duration * 30));
                 var gap = duration / steps;
 
-                InputState.Change(mouse.position, new Vector2(start_x, start_y));
+                var from = new Vector2(start_x, start_y);
+                var to = new Vector2(end_x, end_y);
+                var mapError = InputInteractionFunctions.MapFromImage(image_width, ref from)
+                               ?? InputInteractionFunctions.MapFromImage(image_width, ref to);
+                if (mapError != null)
+                    return mapError;
+
+                InputState.Change(mouse.position, from);
                 QueueStateEvent(mouse, pressEvent =>
                 {
-                    mouse.position.WriteValueIntoEvent(new Vector2(start_x, start_y), pressEvent);
+                    mouse.position.WriteValueIntoEvent(from, pressEvent);
                     GetMouseButton(mouse, button).WriteValueIntoEvent(1f, pressEvent);
                 });
 
@@ -180,7 +188,7 @@ namespace KitWright.Editor.Tools.Builtins
                         return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_LOST", "The mouse device went away mid-drag.");
 
                     var t = (float)i / steps;
-                    var at = new Vector2(Mathf.Lerp(start_x, end_x, t), Mathf.Lerp(start_y, end_y, t));
+                    var at = Vector2.Lerp(from, to, t);
                     // The last step is the release. StateEvent.From seeds the event with the device's
                     // current state, so a release that writes only the position leaves the button at 1
                     // and every later click and drag runs with it still held.
@@ -193,7 +201,7 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
-                return $"Mouse drag from ({start_x},{start_y}) to ({end_x},{end_y}) over {duration:F2}s ({steps} steps)";
+                return $"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)";
             }
             catch (Exception ex)
             {
@@ -208,7 +216,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Screen Y coordinate in pixels from the bottom edge")] int y,
             [ToolParam("Action type: tap, press, or release", Required = false)] string action = "tap",
             [ToolParam("Seconds to hold a tap down. 0 uses a 50 ms tap, short but long enough to be observed.", Required = false)] float duration = 0f,
-            [ToolParam("Touch id. Pass a second id to hold two fingers at once, for a pinch.", Required = false)] int touch_id = 1)
+            [ToolParam("Touch id. Pass a second id to hold two fingers at once, for a pinch.", Required = false)] int touch_id = 1,
+            [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateTouch only works in Play Mode.");
@@ -224,16 +233,19 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No touchscreen device found in Input System");
 
                 var position = new Vector2(x, y);
+                var mapError = InputInteractionFunctions.MapFromImage(image_width, ref position);
+                if (mapError != null)
+                    return mapError;
 
                 switch ((action ?? "tap").Trim().ToLowerInvariant())
                 {
                     case "press":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
-                        return $"Touch {touch_id} began at ({x},{y}) and is still down" + InputInteractionFunctions.FocusNote();
+                        return $"Touch {touch_id} began at ({position.x:0.#},{position.y:0.#}) and is still down" + InputInteractionFunctions.FocusNote();
 
                     case "release":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position);
-                        return $"Touch {touch_id} ended at ({x},{y})" + InputInteractionFunctions.FocusNote();
+                        return $"Touch {touch_id} ended at ({position.x:0.#},{position.y:0.#})" + InputInteractionFunctions.FocusNote();
 
                     default:
                         var hold = Mathf.Clamp(duration <= 0f ? 0.05f : duration, 0.05f, 5f);
@@ -244,7 +256,7 @@ namespace KitWright.Editor.Tools.Builtins
                             if (device != null)
                                 QueueTouch(device, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position);
                         });
-                        return $"Touch {touch_id} tapped at ({x},{y}) for {hold:F2}s" + InputInteractionFunctions.FocusNote();
+                        return $"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s" + InputInteractionFunctions.FocusNote();
                 }
             }
             catch (Exception ex)
@@ -261,7 +273,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("End X coordinate in pixels")] int end_x,
             [ToolParam("End Y coordinate in pixels")] int end_y,
             [ToolParam("Duration of the swipe in seconds. The steps are spread over it, one per frame.", Required = false)] float duration = 0.5f,
-            [ToolParam("Touch id", Required = false)] int touch_id = 1)
+            [ToolParam("Touch id", Required = false)] int touch_id = 1,
+            [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateTouchDrag only works in Play Mode.");
@@ -276,7 +289,14 @@ namespace KitWright.Editor.Tools.Builtins
                 var steps = Mathf.Max(5, Mathf.RoundToInt(duration * 30));
                 var gap = duration / steps;
 
-                QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, new Vector2(start_x, start_y));
+                var from = new Vector2(start_x, start_y);
+                var to = new Vector2(end_x, end_y);
+                var mapError = InputInteractionFunctions.MapFromImage(image_width, ref from)
+                               ?? InputInteractionFunctions.MapFromImage(image_width, ref to);
+                if (mapError != null)
+                    return mapError;
+
+                QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, from);
 
                 for (var i = 1; i <= steps; i++)
                 {
@@ -289,10 +309,10 @@ namespace KitWright.Editor.Tools.Builtins
                     var t = (float)i / steps;
                     QueueTouch(device, touch_id,
                         i < steps ? UnityEngine.InputSystem.TouchPhase.Moved : UnityEngine.InputSystem.TouchPhase.Ended,
-                        new Vector2(Mathf.Lerp(start_x, end_x, t), Mathf.Lerp(start_y, end_y, t)));
+                        Vector2.Lerp(from, to, t));
                 }
 
-                return $"Touch {touch_id} swiped from ({start_x},{start_y}) to ({end_x},{end_y}) over {duration:F2}s ({steps} steps)";
+                return $"Touch {touch_id} swiped from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)";
             }
             catch (Exception ex)
             {

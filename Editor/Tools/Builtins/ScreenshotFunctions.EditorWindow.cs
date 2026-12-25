@@ -21,8 +21,8 @@ namespace KitWright.Editor.Tools.Builtins
         public static string CaptureEditorWindow(
             [ToolParam("Window title (e.g. 'Inspector', 'MCP Server') or window type name (e.g. 'ConsoleWindow'). " +
                        "Case-insensitive. Exact title match wins, then title contains, then type name.")] string window,
-            [ToolParam("Width of the screenshot in pixels. 0 keeps the window's native size.", Required = false)] int width = 0,
-            [ToolParam("Height of the screenshot in pixels. 0 keeps the window's native size.", Required = false)] int height = 0,
+            [ToolParam("Width of the screenshot in pixels. Without width and height the longest side is the default size setting.", Required = false)] int width = 0,
+            [ToolParam("Height of the screenshot in pixels. Without width and height the longest side is the default size setting.", Required = false)] int height = 0,
             [ToolParam(SaveToFileParamDescription, Required = false)] bool save_to_file = false,
             [ToolParam(OutputPathParamDescription, Required = false)] string output_path = null,
             [ToolParam("Focus the window before capturing (brings its tab to the front of its dock area). Default true.", Required = false)] bool focus = true)
@@ -116,7 +116,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 var baseName = "window-" + SanitizeFileNameFragment(target.titleContent.text);
-                return FinishCapture(screenshot.EncodeToPNG(), save_to_file, output_path, baseName);
+                return FinishCapture(screenshot.EncodeToPNG(), save_to_file, output_path, baseName,
+                    $"Image {width}x{height} of a {nativeWidth}x{nativeHeight} px window. For simulate_editor_window_click pass " +
+                    $"x,y as read off it with image_width={width}.");
             }
             catch (Exception ex)
             {

@@ -16,12 +16,13 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("InputSimulation")]
     internal static class InputInteractionFunctions
     {
-        [Description("Simulate a mouse click at a screen position in Play Mode. Coordinates are in screen pixels with 0,0 at the bottom-left. Works without the Input System by dispatching UI and physics events.")]
+        [Description("Simulate a mouse click at a screen position in Play Mode. Coordinates are in screen pixels with 0,0 at the bottom-left, not capture_game_view image pixels (pass image_width for those). Works without the Input System by dispatching UI and physics events.")]
         [ReadOnlyTool]
         public static string SimulateMouseClick(
             [ToolParam("Screen X coordinate in pixels")] int x,
             [ToolParam("Screen Y coordinate in pixels")] int y,
-            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left")
+            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
+            [ToolParam(ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateMouseClick only works in Play Mode.");
@@ -32,10 +33,15 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
+                var point = new Vector2(x, y);
+                var mapError = MapFromImage(image_width, ref point);
+                if (mapError != null)
+                    return mapError;
+
                 var results = new StringBuilder();
                 var inputButton = ParseButton(button);
-                var uiPosition = ResolveUiClickPosition(x, y, out var uiMessage);
-                var viewportPosition = ResolveViewportClickPosition(x, y, out var viewportMessage);
+                var uiPosition = ResolveUiClickPosition(point.x, point.y, out var uiMessage);
+                var viewportPosition = ResolveViewportClickPosition(point.x, point.y, out var viewportMessage);
 
                 if (!string.IsNullOrEmpty(uiMessage))
                     results.AppendLine(uiMessage);
@@ -45,12 +51,36 @@ namespace KitWright.Editor.Tools.Builtins
                 AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
                 AppendPhysicsClickResult(results, viewportPosition);
 
-                return FormattableString.Invariant($"Mouse {button} click at ({x}, {y}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
+                return FormattableString.Invariant($"Mouse {button} click at ({point.x:0.#}, {point.y:0.#}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
             }
             catch (Exception ex)
             {
                 return ToolResultFormatter.Exception(ex);
             }
+        }
+
+        internal const string ImageWidthText =
+            "Width of the captured image x,y were read off; they then count from its top-left. Omit for screen pixels.";
+
+        internal static Vector2 FromImagePoint(Vector2 point, int imageWidth, Vector2 screen)
+        {
+            var scale = screen.x / imageWidth;
+            return new Vector2(point.x * scale, screen.y - point.y * scale);
+        }
+
+        // Turns an image point into screen pixels in place; 0 means it already is one.
+        internal static string MapFromImage(int imageWidth, ref Vector2 point)
+        {
+            if (imageWidth == 0)
+                return null;
+            if (imageWidth < 0)
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "image_width", provided = imageWidth, expected = "a positive width" });
+            if (!TryGetGameViewRenderSize(out var screen))
+                return ToolResultFormatter.Error("GAME_VIEW_SIZE_UNAVAILABLE",
+                    new { hint = "Open the Game view, or pass screen pixels without image_width." });
+
+            point = FromImagePoint(point, imageWidth, screen);
+            return null;
         }
 
         private static Vector2 ResolveUiClickPosition(float x, float y, out string message)
@@ -268,7 +298,7 @@ namespace KitWright.Editor.Tools.Builtins
             return target != null;
         }
 
-        private static bool TryGetGameViewRenderSize(out Vector2 size)
+        internal static bool TryGetGameViewRenderSize(out Vector2 size)
         {
             size = default;
 

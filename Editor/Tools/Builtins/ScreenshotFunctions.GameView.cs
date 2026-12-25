@@ -40,7 +40,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var playModePng = TryCapturePlayModeViewPngBytes(width, height);
             if (playModePng != null)
-                return FinishCapture(playModePng, save_to_file, output_path, "game-view");
+                return FinishCapture(playModePng, save_to_file, output_path, "game-view", ScreenNote(width, height));
 
             var camera = Camera.main;
             if (camera == null)
@@ -51,7 +51,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                return FinishCapture(CaptureWithUIPngBytes(camera, width, height), save_to_file, output_path, "game-view");
+                return FinishCapture(CaptureWithUIPngBytes(camera, width, height), save_to_file, output_path, "game-view",
+                    ScreenNote(width, height));
             }
             catch (Exception ex)
             {

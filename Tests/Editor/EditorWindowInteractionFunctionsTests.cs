@@ -77,9 +77,14 @@ namespace KitWright.Editor.Tests
                 var clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 20);
                 Assert.AreEqual(1, window.Clicks, clicked);
 
+                // The same button read off a capture half as wide as the window.
+                var halfWidth = Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint / 2f);
+                clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 20, 10, image_width: halfWidth);
+                Assert.AreEqual(2, window.Clicks, clicked);
+
                 var refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 180);
                 StringAssert.Contains("IMGUI_CLICK_UNSUPPORTED", refused);
-                Assert.AreEqual(1, window.Clicks, "A refused click must not dispatch anything either.");
+                Assert.AreEqual(2, window.Clicks, "A refused click must not dispatch anything either.");
             }
             finally
             {

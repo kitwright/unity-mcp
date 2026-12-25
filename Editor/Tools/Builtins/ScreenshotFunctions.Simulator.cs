@@ -88,7 +88,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return CaptureTexture(sourceTexture, width, height, safeArea, flipVertically: true,
-                saveToFile: save_to_file, outputPath: output_path, defaultBaseName: "simulator-view");
+                saveToFile: save_to_file, outputPath: output_path, defaultBaseName: "simulator-view", noteScreen: true);
         }
 
         private static bool TryGetSimulatorWindow(bool openIfNeeded, out object simulatorWindow, out object errorDetail)

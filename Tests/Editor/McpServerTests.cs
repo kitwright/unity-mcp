@@ -505,6 +505,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void BuildContentFromResult_ANotedCapture_SaysHowToReadPointsOffIt()
+        {
+            var uri = KitWright.Editor.Tools.Builtins.ScreenshotFunctions.ImageDataUri(
+                new byte[] { 1, 2, 3 }, "Image 288x512; pass image_width=288, \"as read\".");
+
+            var content = MCPRequestHandler.BuildContentFromResult(uri);
+
+            Assert.AreEqual("image/png", content[0]["mimeType"]);
+            Assert.AreEqual("AQID", content[0]["data"]);
+            StringAssert.Contains("Image 288x512; pass image_width=288, \"as read\".", (string)content[1]["text"]);
+
+            var batch = Newtonsoft.Json.JsonConvert.SerializeObject(new { success = true, data = new { result = uri } });
+            var embedded = MCPRequestHandler.BuildContentFromResult(batch);
+
+            Assert.AreEqual("image/png", embedded[1]["mimeType"]);
+            var lifted = Newtonsoft.Json.Linq.JObject.Parse((string)embedded[0]["text"])["data"]["result"];
+            Assert.AreEqual(0, (int)lifted["image_index"]);
+            StringAssert.Contains("image_width=288", (string)lifted["note"]);
+        }
+
+        [Test]
         public void BuildContentFromResult_PlainJson_IsLeftAlone()
         {
             const string json = "{\"success\":true,\"data\":{\"path\":\"Assets/data.png\"}}";

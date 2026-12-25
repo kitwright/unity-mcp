@@ -401,7 +401,7 @@ namespace KitWright.Editor.MCP.Server
         // the closing quote is the end of the value.
         private static readonly System.Text.RegularExpressions.Regex EmbeddedImageDataUri =
             new System.Text.RegularExpressions.Regex(
-                "(?<!\\\\)\"data:(image/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=]*)\"",
+                "(?<!\\\\)\"data:(image/[A-Za-z0-9.+-]+)(?:;note=([^;,\"\\\\]*))?;base64,([A-Za-z0-9+/=]*)\"",
                 System.Text.RegularExpressions.RegexOptions.Compiled);
 
         internal static List<Dictionary<string, object>> BuildContentFromResult(string result)
@@ -417,12 +417,13 @@ namespace KitWright.Editor.MCP.Server
 
             if (marker > 0)
             {
-                content.Add(ImageBlock(
-                    result.Substring("data:".Length, marker - "data:".Length),
-                    result.Substring(marker + Base64Marker.Length)));
+                var header = result.Substring("data:".Length, marker - "data:".Length).Split(new[] { ";note=" }, StringSplitOptions.None);
+                content.Add(ImageBlock(header[0], result.Substring(marker + Base64Marker.Length)));
                 content.Add(new Dictionary<string, object>
                 {
-                    ["type"] = "text", ["text"] = "Screenshot captured successfully."
+                    ["type"] = "text",
+                    ["text"] = "Screenshot captured successfully." +
+                               (header.Length > 1 ? " " + Uri.UnescapeDataString(header[1]) : string.Empty)
                 });
             }
             else
@@ -448,8 +449,11 @@ namespace KitWright.Editor.MCP.Server
             var index = 0;
             return EmbeddedImageDataUri.Replace(result, match =>
             {
-                images?.Add(ImageBlock(match.Groups[1].Value, match.Groups[2].Value));
-                return "{\"image_index\":" + index++ + "}";
+                images?.Add(ImageBlock(match.Groups[1].Value, match.Groups[3].Value));
+                var note = match.Groups[2].Success
+                    ? ",\"note\":" + Newtonsoft.Json.JsonConvert.ToString(Uri.UnescapeDataString(match.Groups[2].Value))
+                    : string.Empty;
+                return "{\"image_index\":" + index++ + note + "}";
             });
         }
 
