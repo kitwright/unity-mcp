@@ -85,7 +85,9 @@ namespace KitWright.Editor.Tests
             Error(UnityCliSettingsFunctions.SetPlayerSettings("{\"version\":\"1.0\"}", dry_run: true), "UNKNOWN_SETTING");
             Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":\"abc\"}", dry_run: true), "INVALID_PARAM");
             Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":1.5}", dry_run: true), "INVALID_PARAM");
-            Error(UnityCliSettingsFunctions.SetBuildSettings("{\"developmentBuild\":\"true\"}", dry_run: true), "INVALID_PARAM");
+            var asText = UnityCliSettingsFunctions.SetBuildSettings("{\"developmentBuild\":\"true\"}", dry_run: true);
+            Error(asText, "INVALID_PARAM");
+            StringAssert.Contains("boolean", Json(asText).Value<string>("message") ?? Json(asText).ToString());
             Error(UnityCliSettingsFunctions.SetTagsLayers("{\"addTags\":\"KwTag\"}", dry_run: true), "INVALID_PARAM");
         }
 
