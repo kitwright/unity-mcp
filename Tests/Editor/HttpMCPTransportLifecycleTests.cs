@@ -568,8 +568,6 @@ namespace KitWright.Editor
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetHandleInformation(IntPtr handle, out int flags);
 
-        // Regression: the post-reload port used to be written back into settings, so every reload
-        // that fell forward raised the configured base permanently (8765 -> 8767 -> ...).
         [Test]
         public void PickStartupPort_StaysOnOurOwnBrokerAfterAFallForward()
         {
@@ -580,6 +578,8 @@ namespace KitWright.Editor
             Assert.AreEqual(8767, MCPServerService.PickStartupPort(8767, 8765, p => false, p => true));
         }
 
+        // Regression: the post-reload port used to be written back into settings, so every reload
+        // that fell forward raised the configured base permanently (8765 -> 8767 -> ...).
         [Test]
         public void SelectStartupBasePort_HintIsConsumedOnceAndLeavesConfiguredPortIntact()
         {
