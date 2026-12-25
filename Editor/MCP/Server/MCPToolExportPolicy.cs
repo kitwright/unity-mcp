@@ -184,8 +184,17 @@ namespace KitWright.Editor.MCP.Server
             if (profileConfigured)
                 return ContainsTool(profileTools, toolName);
 
-            return IsInDefaultSet(toolName, profile) || ToolRegistry.IsCustomTool(toolName);
+            return IsInDefaultSet(toolName, profile) || IsListedAsCustom(toolName, profile);
         }
+
+        private static bool IsListedAsCustom(string toolName, MCPToolExportProfile profile) =>
+            ToolRegistry.IsCustomTool(toolName) &&
+            IsBypassingProfile(ToolRegistry.GetMethod(toolName)?.DeclaringType?.Assembly.GetName().Name, profile);
+
+        // The add-on counts as custom so that core lists what its skills call. minimal is the profile
+        // picked to pay for nothing extra; a project's own tools stay in it.
+        internal static bool IsBypassingProfile(string assemblyName, MCPToolExportProfile profile) =>
+            profile != MCPToolExportProfile.Minimal || assemblyName != "KitWright.Editor.Pro";
 
         private static bool IsInDefaultSet(string toolName, MCPToolExportProfile profile)
         {
@@ -218,7 +227,7 @@ namespace KitWright.Editor.MCP.Server
             return (allToolNames ?? Enumerable.Empty<string>())
                 .Where(name => !string.IsNullOrWhiteSpace(name)
                                && !ToolPackageGate.IsUnavailable(name)
-                               && (IsInDefaultSet(name, profile) || ToolRegistry.IsCustomTool(name)));
+                               && (IsInDefaultSet(name, profile) || IsListedAsCustom(name, profile)));
         }
 
         private static bool ContainsTool(IEnumerable<string> tools, string toolName)

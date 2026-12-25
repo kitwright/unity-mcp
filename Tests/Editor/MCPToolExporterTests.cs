@@ -308,6 +308,31 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void MinimalLeavesTheAddOnOut()
+        {
+            Assert.IsFalse(MCPToolExportPolicy.IsBypassingProfile("KitWright.Editor.Pro", MCPToolExportProfile.Minimal));
+            Assert.IsTrue(MCPToolExportPolicy.IsBypassingProfile("KitWright.Editor.Pro", MCPToolExportProfile.Core));
+            Assert.IsTrue(MCPToolExportPolicy.IsBypassingProfile("Assembly-CSharp-Editor", MCPToolExportProfile.Minimal));
+        }
+
+        [Test]
+        public void MinimalListsNoneOfTheInstalledAddOnsTools()
+        {
+            var addOn = ToolRegistry.MethodCache
+                .Where(kv => kv.Value.DeclaringType.Assembly.GetName().Name == "KitWright.Editor.Pro")
+                .Select(kv => kv.Key)
+                .ToList();
+            if (addOn.Count == 0)
+                Assert.Ignore("The add-on is not installed.");
+
+            CollectionAssert.IsEmpty(MCPToolExportPolicy.DefaultToolsFor(MCPToolExportProfile.Minimal, addOn).ToList());
+            foreach (var name in addOn)
+                Assert.IsFalse(
+                    MCPToolExportPolicy.IsToolAllowed(name, MCPToolExportProfile.Minimal, profileConfigured: false, profileTools: null),
+                    name);
+        }
+
+        [Test]
         public void ExplicitProfileConfigurationStillWinsOverCustomTool()
         {
             try
