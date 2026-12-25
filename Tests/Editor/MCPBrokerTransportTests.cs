@@ -517,6 +517,8 @@ namespace KitWright.Editor
             var paths = CreateBrokerPaths(root);
             var port = GetFreeTcpPort();
             MCPBrokerClientTransport transport = null;
+            var lostAfter = MCPBrokerClientTransport.LostBrokerSeconds;
+            MCPBrokerClientTransport.LostBrokerSeconds = 1;
 
             try
             {
@@ -540,6 +542,7 @@ namespace KitWright.Editor
             }
             finally
             {
+                MCPBrokerClientTransport.LostBrokerSeconds = lostAfter;
                 transport?.Dispose();
                 MCPBrokerProcessManager.Stop(paths);
                 DeleteTempRoot(root);

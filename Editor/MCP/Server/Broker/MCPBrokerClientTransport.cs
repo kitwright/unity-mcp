@@ -19,7 +19,8 @@ namespace KitWright.Editor.MCP.Server
         private const int AttachTimeoutMs = 1000;
         private const int DetachTimeoutMs = 750;
         private const int ReconnectBackoffMs = 500;
-        private const int LostBrokerSeconds = 10;
+        // A field so a test need not wait it out.
+        internal static int LostBrokerSeconds = 10;
         private const int RequestExecutionTimeoutSeconds = 300;
         private const int MaxConcurrentPushes = 8;
 
