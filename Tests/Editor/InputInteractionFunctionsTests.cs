@@ -3,6 +3,7 @@
 using System.Collections;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.TestTools;
@@ -44,6 +45,57 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(InputInteractionFunctions.MapFromImage(0, ref untouched));
             Assert.AreEqual(new Vector2(10f, 20f), untouched);
             StringAssert.Contains("INVALID_PARAM", InputInteractionFunctions.MapFromImage(-1, ref untouched));
+        }
+
+        [UnityTest]
+        public IEnumerator TryClickUiDocument_PressesAButtonOfAPanelNoRaycasterKnows()
+        {
+            // A runtime panel is only laid out for sure while the player loop runs.
+            yield return new EnterPlayMode();
+            s_clicks = 0;
+
+            var settings = ScriptableObject.CreateInstance<UnityEngine.UIElements.PanelSettings>();
+            settings.sortingOrder = 30000;
+            var go = new GameObject("KwUiDocument");
+            try
+            {
+                var document = go.AddComponent<UnityEngine.UIElements.UIDocument>();
+                document.panelSettings = settings;
+                var button = new UnityEngine.UIElements.Button(CountClick);
+                button.style.width = 200;
+                button.style.height = 100;
+                document.rootVisualElement.Add(button);
+                for (var i = 0; i < 5; i++)
+                    yield return null;
+
+                var bounds = button.worldBound;
+                var laidOut = !float.IsNaN(bounds.width) && bounds.width > 0f;
+                if (!laidOut && Application.isBatchMode)
+                    Assert.Ignore("This batchmode run does not lay runtime panels out.");
+                Assert.IsTrue(laidOut, "The panel was not laid out: " + bounds);
+
+                // At the panel's scale of 1 a screen point is a panel point, counted from the other edge.
+                var screen = new Vector2(1000f, 1000f);
+                var at = new Vector2(bounds.center.x, screen.y - bounds.center.y);
+                var results = new StringBuilder();
+
+                Assert.IsTrue(InputInteractionFunctions.TryClickUiDocument(results, at, screen,
+                    PointerEventData.InputButton.Left), results.ToString());
+                Assert.AreEqual(1, s_clicks, results.ToString());
+
+                button.SetEnabled(false);
+                Assert.IsTrue(InputInteractionFunctions.TryClickUiDocument(results, at, screen,
+                    PointerEventData.InputButton.Left), results.ToString());
+                Assert.AreEqual(1, s_clicks, results.ToString());
+                StringAssert.Contains("is disabled, not clicked", results.ToString());
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(settings);
+            }
+
+            yield return new ExitPlayMode();
         }
 
 #if KITWRIGHT_PHYSICS2D

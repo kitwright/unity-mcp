@@ -10,6 +10,8 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.UIElements;
+using Button = UnityEngine.UI.Button;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -48,10 +50,13 @@ namespace KitWright.Editor.Tools.Builtins
                 if (!string.IsNullOrEmpty(viewportMessage))
                     results.AppendLine(viewportMessage);
 
-                AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
-                AppendPhysicsClickResult(results, viewportPosition);
+                var hitUi = AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
+                var hitCollider = AppendPhysicsClickResult(results, viewportPosition);
 
-                return FormattableString.Invariant($"Mouse {button} click at ({point.x:0.#}, {point.y:0.#}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
+                var summary = FormattableString.Invariant($"Mouse {button} click at ({point.x:0.#}, {point.y:0.#}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
+                return hitUi || hitCollider
+                    ? summary
+                    : ToolResultFormatter.Error("NOTHING_AT_POINT", new { x = point.x, y = point.y }, summary);
             }
             catch (Exception ex)
             {
@@ -113,7 +118,7 @@ namespace KitWright.Editor.Tools.Builtins
             return viewport;
         }
 
-        private static void AppendUiClickResult(StringBuilder results, int x, int y, PointerEventData.InputButton inputButton)
+        private static bool AppendUiClickResult(StringBuilder results, int x, int y, PointerEventData.InputButton inputButton)
         {
             Canvas.ForceUpdateCanvases();
 
@@ -121,16 +126,16 @@ namespace KitWright.Editor.Tools.Builtins
             if (eventSystem == null)
             {
                 results.AppendLine("  EventSystem: skipped (no EventSystem found)");
-                AppendDirectButtonFallback(results, new Vector2(x, y), inputButton);
-                return;
+                return (TryGetGameViewRenderSize(out var renderSize) &&
+                        TryClickUiDocument(results, new Vector2(x, y), renderSize, inputButton)) ||
+                       AppendDirectButtonFallback(results, new Vector2(x, y), inputButton);
             }
 
             var pointerData = CreatePointerData(eventSystem, new Vector2(x, y), inputButton);
             if (!TryGetTopUiTarget(eventSystem, pointerData, out var target, out var raycast))
             {
                 results.AppendLine("  EventSystem: no UI element at position");
-                AppendDirectButtonFallback(results, new Vector2(x, y), inputButton);
-                return;
+                return AppendDirectButtonFallback(results, new Vector2(x, y), inputButton);
             }
 
             pointerData.pointerCurrentRaycast = raycast;
@@ -150,6 +155,53 @@ namespace KitWright.Editor.Tools.Builtins
                 if (refusal != null)
                     results.AppendLine($"  '{handler.name}' {refusal}, so the click did not press it");
             }
+
+            return true;
+        }
+
+        // Runtime UI Toolkit needs no EventSystem, so without one no raycaster knows about its panels.
+        internal static bool TryClickUiDocument(StringBuilder results, Vector2 position, Vector2 renderSize,
+            PointerEventData.InputButton inputButton)
+        {
+            UIDocument top = null;
+            VisualElement picked = null;
+            var at = Vector2.zero;
+            foreach (var document in ObjectsHelper.FindObjectsByTypeUnsorted<UIDocument>(FindObjectsInactive.Exclude))
+            {
+                var panel = document.isActiveAndEnabled && document.panelSettings != null ? document.rootVisualElement?.panel : null;
+                if (panel == null)
+                    continue;
+
+                // ScreenToPanel counts from the top-left.
+                var point = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(position.x, renderSize.y - position.y));
+                var element = panel.Pick(point);
+                if (element == null || (top != null &&
+                    (document.panelSettings.sortingOrder, document.sortingOrder).CompareTo(
+                        (top.panelSettings.sortingOrder, top.sortingOrder)) <= 0))
+                    continue;
+
+                top = document;
+                picked = element;
+                at = point;
+            }
+
+            if (top == null)
+                return false;
+
+            var tree = picked.panel.visualTree;
+            var name = string.IsNullOrEmpty(picked.name) ? picked.GetType().Name : picked.name;
+            if (!picked.enabledInHierarchy)
+            {
+                results.AppendLine($"  UI Toolkit: '{name}' in '{top.name}' is disabled, not clicked");
+                return true;
+            }
+
+            using (var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = at, button = (int)inputButton, clickCount = 1 }))
+                tree.SendEvent(down);
+            using (var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = at, button = (int)inputButton, clickCount = 1 }))
+                tree.SendEvent(up);
+            results.AppendLine($"  UI Toolkit: clicked '{name}' in '{top.name}'");
+            return true;
         }
 
         // What Selectable.IsInteractable (CanvasGroups included) and Button.OnPointerClick check.
@@ -164,7 +216,7 @@ namespace KitWright.Editor.Tools.Builtins
         // point, measured with its own canvas's camera, and only if nothing that takes raycasts is
         // drawn over it. It used to take whichever button the scene listed first, with no camera -
         // right for an overlay canvas only - and pressed it through a modal panel covering it.
-        internal static void AppendDirectButtonFallback(StringBuilder results, Vector2 position, PointerEventData.InputButton inputButton)
+        internal static bool AppendDirectButtonFallback(StringBuilder results, Vector2 position, PointerEventData.InputButton inputButton)
         {
             Button button = null;
             foreach (var candidate in ObjectsHelper.FindObjectsByTypeUnsorted<Button>(FindObjectsInactive.Exclude))
@@ -175,7 +227,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (button == null)
-                return;
+                return false;
 
             foreach (var graphic in ObjectsHelper.FindObjectsByTypeUnsorted<Graphic>(FindObjectsInactive.Exclude))
             {
@@ -184,18 +236,19 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
 
                 results.AppendLine($"  Direct button hit: '{button.name}' is covered by '{graphic.name}', not invoked");
-                return;
+                return true;
             }
 
             var refusal = RefusalReason(button, inputButton);
             if (refusal != null)
             {
                 results.AppendLine($"  Direct button hit: '{button.name}' {refusal}, not invoked");
-                return;
+                return true;
             }
 
             button.onClick?.Invoke();
             results.AppendLine($"  Direct button hit: invoked '{button.name}'");
+            return true;
         }
 
         private static bool Contains(RectTransform rect, Vector2 position)
@@ -240,14 +293,14 @@ namespace KitWright.Editor.Tools.Builtins
                     graphic != null ? graphic.depth : -1);
         }
 
-        private static void AppendPhysicsClickResult(StringBuilder results, Vector2 viewportPosition)
+        private static bool AppendPhysicsClickResult(StringBuilder results, Vector2 viewportPosition)
         {
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
             var mainCamera = Camera.main;
             if (mainCamera == null)
             {
                 results.AppendLine("  Physics raycast: skipped (no Main Camera found)");
-                return;
+                return false;
             }
 
             var ray = mainCamera.ViewportPointToRay(new Vector3(viewportPosition.x, viewportPosition.y, 0f));
@@ -255,7 +308,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (target == null)
             {
                 results.AppendLine("  Physics raycast: no 2D or 3D collider hit");
-                return;
+                return false;
             }
 
             var name = target.name;
@@ -264,8 +317,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (target != null)
                 target.SendMessage("OnMouseUp", SendMessageOptions.DontRequireReceiver);
             results.AppendLine($"  Physics raycast: OnMouseDown on '{name}'");
+            return true;
 #else
             results.AppendLine("  Physics raycast: skipped (neither physics module is installed)");
+            return false;
 #endif
         }
 
