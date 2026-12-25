@@ -108,7 +108,8 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
-                playModeErrors = ReadPlayModeErrors();
+                playModeErrors = ReadPlayModeErrors(
+                    RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository);
                 if (playModeErrors != null)
                     SessionState.SetString(PlayModeErrorsKey, playModeErrors);
 
@@ -306,11 +307,8 @@ namespace KitWright.Editor.Tools.Builtins
                    $"- Summary: {info.Summary}";
         }
 
-        private static string ReadPlayModeErrors()
-        {
-            var repository = RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
-            return repository?.GetRecentLogs("error", PlayModeErrorCount, includeStackTrace: true);
-        }
+        internal static string ReadPlayModeErrors(UnityLogsRepository repository) =>
+            repository?.GetRecentLogs("error", PlayModeErrorCount, groupDuplicates: true, includeStackTrace: true);
 
         internal static string AttachPlayModeErrors(string result, string playModeErrors)
         {

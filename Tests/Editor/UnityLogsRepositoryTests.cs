@@ -449,6 +449,23 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PlayModeErrors_ListARepeatedErrorOnce()
+        {
+            using (var repository = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                for (var i = 0; i < 3; i++)
+                    receive.Invoke(repository, new object[] { "KitWrightPerFrame", "Foo.Update () (at Assets/Foo.cs:12)\n", LogType.Exception });
+
+                var errors = Tools.Builtins.CompilationFunctions.ReadPlayModeErrors(repository);
+
+                Assert.AreEqual(errors.IndexOf("KitWrightPerFrame"), errors.LastIndexOf("KitWrightPerFrame"), errors);
+                StringAssert.Contains("x3", errors);
+            }
+        }
+
+        [Test]
         public void FormatStackTrace_NormalizesLineEndingsAndCapsLength()
         {
             var normalized = UnityLogsRepository.FormatStackTrace("First\r\nSecond\rThird\n");
