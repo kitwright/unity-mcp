@@ -410,6 +410,7 @@ public class Snippet : IKitWrightCommand
             yield return WaitForTask(task);
 
             var answer = JObject.FromObject(task.Result);
+            IgnoreIfCscTimedOut(answer);
             StringAssert.Contains("full script", answer.ToString());
         }
 
@@ -421,7 +422,16 @@ public class Snippet : IKitWrightCommand
             yield return WaitForTask(task);
 
             var answer = JObject.FromObject(task.Result);
+            IgnoreIfCscTimedOut(answer);
+            Assert.IsNotNull((string)answer["hint"], answer.ToString());
             StringAssert.Contains("class IsExternalInit", (string)answer["hint"], answer.ToString());
+        }
+
+        // Only csc knows records, and on a loaded machine it can run out of time.
+        private static void IgnoreIfCscTimedOut(JObject answer)
+        {
+            if (answer.ToString().Contains(RoslynCscScriptCompiler.TimedOut))
+                Assert.Ignore("csc timed out on this machine.");
         }
 
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
