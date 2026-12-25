@@ -135,6 +135,36 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void OpenPrefabStage_SavesTheStageItReplaces()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageSwitchTests";
+            var firstPath = tempFolder + "/KwFirst.prefab";
+            var secondPath = tempFolder + "/KwSecond.prefab";
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(firstPath, "KwFirst");
+                CreatePrefabAsset(secondPath, "KwSecond");
+                PrefabFunctions.OpenPrefabStage(firstPath);
+                CurrentStageRoot().transform.localScale = new Vector3(2f, 2f, 2f);
+
+                Assert.That(Json(PrefabFunctions.OpenPrefabStage(secondPath)), Does.Contain("asset rewritten: " + firstPath));
+                Assert.AreEqual(secondPath, PrefabStageUtility.GetCurrentPrefabStage().assetPath);
+                Assert.AreEqual(new Vector3(2f, 2f, 2f),
+                    AssetDatabase.LoadAssetAtPath<GameObject>(firstPath).transform.localScale);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
         public void ClosePrefabStage_OnAnUntouchedPackagePrefab_ClosesWithoutWritingIt()
         {
             if (PrefabStageUtility.GetCurrentPrefabStage() != null)

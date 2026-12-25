@@ -124,8 +124,8 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Open a prefab asset in Prefab Mode (an isolated prefab stage) for editing its contents directly, " +
                      "without instantiating it into a scene. While the stage is open, hierarchy/component tools and " +
                      "execute_code operate on the prefab contents. Persist edits with save_prefab_stage, then " +
-                     "close_prefab_stage when done. If another prefab stage is already open with unsaved changes, " +
-                     "this returns an error instead of silently discarding them.")]
+                     "close_prefab_stage when done. Another open stage is saved first; one marked as having unsaved " +
+                     "changes is refused.")]
         public static object OpenPrefabStage(
             [ToolParam("Path to the prefab asset (e.g. 'Assets/Prefabs/Item.prefab')")] string prefab_path)
         {
@@ -137,6 +137,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("PREFAB_NOT_FOUND", new { prefab_path });
 
             var current = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+            var note = string.Empty;
             if (current != null)
             {
                 if (current.assetPath == prefab_path)
@@ -148,13 +149,21 @@ namespace KitWright.Editor.Tools.Builtins
                         open_stage = current.assetPath,
                         hint = "Call save_prefab_stage or close_prefab_stage(save=false) first."
                     });
+
+                // Replacing a stage drops whatever a script changed in it without dirtying it.
+                var saved = SaveStage(current);
+                if (saved == null)
+                    return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { current.assetPath },
+                        "That stage is still open; get_console_logs has the reason, and close_prefab_stage(save=false) closes it without saving.");
+                if (saved == "asset rewritten")
+                    note = $"\nThe stage open before was saved first, asset rewritten: {current.assetPath}";
             }
 
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(prefab_path);
             if (stage == null)
                 return Response.Error("PREFAB_STAGE_OPEN_FAILED", new { prefab_path }, FailedHint);
 
-            return Response.Success(FormatPrefabStageStatus(stage, "opened"));
+            return Response.Success(FormatPrefabStageStatus(stage, "opened") + note);
         }
 
         private static string FormatPrefabStageStatus(
