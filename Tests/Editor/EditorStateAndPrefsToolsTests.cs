@@ -212,9 +212,10 @@ namespace KitWright.Editor.Tests
                 Assert.Ignore("Undo did not take back a registered creation in this environment.");
             }
 
-            AssertSuccess(Call("redo"));
+            StringAssert.Contains("KitWright sweep", Call("redo").ToString());
             var restored = GameObject.Find("KwSweepUndoTarget");
             Assert.IsNotNull(restored, "Redo should put the object back.");
+            StringAssert.Contains("NOTHING_TO_REDO", Call("redo").ToString());
 
             Undo.ClearAll();
             Object.DestroyImmediate(restored);
