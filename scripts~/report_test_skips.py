@@ -46,6 +46,13 @@ EXPECTED = [
     r"Builds a Windows player",
     r"csc predates C# 10",
     r"patch engine skips the import on purpose",
+    r"native progress window of a Windows editor",
+    r"No window is drawn here",
+    r"The add-on is not installed",
+    r"ships a read-only prefab",
+    r"ADDRESSABLES_REQUIRED",
+    r"TMP Essential Resources are not imported",
+    r"file system deletes read-only files",
 ]
 
 

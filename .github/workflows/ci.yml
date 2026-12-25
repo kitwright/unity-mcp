@@ -183,7 +183,13 @@ jobs:
                   # 10.10.1 - so the version is whatever the editor image ships and any pinned one
                   # fails to resolve. The Volume tools' tests only run where URP is installed.
                   INPUT_SYSTEM=''
-                  if [ -n "${{ matrix.inputSystem }}" ]; then INPUT_SYSTEM='"com.unity.inputsystem": "${{ matrix.inputSystem }}",'; fi
+                  if [ -n "${{ matrix.inputSystem }}" ]; then
+                      INPUT_SYSTEM='"com.unity.inputsystem": "${{ matrix.inputSystem }}",'
+                      # A new project reads the old Input Manager only, and every test that simulates input skipped.
+                      # 2 is Both; Unity fills in the settings left out.
+                      printf '%s\n' '%YAML 1.1' '%TAG !u! tag:unity3d.com,2011:' '--- !u!129 &1' 'PlayerSettings:' \
+                          '  serializedVersion: 28' '  activeInputHandler: 2' > UnityProject/ProjectSettings/ProjectSettings.asset
+                  fi
 
                   cat > UnityProject/Packages/manifest.json <<JSON
                   {
