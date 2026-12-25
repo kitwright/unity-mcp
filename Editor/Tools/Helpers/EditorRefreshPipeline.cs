@@ -456,28 +456,19 @@ namespace KitWright.Editor.Tools.Helpers
             if (!Directory.Exists(beeRoot))
                 return result;
 
-            IEnumerable<string> files;
             try
             {
-                files = Directory.EnumerateFiles(beeRoot, "*.dll", SearchOption.AllDirectories).ToArray();
+                // FileInfo carries the time the listing read, where a path would be asked twice more per file.
+                foreach (var file in new DirectoryInfo(beeRoot).EnumerateFiles("*.dll", SearchOption.AllDirectories))
+                {
+                    var writeTime = file.LastWriteTimeUtc;
+                    if (!result.TryGetValue(file.Name, out var existing) || writeTime > existing)
+                        result[file.Name] = writeTime;
+                }
             }
             catch
             {
-                return result;
-            }
-
-            foreach (var file in files)
-            {
-                var name = Path.GetFileName(file);
-                if (string.IsNullOrEmpty(name))
-                    continue;
-
-                var writeTime = GetFileWriteTimeUtc(file);
-                if (writeTime == DateTime.MinValue)
-                    continue;
-
-                if (!result.TryGetValue(name, out var existing) || writeTime > existing)
-                    result[name] = writeTime;
+                result.Clear();
             }
 
             return result;
