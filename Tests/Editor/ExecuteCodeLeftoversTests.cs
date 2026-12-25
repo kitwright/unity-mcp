@@ -150,7 +150,8 @@ namespace KitWright.Editor.Tests
             {
                 "await System.Threading.Tasks.Task.Delay(20);\nreturn 40 + 2;",
                 "public class Snippet { public static async System.Threading.Tasks.Task<int> Run() { await System.Threading.Tasks.Task.Yield(); return 42; } }",
-                "public class Snippet { public static System.Threading.Tasks.ValueTask<int> Run() => new System.Threading.Tasks.ValueTask<int>(42); }"
+                "public class Snippet { public static System.Threading.Tasks.ValueTask<int> Run() => new System.Threading.Tasks.ValueTask<int>(42); }",
+                "async Task<int> F() { await Task.Yield(); return 42; }\nreturn F();"
             })
             {
                 var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
@@ -167,6 +168,7 @@ namespace KitWright.Editor.Tests
             foreach (var code in new[]
             {
                 "await System.Threading.Tasks.Task.Yield();\nthrow new InvalidOperationException(\"too late\");",
+                "async Task<int> F() { await Task.Yield(); throw new InvalidOperationException(\"too late\"); }\nreturn F();",
                 "return new[] { 0 }.Select(x => x == 0 ? throw new InvalidOperationException(\"too late\") : x);"
             })
             {

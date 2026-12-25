@@ -988,14 +988,26 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 using (var timer = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation))
                 {
-                    var finished = await Task.WhenAny(run.Work, Task.Delay(limit, timer.Token));
-                    timer.Cancel();
-                    if (finished != run.Work)
-                        return Response.Error("RUN_TIMEOUT", new { waited_seconds = (int)limit.TotalSeconds },
-                            "The snippet's task has not finished and goes on in the editor. Pass timeout_seconds for work that takes longer.");
-                }
+                    var timeout = Task.Delay(limit, timer.Token);
+                    try
+                    {
+                        object value = null;
+                        // `return F();` in a body that awaits hands over F's task, not its result.
+                        for (var work = run.Work; work != null; work = AsTask(value))
+                        {
+                            if (await Task.WhenAny(work, timeout) != work)
+                                return Response.Error("RUN_TIMEOUT", new { waited_seconds = (int)limit.TotalSeconds },
+                                    "The snippet's task has not finished and goes on in the editor. Pass timeout_seconds for work that takes longer.");
+                            value = await work;
+                        }
 
-                return run.Answer(await run.Work);
+                        return run.Answer(value);
+                    }
+                    finally
+                    {
+                        timer.Cancel();
+                    }
+                }
             }
             catch (Exception ex)
             {
