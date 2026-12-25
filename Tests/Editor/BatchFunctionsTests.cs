@@ -472,6 +472,7 @@ namespace KitWright.Editor.Tests
 
             try
             {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
                 DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
                 var batch = BatchFunctions.BatchExecute(
                     "[{\"name\":\"get_editor_state\",\"params\":{}},{\"name\":\"" + probe + "\",\"params\":{}}]");

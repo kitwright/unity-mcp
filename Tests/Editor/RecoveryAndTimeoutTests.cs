@@ -290,6 +290,7 @@ namespace KitWright.Editor.Tests
         {
             try
             {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
                 DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "execute_code" });
                 await ScriptExecutionFunctions.ExecuteCode("return 1;", safety_checks: false, skip_refresh: true);
 
@@ -307,6 +308,7 @@ namespace KitWright.Editor.Tests
         {
             try
             {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
                 DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
                 DomainReloadHandler.SetPendingProgress("from a sub-command", "execute_code");
 
