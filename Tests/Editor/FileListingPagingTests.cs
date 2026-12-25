@@ -70,6 +70,27 @@ namespace KitWright.Editor.Tests
                 "Page two repeated page one, so the cursor was ignored.");
         }
 
+        [Test]
+        public void SearchFiles_ListsProjectRelativeAssetsWithoutTheirMetaFiles()
+        {
+            var found = FileFunctions.SearchFiles("paged_*", _folder);
+
+            CollectionAssert.AreEqual(
+                Enumerable.Range(0, 3).Select(i => $"{_folder}/paged_{i}.txt").ToList(), Entries(found));
+            StringAssert.Contains("Found 3 files.", found);
+            Assert.AreEqual(3, Entries(FileFunctions.SearchFiles("*.meta", _folder)).Count,
+                "Asking for .meta files by name must still list them.");
+        }
+
+        [Test]
+        public void SearchFiles_TakesAFolderInThePatternOnlyThroughThePathCheck()
+        {
+            Assert.AreEqual(3, Entries(FileFunctions.SearchFiles("**/paged_*.txt", _folder)).Count);
+            Assert.AreEqual(3, Entries(FileFunctions.SearchFiles(FolderName + "/paged_*.txt")).Count);
+            StringAssert.Contains("INVALID_PARAM", FileFunctions.SearchFiles("*/paged_*.txt", _folder));
+            Assert.Catch<ArgumentException>(() => FileFunctions.SearchFiles("../../../*", _folder));
+        }
+
         private static List<string> Entries(string response) =>
             response.Split('\n')
                 .Where(line => line.TrimStart().StartsWith("- "))

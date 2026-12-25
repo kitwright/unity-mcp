@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System.IO;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 
@@ -133,24 +134,40 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum paths to return (1-1000). Default 100.", Required = false)] int max = 100,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            var fullPath = PathSafety.ResolveProjectPath(directory);
-            if (!Directory.Exists(fullPath))
-                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory });
+            // GetFiles follows "../" in a pattern out of the project and throws on "**/", so a folder
+            // written in the pattern goes through the same check as the directory.
+            var name = pattern ?? string.Empty;
+            while (name.StartsWith("**/", System.StringComparison.Ordinal)) name = name.Substring(3);
 
-            var files = Directory.GetFiles(fullPath, pattern, SearchOption.AllDirectories);
+            var searched = directory;
+            var slash = name.LastIndexOfAny(new[] { '/', '\\' });
+            if (slash >= 0)
+            {
+                var folder = name.Substring(0, slash);
+                if (folder.IndexOfAny(new[] { '*', '?' }) >= 0)
+                    return ToolResultFormatter.Error("INVALID_PARAM", new { param = "pattern", provided = pattern },
+                        "The search is already recursive: pass a file name pattern such as '*.cs', and narrow it with directory.");
+                searched = Path.Combine(directory, folder);
+                name = name.Substring(slash + 1);
+            }
+
+            var fullPath = PathSafety.ResolveProjectPath(searched);
+            if (!Directory.Exists(fullPath))
+                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory = searched });
+
+            var files = Directory.GetFiles(fullPath, name, SearchOption.AllDirectories);
+            if (!name.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase))
+                files = System.Array.FindAll(files, f => !f.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase));
             if (files.Length == 0)
                 return $"No files matching '{pattern}' in {directory}";
 
             System.Array.Sort(files, System.StringComparer.Ordinal);
             var page = Paging.Page(files, cursor, UnityEngine.Mathf.Clamp(max, 1, 1000));
 
+            var rootLength = Path.GetFullPath(ApplicationPaths.ProjectRoot).TrimEnd('/', '\\').Length + 1;
             var results = new List<string>();
             foreach (var file in page)
-            {
-                var relative = file.Replace(Path.GetDirectoryName(UnityEngine.Application.dataPath) + "/", "")
-                    .Replace('\\', '/');
-                results.Add($"  - {relative}");
-            }
+                results.Add($"  - {file.Substring(rootLength).Replace('\\', '/')}");
 
             return $"Found {files.Length} files.{Paging.Suffix(cursor, page.Count, files.Length)}\n" +
                    string.Join("\n", results);
