@@ -502,6 +502,47 @@ public class CommandSyntax : IKitWrightCommand
         }
 
         [Test]
+        public void UndoGroup_ASceneTheSnippetSavesStaysClean()
+        {
+            var setup = UnityEditor.SceneManagement.EditorSceneManager.GetSceneManagerSetup();
+            var canRestore = setup.Length > 0 && setup.All(s => System.IO.File.Exists(s.path));
+            if (!Application.isBatchMode && !canRestore)
+                Assert.Ignore("Skipping: the interactive editor has unsaved untitled scenes, and replacing them is not ours to do.");
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
+
+            var folder = "Assets/__KitWrightSaveInSnippet_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                    UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Single);
+                var target = new GameObject("KitWrightSaveProbe").transform;
+                Assert.IsTrue(UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, folder + "/S.unity"));
+
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Save", () =>
+                {
+                    Undo.RecordObject(target, "move");
+                    target.position = Vector3.one;
+                    return UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+                });
+                Undo.FlushUndoRecordObjects();
+
+                Assert.IsFalse(scene.isDirty);
+            }
+            finally
+            {
+                HierarchyFunctionsTests.SettleDirtyScenes(folder);
+                if (canRestore)
+                    UnityEditor.SceneManagement.EditorSceneManager.RestoreSceneManagerSetup(setup);
+                else
+                    UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                        UnityEditor.SceneManagement.NewSceneSetup.DefaultGameObjects,
+                        UnityEditor.SceneManagement.NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void UndoGroup_ThrowingSnippetStillCollapses()
         {
             GameObject made = null;

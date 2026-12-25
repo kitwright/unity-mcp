@@ -489,6 +489,9 @@ namespace KitWright.Editor.Tools.Builtins
         {
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
+            // A record still pending when the snippet saves its scene marks it dirty again when flushed later.
+            UnityEditor.SceneManagement.EditorSceneManager.SceneSavingCallback flush = (_, __) => Undo.FlushUndoRecordObjects();
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += flush;
             try
             {
                 return execute();
@@ -497,6 +500,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 // RecordObject entries are finalized at end of frame, so without the flush every
                 // component mutation the snippet made lands in a group created after the collapse.
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= flush;
                 Undo.FlushUndoRecordObjects();
                 NameUndoGroup(groupName);
                 Undo.CollapseUndoOperations(group);
