@@ -119,6 +119,7 @@ namespace KitWright.Editor.Tests
             var refused = AnimationFunctions.AddAnimatorState(ControllerPath, "Run", Folder + "/NoSuch.anim");
             StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND", refused);
             StringAssert.Contains("find_assets", refused, "With no clip to pick, the hint must say how to find one.");
+            StringAssert.Contains("create_asset", refused, "A clip that does not exist yet has to be created.");
         }
 
         [Test]
