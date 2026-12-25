@@ -355,7 +355,7 @@ namespace KitWright.Editor.MCP.Server
             var skippedCount = 0;
             foreach (var kvp in packagePathnames)
             {
-                if (IsSafeUnityPackagePath(kvp.Value, importRoot))
+                if (IsSafeUnityPackagePath(kvp.Value, DefaultAssetRoot))
                 {
                     allowedFolders.Add(kvp.Key);
                     importedCount++;
@@ -367,7 +367,7 @@ namespace KitWright.Editor.MCP.Server
             }
 
             if (importedCount == 0)
-                throw new InvalidOperationException($"The downloaded package does not contain any assets under '{importRoot}'.");
+                throw new InvalidOperationException($"The downloaded package does not contain any assets under '{DefaultAssetRoot}'.");
 
             using (var fileStream = File.Create(destinationPath))
             using (var gzipStream = new GZipStream(fileStream, System.IO.Compression.CompressionLevel.Optimal))
@@ -380,6 +380,9 @@ namespace KitWright.Editor.MCP.Server
                         !allowedFolders.Contains(entry.PackageFolder))
                         continue;
 
+                    if (entry.IsPathname && !string.Equals(importRoot, DefaultAssetRoot, StringComparison.OrdinalIgnoreCase))
+                        entry = MovePathname(entry, importRoot);
+
                     gzipStream.Write(entry.Header, 0, entry.Header.Length);
                     if (entry.PayloadWithPadding.Length > 0)
                         gzipStream.Write(entry.PayloadWithPadding, 0, entry.PayloadWithPadding.Length);
@@ -389,6 +392,27 @@ namespace KitWright.Editor.MCP.Server
             }
 
             return $"Prepared safe unitypackage import for '{importRoot}': {importedCount} plugin entries included, {skippedCount} non-plugin entries skipped.";
+        }
+
+        // For an install moved out of Assets/unity-mcp. Unity updates a known GUID where it is, but a new
+        // file follows its pathname, so that has to name the moved folder.
+        private static UnityPackageEntry MovePathname(UnityPackageEntry entry, string importRoot)
+        {
+            var payload = Encoding.UTF8.GetBytes(importRoot + ReadPathname(entry).Substring(DefaultAssetRoot.Length));
+            var padded = new byte[(payload.Length + 511) / 512 * 512];
+            payload.CopyTo(padded, 0);
+
+            var header = (byte[])entry.Header.Clone();
+            Encoding.ASCII.GetBytes(Convert.ToString(payload.Length, 8).PadLeft(11, '0')).CopyTo(header, 124);
+            // The tar checksum is summed with its own field read as spaces.
+            for (var i = 148; i < 156; i++)
+                header[i] = (byte)' ';
+            var checksum = 0;
+            foreach (var b in header)
+                checksum += b;
+            Encoding.ASCII.GetBytes(Convert.ToString(checksum, 8).PadLeft(6, '0') + "\0").CopyTo(header, 148);
+
+            return new UnityPackageEntry(header, padded, payload.Length, entry.Name);
         }
 
         private static List<UnityPackageEntry> ReadUnityPackageEntries(string packagePath)

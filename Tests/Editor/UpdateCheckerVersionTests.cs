@@ -36,6 +36,22 @@ namespace KitWright.Editor.Tests
             Assert.That(text, Does.Not.Contain("Assets/Other/Y.cs"));
         }
 
+        [Test]
+        public void FilteredPackage_FollowsAMovedInstall()
+        {
+            var text = Filter("Assets/Plugins/unity-mcp", ("aaa/pathname", "Assets/unity-mcp/Editor/X.cs"));
+
+            // One 512-byte header, then the rewritten pathname, whose length the header has to state.
+            const string moved = "Assets/Plugins/unity-mcp/Editor/X.cs";
+            Assert.AreEqual(moved, text.Substring(512, moved.Length));
+            Assert.AreEqual(moved.Length, Convert.ToInt32(text.Substring(124, 11), 8));
+
+            var checksum = 0;
+            for (var i = 0; i < 512; i++)
+                checksum += i >= 148 && i < 156 ? ' ' : text[i];
+            Assert.AreEqual(checksum, Convert.ToInt32(text.Substring(148, 6), 8));
+        }
+
         // Runs the updater's filter over a minimal unitypackage and returns the resulting tar as text.
         private static string Filter(string installRoot, params (string name, string content)[] entries)
         {
