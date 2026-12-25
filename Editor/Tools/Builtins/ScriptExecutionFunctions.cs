@@ -672,9 +672,17 @@ namespace KitWright.Editor.Tools.Builtins
                 var usings = string.Concat(namespaces.Select(ns => $"using {ns};\n"));
                 if (NeedsObjectAlias(usings + source))
                     usings = "using Object = UnityEngine.Object;\n" + usings;
-                var lines = usings.Count(c => c == '\n');
-
                 var retry = ScriptCompilerPipeline.Compile(usings + source);
+
+                // An added using can make a name the snippet already had ambiguous (Debug, Random): keep the one it meant.
+                var aliases = string.Concat(retry.Errors.Select(e => AliasFor(e, namespaces)).Where(alias => alias != null).Distinct());
+                if (aliases.Length > 0)
+                {
+                    usings = aliases + usings;
+                    retry = ScriptCompilerPipeline.Compile(usings + source);
+                }
+
+                var lines = usings.Count(c => c == '\n');
                 bool IsStillThere(ScriptCompilationError error) => retry.Errors.Any(e =>
                     e.code == error.code && e.line == error.line + lines && e.column == error.column);
                 if (retry.Status != ScriptCompilationStatus.Success &&
@@ -688,6 +696,24 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return compilation;
+        }
+
+        private static string AliasFor(ScriptCompilationError error, List<string> addedNamespaces)
+        {
+            if (error.code != "CS0104")
+                return null;
+
+            var clash = Regex.Match(error.text, @"'(\w+)' is an ambiguous reference between '([\w.]+)' and '([\w.]+)'");
+            if (!clash.Success)
+                return null;
+
+            bool IsAdded(string type) => addedNamespaces.Any(ns => type == $"{ns}.{clash.Groups[1].Value}");
+            var first = clash.Groups[2].Value;
+            var second = clash.Groups[3].Value;
+            if (IsAdded(first) == IsAdded(second))
+                return null;
+
+            return $"using {clash.Groups[1].Value} = {(IsAdded(first) ? second : first)};\n";
         }
 
         private sealed class CompiledSnippet

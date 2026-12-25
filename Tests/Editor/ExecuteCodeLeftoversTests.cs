@@ -158,7 +158,12 @@ public class Snippet : IKitWrightCommand
                  "public static object Run() { var steps = Steps(); steps.MoveNext(); return steps.Current; } }",
                     "System.Collections", "5"),
                 ("return Regex.Replace(\"a1\", \"[a-z]\", \"\") + typeof(string).GetProperty(\"Length\", BindingFlags.Instance | BindingFlags.Public).Name;",
-                    "System.Reflection System.Text.RegularExpressions", "1Length")
+                    "System.Reflection System.Text.RegularExpressions", "1Length"),
+                // Each using added here also brings a second Debug or Random.
+                ("return Stopwatch.StartNew().IsRunning && Debug.unityLogger != null ? 1 : 0;",
+                    "System.Diagnostics", "1"),
+                ("using UnityEngine;\npublic class Snippet { public static object Run() => Math.Abs(-1) + Random.Range(0, 1); }",
+                    "System", "1")
             })
             {
                 var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);

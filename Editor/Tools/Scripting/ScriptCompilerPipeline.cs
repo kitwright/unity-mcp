@@ -42,7 +42,7 @@ namespace KitWright.Editor.Tools.Scripting
         public ScriptCompilationStatus Status { get; private set; }
         public string CompilerName { get; private set; }
         public Assembly Assembly { get; private set; }
-        public List<ScriptCompilationError> Errors { get; private set; }
+        public List<ScriptCompilationError> Errors { get; private set; } = new List<ScriptCompilationError>();
         public List<ScriptCompilationError> Warnings { get; private set; } = new List<ScriptCompilationError>();
         public string Message { get; private set; }
         public List<ScriptCompilerAttempt> Attempts { get; private set; }
