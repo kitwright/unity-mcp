@@ -803,6 +803,29 @@ namespace KitWright.Editor.Tests
             => StringAssert.EndsWith("/.kilo/kilo.json", Target("Kilo Code").ProjectConfigPath.Replace('\\', '/'));
 
         [Test]
+        public void ConfigureJsonFile_LeavesACorrectFileByteForByte_AndKeepsItsNewlines()
+        {
+            InTempDir(dir =>
+            {
+                const string url = "http://127.0.0.1:8975/";
+                var path = Path.Combine(dir, "mcp.json");
+                var correct = "{\n    // mine\n    \"mcpServers\": { \"kitwright\": { \"url\": \"" + url +
+                              "\", \"type\": \"http\" } }\n}\n";
+                File.WriteAllText(path, correct);
+
+                ClientConfigPanel.ConfigureJsonFile(path, "mcpServers", "kitwright", HttpEntry(url), null);
+                Assert.AreEqual(correct, File.ReadAllText(path));
+                Assert.IsFalse(File.Exists(path + ".bak"));
+
+                ClientConfigPanel.ConfigureJsonFile(path, "mcpServers", "kitwright", HttpEntry("http://new/"), null);
+                var written = File.ReadAllText(path);
+                StringAssert.Contains("http://new/", written);
+                StringAssert.DoesNotContain("\r", written);
+                StringAssert.EndsWith("}\n", written);
+            });
+        }
+
+        [Test]
         public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
         {
             Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);

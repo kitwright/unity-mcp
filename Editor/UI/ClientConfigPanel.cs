@@ -853,7 +853,7 @@ namespace KitWright.Editor.MCP.Server
                 return false;
 
             if (root[target.EffectiveRootKey] is JObject servers && RemoveOurNames(servers))
-                WriteConfig(path, text, root.ToString(Formatting.Indented));
+                WriteConfig(path, text, InStyleOf(text, root.ToString(Formatting.Indented)));
 
             return true;
         }
@@ -904,7 +904,24 @@ namespace KitWright.Editor.MCP.Server
         {
             var existing = ReadExistingConfig(path);
             var json = MergeJsonConfig(existing, rootKey, serverName, entry, schemaUrl, path);
-            WriteConfig(path, existing, json);
+
+            // Rewriting a file that already says this would only drop its comments and formatting.
+            if (existing != null && TryParseConfig(existing, out var before) &&
+                TryParseConfig(json, out var after) && JToken.DeepEquals(before, after))
+                return;
+
+            WriteConfig(path, existing, InStyleOf(existing, json));
+        }
+
+        // The serializer writes this platform's newline and none at the end; the file keeps its own.
+        private static string InStyleOf(string existing, string json)
+        {
+            if (string.IsNullOrWhiteSpace(existing))
+                return json;
+
+            var newline = ManagedTextFile.DominantNewline(existing);
+            return ManagedTextFile.ToNewline(json, newline) +
+                   (existing.EndsWith("\n", StringComparison.Ordinal) ? newline : string.Empty);
         }
 
         internal static readonly string[] UrlProperties = { "url", "serverUrl", "httpUrl" };
