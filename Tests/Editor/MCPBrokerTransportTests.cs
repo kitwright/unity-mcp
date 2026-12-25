@@ -455,10 +455,11 @@ namespace KitWright.Editor
                 yield return WaitForTask(transport.StartAsync());
 
                 MCPBrokerProcessManager.Stop(paths);
-                for (var i = 0; i < 60 && Volatile.Read(ref lost) == 0; i++)
+                // Twice: the restart the first one asks for is dropped when the editor is blocked at that moment.
+                for (var i = 0; i < 120 && Volatile.Read(ref lost) < 2; i++)
                     yield return new WaitForSecondsRealtime(0.5f);
 
-                Assert.AreEqual(1, lost, "nothing starts a new broker unless the transport says that the old one is gone");
+                Assert.GreaterOrEqual(lost, 2, "nothing starts a new broker unless the transport says that the old one is gone");
             }
             finally
             {

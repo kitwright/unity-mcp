@@ -109,7 +109,7 @@ namespace KitWright.Editor.MCP.Server
         public bool IsAttachedToExistingServer => true;
         public event Action<MCPRequest, Action<MCPResponse>> OnRequestReceived;
 
-        /// <summary>Raised once, off the editor thread, when the broker has not taken a connection for about
+        /// <summary>Raised off the editor thread each time the broker has not taken a connection for about
         /// <see cref="LostBrokerSeconds"/> s: it exited or was killed, and nothing else starts another one.</summary>
         public event Action OnBrokerLost;
 
@@ -181,8 +181,9 @@ namespace KitWright.Editor.MCP.Server
                         refusedSince = refusedSince ?? DateTime.UtcNow;
                         if (DateTime.UtcNow - refusedSince.Value > TimeSpan.FromSeconds(LostBrokerSeconds))
                         {
+                            // Asked again later: the restart this asks for is dropped while the editor is blocked.
                             OnBrokerLost?.Invoke();
-                            return;
+                            refusedSince = null;
                         }
                     }
                     else
