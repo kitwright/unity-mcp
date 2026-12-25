@@ -323,6 +323,10 @@ namespace KitWright.Editor.Tests
             BuildAsyncFunctions.RecordSwitchRequest(EditorUserBuildSettings.activeBuildTarget);
 
             Assert.AreEqual("completed", (string)AssertSuccess(BuildAsyncFunctions.SwitchBuildTargetStatus())["data"]["state"]);
+
+            BuildAsyncFunctions.RecordSwitchFailure(EditorUserBuildSettings.activeBuildTarget == BuildTarget.WebGL
+                ? BuildTarget.Android : BuildTarget.WebGL);
+            Assert.AreEqual("failed", (string)AssertSuccess(BuildAsyncFunctions.SwitchBuildTargetStatus())["data"]["state"]);
             SessionState.EraseString("KitWright.Build.SwitchRequest");
         }
 

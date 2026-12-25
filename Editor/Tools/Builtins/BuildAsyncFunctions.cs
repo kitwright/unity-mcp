@@ -178,6 +178,10 @@ namespace KitWright.Editor.Tools.Builtins
         internal static void RecordSwitchRequest(BuildTarget target) =>
             SessionState.SetString(SwitchKey, target + "|" + DateTime.UtcNow.Ticks);
 
+        // A request older than the give-up time, so the status answers failed at once.
+        internal static void RecordSwitchFailure(BuildTarget target) =>
+            SessionState.SetString(SwitchKey, target + "|0");
+
         private static void Run(BuildTarget target, string outputPath, string[] scenes, BuildOptions buildOptions, object profile)
         {
             lock (Gate) status = "building";
