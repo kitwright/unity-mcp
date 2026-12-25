@@ -597,6 +597,57 @@ namespace KitWright.Editor
             }
         }
 
+        [Test]
+        public void BrokerProcess_ThatExitsAtOnceSaysWhereItsLogIs()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+
+            // Bound but not listening: nothing answers there, and the broker cannot bind it either.
+            var squatter = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                squatter.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                var port = ((IPEndPoint)squatter.LocalEndPoint).Port;
+
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("exited with code"));
+                Assert.IsFalse(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths));
+                StringAssert.Contains("broker-<pin>.log", MCPBrokerProcessManager.LastError);
+            }
+            finally
+            {
+                squatter.Close();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        [Test]
+        public void BrokerProcess_LeavesItsCacheFolderDeletable()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+
+                Directory.Delete(paths.CacheDirectory, true);
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         private static void KillIfAlive(int pid)
         {
             try

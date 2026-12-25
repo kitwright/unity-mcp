@@ -79,11 +79,12 @@ namespace KitWright.Editor.MCP.Server
             if (!string.IsNullOrEmpty(mono))
                 await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
 
-            var outcome = SpawnBroker(port, monoPathOverride, paths, out var pid, out var token);
+            var outcome = SpawnBroker(port, monoPathOverride, paths, out var process, out var token);
             if (outcome != BrokerSpawn.Spawned)
                 return outcome == BrokerSpawn.AlreadyRunning;
 
-            for (var attempt = 0; attempt < StartProbeAttempts; attempt++)
+            var pid = process.Id;
+            for (var attempt = 0; attempt < StartProbeAttempts && !process.HasExited; attempt++)
             {
                 if (TryProbeBroker(port, token, out var health) && health.Pid == pid)
                 {
@@ -94,7 +95,10 @@ namespace KitWright.Editor.MCP.Server
                 await Task.Delay(StartProbeDelayMs).ConfigureAwait(false);
             }
 
-            LastError = "Broker process started but did not pass health checks.";
+            LastError = process.HasExited
+                ? "Broker process exited with code " + process.ExitCode + ". Its log, broker-<pin>.log, is in " +
+                  paths.CacheDirectory + "."
+                : "Broker process started but did not pass health checks.";
             Debug.LogWarning("[KitWright MCP Server] " + LastError);
             lock (Gate)
             {
@@ -125,9 +129,9 @@ namespace KitWright.Editor.MCP.Server
         // Everything here needs the editor thread (AssetDatabase lookups when preparing the
         // broker exe) and the process-wide gate, but all of it is fast.
         private static BrokerSpawn SpawnBroker(
-            int port, string monoPathOverride, MCPBrokerRuntimePaths paths, out int pid, out string token)
+            int port, string monoPathOverride, MCPBrokerRuntimePaths paths, out Process process, out string token)
         {
-            pid = 0;
+            process = null;
             token = null;
 
             lock (Gate)
@@ -175,7 +179,6 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 var spawnToken = Guid.NewGuid().ToString("N");
-                Process process;
                 try
                 {
                     var startInfo = new ProcessStartInfo
@@ -183,7 +186,9 @@ namespace KitWright.Editor.MCP.Server
                         FileName = mono,
                         Arguments = BuildSpawnArguments(brokerExe, port,
                             ProjectIdentity.PinFromProjectPath(ApplicationPaths.ProjectRoot)),
-                        WorkingDirectory = Path.GetDirectoryName(brokerExe),
+                        // A process's working directory cannot be deleted on Windows, and this one outlives a
+                        // crashed Editor: not inside the Library folder its user may be about to delete.
+                        WorkingDirectory = Path.GetTempPath(),
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
@@ -212,7 +217,6 @@ namespace KitWright.Editor.MCP.Server
                 };
                 WriteState(paths.PidFilePath, state);
 
-                pid = process.Id;
                 token = spawnToken;
                 return BrokerSpawn.Spawned;
             }
