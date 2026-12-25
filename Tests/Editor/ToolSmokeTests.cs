@@ -252,6 +252,13 @@ namespace KitWright.Editor.Tests
                     Newtonsoft.Json.JsonConvert.SerializeObject(data));
                 AssertSuccess(ReferenceFunctions.FindBrokenReferences("assets", prefabPath));
 
+                // Batch mode has no index ready: the default call must scan, not build one first.
+                var defaultTask = ReferenceFunctions.FindReferences(materialPath);
+                while (!defaultTask.IsCompleted)
+                    yield return null;
+                if (UnityEngine.Application.isBatchMode)
+                    Assert.AreEqual("manual_scan", GetProperty<string>(GetProperty<object>(defaultTask.Result, "data"), "reverse_scan_method"));
+
                 var limitedTask = ReferenceFunctions.FindReferences(
                     materialPath,
                     include_referenced_by: true,

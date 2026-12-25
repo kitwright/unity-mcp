@@ -72,7 +72,8 @@ namespace KitWright.Editor.Tools.Builtins
                 string reverseScanMethod = null;
                 int scanCandidates = 0;
                 var stopwatch = Stopwatch.StartNew();
-                if (include_referenced_by && !prefer_manual_scan &&
+                // In batch mode the index is built inside the synchronous query: minutes on the main thread.
+                if (include_referenced_by && !prefer_manual_scan && !Application.isBatchMode &&
                     TrySearchIndexReferencedBy(target, max_results, referencedBy, ref referencedByTruncated))
                 {
                     reverseScanMethod = "search_index";
@@ -80,6 +81,8 @@ namespace KitWright.Editor.Tools.Builtins
                 else if (include_referenced_by)
                 {
                     reverseScanMethod = "manual_scan";
+                    // A failed index query must not eat the scan's time budget.
+                    stopwatch.Restart();
                     long lastYieldMs = 0;
                     var candidates = Array.FindAll(AssetDatabase.GetAllAssetPaths(),
                         x => !string.IsNullOrEmpty(x) && x.StartsWith("Assets/", StringComparison.Ordinal));
