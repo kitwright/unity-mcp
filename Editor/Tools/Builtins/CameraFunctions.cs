@@ -121,6 +121,9 @@ namespace KitWright.Editor.Tools.Builtins
                              !ValueConverter.TryParseColor(background_color, Color.black, out backgroundColor, out colorError)))
                 return ToolResultFormatter.Error("INVALID_PARAM",
                     new { param = "background_color", provided = background_color, detail = colorError ?? "the color is blank" });
+            if (hasColor && !UIFunctions.IsUnitColor(backgroundColor))
+                return ToolResultFormatter.Error("INVALID_PARAM",
+                    new { param = "background_color", provided = background_color, detail = UIFunctions.UnitColorDetail(backgroundColor) });
 
             CameraClearFlags? flags = null;
             if (!string.IsNullOrEmpty(clear_flags))

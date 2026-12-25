@@ -241,6 +241,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ColoursAreReadTheSameWayByEveryTool()
+        {
+            Assert.AreEqual("INVALID_PARAM", Code("create_material", "name", "KwNeverMade", "color", "255,0,0"));
+            Assert.AreEqual("INVALID_PARAM", Code("set_lighting_settings", "fog_color", "  "));
+
+            var fog = RenderSettings.fogColor;
+            try
+            {
+                Ok("set_lighting_settings", "fog_color", "red");
+                Assert.AreEqual(Color.red, RenderSettings.fogColor);
+            }
+            finally
+            {
+                RenderSettings.fogColor = fog;
+            }
+        }
+
+        [Test]
         public void TimeScaleIsWrittenAndTheFrameStepperNeedsPlayMode()
         {
             // Outside Play Mode the value would be the project's TimeManager setting, which carries into the next run.

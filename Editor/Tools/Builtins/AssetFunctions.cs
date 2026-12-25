@@ -18,7 +18,7 @@ namespace KitWright.Editor.Tools.Builtins
         [ToolProvider("Materials & Shaders")]
         public static string CreateMaterial(
             [ToolParam("Name of the material")] string name,
-            [ToolParam("Color as 'r,g,b,a' or hex '#RRGGBB'", Required = false)] string color = "1,1,1,1",
+            [ToolParam("0-1 'r,g,b,a', #hex or color name", Required = false)] string color = "1,1,1,1",
             [ToolParam("Shader name (default: Standard)", Required = false)] string shader = "Standard",
             [ToolParam("Save path (e.g. 'Assets/Materials/')", Required = false)] string save_path = "Assets/Materials/",
             [ToolParam("Replace the material already at that path instead of refusing", Required = false)] bool overwrite = false)
@@ -37,6 +37,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM",
                     new { param = "color", provided = color, detail = colorError },
                     "Use 'r,g,b,a' numbers, a #hex color, or a color name such as 'red'.");
+            if (!UIFunctions.IsUnitColor(c))
+                return ToolResultFormatter.Error("INVALID_PARAM",
+                    new { param = "color", provided = color, detail = UIFunctions.UnitColorDetail(c) });
 
             string actualShader = shader;
             string colorProperty = "_Color";

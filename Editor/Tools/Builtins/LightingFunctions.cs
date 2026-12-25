@@ -209,49 +209,11 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static bool TryParseColor(string value, out Color color, out string error)
         {
-            color = Color.black;
-            error = null;
-
-            if (string.IsNullOrEmpty(value))
-            {
-                error = "empty value";
-                return false;
-            }
-
-            value = value.Trim();
-            if (value.StartsWith("#"))
-            {
-                if (ColorUtility.TryParseHtmlString(value, out color))
-                    return true;
-                error = "invalid hex color";
-                return false;
-            }
-
-            var cleaned = value.Trim('(', ')', ' ');
-            var parts = cleaned.Split(',');
-            if (parts.Length < 3 || parts.Length > 4)
-            {
-                error = $"expected 'r,g,b' or 'r,g,b,a' or '#hex', got {parts.Length} component(s)";
-                return false;
-            }
-
-            if (!ValueConverter.TryFiniteFloat(parts[0], out var r) ||
-                !ValueConverter.TryFiniteFloat(parts[1], out var g) ||
-                !ValueConverter.TryFiniteFloat(parts[2], out var b))
-            {
-                error = "non-numeric or non-finite r/g/b component";
-                return false;
-            }
-
-            float a = 1f;
-            if (parts.Length >= 4 && !ValueConverter.TryFiniteFloat(parts[3], out a))
-            {
-                error = "non-numeric or non-finite alpha component";
-                return false;
-            }
-
-            color = new Color(r, g, b, a);
-            return true;
+            var parsed = ValueConverter.TryParseColor(value, Color.black, out color, out error);
+            // ValueConverter takes a blank for "keep the fallback", which here would set black.
+            if (!string.IsNullOrWhiteSpace(value)) return parsed;
+            error = "empty value";
+            return false;
         }
     }
 }
