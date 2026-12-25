@@ -574,15 +574,22 @@ namespace KitWright.Editor.Tools.Builtins
         private static Transform ResolveParent(string name, out string error)
         {
             error = null;
-            var parent = ObjectsHelper.FindTarget(name)?.transform;
+            // In Prefab Mode a bare name, the default 'Canvas' above all, must not reach into the scene behind.
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            var inPrefab = stage != null && !string.IsNullOrEmpty(name) && !name.Contains("/") && !ObjectIdCodec.LooksLikeId(name);
+            var parent = (inPrefab
+                ? ObjectsHelper.FindObject(name, ObjectsHelper.MethodByName, searchInactive: true, root: stage.prefabContentsRoot)
+                : ObjectsHelper.FindTarget(name))?.transform;
             if (parent == null)
             {
-                error = ToolResultFormatter.Error("PARENT_NOT_FOUND", new { parent_name = name, hint = ParentNotFoundHint(MCPToolExportPolicy.IsToolExposed("create_canvas")) });
+                var hint = inPrefab
+                    ? $"The open prefab has no object with that name. Pass one of its objects as parent_name; its root is '{stage.prefabContentsRoot.name}'."
+                    : ParentNotFoundHint(MCPToolExportPolicy.IsToolExposed("create_canvas"));
+                error = ToolResultFormatter.Error("PARENT_NOT_FOUND", new { parent_name = name, hint });
                 return null;
             }
 
             // A UI prefab is usually edited without a Canvas of its own; it gets one where it is used.
-            var stage = PrefabStageUtility.GetCurrentPrefabStage();
             if (parent.GetComponentInParent<Canvas>(true) == null &&
                 (stage == null || !stage.IsPartOfPrefabContents(parent.gameObject)))
             {

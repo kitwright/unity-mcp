@@ -4,9 +4,11 @@ using System;
 using System.IO;
 using System.Linq;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -102,6 +104,39 @@ namespace KitWright.Editor.Tests
                 if (source != null)
                     UnityEngine.Object.DestroyImmediate(source);
                 CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void CreateImage_InAPrefabStage_DoesNotParentIntoTheSceneBehind()
+        {
+            if (ToolRegistry.GetMethod("create_image") == null)
+                Assert.Ignore("uGUI is not installed.");
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageParentTests";
+            var prefabPath = tempFolder + "/KwStageParent.prefab";
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var behind = new GameObject("KwBehind_" + Guid.NewGuid().ToString("N"), typeof(Canvas));
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(prefabPath, "KwStageParent");
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+
+                Assert.AreEqual("PARENT_NOT_FOUND", ToolCall.Code("create_image", "name", "KwImage", "parent_name", behind.name));
+                Assert.AreEqual(0, behind.transform.childCount);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                UnityEngine.Object.DestroyImmediate(behind);
+                if (!wasDirty && scene.IsValid())
+                    HierarchyFunctionsTests.ClearSceneDirtiness(scene);
                 if (AssetDatabase.IsValidFolder(tempFolder))
                     AssetDatabase.DeleteAsset(tempFolder);
             }
