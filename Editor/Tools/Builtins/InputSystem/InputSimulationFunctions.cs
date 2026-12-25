@@ -479,12 +479,15 @@ namespace KitWright.Editor.Tools.Builtins
         // InputSystem.Update() from the editor tick is a frame of its own that no script ever runs in.
         private static void WakePlayerLoop()
         {
-            // No FixedUpdate runs at timeScale 0, so the player loop would never read the event.
-            if (InputSystem.settings.updateMode == InputSettings.UpdateMode.ProcessEventsInFixedUpdate && Time.timeScale == 0f)
+            if (PlayerLoopSkipsInput())
                 InputSystem.Update();
             else
                 EditorApplication.QueuePlayerLoopUpdate();
         }
+
+        // No FixedUpdate runs at timeScale 0, so the player loop would never read an event.
+        private static bool PlayerLoopSkipsInput() =>
+            InputSystem.settings.updateMode == InputSettings.UpdateMode.ProcessEventsInFixedUpdate && Time.timeScale == 0f;
 
         // Held from the first event until everything is released and read.
         private static bool Lease(InputDevice device)
@@ -611,7 +614,11 @@ namespace KitWright.Editor.Tools.Builtins
         {
             // The game has to have read the press before it is lifted, however short the hold.
             var read = inputUpdates + 2;
-            Schedule(seconds, () => inputUpdates >= read || !EditorApplication.isPlaying, release);
+            // Without input updates of its own the loop only shows the press to scripts, so count frames instead.
+            var frame = Time.frameCount + 2;
+            Schedule(seconds,
+                () => inputUpdates >= read || (PlayerLoopSkipsInput() && Time.frameCount >= frame) || !EditorApplication.isPlaying,
+                release);
         }
 
         // EditorApplication.update is the only tick a tool can schedule against while Play Mode runs.

@@ -85,6 +85,7 @@ namespace KitWright.Editor.Tests
             public readonly List<bool> TouchDown = new List<bool>();
             public readonly List<float> TouchX = new List<float>();
             public int SpacePresses;
+            public bool Space, SpaceSeen;
             public bool W, A, South, DpadUp, DpadDown;
             public float StickX, LeftTrigger, RightTrigger;
 
@@ -109,6 +110,8 @@ namespace KitWright.Editor.Tests
                 {
                     if (keyboard.spaceKey.wasPressedThisFrame)
                         SpacePresses++;
+                    Space = keyboard.spaceKey.isPressed;
+                    SpaceSeen |= Space;
                     W = keyboard.wKey.isPressed;
                     A = keyboard.aKey.isPressed;
                 }
@@ -232,6 +235,35 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(sampler.W || sampler.A);
             Assert.AreEqual(behavior, InputSystem.settings.editorInputBehaviorInPlayMode);
             Assert.AreEqual(background, InputSystem.settings.backgroundBehavior);
+
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator SimulateKeyPress_IsReleasedWithFixedUpdateInputAtTimeScaleZero()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var mode = InputSystem.settings.updateMode;
+            var timeScale = Time.timeScale;
+            try
+            {
+                InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
+                Time.timeScale = 0f;
+                var sampler = Sampler();
+
+                InputSimulationFunctions.SimulateKeyPress("space");
+                foreach (var step in Frames(8))
+                    yield return step;
+
+                Assert.IsTrue(sampler.SpaceSeen, "the game never saw the key down");
+                Assert.IsFalse(sampler.Space, "the tapped key is still held");
+            }
+            finally
+            {
+                InputSystem.settings.updateMode = mode;
+                Time.timeScale = timeScale;
+            }
 
             yield return new ExitPlayMode();
         }
