@@ -299,11 +299,19 @@ namespace KitWright.Editor.Tests
             return kept;
         }
 
+        // An empty open scene has no hierarchy to report, so these tests bring their own object.
+        private static string HierarchyOfAProbe(int depth)
+        {
+            var probe = new GameObject("KwDepthProbe");
+            try { return HierarchyFunctions.GetHierarchy(depth: depth); }
+            finally { UnityEngine.Object.DestroyImmediate(probe); }
+        }
+
         [Test]
         public void GetHierarchy_DepthZero_ClampedToOneStillReturnsHierarchy()
         {
             // depth=0 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: 0);
+            var result = HierarchyOfAProbe(0);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
@@ -315,7 +323,7 @@ namespace KitWright.Editor.Tests
         public void GetHierarchy_NegativeDepth_ClampedToOneStillReturnsHierarchy()
         {
             // depth=-1 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: -1);
+            var result = HierarchyOfAProbe(-1);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
@@ -326,7 +334,7 @@ namespace KitWright.Editor.Tests
         public void GetHierarchy_DepthExceedsMax_ClampedToTen()
         {
             // depth=100 gets clamped to 10 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: 100);
+            var result = HierarchyOfAProbe(100);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);

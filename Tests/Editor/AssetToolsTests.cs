@@ -154,7 +154,7 @@ namespace KitWright.Editor.Tests
             ReferenceFunctions.SearchIndex = _ => new List<string> { stale };
             try
             {
-                var full = ReferenceFunctions.FindReferences(target, include_scene: false);
+                var full = ReferenceFunctions.FindReferences(target, include_scene: false, max_scan_seconds: 60);
                 while (!full.IsCompleted) yield return null;
                 var data = JObject.FromObject(full.Result)["data"];
                 CollectionAssert.AreEqual(new[] { user }, data["referenced_by"].Values<string>().ToArray());
