@@ -97,6 +97,30 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
+        // so the resource may only show what is serialized.
+        [Test]
+        public void ComponentResource_ReadsSerializedDataAndRunsNoPropertyGetters()
+        {
+            var gameObject = new UnityEngine.GameObject("kw-resource-component-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var contents = (List<object>)provider.ReadResource(
+                        "unity://component/gameobject/" + gameObject.name + "/component/Transform")["contents"];
+                    var text = (string)((Dictionary<string, object>)contents[0])["text"];
+
+                    Assert.That(text, Does.Contain("m_LocalPosition = "));
+                    Assert.That(text, Does.Not.Contain("lossyScale"));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gameObject);
+            }
+        }
+
         [Test]
         public async Task Ping_IsAnsweredWithAnEmptyResult()
         {

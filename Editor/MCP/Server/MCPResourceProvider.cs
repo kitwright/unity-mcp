@@ -3,10 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -15,13 +15,6 @@ namespace KitWright.Editor.MCP.Server
 {
     internal class MCPResourceProvider : IDisposable
     {
-        private static readonly HashSet<string> UnsafeEditModePropertyNames = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "material",
-            "materials",
-            "mesh"
-        };
-
         private readonly EditorContextBuilder _contextBuilder;
         private readonly MCPInteractionLog _interactionLog;
         private readonly object _lock = new object();
@@ -371,60 +364,15 @@ namespace KitWright.Editor.MCP.Server
             sb.AppendLine("Path: " + GetHierarchyPath(gameObject.transform));
             sb.AppendLine();
 
-            var properties = component.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-            for (int i = 0; i < properties.Length; i++)
-            {
-                var property = properties[i];
-                if (!IsSafeToReadInEditMode(property))
-                    continue;
-
-                try
-                {
-                    var value = property.GetValue(component, null);
-                    sb.AppendLine(property.Name + " = " + FormatValue(value));
-                }
-                catch
-                {
-                }
-            }
-
-            var fields = component.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance);
-            for (int i = 0; i < fields.Length; i++)
-            {
-                var field = fields[i];
-                try
-                {
-                    var value = field.GetValue(component);
-                    sb.AppendLine(field.Name + " = " + FormatValue(value));
-                }
-                catch
-                {
-                }
-            }
+            // Serialized data only: a public getter such as TMP_Text.fontMaterial creates an instance
+            // and writes it back to the component.
+            var properties = ComponentSerializer.ReadProperties(component, out var total, maxProperties: 100);
+            foreach (var property in properties)
+                sb.AppendLine(property.Name + " = " + JsonConvert.SerializeObject(property.Value));
+            if (total > properties.Count)
+                sb.AppendLine($"... ({total - properties.Count} more; use get_component_properties)");
 
             return sb.ToString().Trim();
-        }
-
-        private static bool IsSafeToReadInEditMode(PropertyInfo property)
-        {
-            if (property == null)
-                return false;
-
-            if (property.GetMethod == null || property.GetMethod.IsStatic)
-                return false;
-
-            if (!property.CanRead || property.GetIndexParameters().Length > 0)
-                return false;
-
-            if (property.GetCustomAttribute<ObsoleteAttribute>() != null)
-                return false;
-
-            return !UnsafeEditModePropertyNames.Contains(property.Name);
-        }
-
-        private static string FormatValue(object value)
-        {
-            return value == null ? "null" : value.ToString();
         }
 
         private static string GetHierarchyPath(Transform transform)
