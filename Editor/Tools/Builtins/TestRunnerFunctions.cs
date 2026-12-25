@@ -173,6 +173,7 @@ namespace KitWright.Editor.Tools.Builtins
                 job = LoadJob() ?? job;
             }
 
+            job.Remove("leavingPlayMode");
             AnnotateIfPossiblyStuck(job);
             // A filter that matches nothing still finishes as Passed, which reads as a green run to
             // anything that only looks at resultState - a misspelt name or the wrong list separator
