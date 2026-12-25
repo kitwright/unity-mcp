@@ -117,17 +117,17 @@ com.unity.nuget.newtonsoft-json
 
 如果你希望为当前 Unity 项目配置项目级 AI 指引，可以打开 **Skills** 页签，为支持的平台安装默认的 `unity-mcp-workflow` skill。
 
-如果你更想手动编辑配置文件，再参考下面这些示例：
+如果你更想手动编辑配置文件，再参考下面这些示例。`<URL from the MCP Window>` 带有本项目的访问令牌，缺少令牌的请求会被服务器拒绝：请在 **Server** 页签展开 **Manual Configuration**，用 **Copy** 按钮复制完整配置项（LM Studio 请复制 Cursor 的配置项）。
 
 <details>
-<summary>Claude Code / Claude Desktop</summary>
+<summary>Claude Code</summary>
 
 ```json
 {
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -142,7 +142,7 @@ com.unity.nuget.newtonsoft-json
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -159,7 +159,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -175,7 +175,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
   "servers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -190,7 +190,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -206,7 +206,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -219,7 +219,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 
 ```toml
 [mcp_servers.kitwright]
-url = "http://127.0.0.1:8765/"
+url = "<URL from the MCP Window>"
 ```
 
 </details>

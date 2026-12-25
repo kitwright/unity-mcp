@@ -38,6 +38,15 @@ namespace KitWright.Editor.Tests
             "Editor/MCP/Server/Broker/MCPBrokerClientTransport.cs",
         };
 
+        // A URL without the access token is answered 401, so a snippet showing one cannot work.
+        [Test]
+        public void Readmes_ShowNoClientUrlWithoutTheAccessToken()
+        {
+            foreach (var relative in new[] { "README.md", "README_CN.md" })
+                Assert.That(File.ReadAllText(Path.Combine(OptionalModuleGuardTests.PackageRoot(), relative)),
+                    Does.Not.Match(@"(""url""\s*:|url\s*=)\s*""http://127\.0\.0\.1:\d+/?"""), relative);
+        }
+
         [Test]
         public void ShippedListenerBinds_AreLoopbackOnly()
         {

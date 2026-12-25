@@ -117,17 +117,17 @@ For Claude Code, Cursor, and Codex, click **Configure + Skills** to also install
 
 If you want project-specific AI guidance for the current Unity project, open the **Skills** tab to choose supported platforms and install the default `unity-mcp-workflow` skill.
 
-If you prefer to edit config files manually, use the examples below as fallback references:
+If you prefer to edit config files manually, use the examples below as fallback references. `<URL from the MCP Window>` carries this project's access token, and the server refuses a request without it: open **Manual Configuration** in the **Server** tab and use its **Copy** button to get the whole entry (for LM Studio, copy the Cursor entry).
 
 <details>
-<summary>Claude Code / Claude Desktop</summary>
+<summary>Claude Code</summary>
 
 ```json
 {
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -142,7 +142,7 @@ If you prefer to edit config files manually, use the examples below as fallback 
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -159,7 +159,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -175,7 +175,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
   "servers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -190,7 +190,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -206,7 +206,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -219,7 +219,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 
 ```toml
 [mcp_servers.kitwright]
-url = "http://127.0.0.1:8765/"
+url = "<URL from the MCP Window>"
 ```
 
 </details>
