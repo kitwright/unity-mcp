@@ -603,5 +603,26 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(json, content[0]["text"]);
         }
 
+
+        [Test]
+        public void AResourceReadOverTheInlineLimitIsCutAndSaysSo()
+        {
+            var go = new UnityEngine.GameObject("kw-long-" + new string('x', 70000));
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var contents = (List<object>)provider.ReadResource("unity://scene/object/" + go.name)["contents"];
+                    var text = (string)((Dictionary<string, object>)contents[0])["text"];
+
+                    Assert.Less(text.Length, 66000);
+                    StringAssert.Contains("Cut at 65536 of", text);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }

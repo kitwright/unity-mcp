@@ -64,7 +64,7 @@ namespace KitWright.Editor.MCP.Server
 
         public Dictionary<string, object> ReadResource(string uri)
         {
-            var text = ResolveResourceText(uri);
+            var text = Cap(uri, ResolveResourceText(uri));
 
             return new Dictionary<string, object>
             {
@@ -78,6 +78,20 @@ namespace KitWright.Editor.MCP.Server
                     }
                 }
             };
+        }
+
+        // A resource read has no spill file, so what is over the inline limit of a tool result is left out.
+        private static string Cap(string uri, string text)
+        {
+            const int limit = MCPRequestHandler.MaxInlineTextChars;
+            if (text == null || text.Length <= limit)
+                return text;
+
+            var length = char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
+            var note = $"\n\n[Cut at {length} of {text.Length} characters.";
+            if (uri == "unity://scene/active" || uri == "unity://scene/current")
+                note += " get_hierarchy pages through the scene.";
+            return text.Substring(0, length) + note + "]";
         }
 
         public void Dispose()
