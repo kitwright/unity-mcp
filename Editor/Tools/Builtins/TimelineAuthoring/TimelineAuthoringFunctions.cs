@@ -54,7 +54,7 @@ namespace KitWright.Editor.Tools.Builtins
             var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
             timeline.editorSettings.frameRate = frame_rate;
             AssetDatabase.CreateAsset(timeline, assetPath);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(timeline);
 
             return Response.Success($"Created '{assetPath}'.", new { timeline_path = assetPath, frameRate = timeline.editorSettings.frameRate });
         }
@@ -215,7 +215,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static void Save(TimelineAsset timeline)
         {
             EditorUtility.SetDirty(timeline);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(timeline);
         }
 
         private static IEnumerable<TrackAsset> AllTracks(TimelineAsset timeline) =>

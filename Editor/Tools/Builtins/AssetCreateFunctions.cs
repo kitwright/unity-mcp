@@ -58,7 +58,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath));
             AssetDatabase.CreateAsset(instance, assetPath);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(instance);
 
             return Response.Success($"Created {resolved.Name} at '{assetPath}'.", new
             {
