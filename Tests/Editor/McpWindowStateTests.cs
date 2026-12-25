@@ -2,8 +2,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Settings;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -55,6 +57,25 @@ namespace KitWright.Editor.Tests
 
                 Assert.AreSame(first, cards[0]);
             });
+        }
+
+        [Test]
+        public void TheBrokerMonoPath_CommitsOnEnterAndNotPerKeystroke()
+        {
+            var project = Path.Combine(Path.GetTempPath(), "kw-mono-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(project);
+            try
+            {
+                var root = new VisualElement();
+                new ServerControlsPanel(new SettingsController(project), null, null, null).AddTo(root);
+
+                var field = root.Query<TextField>().Where(f => f.label == "Broker Mono Path").First();
+                Assert.IsTrue(field.isDelayed, "each commit of this setting restarts the running server");
+            }
+            finally
+            {
+                Directory.Delete(project, true);
+            }
         }
 
         // The log drops old entries at capacity; the panel kept every card and texture it ever made.

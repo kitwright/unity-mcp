@@ -152,6 +152,8 @@ namespace KitWright.Editor.MCP.Server
 
             _brokerMonoPathField = new TextField("Broker Mono Path");
             _brokerMonoPathField.SetValueWithoutNotify(_settings.MCPBrokerMonoPath);
+            // Each commit restarts the transport, so not once per keystroke.
+            _brokerMonoPathField.isDelayed = true;
             _brokerMonoPathField.RegisterValueChangedCallback(evt =>
             {
                 _settings.MCPBrokerMonoPath = evt.newValue;
