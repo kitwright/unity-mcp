@@ -12,8 +12,11 @@
 - An unknown tool, a wrong name, parent or child, and a wrong import setting come back with the closest names (`did_you_mean`).
 - `run_tests` runs parameterised cases by name, and takes a JSON array of names and the assembly names `list_tests` prints.
 - `create_canvas`, `create_button`, `create_text`, `create_image`, `create_ui_element` and `instantiate_prefab` return the new object's instanceId, name and path.
+- When the Console gets new errors between two calls, the next tool result says so in `console_errors`: how many, the first one, and the `get_console_logs` call that reads them.
 
 ### Changed
+- Each change a tool makes is its own undo step. One Ctrl+Z reverted everything the agent had done since your last click.
+- A script reload is about 0.3 s shorter: the package no longer opens every type of every assembly to find its tools.
 - On Windows an idle Editor no longer spends most of a CPU core on hot reload's file watcher: 56% of a core before, 1% now, with nothing changing. Mono's watcher listed every file of `Assets` and of each local package over and over, `.git` and `node_modules` included.
 - The descriptions of the `core` tools are about half as long, so connecting an agent costs that much less of its context. Several said things the tools no longer do.
 - `execute_code` answers a plain compile error (a wrong name, member, overload or conversion) from the in-process compiler, without starting csc for the same answer.
@@ -94,6 +97,10 @@ Connection and recovery
 - `execute_code` builds `record` types and `CallerArgumentExpression` with csc. The in-process compiler took them and gave other results.
 - `execute_code` no longer blocks `"...\n"` in a string as a path traversal, finds `Run()` in any class of the snippet, and keeps a variable declared in a loop condition assigned.
 - A `using` that `execute_code` adds no longer makes your own `Debug` or `Random` ambiguous, a returned dictionary keeps the entries whose keys print alike, and a comment that mentions a word such as `record` no longer sends the snippet to the slower compiler.
+- `execute_code` compiles a snippet with the project's defines: what stood inside `#if UNITY_EDITOR` was left out and the call still answered success.
+- `execute_code` takes a bare `return;`, a plain `Task`, and a function that returns from inside `while (true)`. For a type declared among statements or a positional record it says what to write instead.
+- A runtime error in `execute_code` names the exception, its inner causes and the line of the snippet, in about half the text. Compiler messages come in English on every system.
+- `execute_code` says when scripts have compile errors, so that the code running is the last build that compiled.
 - `patch_script` and `edit_script_members` say that a file of a registry package is read only, instead of not found.
 - A runaway loop in an `execute_code_file` entry point is stopped instead of freezing the Editor, and its compile errors come with code and line.
 - `edit_script_members` finds methods with generic or tuple return types, no longer takes a call for a declaration (it could overwrite the wrong method), keeps code that shares a line with a method, and does not cut inside a lambda or a constructor initializer.
@@ -102,6 +109,8 @@ Connection and recovery
 
 Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
+- Anchors and positions set on a UI element that just left a layout group are kept when the prefab is saved; they were saved as zero.
+- The UI tools create elements in an open prefab that has no Canvas of its own, and a missing parent is no longer answered with "create a Canvas first".
 - An inactive GameObject is found by name when no active one has it, and a path returned while a UI prefab is open in Prefab Mode resolves when it is passed back.
 - `get_hierarchy` shows the prefab open in Prefab Mode instead of the scene behind it. `close_prefab_stage` keeps edits a script made without marking the stage dirty.
 - `undo` and `redo` say which step they applied, and fail when there is none. Undo brings back the terrain painting that `paint_terrain_layer` replaced.
@@ -109,7 +118,7 @@ Objects, prefabs and assets
 - `find_references` and `find_broken_references` no longer call a partial scan clean, and check sub-assets and assets with a missing script.
 - The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`).
 - `create_lod_group` keeps meshes already split across levels. `add_animator_transition` with an exit time waits for the whole clip. `get_mesh_info` finds the meshes on the children of a model.
-- `create_shader` and `get_shader_info` report the shader's compile errors. The volume tools warn when no camera renders post-processing.
+- `create_shader` and `get_shader_info` report the shader's compile errors, also before anything has drawn it. The volume tools warn when no camera renders post-processing.
 - A property write in which every field fails no longer marks the object as changed or saves the ScriptableObject.
 - Reading a component resource calls no property getter, so reading a TextMeshPro component no longer replaces its material with an instance.
 
