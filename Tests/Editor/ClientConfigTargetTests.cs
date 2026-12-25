@@ -708,6 +708,29 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void MergeTomlConfig_DropsTheSubTablesOfATableItDrops()
+        {
+            const string url = "http://127.0.0.1:8975/";
+            foreach (var stale in ClientConfigPanel.StaleServerEntryNames())
+            {
+                var merged = ClientConfigPanel.MergeTomlConfig(
+                    "[mcp_servers." + stale + "]\nurl = \"x\"\n[mcp_servers." + stale + ".tools.y]\na = 1\n" +
+                    "[other]\nb = 1\n[mcp_servers." + stale + ".env]\nK = \"v\"\n", url, "config.toml");
+
+                StringAssert.DoesNotContain("[mcp_servers." + stale + ".", merged);
+                StringAssert.Contains("[other]\nb = 1", merged);
+            }
+
+            var stdio = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright]\ncommand = \"npx\"\n[mcp_servers.kitwright.env]\nK = \"v\"\n", url, "config.toml");
+            StringAssert.DoesNotContain("env", stdio);
+
+            var lone = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright.tools.y]\na = 1\n", url, "config.toml");
+            StringAssert.Contains("[mcp_servers.kitwright.tools.y]", lone);
+        }
+
+        [Test]
         public void ConfigStatus_RecognisesEverySpellingOfTheTomlTable()
         {
             Assert.IsTrue(ClientConfigPanel.ConfigHasOurEntry("[mcp_servers.'kitwright']\nurl = \"x\"\n"));

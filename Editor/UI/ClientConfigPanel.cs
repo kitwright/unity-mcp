@@ -1108,7 +1108,9 @@ namespace KitWright.Editor.MCP.Server
             }
             else
             {
-                content = RemoveTomlSection(content, ServerEntryName);
+                // Only with the table itself: a lone sub-table is completed by the one appended below.
+                if (found)
+                    content = RemoveTomlSection(content, ServerEntryName);
                 if (content.Length > 0 && !content.EndsWith("\n"))
                     content += "\n";
 
@@ -1326,10 +1328,21 @@ namespace KitWright.Editor.MCP.Server
         private static readonly Regex FeaturesHeader =
             new Regex(@"(?m)^[ \t]*\[features\][ \t]*(?:#.*)?\r?$", RegexOptions.Compiled);
 
+        // Sub-tables too ([mcp_servers.x.env]): one left behind still defines the server, now with no
+        // transport, and Codex rejects the whole file.
         internal static string RemoveTomlSection(string content, string serverName)
         {
-            while (TryFindMcpServerTable(content, serverName, out var start, out var end))
-                content = content.Substring(0, start) + content.Substring(end);
+            var headers = ScanToml(content).Headers;
+            for (var i = headers.Count - 1; i >= 0; i--)
+            {
+                if (!IsMcpServer(headers[i].Parts, serverName))
+                    continue;
+
+                var end = i + 1 < headers.Count
+                    ? ExcludeTrailingComments(content, headers[i].End, headers[i + 1].Start)
+                    : content.Length;
+                content = content.Substring(0, headers[i].Start) + content.Substring(end);
+            }
 
             return content;
         }
