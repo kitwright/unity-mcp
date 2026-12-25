@@ -16,6 +16,15 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
+    public class KwHiddenMembers
+    {
+        private int secret = 7;
+        private static string Label { get; } = "label";
+        private void Reset() => secret = 0;
+    }
+
+    public sealed class KwHiddenMembersChild : KwHiddenMembers { }
+
     public sealed class ExecuteCodeLeftoversTests
     {
         private static ParameterInfo Parameter(string method, string name) =>
@@ -105,6 +114,41 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, lines.Length);
             Assert.AreEqual("at W.R () 0", lines[0]);
             Assert.AreEqual("at W.R () " + (frames - 1), lines[lines.Length - 1]);
+        }
+
+        // The read line the hint gives is run, so it stays one the safety check allows.
+        [UnityTest]
+        public IEnumerator ANonPublicMember_IsNamedWithALineThatRuns()
+        {
+            const string type = "KitWright.Editor.Tests.KwHiddenMembers";
+            foreach (var (code, typed, value) in new[]
+            {
+                ($"return new {type}().secret;", "secret", "7"),
+                ($"return new {type}Child().secret;", "secret", "7"),
+                ($"return {type}.Label;", "Label", "label"),
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result).ToString();
+                StringAssert.Contains(typed + " exists but is not public", answer);
+                var hint = (string)JObject.FromObject(task.Result).SelectToken("$..hint");
+                var line = System.Text.RegularExpressions.Regex.Match(hint
+                    ?? "", @"Read it with (.+?\.GetValue\(\w+\))").Groups[1].Value
+                    .Replace("(obj)", $"(new {type}Child())");
+
+                var read = ScriptExecutionFunctions.ExecuteCode("return " + line + ";", skip_refresh: true);
+                yield return WaitForTask(read);
+
+                var result = JObject.FromObject(read.Result);
+                Assert.AreEqual(value, (string)result["data"]["result"], line + "\n" + result);
+            }
+
+            var call = ScriptExecutionFunctions.ExecuteCode($"new {type}().Reset();", skip_refresh: true);
+            yield return WaitForTask(call);
+
+            StringAssert.Contains("safety_checks blocks calling it", JObject.FromObject(call.Result).ToString());
         }
 
         [Test]

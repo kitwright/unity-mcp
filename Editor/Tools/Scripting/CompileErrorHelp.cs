@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Builtins;
 
@@ -171,12 +172,49 @@ namespace KitWright.Editor.Tools.Scripting
         private static string MembersHint(string source, string typeName, string member)
         {
             var type = TypeWritten(source, typeName);
+            var hidden = type == null ? null : NonPublicHint(type, typeName, member);
+            if (hidden != null)
+                return hidden;
+
             var members = type == null ? new List<string>() : ReflectionFunctions.MembersNear(type, member);
             if (members.Count == 0)
                 return null;
 
             return $"{typeName} has no {member}. It has: {string.Join(", ", members.Take(MaxMembers))}" +
                    (members.Count > MaxMembers ? $" (+{members.Count - MaxMembers} more, see reflect_api)." : ".");
+        }
+
+        // The compiler reads public members only, so a private one is reported as missing.
+        private static string NonPublicHint(Type type, string typeName, string member)
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static |
+                                        BindingFlags.DeclaredOnly;
+            if (type.ContainsGenericParameters)
+                return null;
+
+            for (var owner = type; owner != null; owner = owner.BaseType)
+            {
+                var found = owner.GetMember(member, MemberTypes.Field | MemberTypes.Property | MemberTypes.Method, hidden)
+                    .FirstOrDefault();
+                if (found == null)
+                    continue;
+
+                if (found is MethodInfo)
+                    return $"{typeName}.{member}() exists but is not public, and safety_checks blocks calling it by reflection. " +
+                           "Use a public member.";
+
+                var isStatic = found is FieldInfo field ? field.IsStatic : ((PropertyInfo)found).GetAccessors(true)[0].IsStatic;
+                var written = owner.IsGenericType ? (owner == type ? typeName : null) : Written(owner.FullName);
+                if (written == null || !owner.IsVisible)
+                    return $"{typeName}.{member} exists but is not public.";
+
+                return $"{typeName}.{member} exists but is not public. Read it with typeof({written})" +
+                       $".Get{(found is FieldInfo ? "Field" : "Property")}(\"{member}\", System.Reflection.BindingFlags.NonPublic | " +
+                       $"System.Reflection.BindingFlags.{(isStatic ? "Static).GetValue(null)" : "Instance).GetValue(obj)")}" +
+                       "; safety_checks blocks SetValue.";
+            }
+
+            return null;
         }
 
         /// <summary>A type as a compiler message writes it: without its namespace, and with type arguments.</summary>
