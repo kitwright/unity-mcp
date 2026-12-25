@@ -59,6 +59,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FileSave_IsRefusedOnlyWhileItWouldAskForAFileName()
+        {
+            var refusal = MenuItemFunctions.Refusal("File/Save", false, _ => true, () => true);
+            StringAssert.Contains("save_scene", Newtonsoft.Json.JsonConvert.SerializeObject(refusal));
+
+            Assert.IsNull(MenuItemFunctions.Refusal("File/Save", false, _ => true, () => false));
+            Assert.IsNull(MenuItemFunctions.Refusal("File/Save", true, _ => true, () => true));
+            Assert.IsNull(MenuItemFunctions.Refusal("File/Save Project", false, _ => true, () => true));
+        }
+
+        [Test]
         public void ExecuteMenuItem_RefusesAModalOpenerButHonoursTheOptOut()
         {
             var refused = Newtonsoft.Json.JsonConvert.SerializeObject(

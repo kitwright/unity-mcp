@@ -9,6 +9,8 @@ using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -155,8 +157,15 @@ namespace KitWright.Editor.Tools.Builtins
             return default;
         }
 
+        // Saving a scene that has no file yet asks for one in a native picker. Prefab Mode saves the prefab instead.
+        private static bool SaveWouldAskForAFile() =>
+            PrefabStageUtility.GetCurrentPrefabStage() == null &&
+            Enumerable.Range(0, SceneManager.sceneCount)
+                .Select(SceneManager.GetSceneAt)
+                .Any(scene => scene.isLoaded && scene.isDirty && string.IsNullOrEmpty(scene.path));
+
         // The caller's profile may hide the tool that replaces a modal item, so it is only named when exposed.
-        internal static object Refusal(string menuPath, bool allowModal, Func<string, bool> isExposed)
+        internal static object Refusal(string menuPath, bool allowModal, Func<string, bool> isExposed, Func<bool> saveWouldAsk = null)
         {
             var never = MatchNeverRun(menuPath);
             if (never != null)
@@ -167,7 +176,16 @@ namespace KitWright.Editor.Tools.Builtins
                     "This tool will not run it, even with allow_modal=true; do it by hand in the editor.");
             }
 
-            var blocking = allowModal ? default : MatchBlocking(menuPath);
+            if (allowModal)
+                return null;
+
+            var blocking = MatchBlocking(menuPath);
+            // The whole path, not a prefix: 'File/Save Project' asks nothing.
+            if (blocking.Path == null &&
+                string.Equals(NormalizeMenuPath(menuPath), "File/Save", StringComparison.OrdinalIgnoreCase) &&
+                (saveWouldAsk ?? SaveWouldAskForAFile)())
+                blocking = ("File/Save", "save_scene");
+
             if (blocking.Path == null)
                 return null;
 
