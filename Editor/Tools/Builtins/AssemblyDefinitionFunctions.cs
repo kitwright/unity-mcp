@@ -55,7 +55,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             var includes = SplitCsv(include_platforms);
             var excludes = SplitCsv(exclude_platforms);
-            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms);
+            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms)
+                ?? UnknownPlatformRefusal(includes.Concat(excludes));
             if (bothLists != null) return bothLists;
 
             var badName = BadNameRefusal(asmName);
@@ -202,7 +203,8 @@ namespace KitWright.Editor.Tools.Builtins
             var obj = LoadAsmdef(path, out var error);
             if (obj == null) return error;
 
-            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms);
+            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms)
+                ?? UnknownPlatformRefusal(SplitCsv(include_platforms).Concat(SplitCsv(exclude_platforms)));
             if (bothLists != null) return bothLists;
 
             if (include_platforms != null)
@@ -334,6 +336,20 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
+        private static object UnknownPlatformRefusal(IEnumerable<string> platforms)
+        {
+            var valid = CompilationPipeline.GetAssemblyDefinitionPlatforms().Select(p => p.Name).ToArray();
+            var unknown = platforms.Where(p => !valid.Contains(p, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (unknown.Length == 0) return null;
+
+            // Near ones first: 'Windows' is meant to be WindowsStandalone64.
+            return Response.Error("INVALID_PARAM", new
+            {
+                unknown,
+                valid = valid.OrderByDescending(v => unknown.Any(u => v.IndexOf(u, StringComparison.OrdinalIgnoreCase) >= 0)).ToArray()
+            });
+        }
+
         // The name becomes the dll's file name, so a bad one only shows as CS2021 at the next compile.
         private static object BadNameRefusal(string name) =>
             string.IsNullOrWhiteSpace(name) || name.IndexOfAny(AssetFunctions.InvalidNameChars) >= 0

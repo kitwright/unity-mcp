@@ -185,5 +185,27 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(folder, true);
             }
         }
+
+        [Test]
+        public void PlatformLists_RefuseANameUnityDoesNotKnow()
+        {
+            const string folder = "Temp/__KitWrightAsmdefPlatformTests";
+            const string original = "{ \"name\": \"Plat\" }";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/Plat.asmdef", original);
+
+            try
+            {
+                Assert.AreEqual("INVALID_PARAM", Code("set_assembly_platforms", "path", folder + "/Plat.asmdef", "include_platforms", "Windows"));
+                Assert.AreEqual("INVALID_PARAM", Code("set_assembly_platforms", "path", folder + "/Plat.asmdef", "exclude_platforms", "Editor,123"));
+                Assert.AreEqual("INVALID_PARAM", Code("create_assembly_def", "path", "Assets/__KitWrightNeverMade/X", "include_platforms", "Windows"));
+                Assert.AreEqual(original, File.ReadAllText(folder + "/Plat.asmdef"));
+                Assert.IsFalse(Directory.Exists("Assets/__KitWrightNeverMade"));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
     }
 }
