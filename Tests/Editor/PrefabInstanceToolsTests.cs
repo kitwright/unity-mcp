@@ -89,6 +89,23 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ApplyAndRevertRefuseAChildBecauseTheyWouldTakeTheWholeInstance()
+        {
+            Ok("instantiate_prefab", "prefab_path", PrefabPath);
+            var instance = GameObject.Find(Root);
+            var child = instance.transform.Find("KwPrefabChild");
+            instance.transform.localScale = new Vector3(2f, 2f, 2f);
+            child.localPosition = new Vector3(1f, 0f, 0f);
+
+            Assert.AreEqual("NOT_PREFAB_ROOT", Code("apply_prefab_overrides", "game_object_name", Root + "/KwPrefabChild"));
+            Assert.AreEqual("NOT_PREFAB_ROOT", Code("revert_prefab_overrides", "game_object_name", Root + "/KwPrefabChild"));
+
+            Assert.AreEqual(Vector3.one, Asset().transform.localScale);
+            Assert.AreEqual(new Vector3(2f, 2f, 2f), instance.transform.localScale);
+            Assert.AreEqual(new Vector3(1f, 0f, 0f), child.localPosition);
+        }
+
+        [Test]
         public void UnpackCutsTheLinkSoTheOverrideToolsHaveNothingToTalkTo()
         {
             Ok("instantiate_prefab", "prefab_path", PrefabPath);

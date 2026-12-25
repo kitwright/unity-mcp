@@ -271,7 +271,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Apply a prefab instance's overrides back to its source prefab asset, so the changes become part of the prefab itself.")]
+        [Description("Apply a prefab instance's overrides back to its source prefab asset, so the changes become part of the prefab itself. Acts on the whole instance: pass its root.")]
         public static object ApplyPrefabOverrides(
             [ToolParam("Prefab instance name, hierarchy path, or instance ID. Finds inactive objects too.")] string game_object_name)
         {
@@ -286,11 +286,14 @@ namespace KitWright.Editor.Tools.Builtins
             if (root == null)
                 return Response.Error("NOT_PREFAB_INSTANCE", new { game_object_name });
 
+            if (root != go)
+                return NotInstanceRoot(game_object_name, root);
+
             PrefabUtility.ApplyPrefabInstance(root, InteractionMode.UserAction);
             return Response.Success($"Applied overrides from '{root.name}' to its source prefab");
         }
 
-        [Description("Revert a prefab instance's overrides, restoring it to match its source prefab asset.")]
+        [Description("Revert a prefab instance's overrides, restoring it to match its source prefab asset. Acts on the whole instance: pass its root.")]
         public static object RevertPrefabOverrides(
             [ToolParam("Prefab instance name, hierarchy path, or instance ID. Finds inactive objects too.")] string game_object_name)
         {
@@ -305,9 +308,17 @@ namespace KitWright.Editor.Tools.Builtins
             if (root == null)
                 return Response.Error("NOT_PREFAB_INSTANCE", new { game_object_name });
 
+            if (root != go)
+                return NotInstanceRoot(game_object_name, root);
+
             PrefabUtility.RevertPrefabInstance(root, InteractionMode.UserAction);
             return Response.Success($"Reverted overrides on '{root.name}' to its source prefab");
         }
+
+        private static object NotInstanceRoot(string game_object_name, GameObject root) =>
+            Response.Error("NOT_PREFAB_ROOT",
+                new { game_object_name, root = ObjectsHelper.GetGameObjectPath(root), rootInstanceId = ObjectIdCodec.GetSerializableId(root) },
+                "This would act on every override of the whole instance, not only on that object's. Pass rootInstanceId if that is intended.");
 
         [Description("Get prefab info for a scene instance or prefab asset: prefab type (Regular/Variant/Model), asset path, whether it is a variant, and its base prefab path.")]
         [ReadOnlyTool]
