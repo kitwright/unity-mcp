@@ -14,6 +14,8 @@
 - `create_canvas`, `create_button`, `create_text`, `create_image`, `create_ui_element` and `instantiate_prefab` return the new object's instanceId, name and path.
 
 ### Changed
+- On Windows an idle Editor no longer spends most of a CPU core on hot reload's file watcher: 56% of a core before, 1% now, with nothing changing. Mono's watcher listed every file of `Assets` and of each local package over and over, `.git` and `node_modules` included.
+- The descriptions of the `core` tools are about half as long, so connecting an agent costs that much less of its context. Several said things the tools no longer do.
 - `execute_code` answers a plain compile error (a wrong name, member, overload or conversion) from the in-process compiler, without starting csc for the same answer.
 - Tools that wait across editor frames, and calls that arrive while Unity is not the focused window, no longer wait for the unfocused Editor's next slow tick.
 - When a dialog blocks Unity, a tool call answers at once with the dialog's title, message and buttons; it took 20 seconds. A progress bar is no longer reported as such a dialog, and during `build` the answer says a build is running.
@@ -81,6 +83,9 @@ Connection and recovery
 - A copied or cloned project no longer takes over or shuts down the original project's broker.
 - A broker that fails to start says why at once and names its log, and a running one no longer stops the deletion of the Library folder on Windows.
 - A call that waited its turn while Unity reloaded scripts runs after the reload, instead of getting another call's result or being reported as interrupted. A call cancelled while Unity compiles does not run afterwards.
+- A change that waits behind another one is no longer applied after it was already answered with `EDITOR_NOT_PUMPING`, so a retry does not apply it twice. A cancelled tool that never ends no longer blocks every later edit until a script reload.
+- A tool call whose arguments are not a JSON object is refused. It ran the tool on its default values.
+- `request_recompile` no longer reports a compile that ended with only warnings as failed, and `get_compilation_errors` with `include_warnings` still lists them after the reload.
 - After a reload interrupts `execute_code` or `batch_execute`, the message says whether it had run, and how many commands had. A call that times out behind another one says it did not run. Stopping the server answers the waiting calls.
 - Clients that send chunked requests, such as the C# MCP SDK, can connect. A request or result cut off in transit is no longer run or returned as if it were complete.
 
@@ -88,6 +93,8 @@ Connection and recovery
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.
 - `execute_code` builds `record` types and `CallerArgumentExpression` with csc. The in-process compiler took them and gave other results.
 - `execute_code` no longer blocks `"...\n"` in a string as a path traversal, finds `Run()` in any class of the snippet, and keeps a variable declared in a loop condition assigned.
+- A `using` that `execute_code` adds no longer makes your own `Debug` or `Random` ambiguous, a returned dictionary keeps the entries whose keys print alike, and a comment that mentions a word such as `record` no longer sends the snippet to the slower compiler.
+- `patch_script` and `edit_script_members` say that a file of a registry package is read only, instead of not found.
 - A runaway loop in an `execute_code_file` entry point is stopped instead of freezing the Editor, and its compile errors come with code and line.
 - `edit_script_members` finds methods with generic or tuple return types, no longer takes a call for a declaration (it could overwrite the wrong method), keeps code that shares a line with a method, and does not cut inside a lambda or a constructor initializer.
 - `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project. The file tools open `Packages/` paths of registry packages.
@@ -103,16 +110,20 @@ Objects, prefabs and assets
 - The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`).
 - `create_lod_group` keeps meshes already split across levels. `add_animator_transition` with an exit time waits for the whole clip. `get_mesh_info` finds the meshes on the children of a model.
 - `create_shader` and `get_shader_info` report the shader's compile errors. The volume tools warn when no camera renders post-processing.
+- A property write in which every field fails no longer marks the object as changed or saves the ScriptableObject.
 - Reading a component resource calls no property getter, so reading a TextMeshPro component no longer replaces its material with an instance.
 
 Screens and input
 - Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
 - `simulate_mouse_click` clicks UI Toolkit panels in scenes without an EventSystem and 2D colliders, and answers `NOTHING_AT_POINT` when it reaches nothing.
+- `simulate_mouse_click` refuses a point off the screen; it clicked the edge of the screen and reported success. In a game paused with `timeScale` 0 that reads input in FixedUpdate, simulated taps are released and a drag no longer takes 0.5 s a step.
+- `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name.
 - `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.
 - `execute_menu_item` no longer hangs on File/Save for a scene that was never saved. `wait_for` lets other calls run while it waits. Two drags on one mouse or finger no longer mix.
 
 Tests, build, settings
 - A test run that fails inside the Test Runner is reported as failed instead of staying "running". `switch_build_target_status` reports a refused switch, and `audit` a finished code scan.
+- `package_status` answers `no_change_seen` for a resolve that changed nothing in 2 minutes; it read `in_progress` for ever.
 - `memory_take_full_snapshot` is no longer cut off at 170 seconds, a failed memory lookup is an error, and snapshot queries leave no watcher behind.
 - The MCP window no longer leaks its screenshot previews on every recompile, and its activity list no longer grows past the log's capacity.
 - Qwen Code, Kilo Code, Roo Code and the CodeBuddy CLI can connect: press Configure again. Delete the old `.kilocode/mcp.json` and the old entry in `.codebuddy/settings.json`, which hold the access token.
