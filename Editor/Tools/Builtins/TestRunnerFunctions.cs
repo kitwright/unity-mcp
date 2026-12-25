@@ -110,9 +110,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (hasFilters)
                 job["filters"] = new JObject
                 {
-                    ["testNames"] = JArrayOrNull(filter.testNames),
-                    ["categoryNames"] = JArrayOrNull(filter.categoryNames),
-                    ["assemblyNames"] = JArrayOrNull(filter.assemblyNames)
+                    ["testNames"] = FilterEcho(filter.testNames),
+                    ["categoryNames"] = FilterEcho(filter.categoryNames),
+                    ["assemblyNames"] = FilterEcho(filter.assemblyNames)
                 };
             if (staleCode != null)
                 job["stale_code"] = staleCode;
@@ -346,8 +346,11 @@ namespace KitWright.Editor.Tools.Builtins
             job.Value<bool?>("hasFilters") == true &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
 
-        private static JToken JArrayOrNull(string[] values) =>
-            values == null || values.Length == 0 ? (JToken)JValue.CreateNull() : new JArray(values);
+        // Every get_test_job answer carries the job, so a long list of names is echoed by its head only.
+        internal static JToken FilterEcho(string[] values) =>
+            values == null || values.Length == 0 ? JValue.CreateNull()
+            : values.Length <= 3 ? new JArray(values)
+            : (JToken)new JArray(values[0], values[1], values[2], $"... (+{values.Length - 3} more)");
 
         // NUnit names an assembly node after its file; the Test Framework filter wants it without the extension.
         internal static string BareAssemblyName(string name) =>

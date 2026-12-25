@@ -89,6 +89,16 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ALongFilterIsEchoedByItsHead()
+        {
+            Assert.AreEqual("[\"a\",\"b\",\"c\"]",
+                TestRunnerFunctions.FilterEcho(new[] { "a", "b", "c" }).ToString(Newtonsoft.Json.Formatting.None));
+            Assert.AreEqual("[\"a\",\"b\",\"c\",\"... (+2 more)\"]",
+                TestRunnerFunctions.FilterEcho(new[] { "a", "b", "c", "d", "e" }).ToString(Newtonsoft.Json.Formatting.None));
+            Assert.AreEqual("null", TestRunnerFunctions.FilterEcho(null).ToString(Newtonsoft.Json.Formatting.None));
+        }
+
+        [Test]
         public void AScriptThatIsNotPendingIsNotCountedAsUnknown()
         {
             var path = System.IO.Path.GetTempFileName();
