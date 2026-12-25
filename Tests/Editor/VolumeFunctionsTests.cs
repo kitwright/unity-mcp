@@ -27,10 +27,15 @@ namespace KitWright.Editor.Tests
             try
             {
                 var camera = go.AddComponent<Camera>();
-                StringAssert.Contains("KwNoPostCamera", VolumeFunctions.PostProcessingWarning(new[] { camera }));
+                var warning = VolumeFunctions.PostProcessingWarning(new[] { camera });
+                StringAssert.Contains("KwNoPostCamera", warning);
+                StringAssert.Contains("add_component", warning);
                 Assert.IsNull(go.GetComponent<UniversalAdditionalCameraData>(), "Looking must not add the component.");
 
-                go.AddComponent<UniversalAdditionalCameraData>().renderPostProcessing = true;
+                var data = go.AddComponent<UniversalAdditionalCameraData>();
+                StringAssert.DoesNotContain("add_component", VolumeFunctions.PostProcessingWarning(new[] { camera }));
+
+                data.renderPostProcessing = true;
                 Assert.IsNull(VolumeFunctions.PostProcessingWarning(new[] { camera }));
             }
             finally

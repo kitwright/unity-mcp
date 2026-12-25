@@ -259,8 +259,11 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (cameras.Length == 0 || cameras.Any(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing))
                 return null;
-            return $"No enabled camera renders post-processing, so this does not show: set m_RenderPostProcessing to true on the " +
-                   $"UniversalAdditionalCameraData of '{cameras[0].name}' (set_component_properties).";
+            var first = cameras[0].TryGetComponent<UniversalAdditionalCameraData>(out _)
+                ? ""
+                : "add_component UniversalAdditionalCameraData to it, then ";
+            return $"No enabled camera renders post-processing, so this does not show: on '{cameras[0].name}' {first}" +
+                   "set m_RenderPostProcessing to true on its UniversalAdditionalCameraData (set_component_properties).";
         }
 
         internal static Type ResolveOverrideType(string name)
