@@ -32,6 +32,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Dictionary<InputControl<float>, float> Written = new Dictionary<InputControl<float>, float>();
         private static readonly HashSet<int> TouchesDown = new HashSet<int>();
         private static int inputUpdates;
+        private static double queuedAt;
         private static int idleFrom;
         private static bool leased;
 
@@ -485,6 +486,7 @@ namespace KitWright.Editor.Tools.Builtins
         // InputSystem.Update() from the editor tick is a frame of its own that no script ever runs in.
         private static void WakePlayerLoop()
         {
+            queuedAt = Time.realtimeSinceStartupAsDouble;
             EditorApplication.QueuePlayerLoopUpdate();
         }
 
@@ -514,6 +516,10 @@ namespace KitWright.Editor.Tools.Builtins
         private static void CountInputUpdate()
         {
             var type = InputState.currentUpdateType;
+            // A fixed update takes only events older than itself, and a long frame is made up for by several from
+            // before the event: counted as reads, they let a tap go before the game saw it.
+            if (type == InputUpdateType.Fixed && Time.fixedUnscaledTime <= queuedAt)
+                return;
             if (type == InputUpdateType.Dynamic || type == InputUpdateType.Fixed || type == InputUpdateType.Manual)
                 inputUpdates++;
         }

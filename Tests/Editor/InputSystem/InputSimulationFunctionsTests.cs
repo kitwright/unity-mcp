@@ -282,6 +282,40 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
+        // Unity makes up for a long frame with several fixed updates from before the press, which read nothing of it.
+        [UnityTest]
+        public IEnumerator SimulateKeyPress_AfterALongFrameIsSeenWithFixedUpdateInput()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var mode = InputSystem.settings.updateMode;
+            var timeScale = Time.timeScale;
+            try
+            {
+                InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
+                Time.timeScale = 1f;
+                var sampler = Sampler();
+                foreach (var step in Frames(2))
+                    yield return step;
+
+                System.Threading.Thread.Sleep(150);
+                InputSimulationFunctions.SimulateKeyPress("space");
+                var giveUp = EditorApplication.timeSinceStartup + 10;
+                while ((!sampler.SpaceSeen || sampler.Space) && EditorApplication.timeSinceStartup < giveUp)
+                    yield return null;
+
+                Assert.IsTrue(sampler.SpaceSeen, "the game never saw the key down");
+                Assert.IsFalse(sampler.Space, "the tapped key is still held");
+            }
+            finally
+            {
+                InputSystem.settings.updateMode = mode;
+                Time.timeScale = timeScale;
+            }
+
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator SimulateMouseDrag_ThatStopsFixedUpdateDoesNotWaitOutEachStep()
         {
