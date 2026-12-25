@@ -470,12 +470,14 @@ namespace KitWright.Editor.MCP.Server
                         // Cancelling drops a work item still waiting in the queue; one already mid-flight
                         // keeps running (a sync method.Invoke can't be aborted), but the client stops
                         // hanging on a request that will never return in time.
+                        // Claimed before the cancel, which frees the gate and would let a waiting call start.
+                        var started = request?.Method != "tools/call" || !RequestCancellation.TryAbandon(callCts.Token);
                         ceilingCts.Cancel();
                         sendResponse(new MCPResponse
                         {
                             Id = request?.Id,
                             Error = new MCPError { Code = -32001, Message = ToolTimeoutMessage(GetToolName(request), ceilingMs,
-                                MCPToolExportPolicy.IsToolAllowed("get_execute_code_history", _settings, out _)) }
+                                MCPToolExportPolicy.IsToolAllowed("get_execute_code_history", _settings, out _), started) }
                         });
                         return;
                     }
@@ -526,8 +528,12 @@ namespace KitWright.Editor.MCP.Server
 
         // A bare "timed out" read as "nothing happened", so agents ran the same work a second time
         // behind the first.
-        internal static string ToolTimeoutMessage(string toolName, int ceilingMs, bool historyExposed = true)
+        internal static string ToolTimeoutMessage(string toolName, int ceilingMs, bool historyExposed = true, bool started = true)
         {
+            if (!started)
+                return $"Tool call timed out after {ceilingMs}ms while still waiting behind other work, so it did not run " +
+                       "and will not. Call it again once that work has finished.";
+
             var message = $"Tool call timed out after {ceilingMs}ms. A call already running in the editor cannot be cancelled (execute_code and batch_execute stop at their next check) " +
                           "and may still finish, so check what it did before running it again.";
 

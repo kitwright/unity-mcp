@@ -121,6 +121,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ToolTimeoutMessage_OfACallThatNeverStartedSaysItDidNotRun()
+        {
+            var message = MCPServerService.ToolTimeoutMessage("execute_code", 170_000, started: false);
+
+            StringAssert.Contains("did not run", message);
+            StringAssert.DoesNotContain("may still finish", message);
+        }
+
+        [Test]
         public void ToolTimeoutMessage_OnlyNamesTheHistoryToolWhenTheProfileExposesIt()
         {
             var hidden = MCPServerService.ToolTimeoutMessage("execute_code", 170_000, historyExposed: false);

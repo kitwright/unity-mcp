@@ -632,6 +632,61 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator ACallCancelledWhileQueuedNeverRunsAndLogsNoError()
+        {
+            const string writeProbe = "tool_gate_write_probe";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            var resourceProvider = new MCP.Server.MCPResourceProvider(null, null);
+            var cancel = new CancellationTokenSource();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            ToolGateProbeProvider.WritesStarted = 0;
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                var settings = new SettingsController(tempRoot);
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+                var handler = new MCP.Server.MCPRequestHandler(new MCP.Server.MCPToolExporter(settings), bridge,
+                    resourceProvider, new MCP.Server.MCPPromptProvider("Test", tempRoot), "Test", "0.0.0", "pin");
+
+                var first = bridge.ExecuteToolAsync(writeProbe, new Dictionary<string, object>(), CancellationToken.None);
+                var queued = handler.HandleRequestAsync(new MCP.Server.MCPRequest
+                {
+                    JsonRpc = "2.0",
+                    Id = 2,
+                    Method = "tools/call",
+                    Params = new Dictionary<string, object> { ["name"] = writeProbe }
+                }, cancel.Token);
+                cancel.Cancel();
+
+                var startedAt = Time.realtimeSinceStartup;
+                while (!queued.IsCompleted && Time.realtimeSinceStartup - startedAt < 5f)
+                    yield return null;
+
+                Assert.IsTrue(queued.IsCompleted, "the cancelled call never answered");
+                Assert.AreEqual(-32800, queued.Result.Error.Code);
+
+                ToolGateProbeProvider.Finish.SetResult(true);
+                while (!first.IsCompleted && Time.realtimeSinceStartup - startedAt < 10f)
+                    yield return null;
+
+                Assert.AreEqual(1, ToolGateProbeProvider.WritesStarted, "the cancelled call ran");
+            }
+            finally
+            {
+                ToolGateProbeProvider.Finish.TrySetResult(true);
+                cancel.Dispose();
+                resourceProvider.Dispose();
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
         // The default numeric format keeps 15 significant digits, so a double the client sent in full
         // came back rounded - a silent edit of the caller's own value.
         [Test]

@@ -46,6 +46,31 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ACallGivenUpOnBeforeItStartedNeverStarts_AndAStartedOneIsNotGivenUpOn()
+        {
+            using (var queued = new CancellationTokenSource())
+            using (var running = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            {
+                using (RequestCancellation.Register("session-a", 1L, queued, queued.Token, ceiling.Token))
+                {
+                    Assert.IsTrue(RequestCancellation.TryAbandon(queued.Token));
+                    Assert.IsFalse(RequestCancellation.TryStart(queued.Token));
+                }
+
+                using (RequestCancellation.Register("session-a", 2L, running, running.Token, ceiling.Token))
+                {
+                    Assert.IsTrue(RequestCancellation.TryStart(running.Token));
+                    Assert.IsFalse(RequestCancellation.TryAbandon(running.Token));
+                }
+
+                Assert.IsTrue(RequestCancellation.TryStart(CancellationToken.None));
+                Assert.IsTrue(RequestCancellation.TryStart(CancellationToken.None),
+                    "a token nothing registered is never claimed, or the second direct caller could not run");
+            }
+        }
+
+        [Test]
         public void LoopGuard_StopsACancelledSnippet_AndTheNextSnippetRunsFree()
         {
             using (var cts = new CancellationTokenSource())

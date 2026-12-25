@@ -43,6 +43,19 @@ namespace KitWright.Editor.MCP.Server
         internal static CancellationToken CeilingFor(CancellationToken callToken) =>
             Ceilings.TryGetValue(callToken, out var ceiling) ? ceiling : callToken;
 
+        // Whether a registered call has started or was given up on first. One TryAdd decides, since the
+        // editor thread can start a call in the instant the ceiling answers it.
+        private static readonly ConcurrentDictionary<CancellationToken, bool> Claims =
+            new ConcurrentDictionary<CancellationToken, bool>();
+
+        // False when the call has already been answered as never run, so it must not run now.
+        internal static bool TryStart(CancellationToken callToken) =>
+            !Ceilings.ContainsKey(callToken) || Claims.TryAdd(callToken, true);
+
+        // True when the call had not started, and now never will.
+        internal static bool TryAbandon(CancellationToken callToken) =>
+            Ceilings.ContainsKey(callToken) && Claims.TryAdd(callToken, false);
+
         internal static bool Cancel(string sessionId, object requestId)
         {
             if (requestId == null || !Running.TryGetValue(Key(sessionId, requestId), out var cts))
@@ -90,7 +103,10 @@ namespace KitWright.Editor.MCP.Server
             public void Dispose()
             {
                 if (_callToken.CanBeCanceled)
+                {
                     Ceilings.TryRemove(_callToken, out _);
+                    Claims.TryRemove(_callToken, out _);
+                }
                 // Removes only this registration: a reused request id may already map to a newer call.
                 if (_key != null)
                     ((ICollection<KeyValuePair<string, CancellationTokenSource>>)Running)

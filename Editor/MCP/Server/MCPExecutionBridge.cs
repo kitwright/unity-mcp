@@ -187,10 +187,14 @@ namespace KitWright.Editor.MCP.Server
         {
             return _threadHelper.ExecuteAsyncOnEditorThreadAsync(async () =>
             {
+                // Outside the try: a call given up on before it ran is not a tool error.
+                ct.ThrowIfCancellationRequested();
+                if (!RequestCancellation.TryStart(ct))
+                    throw new OperationCanceledException(ct);
+
                 var marksPending = false;
                 try
                 {
-                    ct.ThrowIfCancellationRequested();
                     var functionCall = new FunctionCall
                     {
                         FunctionName = toolName,

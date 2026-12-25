@@ -241,6 +241,11 @@ namespace KitWright.Editor.MCP.Server
                     Result = callResult
                 };
             }
+            // The service answers a cancelled or timed out call itself; a queued one ending here is not an error.
+            catch (OperationCanceledException)
+            {
+                return CreateErrorResponse(request.Id, -32800, MCPServerService.CancelledMessage);
+            }
             catch (Exception ex)
             {
                 Debug.LogError($"[KitWright MCP Server] Error executing tool: {ex.Message}");
