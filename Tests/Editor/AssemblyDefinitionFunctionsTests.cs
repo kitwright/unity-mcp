@@ -166,7 +166,7 @@ namespace KitWright.Editor.Tests
 
         [TestCase(" ")]
         [TestCase("a/b")]
-        [TestCase("a*b")]
+        [TestCase("a\\b")]
         public void AssemblyDefTools_RefuseANameNoFileCanHave(string name)
         {
             const string folder = "Temp/__KitWrightAsmdefNameTests";

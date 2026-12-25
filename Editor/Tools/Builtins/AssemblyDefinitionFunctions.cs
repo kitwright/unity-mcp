@@ -335,7 +335,6 @@ namespace KitWright.Editor.Tools.Builtins
                 "An assembly definition lists the platforms it includes or the ones it excludes, never both: Unity refuses the file. Pass one of them.");
         }
 
-        // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
         private static object UnknownPlatformRefusal(IEnumerable<string> platforms)
         {
             var valid = CompilationPipeline.GetAssemblyDefinitionPlatforms().Select(p => p.Name).ToArray();
@@ -357,6 +356,7 @@ namespace KitWright.Editor.Tools.Builtins
                     "The assembly name is also a file name: not blank, and no characters a file name cannot hold.")
                 : null;
 
+        // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
         internal static object NameTakenRefusal(string asmName, string ownFullPath)
         {
             var existing = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(asmName);
