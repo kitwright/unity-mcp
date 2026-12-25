@@ -380,6 +380,16 @@ public class Snippet : IKitWrightCommand
         }
 
         [UnityTest]
+        public IEnumerator AReturnedNull_IsNotAnsweredAsNothing()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode("object found = null;\nreturn found;", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual(JTokenType.Null, answer["data"]["result"]?.Type, answer.ToString());
+        }
+
+        [UnityTest]
         public IEnumerator ABareReturn_MayLeaveABodyEarly()
         {
             var task = ScriptExecutionFunctions.ExecuteCode(

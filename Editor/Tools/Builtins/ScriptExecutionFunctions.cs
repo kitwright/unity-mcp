@@ -514,10 +514,16 @@ namespace KitWright.Editor.Tools.Builtins
         /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
         /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
         /// </summary>
+        // What a bare body without a return hands back, told apart from a null the snippet returned.
+        private const string NothingSource = "global::System.Reflection.Missing.Value";
+        private static readonly object Nothing = System.Reflection.Missing.Value;
+
         internal static object DescribeReturnValue(object value)
         {
-            if (value == null)
+            if (value == Nothing)
                 return "OK";
+            if (value == null)
+                return JValue.CreateNull();
 
             var token = new ReturnValueReader(ownTextFirst: true).Read(value);
             return token is JContainer ? token : (object)TextOf(value);
@@ -525,7 +531,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         // ctx.ReturnValue has always come back as JSON, so a snippet's own type keeps its members even when it overrides ToString.
         internal static object DescribeCommandValue(object value) =>
-            value == null || value is string || value.GetType().IsPrimitive
+            value == Nothing ? null
+            : value == null || value is string || value.GetType().IsPrimitive
                 ? value
                 : new ReturnValueReader(ownTextFirst: false).Read(value);
 
@@ -764,7 +771,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             added = new List<string>();
             var compilation = ScriptCompilerPipeline.Compile(source);
-            var returning = ReturnNothingAsNull(source, compilation.Errors);
+            var returning = ReturnNothing(source, compilation.Errors);
             if (returning != source)
                 compilation = ScriptCompilerPipeline.Compile(source = returning);
             for (var round = 0; round < MaxUsingRounds && compilation.Status == ScriptCompilationStatus.CompilationFailed; round++)
@@ -804,10 +811,10 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // A guard clause's bare `return;` does not compile in the wrapper's Run(), which returns object.
-        private static string ReturnNothingAsNull(string source, IEnumerable<ScriptCompilationError> errors)
+        private static string ReturnNothing(string source, IEnumerable<ScriptCompilationError> errors)
         {
             var lines = source.Split('\n');
-            // Only where object is wanted: in an int function the added null would replace the error with a wrong one.
+            // Only where object is wanted: in an int function the added value would replace the error with a wrong one.
             foreach (var error in errors.Where(e => e.code == "CS0126" && e.text.Contains("object'")).OrderByDescending(e => e.column))
             {
                 if (error.line < 1 || error.line > lines.Length || error.column < 1 || error.column > lines[error.line - 1].Length)
@@ -815,7 +822,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var line = lines[error.line - 1];
                 var bare = new Regex(@"\Greturn(?=\s*;)").Match(line, error.column - 1);
                 if (bare.Success)
-                    lines[error.line - 1] = line.Insert(bare.Index + bare.Length, " null");
+                    lines[error.line - 1] = line.Insert(bare.Index + bare.Length, " " + NothingSource);
             }
 
             return string.Join("\n", lines);
@@ -906,7 +913,8 @@ namespace KitWright.Editor.Tools.Builtins
             // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
             try
             {
-                return AnswerOrWait(method.Invoke(null, null), Answer, Fail);
+                var returned = method.Invoke(null, null);
+                return AnswerOrWait(method.ReturnType == typeof(void) ? Nothing : returned, Answer, Fail);
             }
             catch (Exception ex)
             {
@@ -940,9 +948,12 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 try
                 {
-                    var result = awaiter.GetType().GetMethod("GetResult", Type.EmptyTypes).Invoke(awaiter, null);
-                    // What an `async Task` method hands back through its Task<VoidTaskResult>.
-                    completion.TrySetResult(result?.GetType().Name == "VoidTaskResult" ? null : result);
+                    var getResult = awaiter.GetType().GetMethod("GetResult", Type.EmptyTypes);
+                    var result = getResult.Invoke(awaiter, null);
+                    // VoidTaskResult is what an `async Task` method hands back through its Task<VoidTaskResult>.
+                    completion.TrySetResult(getResult.ReturnType == typeof(void) || result?.GetType().Name == "VoidTaskResult"
+                        ? Nothing
+                        : result);
                 }
                 catch (Exception ex)
                 {
@@ -1128,7 +1139,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             internal SnippetPlacement Below(int lines) => new SnippetPlacement(_linesBefore + lines, _firstLineIndent, _snippetLines);
 
-            // The wrapper adds code after a bare body too (its trailing "return null;" is unreachable behind the
+            // The wrapper adds code after a bare body too (its trailing return is unreachable behind the
             // snippet's own return, CS0162), so a mapped line past the snippet is not the caller's either.
             internal bool IsInSnippet(ScriptCompilationError mapped) =>
                 mapped.line >= 1 && (_snippetLines == 0 || mapped.line <= _snippetLines);
@@ -1201,7 +1212,7 @@ public static class {className}
     public static {(awaits ? "async System.Threading.Tasks.Task<object>" : "object")} Run()
     {{
         {code}
-        return null;
+        return {NothingSource};
     }}
 }}";
         }

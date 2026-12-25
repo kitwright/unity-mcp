@@ -561,7 +561,8 @@ public class CommandSyntax : IKitWrightCommand
         {
             string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeReturnValue(value));
 
-            Assert.AreEqual("OK", ScriptExecutionFunctions.DescribeReturnValue(null));
+            Assert.AreEqual("null", Json(null));
+            Assert.AreEqual("OK", ScriptExecutionFunctions.DescribeReturnValue(System.Reflection.Missing.Value));
             Assert.AreEqual("3", ScriptExecutionFunctions.DescribeReturnValue(3));
             Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeReturnValue(Vector3.one));
             Assert.AreEqual("[1,2]", Json(new System.Collections.Generic.List<int> { 1, 2 }));
