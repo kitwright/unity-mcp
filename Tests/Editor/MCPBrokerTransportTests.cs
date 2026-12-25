@@ -613,6 +613,8 @@ namespace KitWright.Editor
                 Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
                     "Unity-bundled Mono is required for broker process tests.");
 
+                // Mono sets it on every socket, and Linux lets two such sockets share a port nobody listens on.
+                squatter.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, false);
                 squatter.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 var port = ((IPEndPoint)squatter.LocalEndPoint).Port;
 
