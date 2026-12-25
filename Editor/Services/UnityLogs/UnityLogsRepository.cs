@@ -224,7 +224,9 @@ namespace KitWright.Editor.Services.UnityLogs
             var pagedStamps = includeTimestamps ? new List<string>(page.Count) : null;
             foreach (var (entry, body) in page)
             {
-                var stackSuffix = includeStackTrace ? FormatStackTrace(entry.StackTrace) : string.Empty;
+                var stackSuffix = includeStackTrace ? FormatStackTrace(entry.StackTrace)
+                    : MatchesFilter(entry.Type, "error") ? FirstProjectFrame(entry.StackTrace)
+                    : string.Empty;
                 pagedLines.Add($"[{ToLabel(entry.Type)}] {TruncateLine(body)}{stackSuffix}");
                 pagedStamps?.Add(entry.Timestamp.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " ");
             }
@@ -310,6 +312,19 @@ namespace KitWright.Editor.Services.UnityLogs
         // single message line, but a stack trace is legitimately many lines and callers ask
         // for it specifically to see those frames -- still capped so one giant trace can't
         private const int MaxStackTraceLength = 2000;
+
+        // A runtime exception's location is only in its trace; without this one line the agent has
+        // to ask again, for every entry's whole trace.
+        private static string FirstProjectFrame(string stackTrace)
+        {
+            if (string.IsNullOrEmpty(stackTrace))
+                return string.Empty;
+
+            var lines = stackTrace.Split('\n');
+            var frame = Array.Find(lines, line => line.Contains("(at Assets/"))
+                        ?? Array.Find(lines, line => line.Contains("(at Packages/"));
+            return frame == null ? string.Empty : "\n    " + TruncateLine(frame.Trim());
+        }
 
         internal static string FormatStackTrace(string stackTrace)
         {

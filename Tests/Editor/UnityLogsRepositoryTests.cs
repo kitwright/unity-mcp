@@ -319,6 +319,33 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetRecentLogs_ShowsWhereAnErrorWasRaisedWithoutTheWholeTrace()
+        {
+            var token = "KitWrightErrorFrame_" + System.Guid.NewGuid().ToString("N");
+
+            using (var repository = new UnityLogsRepository())
+            {
+                // Handed in directly: a real error log would fail the test that raised it.
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                const string trace = "UnityEngine.Debug:LogError (object)\n" +
+                                     "Pkg.Log:Error () (at Packages/com.x/Log.cs:3)\n" +
+                                     "Foo.Bar () (at Assets/Foo.cs:12)\n" +
+                                     "Foo.Update () (at Assets/Foo.cs:30)\n";
+                receive.Invoke(repository, new object[] { token + " error", trace, LogType.Exception });
+                receive.Invoke(repository, new object[] { token + " info", trace, LogType.Log });
+
+                var logs = repository.GetRecentLogs(count: 10, filterText: token);
+
+                Assert.That(logs, Does.Contain(token + " error\n    Foo.Bar () (at Assets/Foo.cs:12)"));
+                Assert.That(logs, Does.Not.Contain("Foo.cs:30"), "one frame, not the trace");
+                Assert.That(logs, Does.Contain(token + " info"));
+                Assert.That(logs.Split(new[] { "Foo.cs:12" }, System.StringSplitOptions.None).Length, Is.EqualTo(2),
+                    "an ordinary log gains nothing");
+            }
+        }
+
+        [Test]
         public void FormatStackTrace_NormalizesLineEndingsAndCapsLength()
         {
             var normalized = UnityLogsRepository.FormatStackTrace("First\r\nSecond\rThird\n");
