@@ -14,7 +14,7 @@ KitWright MCP for Unity is an open-source MCP server for the Unity Editor.
 
 ## Highlights
 
-- 271 built-in tool functions across 57 modules — see [TOOLS.md](../TOOLS.md) for the full list
+- Built-in tool functions — see [TOOLS.md](../TOOLS.md) for the full list
 - Structured `{success, message, data}` JSON returns with stable `instanceId` fields so agents can chain `by_id` lookups
 - `IKitWrightCommand` template for `execute_code` with auto-Undo, structured logs, and a returned changelog of created/modified/destroyed objects
 - Default-on `execute_code` safety checks, skippable per call through the optional `safety_checks` argument

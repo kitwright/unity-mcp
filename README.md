@@ -268,7 +268,7 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 
 ## Highlights
 
-- **Built-in Tools** — Scene editing, assets, scripts, play mode control, screenshots and screenshot diffing, performance analysis, prompts, resources, structured object location, SerializedObject-based component and project-settings editing, animator authoring, compound uGUI controls, editor-state inspection, menu-item fallback, and editor automation across 57 modules. Full list: [TOOLS.md](TOOLS.md)
+- **Built-in Tools** — Scene editing, assets, scripts, play mode control, screenshots and screenshot diffing, performance analysis, prompts, resources, structured object location, SerializedObject-based component and project-settings editing, animator authoring, compound uGUI controls, editor-state inspection, menu-item fallback, and editor automation. Full list: [TOOLS.md](TOOLS.md)
 - **Structured Returns + `instanceId` Chaining** — Tools return `{success, message, data}` JSON with stable `instanceId` fields so agents can chain `by_id` calls reliably instead of re-resolving by name
 - **`IKitWrightCommand` for `execute_code`** — New snippet template with auto-Undo (`ctx.RegisterObjectCreation` / `ctx.RegisterObjectModification` / `ctx.DestroyObject`), structured logs (`ctx.Log/LogWarning/LogError`), and a tracked changelog returned to the agent
 - **Resources & Prompts** — Live project context, scene/selection/error resources, resource templates, and reusable workflow prompts
@@ -322,7 +322,7 @@ The table below compares this repository with the publicly documented behavior o
 |------|--------------------------|--------------------|
 | Unity-side architecture | Embedded Unity Editor package with built-in HTTP MCP server | Unity bridge plus a Python MCP server, run locally or remote-hosted with API-key auth |
 | Extra local prerequisites | Unity package only for core workflows | Unity + Python 3.10+ + `uv` according to the public quick start |
-| Tool surface | Fine-grained tools across 57 modules, chained by `instanceId` | About 50 wide `manage_*` entrypoints with an `action` enum per tool (Coplay's tool reference, 2026-10) |
+| Tool surface | Fine-grained tools, chained by `instanceId` | About 50 wide `manage_*` entrypoints with an `action` enum per tool (Coplay's tool reference, 2026-10) |
 | Primary workflow style | `execute_code` first, then focused helper tools | `manage_*` families first; `execute_code` is available in the `scripting_ext` group |
 | Default tool exposure | Compact `core` profile with optional `full` expansion | Tool groups toggled per session via `manage_tools` |
 | Asset generation | Not built-in (compose external APIs via `execute_code`) | `generate_image` / `generate_audio` / `generate_model` via fal.ai, Tripo, Meshy, plus Sketchfab import |
@@ -400,7 +400,7 @@ KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` p
 > 📖 Every tool with its description: [TOOLS.md](TOOLS.md).
 <!-- tools-summary:end -->
 
-> 📊 See [PROFILER_TOOLS.md](PROFILER_TOOLS.md) for the full Profiler tool reference, implementation notes, known limitations, and test report.
+> 📊 See [PROFILER_TOOLS.md](PROFILER_TOOLS.md) for the core Profiler tools, implementation notes, known limitations, and test report; [TOOLS.md](TOOLS.md) lists every Profiler tool.
 
 ## Adding Custom Tools
 
@@ -435,7 +435,7 @@ MCP Server (HTTP JSON-RPC 2.0)
     └─ MCPRequestHandler (protocol handling)
         └─ MCPExecutionBridge
             └─ FunctionInvoker (reflection-based invocation)
-                └─ Tool Functions (built-in tools across 57 modules)
+                └─ Tool Functions (built-in tools)
 ```
 
 ```
