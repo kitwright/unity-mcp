@@ -270,6 +270,7 @@ namespace KitWright.Editor.Tests
                 yield return null;
 
             var data = AssertSuccess(task.Result)["data"];
+            Assert.IsNotEmpty((Newtonsoft.Json.Linq.JArray)data["tests"]);
             Assert.LessOrEqual(((Newtonsoft.Json.Linq.JArray)data["tests"]).Count, 200);
             foreach (var test in data["tests"])
                 Assert.AreNotEqual("[\"Uncategorized\"]", test["categories"]?.ToString(Newtonsoft.Json.Formatting.None));
