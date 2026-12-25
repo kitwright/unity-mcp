@@ -834,7 +834,8 @@ namespace KitWright.Editor.MCP.Server
                     ServerToken.WarnIfGitWouldCommit(backup);
             });
 
-            var backupNote = File.Exists(backup) ? $" The original file is kept at {backup}." : string.Empty;
+            var backupNote = TrustNote(target) +
+                             (File.Exists(backup) ? $" The original file is kept at {backup}." : string.Empty);
 
             // Only after the project file is on disk: if this threw, the user still has whatever
             // the global file gave them.
@@ -848,6 +849,11 @@ namespace KitWright.Editor.MCP.Server
                        $"that shadows this one: {ex.Message}";
             }
         }
+
+        internal static string TrustNote(MCPConfigTarget target)
+            => target.IsToml && target.ProjectScoped
+                ? " Codex reads the project file only in a trusted folder."
+                : string.Empty;
 
         // Antigravity merges the global file over the project one, so a global entry of ours wins
         // however correct the project file is. One global slot cannot serve every project that

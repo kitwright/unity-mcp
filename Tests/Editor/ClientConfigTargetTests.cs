@@ -930,6 +930,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void TrustNote_IsSaidForACodexProjectFileOnly()
+        {
+            var codex = Target("Codex");
+            codex.UseGlobal = false;
+            StringAssert.Contains("trusted", ClientConfigPanel.TrustNote(codex));
+
+            codex.UseGlobal = true;
+            Assert.IsEmpty(ClientConfigPanel.TrustNote(codex));
+            Assert.IsEmpty(ClientConfigPanel.TrustNote(Target("Cursor")));
+        }
+
+        [Test]
         public void CodeBuddy_IsWrittenToItsProjectMcpFile()
             => Assert.AreEqual(
                 Path.Combine(ProjectRoot, ".mcp.json").Replace('\\', '/'),
