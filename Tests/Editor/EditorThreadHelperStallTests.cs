@@ -411,6 +411,45 @@ namespace KitWright.Editor.Tests
                 "No modal is open while this test runs, so the probe must not name one.");
         }
 
+        private static Win32Dialogs.DialogWindow Window(bool enabled, bool dialog = false, bool visible = true,
+            bool ownerDisabled = false, bool ownerMinimized = false) => new Win32Dialogs.DialogWindow
+        {
+            IsDialog = dialog,
+            Visible = visible,
+            Enabled = enabled,
+            OwnerDisabled = ownerDisabled,
+            OwnerMinimized = ownerMinimized
+        };
+
+        private static int Pick(params Win32Dialogs.DialogWindow[] windows) => Win32Dialogs.PickBlockingDialog(windows);
+
+        [Test]
+        public void PickBlockingDialog_NamesANativeDialogBesideAnEnabledFloatingWindow()
+        {
+            Assert.AreEqual(1, Pick(Window(true), Window(true, dialog: true, ownerDisabled: true), Window(false)));
+        }
+
+        [Test]
+        public void PickBlockingDialog_FindsTheDialogAMinimizedEditorHides()
+        {
+            Assert.AreEqual(0, Pick(
+                Window(true, dialog: true, visible: false, ownerDisabled: true, ownerMinimized: true),
+                Window(false, visible: false, ownerMinimized: true),
+                Window(false)));
+            Assert.AreEqual(-1, Pick(Window(true, dialog: true, visible: false, ownerDisabled: true), Window(false)),
+                "a hidden window of a restored editor is not on screen to be answered");
+        }
+
+        [Test]
+        public void PickBlockingDialog_NamesAUnityModalOnlyWhenItIsTheOneEnabledWindow()
+        {
+            Assert.AreEqual(1, Pick(Window(false), Window(true)));
+            Assert.AreEqual(-1, Pick(Window(false), Window(true), Window(true)));
+            Assert.AreEqual(-1, Pick(Window(true)), "nothing is disabled, so nothing is modal");
+            Assert.AreEqual(-1, Pick(Window(true, dialog: true), Window(true)), "a dialog that disables nothing");
+            Assert.AreEqual(-1, Pick());
+        }
+
         // The watchdog told the user to dismiss the progress bar of their own build.
         [Test]
         public void AProgressBar_IsReportedAsWorkAndNotAsAQuestion()
