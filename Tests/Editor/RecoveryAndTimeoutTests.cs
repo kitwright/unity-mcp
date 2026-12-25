@@ -48,7 +48,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void RecoveredCompile_WithScriptsStillNewerThanTheLastCompile_IsNotASuccess()
         {
-            var outcome = CompilationFunctions.DescribeRecoveredCompile("No compilation errors or warnings detected.", 3);
+            var outcome = CompilationFunctions.DescribeRecoveredCompile("No compilation errors detected.", 3);
 
             Assert.AreEqual(MCPToolCallStatus.Error, outcome.Status);
             StringAssert.Contains("SCRIPT_CHANGES_NOT_COMPILED", outcome.Summary);
@@ -59,8 +59,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void RecoveredCompile_WithNothingPendingAndNoIssues_IsASuccess()
         {
-            foreach (var clean in new[] { "No compilation errors or warnings detected.", "No compilation errors detected." })
-                Assert.AreEqual(MCPToolCallStatus.Success, CompilationFunctions.DescribeRecoveredCompile(clean, 0).Status);
+            Assert.AreEqual(MCPToolCallStatus.Success,
+                CompilationFunctions.DescribeRecoveredCompile("No compilation errors detected.", 0).Status);
         }
 
         [Test]

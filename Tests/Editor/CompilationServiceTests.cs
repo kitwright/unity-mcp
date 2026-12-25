@@ -98,6 +98,31 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void CompileFailure_FailsOnErrorsAndNotOnWarnings()
+        {
+            var messages = (List<CompilerMessage>)typeof(CompilationService)
+                .GetField("LatestMessages", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            var backup = messages.ToList();
+
+            try
+            {
+                messages.Clear();
+                messages.Add(new CompilerMessage { message = "unused variable", type = CompilerMessageType.Warning });
+                Assert.IsNull(CompilationFunctions.CompileFailure(CompilationService.Instance));
+
+                messages.Add(new CompilerMessage { message = "missing semicolon", type = CompilerMessageType.Error });
+                var failure = CompilationFunctions.CompileFailure(CompilationService.Instance);
+                StringAssert.Contains("COMPILATION_FAILED", failure);
+                StringAssert.Contains("missing semicolon", failure);
+            }
+            finally
+            {
+                messages.Clear();
+                messages.AddRange(backup);
+            }
+        }
+
         // Blocking on a task that is still waiting would deadlock the editor thread it resumes on.
         private static string AnsweredAtOnce(Task<string> pending)
         {

@@ -1008,7 +1008,7 @@ namespace KitWright.Editor.MCP.Server
         private (string Summary, MCPToolCallStatus Status) BuildSyncExternalChangesRecoverySummary()
         {
             return CompilationFunctions.DescribeRecoveredCompile(
-                _compilationService.GetCompilationErrors(includeWarnings: true),
+                _compilationService.GetCompilationErrors(),
                 CompilationFunctions.PendingScriptFileCount());
         }
 

@@ -64,9 +64,9 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("COMPILATION_TIMEOUT", new { timeout_seconds });
                 }
 
-                var issues = compilationService.GetCompilationErrors();
-                if (!string.Equals(issues, "No compilation errors detected.", StringComparison.Ordinal))
-                    return ToolResultFormatter.Error("COMPILATION_FAILED", new { issues });
+                var failure = CompileFailure(compilationService);
+                if (failure != null)
+                    return failure;
 
                 double elapsed = (DateTime.UtcNow - startTime).TotalSeconds;
                 return ScriptsNewerThanCompilationError() ?? $"Compilation complete ({elapsed:F1}s). No errors detected.";
@@ -195,18 +195,20 @@ namespace KitWright.Editor.Tools.Builtins
                        "Call get_reload_recovery_status or get_compilation_errors after it finishes.";
             }
 
-            var issues = compilationService.GetCompilationErrors(includeWarnings: true);
             ClearExternalSyncPending();
 
-            if (!string.Equals(issues, "No compilation errors or warnings detected.", StringComparison.Ordinal) &&
-                !string.Equals(issues, "No compilation errors detected.", StringComparison.Ordinal))
-            {
-                return ToolResultFormatter.Error("COMPILATION_FAILED", new { issues });
-            }
+            return CompileFailure(compilationService) ?? ScriptsNewerThanCompilationError() ?? (refreshResult.CompilationOrImportStarted
+                ? "External changes imported. No compilation errors detected."
+                : "No external changes to import. No compilation errors detected.");
+        }
 
-            return ScriptsNewerThanCompilationError() ?? (refreshResult.CompilationOrImportStarted
-                ? "External changes imported. No compilation errors or warnings detected."
-                : "No external changes to import. No compilation errors or warnings detected.");
+        // Errors only: a compile that left warnings succeeded.
+        internal static string CompileFailure(CompilationService compilationService)
+        {
+            var issues = compilationService.GetCompilationErrors();
+            return string.Equals(issues, "No compilation errors detected.", StringComparison.Ordinal)
+                ? null
+                : ToolResultFormatter.Error("COMPILATION_FAILED", new { issues });
         }
 
         // A compile that never ran leaves an empty error list, which would read as success.
@@ -240,8 +242,7 @@ namespace KitWright.Editor.Tools.Builtins
         // leaving Play Mode reloads before RecompileAsync starts, and that is not a finished compile.
         internal static (string Summary, MCPToolCallStatus Status) DescribeRecoveredCompile(string issues, int pendingScriptFiles)
         {
-            var hasIssues = !string.Equals(issues, "No compilation errors or warnings detected.", StringComparison.Ordinal) &&
-                            !string.Equals(issues, "No compilation errors detected.", StringComparison.Ordinal);
+            var hasIssues = !string.Equals(issues, "No compilation errors detected.", StringComparison.Ordinal);
 
             if (hasIssues)
                 return ("External changes were imported, but compilation reported issues.\n" + issues, MCPToolCallStatus.Error);
@@ -753,7 +754,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var outcome = CompilationFunctions.DescribeRecoveredCompile(
-                compileRan ? compilationService.GetCompilationErrors(includeWarnings: true) : CleanReport,
+                compileRan ? compilationService.GetCompilationErrors() : CleanReport,
                 CompilationFunctions.PendingScriptFileCount());
             DomainReloadHandler.StoreRecoveryInfo("request_recompile", outcome.Status.ToString(), outcome.Summary + playModeNote);
         }
