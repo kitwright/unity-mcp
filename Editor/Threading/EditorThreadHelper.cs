@@ -27,6 +27,9 @@ namespace KitWright.Editor.Threading
         // A slow tool keeps the pump ticking while it awaits; only a stalled pump means blocked.
         private const int PumpStaleMs = 5_000;
 
+        // An awaiting tool only moves on a tick, so an unfocused editor charged it 100 ms per await.
+        private const int AwaitingTickMs = 15;
+
         public bool IsMainThread => Thread.CurrentThread.ManagedThreadId == _mainThreadId;
 
         internal static TimeSpan SinceLastPump =>
@@ -304,6 +307,8 @@ namespace KitWright.Editor.Threading
                         CancellationToken.None,
                         TaskContinuationOptions.ExecuteSynchronously,
                         TaskScheduler.Default);
+
+                    TickUntilAnswered(running, outerTcs.Task);
                 }
 
                 running.ContinueWith(task =>
@@ -331,6 +336,22 @@ namespace KitWright.Editor.Threading
 
             FailIfEditorIsBlocked(outerTcs, itemCts);
             return outerTcs.Task;
+        }
+
+        // Stops with the caller's answer too: a tool that never finishes must not tick for good.
+        private void TickUntilAnswered(Task running, Task answer)
+        {
+            if (Signal == null)
+                return;
+
+            var ticker = new Timer(_ =>
+            {
+                if (!_disposed)
+                    SignalEditorTick();
+            }, null, AwaitingTickMs, AwaitingTickMs);
+
+            Task.WhenAny(running, answer).ContinueWith(_ => ticker.Dispose(),
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         internal void ProcessQueues()

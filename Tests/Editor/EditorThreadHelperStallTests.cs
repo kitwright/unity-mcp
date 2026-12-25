@@ -373,6 +373,43 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AnAwaitingTool_IsTickedUntilItsCallIsAnswered(bool finishes)
+        {
+            using (var helper = new EditorThreadHelper())
+            using (var callerCts = new CancellationTokenSource())
+            {
+                var ticks = 0;
+                helper.Signal = () => Interlocked.Increment(ref ticks);
+
+                var gate = new TaskCompletionSource<bool>();
+                Task<bool> call = null;
+                Assert.IsTrue(Task.Run(() =>
+                {
+                    call = helper.ExecuteAsyncOnEditorThreadAsync(() => gate.Task, callerCts.Token);
+                }).Wait(TimeSpan.FromSeconds(5)));
+                helper.ProcessQueues();
+
+                var before = Volatile.Read(ref ticks);
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref ticks) >= before + 3, TimeSpan.FromSeconds(5)),
+                    "an awaiting tool must not wait for the throttled tick");
+
+                // Answered either by the tool finishing or by the caller giving up on one that never does.
+                if (finishes)
+                    gate.SetResult(true);
+                else
+                    callerCts.Cancel();
+
+                Thread.Sleep(200);
+                var after = Volatile.Read(ref ticks);
+                Thread.Sleep(200);
+                Assert.AreEqual(after, Volatile.Read(ref ticks), "nothing in flight must not keep the editor ticking");
+
+                gate.TrySetResult(true);
+            }
+        }
+
         [Test]
         public void QueuedWork_RunsOnTheNextPump()
         {
