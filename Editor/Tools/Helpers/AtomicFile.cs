@@ -201,6 +201,22 @@ namespace KitWright.Editor.Tools.Helpers
             return LinkCountFromStat(mac ? "/usr/bin/stat" : "stat", (mac ? "-f %l" : "-c %h") + " -- \"" + path + "\"");
         }
 
+        // For a file that holds a secret. Windows keeps the access list of the folder.
+        internal static void RestrictToOwner(string path)
+        {
+            if (Path.DirectorySeparatorChar == '\\')
+                return;
+
+            try
+            {
+                chmod(path, Convert.ToInt32("600", 8));
+            }
+            catch (Exception)
+            {
+                // A mode that cannot be set must not fail the write.
+            }
+        }
+
         // The swap leaves the temp's mode (the umask's) on the file, so a 0600 file would turn 0644.
         private static void CopyUnixMode(string from, string to)
         {

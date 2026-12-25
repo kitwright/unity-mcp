@@ -58,6 +58,40 @@ namespace KitWright.Editor
             }
         }
 
+        [Test]
+        public void BrokerProcess_KeepsItsTokenFileFromOtherUsers()
+        {
+            if (Application.platform == RuntimePlatform.WindowsEditor)
+                Assert.Ignore("Unix file modes.");
+
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+
+                var mac = Application.platform == RuntimePlatform.OSXEditor;
+                var start = new ProcessStartInfo(mac ? "/usr/bin/stat" : "stat",
+                    (mac ? "-f %Lp" : "-c %a") + " \"" + paths.PidFilePath + "\"")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true
+                };
+                using (var stat = Process.Start(start))
+                    Assert.AreEqual("600", stat.StandardOutput.ReadToEnd().Trim());
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         [UnityTest]
         public IEnumerator BrokerProcess_DoesNotAdoptArbitraryOpenPort()
         {

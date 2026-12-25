@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -608,6 +609,9 @@ namespace KitWright.Editor.MCP.Server
         private static void WriteState(string pidFilePath, BrokerProcessState state)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(pidFilePath));
+            // The token in it runs tools: narrowed while the file is still empty.
+            File.WriteAllText(pidFilePath, string.Empty);
+            AtomicFile.RestrictToOwner(pidFilePath);
             File.WriteAllText(pidFilePath,
                 state.Pid + "\n" +
                 state.Port + "\n" +
