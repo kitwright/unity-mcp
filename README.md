@@ -95,9 +95,9 @@ com.unity.nuget.newtonsoft-json
 
 ### 2. Start the MCP Server
 
-**Menu: Window → KitWright → MCP Window**, then start the server from the **Server** tab.
+**Menu: Window → KitWright → MCP Window**, then press **Connect** on the **Server** tab to start the server.
 
-The server starts on `http://127.0.0.1:8765/` by default.
+The default port is derived from the project path (8765-9755, or the next free one); the MCP Window shows the URL.
 
 **Broker Mode** is the default transport. It runs a tiny local broker with Unity's bundled Mono, keeps the same `127.0.0.1` port for MCP clients, requires no client config change, and holds the connection across Unity script recompiles and Play Mode domain reloads. If the broker cannot start, the server falls back to direct in-process HTTP automatically; you can also turn broker mode off in the **Server** tab to use direct HTTP always.
 
@@ -248,7 +248,7 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 ## Before You Start
 
 - This package is **Editor-only**. It does not add runtime components to your built game.
-- The MCP server starts on `http://127.0.0.1:8765/` by default.
+- The default port is derived from the project path (8765-9755, or the next free one); the MCP Window shows it.
 - Local MCP server settings are stored in `UserSettings/KitWrightMcpSettings.json`.
 - The package defaults to the `core` MCP tool profile to reduce tool-list noise for AI clients. `core` exposes a compact set of high-signal tools centered on `execute_code`, play mode control, input simulation, screenshots, performance inspection, logs, compilation checks, test runs, structured object location and component editing, editor selection / prefab-stage state, live C# API reflection, Unity documentation lookup, and `execute_menu_item` as a low-friction fallback. Switch to `full` in the **Server** tab if you want every tool exposed. A profile only shortens the tool list for the client; it is not an access control, since any client can switch it with `set_tool_profile` and `execute_code` is in every profile. Restrict a tool through your client's tool-approval prompt.
 - `execute_code` safety checks and the stricter filesystem guard are enabled by default from the **Settings** tab. The guard blocks obvious destructive snippets, broad `System.IO` writes, raw file streams, and absolute/user/system/traversal paths. It catches accidents, not intent: `safety_checks` is a tool argument, so any client that can call `execute_code` can pass `safety_checks=false` and skip both the source blocklist and the compiled-assembly guard. It is neither a sandbox nor a security boundary — see [SECURITY.md](./SECURITY.md).

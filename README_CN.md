@@ -95,9 +95,9 @@ com.unity.nuget.newtonsoft-json
 
 ### 2. 启动 MCP Server
 
-**菜单：Window → KitWright → MCP Window**，然后在 **Server** 页签启动服务。
+**菜单：Window → KitWright → MCP Window**，然后在 **Server** 页签点击 **Connect** 启动服务。
 
-默认从 `http://127.0.0.1:8765/` 启动。
+默认端口由项目路径推算（8765-9755，若被占用则顺延到下一个空闲端口），MCP Window 中会显示实际地址。
 
 默认传输是 **Broker Mode**。它会用 Unity 自带 Mono 启动一个很小的本地 broker，客户端仍然连接同一个 `127.0.0.1` 端口，不需要改 MCP 配置，并且能在 Unity 脚本重编译或进入 Play Mode 触发域重载时尽量保持 MCP 客户端连接。如果 broker 启动失败，服务器会自动回退到进程内 Direct HTTP；你也可以在 **Server** 页签关闭 broker 模式，始终使用 Direct HTTP。
 
@@ -250,7 +250,7 @@ url = "<URL from the MCP Window>"
 ## 开始前说明
 
 - 这是一个 **仅限 Editor** 的包，不会向最终构建产物添加运行时代码。
-- MCP Server 默认从 `http://127.0.0.1:8765/` 启动。
+- MCP Server 的默认端口由项目路径推算（8765-9755，若被占用则顺延到下一个空闲端口），MCP Window 中会显示。
 - 本地 MCP Server 配置保存在 `UserSettings/KitWrightMcpSettings.json`。
 - 插件默认使用 `core` MCP 工具暴露配置，减少 AI 客户端的工具噪音；`core` 暴露一组高频工具，覆盖 `execute_code`、运行模式控制、输入模拟、截图、性能检查、日志、编译检查、结构化对象定位与组件编辑、编辑器选中与 prefab stage 状态读写，以及 `execute_menu_item` 兜底入口。如果你需要完整工具集，可在 **Server** 页签切换到 `full`，暴露全部工具。
 - `execute_code` safety checks 和更严格的文件系统 guard 现在可在 **Settings** 页签设置默认值，默认开启；它会阻止明显破坏性片段、宽泛的 `System.IO` 写入、原始文件流、绝对路径、用户/系统目录路径和 `../` 穿越路径。它拦截的是失误，不是恶意：`safety_checks` 本身就是一个工具参数，任何能调用 `execute_code` 的客户端都可以传 `safety_checks=false`，同时跳过源码黑名单和编译后程序集 guard。它既不是沙箱，也不是安全边界 — 详见 [SECURITY.md](./SECURITY.md)。
