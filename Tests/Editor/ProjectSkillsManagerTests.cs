@@ -33,6 +33,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PackageSkillCatalog_VersionIgnoresCheckoutLineEndings()
+        {
+            const string markdown = "---\nname: match\ndescription: d\n---\n\n# Match\n";
+            var directory = CreateTempProjectPath();
+
+            try
+            {
+                var sibling = Path.Combine(directory, "notes.md");
+                File.WriteAllText(sibling, "a\nb\n");
+                var lf = PackageSkillCatalog.Parse("match", markdown, directory).Version;
+                File.WriteAllText(sibling, "a\r\nb\r\n");
+
+                Assert.AreEqual(lf, PackageSkillCatalog.Parse("match", markdown.Replace("\n", "\r\n"), directory).Version);
+            }
+            finally
+            {
+                DeleteTempProjectPath(directory);
+            }
+        }
+
+        [Test]
         public void ApplyConfiguration_WritesSkillVersionMarkers()
         {
             var projectRoot = CreateTempProjectPath();

@@ -131,13 +131,16 @@ namespace KitWright.Editor.MCP.Server
         // remember to bump. A skill with nothing beside SKILL.md hashes as it always did.
         private static string ContentVersion(string markdown, string sourceDirectory)
         {
-            var input = new List<byte>(Encoding.UTF8.GetBytes(RendererVersion + "\n" + (markdown ?? string.Empty)));
+            // CRLF hashes as LF: the version is committed, and a Windows and a Mac checkout must agree on it.
+            var input = new List<byte>(Encoding.UTF8.GetBytes(RendererVersion + "\n" + (markdown ?? string.Empty).Replace("\r\n", "\n")));
             try
             {
                 foreach (var relative in ProjectSkillsManager.PlanSiblingFiles(RelativeFiles(sourceDirectory), sourceDirectory, out _))
                 {
                     input.AddRange(Encoding.UTF8.GetBytes("\n" + relative + "\n"));
-                    input.AddRange(File.ReadAllBytes(Path.Combine(sourceDirectory, relative)));
+                    var bytes = File.ReadAllBytes(Path.Combine(sourceDirectory, relative));
+                    var binary = Array.IndexOf(bytes, (byte)0) >= 0;
+                    input.AddRange(binary ? bytes : bytes.Where((b, i) => b != '\r' || i + 1 == bytes.Length || bytes[i + 1] != '\n'));
                 }
             }
             catch (IOException)
