@@ -46,6 +46,27 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("INVALID_PARAM", InputInteractionFunctions.MapFromImage(-1, ref untouched));
         }
 
+#if KITWRIGHT_PHYSICS2D
+        [Test]
+        public void PickMouseMessageTarget_FindsA2DCollider()
+        {
+            // Far from the origin, so nothing the open scene holds is under the ray.
+            var sprite = new GameObject("KwCollider2D");
+            sprite.transform.position = new Vector3(9000f, 9000f, 0f);
+            sprite.AddComponent<BoxCollider2D>();
+
+            try
+            {
+                var ray = new Ray(new Vector3(9000f, 9000f, -10f), Vector3.forward);
+                Assert.AreSame(sprite, InputInteractionFunctions.PickMouseMessageTarget(ray));
+            }
+            finally
+            {
+                Object.DestroyImmediate(sprite);
+            }
+        }
+#endif
+
         // One Play Mode session for every case: simulate_mouse_click refuses outside it, and each
         // entry costs seconds. The canvas sorts above anything the open scene brings along.
         [UnityTest]

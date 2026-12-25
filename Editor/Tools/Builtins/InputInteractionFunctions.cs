@@ -242,7 +242,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static void AppendPhysicsClickResult(StringBuilder results, Vector2 viewportPosition)
         {
-#if KITWRIGHT_PHYSICS
+#if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
             var mainCamera = Camera.main;
             if (mainCamera == null)
             {
@@ -250,22 +250,48 @@ namespace KitWright.Editor.Tools.Builtins
                 return;
             }
 
-            Physics.SyncTransforms();
             var ray = mainCamera.ViewportPointToRay(new Vector3(viewportPosition.x, viewportPosition.y, 0f));
-            if (Physics.Raycast(ray, out var hit, 1000f))
+            var target = PickMouseMessageTarget(ray);
+            if (target == null)
             {
-                hit.collider.gameObject.SendMessage("OnMouseDown", SendMessageOptions.DontRequireReceiver);
-                hit.collider.gameObject.SendMessage("OnMouseUp", SendMessageOptions.DontRequireReceiver);
-                results.AppendLine($"  Physics raycast: OnMouseDown on '{hit.collider.gameObject.name}'");
+                results.AppendLine("  Physics raycast: no 2D or 3D collider hit");
+                return;
             }
-            else
-            {
-                results.AppendLine("  Physics raycast: no 3D object hit");
-            }
+
+            var name = target.name;
+            target.SendMessage("OnMouseDown", SendMessageOptions.DontRequireReceiver);
+            // OnMouseDown may destroy what was clicked.
+            if (target != null)
+                target.SendMessage("OnMouseUp", SendMessageOptions.DontRequireReceiver);
+            results.AppendLine($"  Physics raycast: OnMouseDown on '{name}'");
 #else
-            results.AppendLine("  Physics raycast: skipped (com.unity.modules.physics is not installed)");
+            results.AppendLine("  Physics raycast: skipped (neither physics module is installed)");
 #endif
         }
+
+#if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
+        // Unity sends its mouse messages to 2D colliders too: the nearer of the two hits gets them.
+        internal static GameObject PickMouseMessageTarget(Ray ray)
+        {
+            GameObject target = null;
+            var distance = float.PositiveInfinity;
+#if KITWRIGHT_PHYSICS
+            Physics.SyncTransforms();
+            if (Physics.Raycast(ray, out var hit, 1000f))
+            {
+                target = hit.collider.gameObject;
+                distance = hit.distance;
+            }
+#endif
+#if KITWRIGHT_PHYSICS2D
+            Physics2D.SyncTransforms();
+            var hit2D = Physics2D.GetRayIntersection(ray, 1000f);
+            if (hit2D.collider != null && hit2D.distance < distance)
+                target = hit2D.collider.gameObject;
+#endif
+            return target;
+        }
+#endif
 
         private static PointerEventData CreatePointerData(EventSystem eventSystem, Vector2 position, PointerEventData.InputButton inputButton)
         {
