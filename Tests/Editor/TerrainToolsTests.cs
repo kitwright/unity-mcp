@@ -114,6 +114,22 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void UndoBringsBackThePaintingThatAFillReplaced()
+        {
+            var second = Folder + "/KwSecond.terrainlayer";
+            AssetDatabase.CreateAsset(new TerrainLayer(), second);
+            Ok("add_terrain_layer", "target", Subject, "asset_path", LayerPath);
+            Ok("add_terrain_layer", "target", Subject, "asset_path", second);
+            Ok("paint_terrain_layer", "target", Subject, "layer_index", "0");
+
+            Undo.IncrementCurrentGroup();
+            Ok("paint_terrain_layer", "target", Subject, "layer_index", "1");
+            Undo.PerformUndo();
+
+            Assert.AreEqual(1f, Data().GetAlphamaps(0, 0, 1, 1)[0, 0, 0], 0.001f);
+        }
+
+        [Test]
         public void TreesAreScatteredOnlyForAPrototypeThatWasRegisteredFirst()
         {
             Assert.AreEqual("PROTOTYPE_INDEX_OUT_OF_RANGE",

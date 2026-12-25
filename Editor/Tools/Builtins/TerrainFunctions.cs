@@ -208,7 +208,7 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        [Description("Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer). Layer index refers to terrain_layers order.")]
+        [Description("Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer, replacing all existing painting). Layer index refers to terrain_layers order.")]
         public static object PaintTerrainLayer(
             [ToolParam("Terrain GameObject name, path, or instance ID")] string target,
             [ToolParam("Index of the layer to paint (0-based, see get_terrain_info)")] int layer_index)
@@ -225,7 +225,8 @@ namespace KitWright.Editor.Tools.Builtins
                 for (int x = 0; x < w; x++)
                     maps[y, x, layer_index] = 1f;
 
-            Undo.RegisterCompleteObjectUndo(d, "Paint Terrain Layer");
+            // The weights live in the alphamap textures; registering only the TerrainData does not undo them.
+            Undo.RegisterCompleteObjectUndo(d.alphamapTextures.Cast<UnityEngine.Object>().Append(d).ToArray(), "Paint Terrain Layer");
             d.SetAlphamaps(0, 0, maps);
             SaveTerrainData(d);
 
