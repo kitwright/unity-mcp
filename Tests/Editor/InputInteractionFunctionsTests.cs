@@ -247,6 +247,7 @@ namespace KitWright.Editor.Tests
                 answer = InputInteractionFunctions.SimulateMouseClick(x, y, other);
                 Assert.AreEqual(1, s_clicks, $"A uGUI Button does not react to the {other} button. " + answer);
                 StringAssert.Contains("left button only", answer);
+                StringAssert.Contains("CLICK_NOT_HANDLED", answer);
             }
 
             label.raycastTarget = true;
@@ -259,14 +260,28 @@ namespace KitWright.Editor.Tests
             answer = InputInteractionFunctions.SimulateMouseClick(x, y);
             Assert.AreEqual(2, s_clicks, "A non-interactable Button is not pressed. " + answer);
             StringAssert.Contains("'KwClickButton' is not interactable", answer);
+            StringAssert.Contains("CLICK_NOT_HANDLED", answer);
+            StringAssert.DoesNotContain("clicked on", answer);
 
             button.interactable = true;
+            // A block of its own: a capture in the method's scope is made before Play Mode and lost on the reload.
+            {
+                var self = button;
+                UnityEngine.Events.UnityAction disableSelf = () => self.interactable = false;
+                button.onClick.AddListener(disableSelf);
+                answer = InputInteractionFunctions.SimulateMouseClick(x, y);
+                Assert.AreEqual(3, s_clicks, answer);
+                StringAssert.DoesNotContain("not interactable", answer, "it was when it was pressed");
+                button.onClick.RemoveListener(disableSelf);
+                button.interactable = true;
+            }
+
             var cover = new GameObject("KwClickCover", typeof(RectTransform), typeof(Image));
             Stretch(cover, canvasGo.transform);
             yield return null;
 
             answer = InputInteractionFunctions.SimulateMouseClick(x, y);
-            Assert.AreEqual(2, s_clicks, answer);
+            Assert.AreEqual(3, s_clicks, answer);
             StringAssert.Contains("CLICK_NOT_HANDLED", answer);
             StringAssert.Contains("nothing pressed. 'KwClickCanvas/KwClickCover' was hit", answer);
             StringAssert.Contains("Clickable under it: 'KwClickCanvas/KwClickButton", answer);
@@ -282,7 +297,7 @@ namespace KitWright.Editor.Tests
             yield return null;
 
             answer = InputInteractionFunctions.SimulateMouseClick(x, y);
-            Assert.AreEqual(2, s_clicks, "A CanvasGroup that is not interactable disables the Button under it. " + answer);
+            Assert.AreEqual(3, s_clicks, "A CanvasGroup that is not interactable disables the Button under it. " + answer);
             StringAssert.Contains("'KwClickButton' is not interactable", answer);
 
             yield return new ExitPlayMode();

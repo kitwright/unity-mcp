@@ -162,6 +162,18 @@ namespace KitWright.Editor.Tools.Builtins
             var raycast = raycasts[0];
             // Looked up before the events: a handler may destroy what it was clicked on.
             var pressHandler = UIFunctions.PressHandlerOf(target);
+            // A press may disable or destroy its own button, so the refusal is asked now too.
+            string refused = null, refusal = null;
+            var pressedBesides = false;
+            if (pressHandler != null && pressHandler.TryGetComponent<Selectable>(out var selectable))
+            {
+                refused = pressHandler.name;
+                refusal = RefusalReason(selectable, inputButton);
+                pressedBesides = ExecuteEvents.GetEventHandler<IPointerDownHandler>(target) != pressHandler ||
+                                 pressHandler.GetComponents<MonoBehaviour>().Any(c => c != selectable && c.isActiveAndEnabled &&
+                                     (c is IPointerClickHandler || c is IPointerDownHandler));
+            }
+
             pointerData.pointerCurrentRaycast = raycast;
             pointerData.pointerPressRaycast = raycast;
             ExecuteEvents.ExecuteHierarchy(target, pointerData, ExecuteEvents.pointerEnterHandler);
@@ -180,17 +192,16 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            results.AppendLine($"  EventSystem: clicked on '{target.name}'");
-
-            // The click above is what presses a Button, under uGUI's own rules; invoking onClick on
-            // top of it fired the button twice and ignored those rules. Say so when they refused.
-            var handler = ExecuteEvents.GetEventHandler<IPointerClickHandler>(target);
-            if (handler != null && handler.TryGetComponent<Selectable>(out var selectable))
+            if (refusal != null && !pressedBesides)
             {
-                var refusal = RefusalReason(selectable, inputButton);
-                if (refusal != null)
-                    results.AppendLine($"  '{handler.name}' {refusal}, so the click did not press it");
+                results.AppendLine($"  EventSystem: nothing pressed. '{refused}' {refusal}");
+                return false;
             }
+
+            results.AppendLine($"  EventSystem: clicked on '{(target != null ? target.name : refused)}'");
+            // The click above is what presses a Button; invoking onClick too would fire it twice.
+            if (refusal != null)
+                results.AppendLine($"  '{refused}' {refusal}, so the click did not press it");
 
             return true;
         }
