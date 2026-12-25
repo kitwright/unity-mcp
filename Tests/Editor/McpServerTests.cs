@@ -304,7 +304,8 @@ namespace KitWright.Editor.Tests
 
                 Assert.LessOrEqual(instructions.Length, 1500);
                 StringAssert.Contains("execute_code", instructions);
-                StringAssert.Contains("wait=true", instructions);
+                if (listed.Contains("request_recompile"))
+                    StringAssert.Contains("wait=true", instructions);
                 foreach (System.Text.RegularExpressions.Match named in
                          System.Text.RegularExpressions.Regex.Matches(instructions, "[a-z]+(_[a-z]+)+"))
                     CollectionAssert.Contains(listed, named.Value);

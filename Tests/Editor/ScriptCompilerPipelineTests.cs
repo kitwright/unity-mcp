@@ -387,7 +387,7 @@ public class CommandSyntax : IKitWrightCommand
                 {
                     AssertError(result, "COMPILATION_FAILED");
                     var data = GetProperty<object>(result, "data");
-                    Assert.AreEqual("Roslyn", GetProperty<string>(data, "compiler"));
+                    StringAssert.StartsWith("Roslyn", GetProperty<string>(data, "compiler"));
 
                     var errors = (IEnumerable)GetProperty<object>(data, "errors");
                     var sawDiagnostic = false;

@@ -63,10 +63,10 @@ namespace KitWright.Editor.Tools.Builtins
                     results.AppendLine(viewportMessage);
 
                 var hitUi = AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
-                var hitCollider = AppendPhysicsClickResult(results, viewportPosition);
+                var hitObject = AppendPhysicsClickResult(results, viewportPosition);
 
                 var summary = FormattableString.Invariant($"Mouse {button} click at ({point.x:0.#}, {point.y:0.#}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
-                return hitUi || hitCollider
+                return hitUi || hitObject
                     ? summary
                     : ToolResultFormatter.Error("NOTHING_AT_POINT", new { x = point.x, y = point.y }, summary);
             }

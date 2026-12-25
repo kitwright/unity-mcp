@@ -1,7 +1,9 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 #if KITWRIGHT_ANIMATION
 using UnityEngine.Animations;
@@ -118,9 +120,9 @@ namespace KitWright.Editor.Tests
 #endif
 
 #if KITWRIGHT_ANIMATION
-        // Evaluation happens on a later frame, so the captured offset and rest are what a synchronous test can see.
-        [Test]
-        public void AddConstraintKeepsThePoseByCapturingOffsetAndRest()
+        // Unity captures the offset when it next evaluates the constraint, on a later frame.
+        [UnityTest]
+        public IEnumerator AddConstraintKeepsThePose()
         {
             var placed = new Vector3(1f, 2f, 3f);
             subject.transform.position = placed;
@@ -129,9 +131,17 @@ namespace KitWright.Editor.Tests
 
             var constraint = subject.GetComponent<PositionConstraint>();
             Assert.AreEqual(placed, constraint.translationAtRest);
-            Assert.AreEqual(placed, constraint.translationOffset);
             Assert.IsTrue(constraint.constraintActive);
             Assert.IsTrue(constraint.locked);
+
+            for (var frame = 0; frame < 60 && constraint.translationOffset == Vector3.zero; frame++)
+            {
+                UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
+                yield return null;
+            }
+
+            Assert.AreEqual(placed, constraint.translationOffset);
+            Assert.AreEqual(placed, subject.transform.position);
         }
 #endif
 
