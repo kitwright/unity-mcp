@@ -30,7 +30,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal static readonly string[] SearchScopes = { "unity", "packages", "project", "all" };
 
         private static Dictionary<string, List<Type>> s_byShortName;
-        private static Dictionary<string, Type> s_byFullName;
+        private static List<Type> s_publicTypes;
         private static List<MethodInfo> s_extensionMethods;
         private static Dictionary<string, string> s_assemblyOrigin;
         private static readonly object s_lock = new object();
@@ -276,8 +276,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static MethodInfo[] ExtensionMethodsFor(Type type)
         {
-            EnsureIndex();
-            return s_extensionMethods.Where(m => ExtendsType(m, type)).ToArray();
+            return ExtensionMethods().Where(m => ExtendsType(m, type)).ToArray();
         }
 
         private static bool ExtendsType(MethodInfo method, Type target)
@@ -338,7 +337,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return ResolveGeneric(query, out matches, out ambiguous);
             EnsureIndex();
 
-            if (s_byFullName.TryGetValue(query, out var exact))
+            var exact = ByFullName(query);
+            if (exact != null)
                 return exact;
 
             var sameName = ExactCase(query) ?? IgnoringCase(query);
@@ -452,8 +452,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return;
 
                 var byShortName = new Dictionary<string, List<Type>>(StringComparer.Ordinal);
-                var byFullName = new Dictionary<string, Type>(StringComparer.Ordinal);
-                var extensions = new List<MethodInfo>();
+                var publicTypes = new List<Type>();
 
                 foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
                 {
@@ -470,35 +469,44 @@ namespace KitWright.Editor.Tools.Builtins
                             byShortName[type.Name] = list;
                         }
                         list.Add(type);
-
-                        if (type.FullName != null && !byFullName.ContainsKey(type.FullName))
-                        {
-                            byFullName[type.FullName] = type;
-
-                            // Reflection spells a nested type UnityEngine.Camera+GateFitMode; C# source
-                            // spells it UnityEngine.Camera.GateFitMode, and an agent usually drops the
-                            // namespace entirely. Index both so either spelling resolves.
-                            if (type.IsNested)
-                            {
-                                Alias(byFullName, type.FullName.Replace('+', '.'), type);
-                                Alias(byFullName, $"{type.DeclaringType?.Name}.{type.Name}", type);
-                            }
-                        }
-
-                        CollectExtensionMethods(type, extensions);
+                        publicTypes.Add(type);
                     }
                 }
 
-                s_extensionMethods = extensions;
-                s_byFullName = byFullName;
+                s_publicTypes = publicTypes;
                 s_byShortName = byShortName;
             }
         }
 
-        private static void Alias(Dictionary<string, Type> byFullName, string key, Type type)
+        // Looked up among the namesakes of the last segment: building the full name of every loaded type
+        // for an index was a third of the first lookup after each domain reload.
+        private static Type ByFullName(string query)
         {
-            if (!string.IsNullOrEmpty(key) && !byFullName.ContainsKey(key))
-                byFullName[key] = type;
+            if (!s_byShortName.TryGetValue(query.Substring(query.LastIndexOfAny(new[] { '.', '+' }) + 1), out var named))
+                return null;
+
+            // Reflection spells a nested type UnityEngine.Camera+GateFitMode; C# source spells it
+            // UnityEngine.Camera.GateFitMode, and an agent usually drops the namespace entirely.
+            return named.FirstOrDefault(type => type.FullName == query ||
+                type.IsNested && (type.FullName?.Replace('+', '.') == query || $"{type.DeclaringType?.Name}.{type.Name}" == query));
+        }
+
+        // Only member listings and compile hints read these, so a type lookup does not pay for them.
+        private static List<MethodInfo> ExtensionMethods()
+        {
+            EnsureIndex();
+            lock (s_lock)
+            {
+                if (s_extensionMethods == null)
+                {
+                    var extensions = new List<MethodInfo>();
+                    foreach (var type in s_publicTypes)
+                        CollectExtensionMethods(type, extensions);
+                    s_extensionMethods = extensions;
+                }
+
+                return s_extensionMethods;
+            }
         }
 
         private static void CollectExtensionMethods(Type type, List<MethodInfo> into)
@@ -568,8 +576,7 @@ namespace KitWright.Editor.Tools.Builtins
         /// <summary>Namespaces with a public extension method of that name; for any type when the receiver is not known.</summary>
         internal static IEnumerable<string> NamespacesExtending(Type receiver, string method)
         {
-            EnsureIndex();
-            return s_extensionMethods
+            return ExtensionMethods()
                 .Where(m => m.Name == method && (receiver == null || ExtendsType(m, receiver)))
                 .Select(m => m.DeclaringType?.Namespace)
                 .Where(ns => ns != null)
