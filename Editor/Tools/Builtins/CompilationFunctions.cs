@@ -78,21 +78,16 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("IMPORTANT: This should be the AI's default next step immediately after editing project files outside the Unity Editor. " +
-                     "Treat this as required after any external code or asset change. " +
-                     "Call it after modifying .cs, .asmdef, .shader, prefabs, scenes, ScriptableObjects, or other Assets files, and before running tests, entering Play Mode, executing follow-up tools, or assuming Unity has imported the latest state. " +
-                     "It forces Unity to import external file changes and handles any resulting script compilation or domain reload recovery. " +
-                     "wait=true holds the call until compilation finishes and answers with its result (in broker mode it survives the domain reload). " +
-                     "exit_play_mode=true ends Play Mode first, keeping its latest console errors in the response, instead of answering PLAY_MODE_ACTIVE. " +
-                     "While Hot Reload (SingularityGroup) is patching code, Play Mode included, it answers that plugin's verdict on the latest script edit: " +
-                     "verdict applied, COMPILATION_FAILED, or HOT_RELOAD_NEEDS_RECOMPILE when the running code does not match the file. " +
-                     "When the plugin is holding patches back (debugger attached, paused in Edit Mode), Edit Mode falls back to a full recompile and Play Mode answers HOT_RELOAD_PAUSED. " +
-                     "The KitWright patch engine (unity-mcp-pro) answers the same way: patched means the running code matches the file and Unity did not recompile; " +
-                     "a change it cannot patch falls back to a full recompile in Edit Mode and answers HOT_RELOAD_NEEDS_RECOMPILE in Play Mode.")]
+        [Description("Import external file changes and compile them. Call this after editing project files outside Unity, before " +
+                     "tests, Play Mode or anything that needs the new code. Pass wait=true to get the compile result in the same " +
+                     "call. With hot reload active, Play Mode included, it answers whether the edit is running (patched) or needs " +
+                     "a recompile.")]
         public static async Task<string> RequestRecompile(
-            [ToolParam("Maximum seconds to wait for compilation (5-120; a value outside that range is clamped)", Required = false)] int timeout_seconds = 30,
-            [ToolParam("Hold the call until compilation finishes and answer with the compile result. In broker mode the call is held across the domain reload; without a broker, leave false and call wait_for_compilation.", Required = false)] bool wait = false,
-            [ToolParam("When Unity is in Play Mode: keep its latest error/exception console entries in the response, exit Play Mode, then recompile. false (default) answers PLAY_MODE_ACTIVE and leaves Play Mode running.", Required = false)] bool exit_play_mode = false)
+            [ToolParam("Max wait, 5-120. Default 30.", Required = false)] int timeout_seconds = 30,
+            [ToolParam("Wait for the compile (survives the domain reload in broker mode). Without a broker leave false, then " +
+                       "wait_for_compilation. Default false.", Required = false)] bool wait = false,
+            [ToolParam("In Play Mode: exit first, keeping the latest errors in the answer. Default false: answers PLAY_MODE_ACTIVE " +
+                       "unless hot reload is active.", Required = false)] bool exit_play_mode = false)
         {
             timeout_seconds = Mathf.Clamp(timeout_seconds, 5, 120);
 

@@ -591,20 +591,15 @@ namespace KitWright.Editor.Tools.Builtins
             return parent;
         }
 
-        [Description("Diagnose what UI (or physics) elements a click/tap at a screen point would hit, using the live " +
-                     "EventSystem's RaycastAll. Returns the full ordered hit chain -- for each hit: hierarchy path, the " +
-                     "raycast-receiving Graphic and its raycastTarget flag, sorting info, and the IPointerClickHandler " +
-                     "that would actually receive the click (resolved by bubbling up the hierarchy, exactly like uGUI does). " +
-                     "The summary names the click receiver, or the element silently swallowing the click when the topmost " +
-                     "hit has no click handler anywhere up its parent chain -- the classic 'invisible raycast blocker' bug. " +
-                     "Requires a live EventSystem (Play Mode).")]
+        [Description("Play Mode: what a click at a screen point would hit (EventSystem.RaycastAll): ordered hits, the handler " +
+                     "that receives the click or the element swallowing it, and screen_size.")]
         [ReadOnlyTool]
         public static string RaycastAtPoint(
-            [ToolParam("X coordinate of the point to test.")] float x,
-            [ToolParam("Y coordinate of the point to test.")] float y,
-            [ToolParam("Interpret x/y as normalized 0-1 viewport coordinates instead of pixels.", Required = false)] bool normalized = false,
-            [ToolParam("Coordinate origin: 'bottom_left' (Unity screen space, default) or 'top_left' (screenshot/image space).", Required = false)] string origin = "bottom_left",
-            [ToolParam("Maximum number of hits to include in the result. Default 20.", Required = false)] int max_results = 20)
+            [ToolParam("Screen X in pixels.")] float x,
+            [ToolParam("Screen Y in pixels.")] float y,
+            [ToolParam("x,y are 0-1 of the screen. Default false.", Required = false)] bool normalized = false,
+            [ToolParam("bottom_left (default) or top_left (as in screenshots).", Required = false)] string origin = "bottom_left",
+            [ToolParam("1-100, default 20.", Required = false)] int max_results = 20)
         {
             if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y))
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "x/y", x = x.ToString(), y = y.ToString() },

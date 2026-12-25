@@ -12,23 +12,17 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("GameObject")]
     internal static class HierarchyFunctions
     {
-        [Description("Browse the scene hierarchy tree. Returns a tree-like view of GameObjects " +
-                     "with their instance IDs, components, active state, and tags. " +
-                     "Each object is printed as 'Name #instanceId', and that id can be fed straight back " +
-                     "into root_name or any other tool that takes a target, so browsing the tree is enough " +
-                     "to address an object without a follow-up lookup. " +
-                     "Use root_name to start from a specific object, or leave empty for full scene (the open prefab instead while in Prefab Mode). " +
-                     "A tree cut short by max_nodes reports a next_cursor; pass it back as cursor to " +
-                     "read the next page instead of re-reading the part already seen.")]
+        [Description("Tree of the loaded scenes' GameObjects (in Prefab Mode, the open prefab) as 'Name #instanceId' with " +
+                     "components, active state and tags; the id works wherever a target is asked.")]
         [ReadOnlyTool]
         public static string GetHierarchy(
-            [ToolParam("Root object name, hierarchy path, or instance ID to start from (empty = entire scene). Finds inactive objects too.", Required = false)] string root_name = "",
-            [ToolParam("Maximum depth to traverse (1-10)", Required = false)] int depth = 3,
-            [ToolParam("Include component names on each object", Required = false)] bool include_components = true,
-            [ToolParam("Include inactive objects", Required = false)] bool include_inactive = true,
-            [ToolParam("Print each object's instance ID as '#id'. Turn off to browse pure scene shape more cheaply.", Required = false)] bool include_ids = true,
-            [ToolParam("Stop after this many objects (1-5000). The response says when it truncated.", Required = false)] int max_nodes = 500,
-            [ToolParam("Resume at this node index, as reported by a previous call's next_cursor. 0 starts at the top.", Required = false)] int cursor = 0)
+            [ToolParam("Start object (name, path or ID), inactive too; empty = everything.", Required = false)] string root_name = "",
+            [ToolParam("1-10, default 3.", Required = false)] int depth = 3,
+            [ToolParam("Default true.", Required = false)] bool include_components = true,
+            [ToolParam("Default true.", Required = false)] bool include_inactive = true,
+            [ToolParam("Default true.", Required = false)] bool include_ids = true,
+            [ToolParam("1-5000, default 500.", Required = false)] int max_nodes = 500,
+            [ToolParam("next_cursor from a previous call.", Required = false)] int cursor = 0)
         {
             try
             {

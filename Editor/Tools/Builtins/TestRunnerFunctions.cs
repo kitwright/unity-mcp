@@ -25,20 +25,15 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const string ActiveJobKey = "KitWright.TestRunner.ActiveJob";
 
-        [Description("Run Unity Test Runner tests (EditMode or PlayMode) asynchronously. Returns a job_id immediately; " +
-                     "call get_test_job for status and results - it waits for the run to finish, so one call is often enough. " +
-                     "Only one test run can be active at a time (a Unity Test " +
-                     "Runner limitation). PlayMode runs enter Play Mode and trigger domain reloads -- the job state survives " +
-                     "them. Optional filters narrow the run to specific tests, categories, or assemblies. " +
-                     "Modified scenes are saved before the run by default, because the Test Framework raises Unity's " +
-                     "save prompt when a run starts and that modal blocks the editor.")]
+        [Description("Start a Unity Test Runner run from Edit Mode; returns job_id, then call get_test_job (it waits). One run at " +
+                     "a time. PlayMode runs reload the domain. Open scenes with changes are saved first.")]
         public static async Task<object> RunTests(
-            [ToolParam("Test mode: 'EditMode' or 'PlayMode'", Required = false)] string mode = "EditMode",
-            [ToolParam("Comma-separated fully qualified test names to run (e.g. 'MyTests.LoginTest.CanLogin')", Required = false)] string test_names = null,
-            [ToolParam("Comma-separated NUnit category names to run", Required = false)] string category_names = null,
-            [ToolParam("Comma-separated test assembly names to run (e.g. 'MyGame.Tests')", Required = false)] string assembly_names = null,
-            [ToolParam("Save modified open scenes before running (default)", Required = false)] bool save_first = true,
-            [ToolParam("Drop unsaved changes in the open scenes. Takes precedence over save_first.", Required = false)] bool discard_unsaved = false)
+            [ToolParam("EditMode (default) or PlayMode.", Required = false)] string mode = "EditMode",
+            [ToolParam("Comma-separated full names.", Required = false)] string test_names = null,
+            [ToolParam("Comma-separated NUnit categories.", Required = false)] string category_names = null,
+            [ToolParam("Comma-separated test assemblies.", Required = false)] string assembly_names = null,
+            [ToolParam("Default true.", Required = false)] bool save_first = true,
+            [ToolParam("Discard scene changes instead of saving. Default false.", Required = false)] bool discard_unsaved = false)
         {
             TestMode testMode;
             switch ((mode ?? "EditMode").Trim().ToLowerInvariant())

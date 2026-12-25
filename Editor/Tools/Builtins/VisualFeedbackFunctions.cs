@@ -77,32 +77,22 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Showed notification: {title}";
         }
 
-        [Description("Get recent console log messages from Unity. " +
-                     "Returns Debug.Log, Debug.LogWarning, and Debug.LogError output. " +
-                     "Useful for checking runtime behavior after play mode actions. " +
-                     "Supports reading from the live log cache, clearing the cache, time-based filtering, " +
-                     "case-insensitive text filtering, collapsing repeated identical messages into one " +
-                     "'message (xN)' line so spammy warnings don't drown out unique entries, and optionally " +
-                     "including each entry's stack trace (truncated separately from the message) or the time " +
-                     "each entry was logged. Unity rich-text markup (<color>, <b>, ...) is stripped from every " +
-                     "message, so filter_text matches the readable text rather than the markup. " +
-                     "Reading from the cache, a page cut short by count reports a next_cursor to pass back as cursor " +
-                     "for the older entries. The cache keeps the last 1000 entries across domain reloads; its header gives " +
-                     "latest_seq (pass it back as since_seq to read only what came after) and this session's error/warning totals.")]
+        [Description("Read recent Unity console messages (rich-text tags stripped). The cache keeps the last 1000 across " +
+                     "domain reloads; its header gives latest_seq and error/warning totals.")]
         [ReadOnlyTool]
         [ToolProvider("Console")]
         public static string GetConsoleLogs(
-            [ToolParam("Filter by log type: 'all', 'log', 'warning', 'error'", Required = false)] string log_type = "all",
-            [ToolParam("Maximum number of entries to return", Required = false)] int count = 30,
-            [ToolParam("Source: 'auto', 'cache', or 'console'", Required = false)] string source = "auto",
-            [ToolParam("Clear the cached logs before reading", Required = false)] bool clear_cache = false,
-            [ToolParam("Only include cached log entries from the last N seconds (cache/auto only)", Required = false)] int since_seconds = 0,
-            [ToolParam("Only include entries whose message contains this text (case-insensitive)", Required = false)] string filter_text = null,
-            [ToolParam("Collapse repeated identical messages into one line with a (xN) count", Required = false)] bool group_duplicates = false,
-            [ToolParam("Include each entry's stack trace, indented below the message (its own truncation cap, separate from the message's).", Required = false)] bool include_stack_trace = false,
-            [ToolParam("Prefix each entry with the HH:mm:ss it was logged (cache/auto only; the Editor console keeps no timestamps).", Required = false)] bool include_timestamps = false,
-            [ToolParam("Resume at this entry index counting back from the newest, as reported by a previous call's next_cursor. Cache source only. 0 starts at the newest.", Required = false)] int cursor = 0,
-            [ToolParam("Only entries logged after this latest_seq from an earlier call (cache only).", Required = false)] long since_seq = 0)
+            [ToolParam("all (default), log, warning, error.", Required = false)] string log_type = "all",
+            [ToolParam("Max entries (1-200, default 30).", Required = false)] int count = 30,
+            [ToolParam("auto (default), cache, console.", Required = false)] string source = "auto",
+            [ToolParam("Clear the cache BEFORE reading. Default false.", Required = false)] bool clear_cache = false,
+            [ToolParam("Only the last N seconds (cache/auto).", Required = false)] int since_seconds = 0,
+            [ToolParam("Case-insensitive substring.", Required = false)] string filter_text = null,
+            [ToolParam("Merge repeats into 'message (xN)'. Default false.", Required = false)] bool group_duplicates = false,
+            [ToolParam("Add stack traces. Default false.", Required = false)] bool include_stack_trace = false,
+            [ToolParam("Add HH:mm:ss (cache/auto). Default false.", Required = false)] bool include_timestamps = false,
+            [ToolParam("next_cursor from a previous call: older entries (cache).", Required = false)] int cursor = 0,
+            [ToolParam("latest_seq from a previous call: only newer entries (cache/auto).", Required = false)] long since_seq = 0)
         {
             if (!TryNormalizeLogType(log_type, out var normalizedLogType))
                 return ToolResultFormatter.Error("INVALID_PARAM",

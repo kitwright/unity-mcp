@@ -259,18 +259,11 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Error("MENU_ITEM_NOT_FOUND", new { menu_path = menuPath, hint });
         }
 
-        [Description("Execute an editor menu item by its full path, or list the menu items (at most 2000) when menu_path is empty. " +
-                     "Examples: 'GameObject/2D Object/Sprites/Square', 'Window/Layouts/Default', 'Edit/Undo'. " +
-                     "Returns success/failure based on whether the menu item exists and was triggered; " +
-                     "MENU_ITEM_DISABLED means an item that is disabled right now, MENU_ITEM_IS_SUBMENU means the path only groups other items, " +
-                     "and MENU_ITEM_NOT_FOUND means no such item, or a path that may be a submenu or a disabled item (the editor does not say which). " +
-                     "Paths known to open a modal dialog or file picker are refused, because a modal stops the " +
-                     "editor loop this call returns on and only a human clicking the dialog can unstick it; " +
-                     "pass allow_modal=true to run one anyway when someone is watching the editor. " +
-                     "Items that quit the editor, open or switch the project, or irreversibly clear PlayerPrefs or the saved window layout are always refused.")]
+        [Description("Run an Editor menu item by full path, or list items (max 2000) when menu_path is empty. Items that open a " +
+                     "modal dialog are refused; quitting, switching project and clearing PlayerPrefs or layouts are always refused.")]
         public static object ExecuteMenuItem(
-            [ToolParam("Full menu path, e.g. 'GameObject/2D Object/Sprite'. Omit to list the menu items.", Required = false)] string menu_path = "",
-            [ToolParam("Run a menu item that is known to open a modal dialog or file picker. Only with a human at the editor.", Required = false)] bool allow_modal = false,
+            [ToolParam("E.g. 'GameObject/2D Object/Sprites/Square'.", Required = false)] string menu_path = "",
+            [ToolParam("Run a modal-opening item; only with a human at the Editor. Default false.", Required = false)] bool allow_modal = false,
             [ToolParam("Listing only: keep paths containing this text, any case.", Required = false)] string filter = null)
         {
             if (string.IsNullOrWhiteSpace(menu_path))

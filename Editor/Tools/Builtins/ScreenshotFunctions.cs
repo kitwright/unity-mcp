@@ -17,13 +17,11 @@ namespace KitWright.Editor.Tools.Builtins
         private const string ScreenshotDirRelative = "Library/KitWrightMcp/Screenshots";
 
         private const string SaveToFileParamDescription =
-            "Save the PNG to disk and return its file path instead of base64 image data. " +
-            "Use for high-resolution captures whose base64 payload would be too large for the transport.";
+            "Save a PNG and return its path instead of base64 (large captures). Default false.";
 
         private const string OutputPathParamDescription =
-            "Optional output .png path under the Unity project root (absolute, or relative to the project root). " +
-            "Default: " + ScreenshotDirRelative + "/<name>-<timestamp>.png. Only used when save_to_file=true. " +
-            "An existing file under Assets/ or Packages/ is never replaced.";
+            "With save_to_file: PNG path inside the project; never replaces a file under Assets/ or Packages/. " +
+            "Default " + ScreenshotDirRelative + "/<name>-<time>.png.";
 
         // Threshold on RAW PNG bytes for spilling a capture to disk instead of inlining it.
         // The transmitted payload is base64 (~1.33x the raw bytes) and a base64 payload around

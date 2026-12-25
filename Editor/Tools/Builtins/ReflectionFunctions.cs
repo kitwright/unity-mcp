@@ -35,18 +35,14 @@ namespace KitWright.Editor.Tools.Builtins
         private static Dictionary<string, string> s_assemblyOrigin;
         private static readonly object s_lock = new object();
 
-        [Description("Inspect the live C# API by reflection — verify a type and its members exist before writing an execute_code snippet. " +
-                     "Without 'member': declared members of the type, names only (methods, properties, fields, events, applicable extension methods, obsolete members; enum values for enums). " +
-                     "With 'member': full signatures including parameter names, falling back to inherited members and then to extension methods. " +
-                     "With 'search': type-name lookup across loaded assemblies, ranked exact > prefix > contains, narrowed by 'scope'. " +
-                     "Unresolved names return candidate suggestions, so a typo costs one call instead of a failed compile.")]
+        [Description("Check a type and its members in the loaded assemblies before writing execute_code.")]
         [ReadOnlyTool]
         public static object ReflectApi(
-            [ToolParam("Type name, short ('Rigidbody', 'Mathf') or fully qualified ('UnityEngine.Rigidbody'). Omit when using 'search'.", Required = false)] string name = null,
-            [ToolParam("Member name to get full signatures for. Omit to list member names.", Required = false)] string member = null,
-            [ToolParam("Look types up by substring instead of resolving one name. Ranked exact > prefix > contains.", Required = false)] string search = null,
-            [ToolParam("Scope for 'search': unity (default), packages, project, all.", Required = false)] string scope = null,
-            [ToolParam("Also report non-public members. Off by default.", Required = false)] bool includeNonPublic = false)
+            [ToolParam("Type name, short or full. Omit with search.", Required = false)] string name = null,
+            [ToolParam("Member name: full signatures (inherited and extension methods too). Omit to list member names.", Required = false)] string member = null,
+            [ToolParam("Find types by substring instead.", Required = false)] string search = null,
+            [ToolParam("For search: unity (default), packages, project, all.", Required = false)] string scope = null,
+            [ToolParam("Default false.", Required = false)] bool includeNonPublic = false)
         {
             if (!string.IsNullOrWhiteSpace(search))
                 return SearchTypes(search.Trim(), scope);

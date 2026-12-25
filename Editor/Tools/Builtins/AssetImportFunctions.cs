@@ -118,16 +118,14 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Apply import settings to an asset. settings_json is a JSON object of field->value. Only the fields listed below can be set: " +
-                     "get_asset_import_settings returns more (textureType, alphaSource, defaultPlatform, importCameras, ...), and those read-only fields are refused as unknown. " +
-                     "TextureImporter: maxTextureSize (a power of two from 32 to 16384), textureCompression(enum name), filterMode, wrapMode, sRGBTexture, mipmapEnabled, isReadable. " +
-                     "AudioImporter: forceToMono, preloadAudioData, loadInBackground, loadType(enum name), compressionFormat(enum name), quality. " +
-                     "ModelImporter: globalScale, isReadable, meshCompression(enum name), importBlendShapes. " +
-                     "The complete request is validated before any importer field is changed; unknown or malformed fields fail the call without a partial reimport. " +
-                     "Returns each applied field read back FROM the importer after reimport so postprocessor overrides are visible.")]
+        [Description("Set importer fields of an asset and reimport; answers the values read back. Writable only: " +
+                     "Texture: maxTextureSize (power of two 32-16384), textureCompression, filterMode, wrapMode, sRGBTexture, " +
+                     "mipmapEnabled, isReadable. Audio: forceToMono, preloadAudioData, loadInBackground, loadType, compressionFormat, " +
+                     "quality. Model: globalScale, isReadable, meshCompression, importBlendShapes. Enums by name. Any unknown or " +
+                     "bad field fails the whole call, changing nothing.")]
         public static object SetAssetImportSettings(
-            [ToolParam("Project-relative asset path, e.g. 'Assets/Art/icon.png'")] string path,
-            [ToolParam("JSON object of field->value to apply; only the writable fields named in the tool description")] string settings_json)
+            [ToolParam("Asset path.")] string path,
+            [ToolParam("JSON object field->value.")] string settings_json)
         {
             try
             {

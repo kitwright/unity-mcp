@@ -45,21 +45,15 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Regex HorizontalSpaceRegex = new Regex(@"[ \t]+");
         private static readonly Regex BlankLinesRegex = new Regex(@"\n{3,}");
 
-        [Description("Fetch Unity documentation pages and return them as plain text, so usage notes and code examples arrive without a separate web fetch. " +
-                     "Accepts a comma-separated list (up to 10) for batch lookup: a bare name hits the ScriptReference " +
-                     "('Physics.Raycast', 'AI.NavMeshAgent'), a 'manual:' prefix hits the Unity Manual by slug ('manual:execution-order'). " +
-                     "Docs are for the editor's own Unity version. Each page comes back as a markdown section: its URL, the page prose, " +
-                     "then every code example repeated in its own fenced block, so the runnable code is still there when max_chars truncates the prose. " +
-                     "Pair with reflect_api: reflect_api confirms a member exists on this version, fetch_docs explains how to use it. " +
-                     "A page that does not exist is reported as NOT FOUND with a search URL to try instead.")]
+        [Description("Unity docs for this Editor version as markdown, code examples kept. Use reflect_api to check a member exists.")]
         // Returns plain text, not the usual JSON envelope: the payload is mostly prose and code, so
         // JSON would escape every newline and quote in it, and a client that linkifies the raw result
         // swallows the closing quote and the next field into the URL. On its own line, a URL ends
         // where the line ends.
         [ReadOnlyTool]
         public static async Task<string> FetchDocs(
-            [ToolParam("Comma-separated pages, e.g. 'Physics.Raycast,Transform.Rotate' or 'manual:execution-order'")] string pages,
-            [ToolParam("Maximum characters of text kept per page (default 4000, clamped to 500-20000)", Required = false)] int max_chars = 4000)
+            [ToolParam("Up to 10, comma-separated: ScriptReference names ('Physics.Raycast') or 'manual:<slug>'.")] string pages,
+            [ToolParam("Per page, 500-20000, default 4000.", Required = false)] int max_chars = 4000)
         {
             if (string.IsNullOrWhiteSpace(pages)) return ToolResultFormatter.Error("EMPTY_PAGES");
 

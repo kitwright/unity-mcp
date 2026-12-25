@@ -33,38 +33,28 @@ namespace KitWright.Editor.Tools.Builtins
         private const string KitWrightScriptingNamespace = "KitWright.Editor.Tools.Scripting";
         private const string RefreshDidNotStartCompilationCode = "REFRESH_DID_NOT_START_COMPILATION";
 
-        [Description("Primary high-flexibility execution tool. Compiles a C# snippet with Unity's Roslyn csc first " +
-                     "while preserving the in-memory compilation/execution flow, then runs the compiled assembly on the editor thread. " +
-                     "Three templates are supported:\n" +
-                     "  1) Shortest: a bare method body, no class — the common usings (UnityEngine, UnityEditor, System.Linq, " +
-                     "SceneManagement, ...) are added for you, `await` works, and `return <anything>` becomes the response message " +
-                     "(a returned task is waited for).\n" +
-                     "  2) Recommended for edits: implement IKitWrightCommand on a class — receives an ExecutionContext (ctx) " +
-                     "with RegisterObjectCreation/RegisterObjectModification/DestroyObject (auto-Undo + tracked) and " +
-                     "Log/LogWarning/LogError (returned in the response). When a snippet mutates a scene object or asset, " +
-                     "call ctx.RegisterObjectModification(obj) BEFORE changing it — a bare EditorUtility.SetDirty marks the " +
-                     "change for saving but leaves the user with no Ctrl+Z.\n" +
-                     "  3) Legacy: any class with `public static` Run() — return value becomes the response message.\n" +
-                     "Before compiling, the editor's AssetDatabase is refreshed and pending compilation is awaited, " +
-                     "so external file edits are picked up automatically without a separate request_recompile " +
-                     "(pass skip_refresh=true to bypass this for read-only snippets). " +
-                     "The refresh is skipped while Play Mode runs, so a snippet then runs against whatever is already compiled. " +
-                     "When a full-class snippet implements IKitWrightCommand, the required KitWright.Editor.Tools.Scripting using is added automatically if omitted. " +
-                     "safety_checks blocks a small set of obviously dangerous patterns " +
-                     "(File.Delete, Process.Start, while(true), Environment.Exit, AssetDatabase.DeleteAsset, etc) " +
-                     "plus broad System.IO writes and obvious absolute/system/traversal paths. " +
-                     "This catches accidents, not intent: safety_checks is an argument you control, so it is neither a sandbox nor a security boundary. " +
-                     "If omitted, the MCP Settings window's default safety-check setting is used (enabled by default); " +
-                     "explicitly passing true or false overrides that default. Project namespaces are not auto-injected " +
-                     "by default; add `using` directives in the snippet, or enable the ScriptAssemblies-based convenience toggle in the MCP Settings window. " +
-                     "Every invocation is appended to a session-scoped history (see get_execute_code_history / replay_execute_code). " +
-                     "A call is cut off after about 170 s while the work already running in the editor goes on; " +
-                     "pass timeout_seconds for work that legitimately takes longer.")]
+        [Description("Run a C# snippet in the Editor (compiled in memory, on the main thread); use it for whatever no dedicated " +
+                     "tool does. Write one of:\n" +
+                     "1) a bare method body: may use `await` and open with `using` lines; common usings (UnityEngine, UnityEditor, " +
+                     "System.Linq, SceneManagement...) are added. `return x` is the answer (collections and objects as JSON, " +
+                     "1000 items max; a returned task is awaited).\n" +
+                     "2) for edits, a class implementing IKitWrightCommand, `void Execute(ExecutionContext ctx)`: set ctx.ReturnValue " +
+                     "to answer; ctx.Log/LogWarning/LogError; ctx.RegisterObjectCreation / RegisterObjectModification / " +
+                     "DestroyObject (Undo, tracked). Call RegisterObjectModification(obj) BEFORE changing an object; SetDirty " +
+                     "alone gives no Ctrl+Z.\n" +
+                     "3) a class with `public static` Run().\n" +
+                     "A using left out is added when only one namespace fits (answer: added_usings). Saved file edits are imported " +
+                     "and compiled first, except in Play Mode, where the code already loaded runs. Cut off after ~170 s while the " +
+                     "Editor keeps working (see timeout_seconds).")]
         public static async Task<object> ExecuteCode(
-            [ToolParam("C# code to execute: a bare method body, or a full class (IKitWrightCommand or static Run()).")] string code,
-            [ToolParam("If true, reject the call before compile when the code contains obviously dangerous patterns. Guards against accidents only — you can pass false yourself, so it never holds against a caller that wants through. If omitted, uses the MCP Settings window default.", Required = false)] bool? safety_checks = null,
-            [ToolParam("If true, skip the pre-compile AssetDatabase.Refresh + wait-for-ready. Use only when the editor is already up to date -- e.g. a read-only inspection snippet. The default refresh can trigger an import/domain reload (from your own OR another actor's pending changes in a shared editor), which is why it is skipped automatically while Play Mode runs. When skipped, external file edits made since the last compile are NOT picked up.", Required = false)] bool skip_refresh = false,
-            [ToolParam("Seconds the snippet may run, for work that legitimately outlasts the ~170 s call ceiling (up to 1680). Raises the call ceiling to this plus 120 s and the budget for the snippet's loops from 20 s to this, so a runaway loop is stopped only after this long. 0 (default) keeps both ordinary limits; a value never narrows them.", Required = false)] int timeout_seconds = 0)
+            [ToolParam("Method body, or full class (IKitWrightCommand or static Run()).")] string code,
+            [ToolParam("Reject dangerous code (file deletes, System.IO writes, absolute or traversal paths, Process.Start, DeleteAsset, " +
+                       "while(true)...). An accident guard, not a sandbox. Default: the MCP Settings value (on). Only the user decides " +
+                       "to pass false.", Required = false)] bool? safety_checks = null,
+            [ToolParam("Skip the asset refresh and compile wait, for read-only snippets; file edits since the last compile are then " +
+                       "not picked up. Default false.", Required = false)] bool skip_refresh = false,
+            [ToolParam("For long work: seconds the snippet may run, up to 1680. Also delays stopping a runaway loop (normally 20 s). " +
+                       "Default 0 = normal limits.", Required = false)] int timeout_seconds = 0)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var cancellation = MCP.Server.RequestCancellation.EntryToken;

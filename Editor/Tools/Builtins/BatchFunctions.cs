@@ -19,32 +19,19 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("MCP")]
     internal static class BatchFunctions
     {
-        [Description("Run multiple MCP tool calls sequentially in a single request, on the main thread, saving round-trips. " +
-                     "Pass a JSON array of {\"name\": \"<tool_name>\", \"params\": {..}} objects. Each result is returned in order. " +
-                     "By default a failing call stops the batch; set stop_on_error=false to continue past failures. " +
-                     "A capture in the batch comes back as an image block of the response, with {\"image_index\": N} " +
-                     "standing in for it in results (N counts the response's images from 0). " +
-                     "The scene changes the whole batch makes collapse into a single Undo step, so the user can revert " +
-                     "the batch with one Ctrl+Z instead of one per command. File writes, asset imports and play-mode " +
-                     "changes are outside Unity's undo system and are not reverted by it. " +
-                     "rollback_on_error=true also reverts that step when the batch stops on a failure or its time budget. " +
-                     "resolve_references=true lets a command use an earlier command's result; dry_run validates without running.")]
+        [Description("Run up to 100 tool calls in order in one request; results come back in order (a capture appears as " +
+                     "{\"image_index\":N}, N from 0, plus an image block). Stops at the first failure unless stop_on_error=false. " +
+                     "Scene changes form one Undo step; file, asset, settings and Play Mode changes are not undoable.")]
         public static async Task<object> BatchExecute(
-            [ToolParam("JSON array of commands, e.g. [{\"name\":\"create_game_object\",\"params\":{\"name\":\"Box\",\"primitive\":\"Cube\"}},{\"name\":\"get_hierarchy\",\"params\":{}}]. " +
-                       "With resolve_references each command may carry an id matching ^[A-Za-z_][A-Za-z0-9_-]*$, unique in the batch.")] string commands,
-            [ToolParam("Stop the batch when a call fails (default true). If false, remaining calls still run.", Required = false)] bool stop_on_error = true,
-            [ToolParam("Name shown in Unity's Edit > Undo menu for the collapsed step.", Required = false)] string undo_label = null,
-            [ToolParam("Revert the batch's Undo-tracked scene changes when it stops on a failure or its time budget (default false). " +
-                       "File, asset, settings and Play Mode changes are not reverted. With stop_on_error=false only the time budget " +
-                       "stops the batch, so only that rolls it back. Edits made in the Editor while the batch runs are reverted with it. " +
-                       "undo/redo commands are refused; execute_menu_item 'Edit/Undo' or Undo.PerformUndo in execute_code are not " +
-                       "caught and can pop an Undo step from before the batch.", Required = false)] bool rollback_on_error = false,
-            [ToolParam("Replace a string param whose whole value is \"$<id or index>.<path>\" with that earlier command's result, read " +
-                       "under its data first (\"$0.instanceId\"), then the whole result (\"$0.data.instanceId\"). The path starts with a " +
-                       "letter or '_', so \"$0.99\" stays text, and \"$$<id>.<path>\" passes \"$<id>.<path>\" through literally. A reference " +
-                       "to a later, failed or unknown command, or a path that is not there, fails that command with UNRESOLVED_REFERENCE. " +
-                       "Default false: every string arrives as written.", Required = false)] bool resolve_references = false,
-            [ToolParam("Validate the command names (and the ids, with resolve_references) without running anything.", Required = false)] bool dry_run = false)
+            [ToolParam("JSON array, e.g. [{\"name\":\"create_game_object\",\"params\":{\"name\":\"Box\"}},{\"name\":\"get_hierarchy\",\"params\":{}}].")] string commands,
+            [ToolParam("Default true.", Required = false)] bool stop_on_error = true,
+            [ToolParam("Name of the Undo step.", Required = false)] string undo_label = null,
+            [ToolParam("On a failure or timeout that stops the batch, revert its Undo-tracked scene changes (including Editor edits " +
+                       "made meanwhile). Refuses undo/redo, scene open/create/close, recompile and package commands; an Undo run " +
+                       "through execute_menu_item or execute_code is not caught. Default false.", Required = false)] bool rollback_on_error = false,
+            [ToolParam("A string param that is wholly \"$<id or index>.<path>\" takes that value from an earlier successful result " +
+                       "($0.instanceId). Give commands an \"id\" to name them; \"$$\" escapes. Default false.", Required = false)] bool resolve_references = false,
+            [ToolParam("Only check command names and ids. Default false.", Required = false)] bool dry_run = false)
         {
             JArray parsed;
             try

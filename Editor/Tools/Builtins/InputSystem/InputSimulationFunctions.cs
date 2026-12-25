@@ -321,18 +321,19 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Simulate a gamepad in Play Mode: press or hold a button, and move the sticks and triggers. Anything left unspecified keeps the value the virtual gamepad already holds, so moving a stick does not release a held button.")]
+        [Description("Play Mode: press or hold a virtual gamepad button and set sticks and triggers. Omitted values stay as they were.")]
         [ReadOnlyTool]
         public static string SimulateGamepad(
-            [ToolParam("Button name: south/a, east/b, west/x, north/y, start, select, left_shoulder, right_shoulder, left_trigger, right_trigger, dpad_up, dpad_down, dpad_left, dpad_right, left_stick, right_stick. Omit to only move the sticks and triggers.", Required = false)] string button = null,
-            [ToolParam("Action for the button: tap, press, or release", Required = false)] string action = "tap",
-            [ToolParam("Seconds to hold a tapped button. 0 uses a 50 ms tap.", Required = false)] float duration = 0f,
-            [ToolParam("Left stick X, -1 to 1. Omit to leave it where it is.", Required = false)] float left_stick_x = float.NaN,
-            [ToolParam("Left stick Y, -1 to 1. Omit to leave it where it is.", Required = false)] float left_stick_y = float.NaN,
-            [ToolParam("Right stick X, -1 to 1. Omit to leave it where it is.", Required = false)] float right_stick_x = float.NaN,
-            [ToolParam("Right stick Y, -1 to 1. Omit to leave it where it is.", Required = false)] float right_stick_y = float.NaN,
-            [ToolParam("Left trigger, 0 to 1. Omit to leave it where it is.", Required = false)] float left_trigger = float.NaN,
-            [ToolParam("Right trigger, 0 to 1. Omit to leave it where it is.", Required = false)] float right_trigger = float.NaN)
+            [ToolParam("south/a, east/b, west/x, north/y, start, select, left_shoulder, right_shoulder, left_trigger, right_trigger, " +
+                       "dpad_up/down/left/right, left_stick, right_stick.", Required = false)] string button = null,
+            [ToolParam("tap (default), press, release.", Required = false)] string action = "tap",
+            [ToolParam("Seconds to hold a tap, max 5; 0 (default) = 50 ms.", Required = false)] float duration = 0f,
+            [ToolParam("-1..1", Required = false)] float left_stick_x = float.NaN,
+            [ToolParam("-1..1", Required = false)] float left_stick_y = float.NaN,
+            [ToolParam("-1..1", Required = false)] float right_stick_x = float.NaN,
+            [ToolParam("-1..1", Required = false)] float right_stick_y = float.NaN,
+            [ToolParam("0..1", Required = false)] float left_trigger = float.NaN,
+            [ToolParam("0..1", Required = false)] float right_trigger = float.NaN)
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateGamepad only works in Play Mode.");
