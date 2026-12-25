@@ -160,6 +160,44 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void SavedWarnings_AreReadOnceAndDroppedByTheNextCompile()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var started = typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden);
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            var backup = messages.ToList();
+            string Errors() => CompilationService.Instance.GetCompilationErrors(includeWarnings: true);
+            void Reload()
+            {
+                messages.Clear();
+                messages.Add(new CompilerMessage { message = "kw old warning", type = CompilerMessageType.Warning });
+                finished.Invoke(null, new object[] { null });
+                messages.Clear();
+                CompilationService.RestoreWarnings();
+            }
+
+            try
+            {
+                Reload();
+                Errors();
+                Assert.AreEqual(2, Errors().Split(new[] { "kw old warning" }, System.StringSplitOptions.None).Length, Errors());
+
+                // A compile that starts before anyone asked: what was saved belongs to the old code.
+                Reload();
+                started.Invoke(null, new object[] { null });
+                finished.Invoke(null, new object[] { null });
+                StringAssert.DoesNotContain("kw old warning", Errors());
+            }
+            finally
+            {
+                messages.Clear();
+                messages.AddRange(backup);
+                finished.Invoke(null, new object[] { null });
+            }
+        }
+
         [UnityTest]
         public IEnumerator Recovery_RunsAtOnceWhenNothingCompilesAndOtherwiseOnceTheCompileEnds()
         {
