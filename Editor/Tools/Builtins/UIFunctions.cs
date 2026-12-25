@@ -64,7 +64,7 @@ namespace KitWright.Editor.Tools.Builtins
                 ValueConverter.TryParseEnum(value.Replace("_", "").Replace("-", "").Replace(" ", ""), out mode);
         }
 
-        [Description("Create a UI Button")]
+        [Description("Create a UI Button with a TextMeshPro label (legacy UI.Text if TMP Essential Resources are not imported).")]
         public static string CreateButton(
             [ToolParam("Name for the button")] string name,
             [ToolParam("Button label text")] string text,
@@ -103,21 +103,16 @@ namespace KitWright.Editor.Tools.Builtins
             textRect.anchorMax = Vector2.one;
             textRect.sizeDelta = Vector2.zero;
 
-            var textComp = textGo.AddComponent<Text>();
-            textComp.text = text;
-            textComp.alignment = TextAnchor.MiddleCenter;
-            textComp.color = Color.white;
-            textComp.fontSize = 16;
-            textComp.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var labelNote = AddLabel(textGo, text, 16);
 
             SetLayerRecursively(buttonGo, parent.gameObject.layer);
             var eventSystemNote = EnsureEventSystem();
 
             Selection.activeGameObject = buttonGo;
-            return Created(buttonGo, $"Created UI Button '{name}' with text '{text}'{eventSystemNote}");
+            return Created(buttonGo, $"Created UI Button '{name}' with text '{text}'{labelNote}{eventSystemNote}");
         }
 
-        [Description("Create a UI Text element")]
+        [Description("Create a UI text element: TextMeshPro, or legacy UI.Text if TMP Essential Resources are not imported.")]
         public static string CreateText(
             [ToolParam("Name for the text element")] string name,
             [ToolParam("Text content")] string text,
@@ -150,15 +145,10 @@ namespace KitWright.Editor.Tools.Builtins
             rect.anchoredPosition = ValueConverter.ParseVector2(position, Vector2.zero);
             ApplyAnchorPreset(rect, anchor, pivot);
 
-            var textComp = textGo.AddComponent<Text>();
-            textComp.text = text;
-            textComp.alignment = TextAnchor.MiddleCenter;
-            textComp.color = Color.white;
-            textComp.fontSize = fontSize;
-            textComp.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var labelNote = AddLabel(textGo, text, fontSize);
 
             Selection.activeGameObject = textGo;
-            return Created(textGo, $"Created UI Text '{name}'");
+            return Created(textGo, $"Created UI Text '{name}'{labelNote}");
         }
 
         [Description("Create a UI Image element")]
@@ -195,6 +185,7 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Create a compound uGUI control — the same object Unity's GameObject > UI menu creates, with its " +
                      "whole child tree already wired: a Slider's Fill Area/Handle, a Dropdown's Template and item list, " +
                      "a ScrollView's Viewport/Content/Scrollbars, and the built-in UI skin sprites on each. " +
+                     "Dropdown and input_field are TextMeshPro when TMP Essential Resources are imported; a Toggle's label is legacy UI.Text. " +
                      "create_button, create_text and create_image cover the three single-part elements; this covers the " +
                      "rest.\n" +
                      "Layout groups are deliberately not here: add_component with VerticalLayoutGroup, " +
@@ -221,12 +212,19 @@ namespace KitWright.Editor.Tools.Builtins
             var resources = BuiltinControlResources();
 
             GameObject go;
+            var labelNote = string.Empty;
             switch (normalized)
             {
                 case "slider": go = DefaultControls.CreateSlider(resources); break;
                 case "toggle": go = DefaultControls.CreateToggle(resources); break;
-                case "dropdown": go = DefaultControls.CreateDropdown(resources); break;
-                case "inputfield": go = DefaultControls.CreateInputField(resources); break;
+                case "dropdown":
+                    go = CreateTmpControl("CreateDropdown", resources);
+                    if (go == null) { go = DefaultControls.CreateDropdown(resources); labelNote = LegacyTextNote; }
+                    break;
+                case "inputfield":
+                    go = CreateTmpControl("CreateInputField", resources);
+                    if (go == null) { go = DefaultControls.CreateInputField(resources); labelNote = LegacyTextNote; }
+                    break;
                 case "scrollview": go = DefaultControls.CreateScrollView(resources); break;
                 case "scrollbar": go = DefaultControls.CreateScrollbar(resources); break;
                 case "panel": go = DefaultControls.CreatePanel(resources); break;
@@ -256,7 +254,55 @@ namespace KitWright.Editor.Tools.Builtins
             ApplyAnchorPreset(rect, anchor, pivot);
 
             Selection.activeGameObject = go;
-            return Created(go, $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{eventSystemNote}");
+            return Created(go, $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{labelNote}{eventSystemNote}");
+        }
+
+        private const string LegacyTextNote = " Legacy UI.Text: TextMeshPro or its Essential Resources are not available.";
+
+        // Null without TMP Essential Resources: adding a TMP text then opens the TMP Importer window.
+        private static Type TmpTextType() =>
+            Resources.Load("TMP Settings") == null ? null : TypeResolver.Resolve("TMPro.TextMeshProUGUI");
+
+        // Returns the note for the answer: empty for TextMeshPro.
+        private static string AddLabel(GameObject go, string text, int fontSize)
+        {
+            var tmp = TmpTextType();
+            if (tmp == null)
+            {
+                var legacy = go.AddComponent<Text>();
+                legacy.text = text;
+                legacy.alignment = TextAnchor.MiddleCenter;
+                legacy.color = Color.white;
+                legacy.fontSize = fontSize;
+                legacy.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                return LegacyTextNote;
+            }
+
+            // TMP swaps a sizeDelta of exactly (100, 100) for the TMP Settings default as it is added.
+            var rect = (RectTransform)go.transform;
+            var size = rect.sizeDelta;
+            var label = (Graphic)go.AddComponent(tmp);
+            rect.sizeDelta = size;
+            tmp.GetProperty("text").SetValue(label, text);
+            tmp.GetProperty("fontSize").SetValue(label, (float)fontSize);
+            var alignment = tmp.GetProperty("alignment");
+            alignment.SetValue(label, Enum.Parse(alignment.PropertyType, "Center"));
+            label.color = Color.white;
+            return string.Empty;
+        }
+
+        private static GameObject CreateTmpControl(string factory, DefaultControls.Resources sprites)
+        {
+            var create = TmpTextType()?.Assembly.GetType("TMPro.TMP_DefaultControls")?.GetMethod(factory);
+            if (create == null)
+                return null;
+
+            // TMP declares its own Resources struct, with the same field names.
+            var resourcesType = create.GetParameters()[0].ParameterType;
+            var resources = Activator.CreateInstance(resourcesType);
+            foreach (var field in typeof(DefaultControls.Resources).GetFields())
+                resourcesType.GetField(field.Name)?.SetValue(resources, field.GetValue(sprites));
+            return (GameObject)create.Invoke(null, new[] { resources });
         }
 
         // The sprites Unity's own GameObject > UI menu hands DefaultControls. Missing ones stay null,

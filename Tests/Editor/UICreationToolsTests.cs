@@ -79,6 +79,21 @@ namespace KitWright.Editor.Tests
             ComponentNamed(canvas, "GraphicRaycaster");
         }
 
+        // TextMeshPro once the project has its Essential Resources, legacy Text before.
+        private static string LabelType => Resources.Load("TMP Settings") != null ? "TextMeshProUGUI" : "Text";
+
+        [Test]
+        public void CreateTextKeepsASizeThatTextMeshProTakesForItsDefault()
+        {
+            if (Resources.Load("TMP Settings") == null)
+                Assert.Ignore("TMP Essential Resources are not imported.");
+
+            Ok("create_canvas", "name", Canvas);
+            Ok("create_text", "name", Label, "text", "x", "parent_name", Canvas, "size", "100,100");
+
+            Assert.AreEqual(new Vector2(100, 100), ((RectTransform)Find(Label).transform).sizeDelta);
+        }
+
         [Test]
         public void ButtonTextAndImageAllLandUnderTheCanvasTheyNamed()
         {
@@ -88,11 +103,11 @@ namespace KitWright.Editor.Tests
             var button = Find(Button);
             Assert.AreEqual(Canvas, button.transform.parent.name, "The button belongs under the canvas it named.");
             ComponentNamed(button, "Button");
-            Assert.AreEqual("Play", TextOf(ComponentNamed(button.transform.GetChild(0).gameObject, "Text")),
+            Assert.AreEqual("Play", TextOf(ComponentNamed(button.transform.GetChild(0).gameObject, LabelType)),
                 "The label the caller asked for has to end up in the button's own text child.");
 
             Ok("create_text", "name", Label, "text", "Score: 0", "parent_name", Canvas, "font_size", "24");
-            Assert.AreEqual("Score: 0", TextOf(ComponentNamed(Find(Label), "Text")));
+            Assert.AreEqual("Score: 0", TextOf(ComponentNamed(Find(Label), LabelType)));
 
             Ok("create_image", "name", Image, "parent_name", Canvas, "color", "1,0,0,1", "size", "64,64");
             var image = ComponentNamed(Find(Image), "Image");
