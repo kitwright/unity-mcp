@@ -24,8 +24,10 @@ namespace KitWright.Editor.Tools.Builtins
         private const string AddedDevicesKey = "KitWright_InputSimulation_AddedDevices";
         private const string SavedFocusKey = "KitWright_InputSimulation_SavedFocusRules";
 
-        private static readonly PropertyInfo DisabledInBackground =
-            typeof(InputDevice).GetProperty("disabledWhileInBackground", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly PropertyInfo DisabledInFrontend =
+            typeof(InputDevice).GetProperty("disabledInFrontend", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly PropertyInfo DisabledInRuntime =
+            typeof(InputDevice).GetProperty("disabledInRuntime", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // What this tool last wrote, by control. An event is seeded from whichever state buffer the editor tick
         // is on, which does not hold what the game was sent, so every event restates these.
@@ -58,8 +60,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var keyboard = EnsureKeyboard();
-                if (keyboard == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No keyboard device found in Input System");
+                var deviceError = DeviceError(keyboard, "keyboard");
+                if (deviceError != null)
+                    return deviceError;
 
                 var keyControl = FindKey(keyboard, key);
                 if (keyControl == null)
@@ -106,8 +109,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var keyboard = EnsureKeyboard();
-                if (keyboard == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No keyboard device found");
+                var deviceError = DeviceError(keyboard, "keyboard");
+                if (deviceError != null)
+                    return deviceError;
 
                 duration = Mathf.Clamp(duration, 0.05f, 5f);
                 var keyNames = (keys ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
@@ -157,8 +161,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var mouse = EnsureMouse();
-                if (mouse == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No mouse device found in Input System");
+                var deviceError = DeviceError(mouse, "mouse");
+                if (deviceError != null)
+                    return deviceError;
 
                 duration = Mathf.Clamp(duration, 0.1f, 3f);
                 int steps = Mathf.Max(5, Mathf.RoundToInt(duration * 30));
@@ -222,8 +227,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var touchscreen = EnsureDevice<Touchscreen>();
-                if (touchscreen == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No touchscreen device found in Input System");
+                var deviceError = DeviceError(touchscreen, "touchscreen");
+                if (deviceError != null)
+                    return deviceError;
 
                 var position = new Vector2(x, y);
                 var mapError = InputInteractionFunctions.MapFromImage(image_width, ref position);
@@ -279,8 +285,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var touchscreen = EnsureDevice<Touchscreen>();
-                if (touchscreen == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No touchscreen device found in Input System");
+                var deviceError = DeviceError(touchscreen, "touchscreen");
+                if (deviceError != null)
+                    return deviceError;
 
                 duration = Mathf.Clamp(duration, 0.1f, 3f);
                 var steps = Mathf.Max(5, Mathf.RoundToInt(duration * 30));
@@ -346,8 +353,9 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var gamepad = EnsureDevice<Gamepad>();
-                if (gamepad == null)
-                    return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", "No gamepad device found in Input System");
+                var deviceError = DeviceError(gamepad, "gamepad");
+                if (deviceError != null)
+                    return deviceError;
 
                 GamepadButton? target = null;
                 if (!string.IsNullOrWhiteSpace(button))
@@ -418,6 +426,20 @@ namespace KitWright.Editor.Tools.Builtins
                 "Active Input Handling is the old Input Manager only, which simulated Input System events never reach. " +
                 "Use simulate_mouse_click for uGUI, or set Player Settings > Active Input Handling to Both.");
 #endif
+
+        private static string DeviceError(InputDevice device, string kind)
+        {
+            if (device == null)
+                return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", $"No {kind} device found in Input System");
+
+            // Off in the frontend alone it still sends, which is how TouchSimulation reads the mouse.
+            if (device.enabled || !(DisabledInFrontend?.GetValue(device) is true && DisabledInRuntime?.GetValue(device) is true))
+                return null;
+
+            return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_DISABLED",
+                $"The {kind} was turned off with InputSystem.DisableDevice, so the game reads nothing from it." +
+                (device is Mouse ? " The Device Simulator does that while it is open: use simulate_touch_drag." : string.Empty));
+        }
 
         private static string PausedNote() => EditorApplication.isPaused
             ? ". Note: Play Mode is paused, so the input stays queued until a frame runs (unpause or step)."
@@ -506,8 +528,9 @@ namespace KitWright.Editor.Tools.Builtins
                 EditorApplication.update += EndLeaseWhenIdle;
             }
 
-            // Losing Game view focus disables keyboard and pointers, and lifting the rules does not bring them back.
-            if (!device.enabled && DisabledInBackground?.GetValue(device) is true)
+            // Losing Game view focus, or having no display, leaves keyboard and pointers off, and lifting the rules does
+            // not bring them back. What someone turned off with DisableDevice stays off.
+            if (!device.enabled && DisabledInFrontend?.GetValue(device) is false)
                 InputSystem.EnableDevice(device);
 
             return true;

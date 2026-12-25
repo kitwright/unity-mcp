@@ -5,6 +5,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using UnityEditor;
@@ -142,6 +143,15 @@ namespace KitWright.Editor.Tests
 
         private static InputSampler Sampler() => new GameObject("KwInputProbe").AddComponent<InputSampler>();
 
+        private static readonly BindingFlags Internal = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        // For a failure on a machine nobody can look at.
+        private static string Describe(InputDevice device) => device == null
+            ? "no device"
+            : $"{device.name}: native={device.native} enabled={device.enabled} " +
+              $"flags=[{typeof(InputDevice).GetField("m_DeviceFlags", Internal)?.GetValue(device)}] " +
+              $"last={device.lastUpdateTime:F3} now={InputState.currentTime:F3}, all=[{string.Join(", ", InputSystem.devices.Select(d => d.name))}]";
+
         private static IEnumerable<float> WhileDown(IReadOnlyList<bool> down, IReadOnlyList<float> x)
         {
             for (var i = 0; i < down.Count && i < x.Count; i++)
@@ -213,7 +223,98 @@ namespace KitWright.Editor.Tests
             foreach (var step in Frames(8))
                 yield return step;
 
-            Assert.AreEqual(1, sampler.SpacePresses, "the game has to see wasPressedThisFrame in exactly one frame");
+            Assert.AreEqual(1, sampler.SpacePresses,
+                "the game has to see wasPressedThisFrame in exactly one frame. " + Describe(Keyboard.current));
+
+            yield return new ExitPlayMode();
+        }
+
+        // A machine without a display reports no keyboard and mouse, or reports them off.
+        [UnityTest]
+        public IEnumerator KeysAndDragsReachTheGameWithoutAWorkingKeyboardAndMouse([Values] bool reportedOff)
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var real = InputSystem.devices.Where(device => device is Keyboard || device is Mouse).ToArray();
+            foreach (var device in real)
+                InputSystem.RemoveDevice(device);
+
+            var off = !reportedOff
+                ? Array.Empty<InputDevice>()
+                : new InputDevice[] { InputSystem.AddDevice<Keyboard>(), InputSystem.AddDevice<Mouse>() };
+            foreach (var device in off)
+            {
+                // The Input System asks the backend once, on the first read, and then keeps the answer in this flag.
+                InputSystem.EnableDevice(device);
+                Assert.IsTrue(device.enabled, Describe(device));
+                typeof(InputDevice).GetProperty("disabledInRuntime", Internal).SetValue(device, true);
+                Assert.IsFalse(device.enabled, Describe(device));
+            }
+
+            try
+            {
+                var sampler = Sampler();
+                InputSimulationFunctions.SimulateKeyPress("space");
+                var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 0.2f);
+                while (!drag.IsCompleted)
+                    yield return null;
+                foreach (var step in Frames(3))
+                    yield return step;
+
+                Assert.IsTrue(sampler.SpaceSeen, "the key never reached the game. " + Describe(Keyboard.current));
+                Assert.IsFalse(sampler.Space, "the tapped key is still held. " + Describe(Keyboard.current));
+                Assert.Contains(true, sampler.MouseDown, $"the drag never reached the game. {drag.Result}. {Describe(Mouse.current)}");
+                Assert.AreEqual(200f, sampler.MouseX.Last(), 1f, Describe(Mouse.current));
+            }
+            finally
+            {
+                foreach (var device in off)
+                    InputSystem.RemoveDevice(device);
+                foreach (var device in real)
+                    InputSystem.AddDevice(device);
+            }
+
+            yield return new ExitPlayMode();
+        }
+
+        // The game with InputSystem.DisableDevice, or the Device Simulator, which does it to the mouse while it is open.
+        [UnityTest]
+        public IEnumerator ADeviceTurnedOffIsRefusedInsteadOfReportedAsPressed()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            // Once each, so that all four devices are there.
+            InputSimulationFunctions.SimulateKeyPress("space");
+            InputSimulationFunctions.SimulateTouch(10, 10);
+            InputSimulationFunctions.SimulateGamepad("south");
+            var first = InputSimulationFunctions.SimulateMouseDrag(10, 20, 30, 40, 0.1f);
+            while (!first.IsCompleted)
+                yield return null;
+            StringAssert.Contains("Mouse drag", first.Result);
+
+            var devices = new InputDevice[] { Keyboard.current, Mouse.current, Touchscreen.current, Gamepad.current };
+            try
+            {
+                foreach (var device in devices)
+                    InputSystem.DisableDevice(device);
+
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", InputSimulationFunctions.SimulateKeyPress("space"));
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", InputSimulationFunctions.SimulateKeyCombo("w,a"));
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", InputSimulationFunctions.SimulateTouch(10, 10));
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", InputSimulationFunctions.SimulateTouchDrag(10, 10, 20, 20).Result);
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", InputSimulationFunctions.SimulateGamepad("south"));
+                var mouse = InputSimulationFunctions.SimulateMouseDrag(10, 20, 30, 40).Result;
+                StringAssert.Contains("INPUT_DEVICE_DISABLED", mouse);
+                StringAssert.Contains("simulate_touch_drag", mouse, "what still reaches the game while the Device Simulator is open");
+                Assert.IsFalse(devices.Any(device => device.enabled), "a device turned off on purpose stays off");
+            }
+            finally
+            {
+                foreach (var device in devices)
+                    InputSystem.EnableDevice(device);
+            }
+
+            StringAssert.Contains("tapped", InputSimulationFunctions.SimulateKeyPress("space"), "turned on again it works again");
 
             yield return new ExitPlayMode();
         }
