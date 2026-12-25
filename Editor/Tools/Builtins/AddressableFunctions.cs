@@ -54,10 +54,10 @@ namespace KitWright.Editor.Tools.Builtins
             return null;
         }
 
-        [Description("Mark an asset as Addressable and set its address key. Optionally place it in a named group (created if missing). Requires the Addressables package.")]
+        [Description("Mark an asset as Addressable and set its address key. Optionally place it in a named group (created if missing). An omitted address or group keeps the current one. Requires the Addressables package.")]
         public static object MarkAddressable(
             [ToolParam("Project-relative asset path (e.g. 'Assets/Prefabs/Enemy.prefab')")] string path,
-            [ToolParam("Address key (default: the asset path)", Required = false)] string address = null,
+            [ToolParam("Address key (default: the current one, else the asset path)", Required = false)] string address = null,
             [ToolParam("Group name to place the entry in", Required = false)] string group = null)
         {
 #if KITWRIGHT_ADDRESSABLES
@@ -69,8 +69,16 @@ namespace KitWright.Editor.Tools.Builtins
             var unservable = UnservableReason(path);
             if (unservable != null) return NotAddressable(path, unservable);
 
+            var existing = FindExplicitEntry(settings, guid);
+            var folder = existing == null ? FindFolderEntry(settings, path) : null;
+            if (folder != null && string.IsNullOrEmpty(address) && string.IsNullOrEmpty(group))
+                return Response.Success($"'{path}' is already addressable through folder '{folder.AssetPath}', so nothing was changed. Pass address or group to give it an entry of its own.",
+                    new { path, address = InheritedAddress(folder, path), group = folder.parentGroup.Name, inherited_from_folder = folder.AssetPath });
+
+            var oldGroup = (existing ?? folder)?.parentGroup;
+            var keptAddress = existing?.address ?? (folder != null ? InheritedAddress(folder, path) : path);
             var createdGroup = !string.IsNullOrEmpty(group) && settings.FindGroup(group) == null;
-            var targetGroup = string.IsNullOrEmpty(group) ? settings.DefaultGroup : GetOrCreateGroup(settings, group);
+            var targetGroup = string.IsNullOrEmpty(group) ? oldGroup ?? settings.DefaultGroup : GetOrCreateGroup(settings, group);
             var entry = settings.CreateOrMoveEntry(guid, targetGroup);
             if (entry == null)
             {
@@ -79,9 +87,12 @@ namespace KitWright.Editor.Tools.Builtins
                 return NotAddressable(path);
             }
 
-            entry.address = string.IsNullOrEmpty(address) ? path : address;
+            entry.address = string.IsNullOrEmpty(address) ? keptAddress : address;
+            if (folder != null)
+                foreach (var label in folder.labels)
+                    entry.SetLabel(label, true);
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.EntryModified, entry, true);
-            AssetDatabase.SaveAssets();
+            Save(settings, oldGroup, targetGroup);
 
             return Response.Success($"Marked '{path}' addressable.", new { path, address = entry.address, group = targetGroup.Name });
 #else
@@ -97,11 +108,21 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryGetSettings(out var settings, out var err)) return err;
             var guid = AssetDatabase.AssetPathToGUID(path);
             if (string.IsNullOrEmpty(guid)) return Response.Error("ASSET_NOT_FOUND", new { path });
-            if (settings.FindAssetEntry(guid) == null) return Response.Error("NOT_ADDRESSABLE", new { path });
+            var entry = FindExplicitEntry(settings, guid);
+            if (entry == null)
+            {
+                var folder = FindFolderEntry(settings, path);
+                return folder != null ? InheritedFromFolder(path, folder) : Response.Error("NOT_ADDRESSABLE", new { path });
+            }
 
+            var group = entry.parentGroup;
             settings.RemoveAssetEntry(guid);
-            AssetDatabase.SaveAssets();
-            return Response.Success($"Unmarked '{path}'.", new { path });
+            Save(settings, group);
+            var holder = FindFolderEntry(settings, path);
+            return holder == null
+                ? Response.Success($"Unmarked '{path}'.", new { path })
+                : Response.Success($"Removed the entry of '{path}'; it is still addressable through folder '{holder.AssetPath}'.",
+                    new { path, inherited_from_folder = holder.AssetPath });
 #else
             return NoPackage();
 #endif
@@ -116,7 +137,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryGetEntry(path, out var settings, out var entry, out var err)) return err;
             entry.address = address;
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.EntryModified, entry, true);
-            AssetDatabase.SaveAssets();
+            Save(settings, entry.parentGroup);
             return Response.Success($"Address set to '{address}'.", new { path, address });
 #else
             return NoPackage();
@@ -136,7 +157,7 @@ namespace KitWright.Editor.Tools.Builtins
                 settings.AddLabel(label);
             entry.SetLabel(label, add, force: true);
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.EntryModified, entry, true);
-            AssetDatabase.SaveAssets();
+            Save(settings, entry.parentGroup);
 
             return Response.Success($"{(add ? "Added" : "Removed")} label '{label}'.", new { path, label, labels = entry.labels.ToArray() });
 #else
@@ -170,7 +191,18 @@ namespace KitWright.Editor.Tools.Builtins
             var guid = AssetDatabase.AssetPathToGUID(path);
             if (string.IsNullOrEmpty(guid)) return Response.Error("ASSET_NOT_FOUND", new { path });
 
-            var entry = settings.FindAssetEntry(guid);
+            var entry = FindExplicitEntry(settings, guid);
+            var folder = entry == null ? FindFolderEntry(settings, path) : null;
+            if (folder != null)
+                return Response.Success($"'{path}' is addressable through folder '{folder.AssetPath}'.", new
+                {
+                    path,
+                    addressable = true,
+                    address = InheritedAddress(folder, path),
+                    group = folder.parentGroup.Name,
+                    labels = folder.labels.ToArray(),
+                    inherited_from_folder = folder.AssetPath
+                });
             if (entry == null)
                 return Response.Success($"'{path}' is not addressable.", new { path, addressable = false });
 
@@ -206,9 +238,56 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryGetSettings(out settings, out error)) return false;
             var guid = AssetDatabase.AssetPathToGUID(path);
             if (string.IsNullOrEmpty(guid)) { error = Response.Error("ASSET_NOT_FOUND", new { path }); return false; }
-            entry = settings.FindAssetEntry(guid);
-            if (entry == null) { error = Response.Error("NOT_ADDRESSABLE", new { path, hint = "Call mark_addressable first." }); return false; }
-            return true;
+            entry = FindExplicitEntry(settings, guid);
+            if (entry != null) return true;
+            var folder = FindFolderEntry(settings, path);
+            error = folder != null
+                ? InheritedFromFolder(path, folder)
+                : Response.Error("NOT_ADDRESSABLE", new { path, hint = "Call mark_addressable first." });
+            return false;
+        }
+
+        // Not FindAssetEntry(guid, true): it leaves a folder's sub-entry in the cache that
+        // CreateOrMoveEntry reads, which then moves that sub-entry around as if it were explicit.
+        private static AddressableAssetEntry FindExplicitEntry(AddressableAssetSettings settings, string guid)
+        {
+            var entry = settings.FindAssetEntry(guid);
+            return entry == null || entry.IsSubAsset ? null : entry;
+        }
+
+        private static AddressableAssetEntry FindFolderEntry(AddressableAssetSettings settings, string path)
+        {
+            if (UnservableReason(path) != null) return null;
+            var parent = path.Replace('\\', '/').TrimEnd('/');
+            for (var slash = parent.LastIndexOf('/'); slash > 0; slash = parent.LastIndexOf('/'))
+            {
+                parent = parent.Substring(0, slash);
+                var entry = FindExplicitEntry(settings, AssetDatabase.AssetPathToGUID(parent));
+                if (entry != null) return entry;
+            }
+            return null;
+        }
+
+        private static string InheritedAddress(AddressableAssetEntry folder, string path) =>
+            folder.address + path.Replace('\\', '/').TrimEnd('/').Substring(folder.AssetPath.Length);
+
+        private static object InheritedFromFolder(string path, AddressableAssetEntry folder) =>
+            Response.Error("INHERITED_FROM_FOLDER",
+                new { path, folder = folder.AssetPath, group = folder.parentGroup.Name },
+                "The asset has no entry of its own. Changing the folder changes every asset in it, and one file cannot be unmarked alone. " +
+                "For an address or label, run mark_addressable with an address or group first.");
+
+        // AssetDatabase.SaveAssets would also write every unrelated asset the user has unsaved.
+        private static void Save(AddressableAssetSettings settings, params AddressableAssetGroup[] groups)
+        {
+            AssetDatabase.SaveAssetIfDirty(settings);
+            foreach (var group in groups)
+            {
+                if (group == null) continue;
+                AssetDatabase.SaveAssetIfDirty(group);
+                foreach (var schema in group.Schemas)
+                    AssetDatabase.SaveAssetIfDirty(schema);
+            }
         }
 
         private static AddressableAssetGroup GetOrCreateGroup(AddressableAssetSettings settings, string name)
