@@ -232,6 +232,42 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public async Task AnUnknownResourceOrPromptIsAnErrorNotAnAnswer()
+        {
+            var settings = new SettingsController(_tempRoot);
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    new MCPToolExporter(settings),
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                Task<MCPResponse> Send(string method, string key, string value) => handler.HandleRequestAsync(new MCPRequest
+                {
+                    JsonRpc = "2.0", Id = 1, Method = method, Params = new Dictionary<string, object> { [key] = value }
+                }, CancellationToken.None);
+
+                var resource = await Send("resources/read", "uri", "unity://no/such");
+                Assert.IsNull(resource.Result);
+                Assert.AreEqual(-32002, resource.Error.Code);
+                StringAssert.Contains("unity://no/such", resource.Error.Message);
+
+                var prompt = await Send("prompts/get", "name", "no_such_prompt");
+                Assert.IsNull(prompt.Result);
+                Assert.AreEqual(-32602, prompt.Error.Code);
+                StringAssert.Contains("fix_compile_errors", prompt.Error.Message);
+
+                Assert.IsNull((await Send("resources/read", "uri", "unity://project/summary")).Error);
+                Assert.IsNull((await Send("prompts/get", "name", "fix_compile_errors")).Error);
+            }
+        }
+
         // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
         // so the resource may only show what is serialized.
         [Test]

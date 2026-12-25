@@ -366,11 +366,12 @@ namespace KitWright.Editor.MCP.Server
                 ? args
                 : new Dictionary<string, object>();
 
-            return new MCPResponse
-            {
-                Id = request.Id,
-                Result = _promptProvider.GetPrompt(promptName, arguments)
-            };
+            var prompt = _promptProvider.GetPrompt(promptName, arguments);
+            if (prompt == null)
+                return CreateErrorResponse(request.Id, -32602, $"Invalid params: no prompt '{promptName}'. Prompts: " +
+                    string.Join(", ", _promptProvider.ListPrompts().Select(known => known["name"])));
+
+            return new MCPResponse { Id = request.Id, Result = prompt };
         }
 
         private MCPResponse HandleResourcesList(MCPRequest request)
@@ -395,11 +396,10 @@ namespace KitWright.Editor.MCP.Server
                 return CreateErrorResponse(request.Id, -32602, "Invalid params: 'uri' is required");
             }
 
-            return new MCPResponse
-            {
-                Id = request.Id,
-                Result = _resourceProvider.ReadResource(uri)
-            };
+            var resource = _resourceProvider.ReadResource(uri);
+            return resource == null
+                ? CreateErrorResponse(request.Id, -32002, "Resource not found: " + uri)
+                : new MCPResponse { Id = request.Id, Result = resource };
         }
 
         private MCPResponse HandleResourceTemplatesList(MCPRequest request)

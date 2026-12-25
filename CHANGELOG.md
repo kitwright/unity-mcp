@@ -114,6 +114,7 @@ Connection and recovery
 - The scene, selection and project context resources show the Editor as it is when they are read. They could be one change behind, a scene that turned dirty stayed "Is Dirty: False", and the selection never counted more than 5 objects.
 - The scene object and component resources take a path, an instance id or a full type name, look in every loaded scene and the open prefab, and list the objects that share a name. They only knew the active scene and showed the first namesake.
 - A binary file read through `unity://asset/path/` is reported as not being text; it came back as garbled characters.
+- An unknown resource URI or prompt name is answered with an error; it came back as if it were the content.
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.

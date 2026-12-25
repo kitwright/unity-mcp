@@ -60,9 +60,12 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
+        /// <summary>Null when the server has no such resource.</summary>
         public Dictionary<string, object> ReadResource(string uri)
         {
             var text = Cap(uri, ResolveResourceText(uri));
+            if (text == null)
+                return null;
 
             return new Dictionary<string, object>
             {
@@ -72,7 +75,7 @@ namespace KitWright.Editor.MCP.Server
                     {
                         ["uri"] = uri,
                         ["mimeType"] = "text/plain",
-                        ["text"] = text ?? "Resource not found."
+                        ["text"] = text
                     }
                 }
             };
@@ -144,7 +147,7 @@ namespace KitWright.Editor.MCP.Server
                 return BuildComponentSummary(Uri.UnescapeDataString(split[0]), Uri.UnescapeDataString(split[1]));
             }
 
-            return "Resource not found: " + uri;
+            return null;
         }
 
         private string ReadAssetByPath(string assetPath)

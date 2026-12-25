@@ -28,6 +28,7 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
+        /// <summary>Null when the server has no such prompt.</summary>
         public Dictionary<string, object> GetPrompt(string name, Dictionary<string, object> arguments)
         {
             string text;
@@ -49,8 +50,7 @@ namespace KitWright.Editor.MCP.Server
                            InputLine(arguments, "target", "No target was given: use the current selection, or ask the user.");
                     break;
                 default:
-                    text = "Prompt not found: " + name;
-                    break;
+                    return null;
             }
 
             text = $"Target Unity project: {_projectName}\nProject path: {_projectPath}\n\n{text}";
