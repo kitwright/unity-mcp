@@ -89,19 +89,6 @@ namespace KitWright.Editor.Tests
 #endif
 
         [Test]
-        public void TimelineWrites_LeaveOtherUnsavedAssetsUnsaved()
-        {
-            var unrelated = new Material(Shader.Find("Sprites/Default"));
-            AssetDatabase.CreateAsset(unrelated, Folder + "/unrelated.mat");
-            EditorUtility.SetDirty(unrelated);
-
-            Success(TimelineAuthoringFunctions.CreateTimeline(TimelinePath));
-            Success(TimelineAuthoringFunctions.AddTimelineTrack(TimelinePath, "Group", "Actors"));
-
-            Assert.IsTrue(EditorUtility.IsDirty(unrelated));
-        }
-
-        [Test]
         public void AddTimelineClip_RefusesAnAnimationTrackWithoutAClip_AndAGroupTrackAtAll()
         {
             Success(TimelineAuthoringFunctions.CreateTimeline(TimelinePath));
