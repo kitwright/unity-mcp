@@ -104,6 +104,8 @@ namespace KitWright.Editor.Tools.Builtins
             var staleCode = !skip_refresh && Interop.KitWrightEngine.IsEnabled
                 ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
                 : null;
+            staleCode = WithCompileFailure(staleCode,
+                EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
 
             var className = "TempScript_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
@@ -143,6 +145,12 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static void RecordProgress(string progress) =>
             State.DomainReloadHandler.SetPendingProgress(progress, "execute_code", ToolRegistry.ReplayExecuteCodeToolName);
+
+        internal static string WithCompileFailure(string staleCode, bool compileFailed) =>
+            staleCode ?? (compileFailed
+                ? "Scripts have compile errors: the snippet is compiled and run against the last build that compiled, " +
+                  "without the edits since. request_recompile lists the errors."
+                : null);
 
         internal static object WithStaleCode(object result, string staleCode)
         {

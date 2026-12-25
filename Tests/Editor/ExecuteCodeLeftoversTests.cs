@@ -71,6 +71,14 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CompileFailure_IsSaidInStaleCodeUnlessAPatchNoteAlreadyIs()
+        {
+            StringAssert.Contains("last build", ScriptExecutionFunctions.WithCompileFailure(null, compileFailed: true));
+            Assert.IsNull(ScriptExecutionFunctions.WithCompileFailure(null, compileFailed: false));
+            Assert.AreEqual("patch", ScriptExecutionFunctions.WithCompileFailure("patch", compileFailed: true));
+        }
+
+        [Test]
         public void LeadingUsings_LeaveTheRestOfTheBodyWhereItWas()
         {
             const string rest = "\nusing (var x = Open()) { }\nusing var y = Open();";
