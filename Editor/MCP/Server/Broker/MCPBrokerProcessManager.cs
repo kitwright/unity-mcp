@@ -188,12 +188,14 @@ namespace KitWright.Editor.MCP.Server
                     var startInfo = new ProcessStartInfo
                     {
                         FileName = mono,
-                        Arguments = BuildSpawnArguments(brokerExe, port, spawnToken,
+                        Arguments = BuildSpawnArguments(brokerExe, port,
                             ProjectIdentity.PinFromProjectPath(ApplicationPaths.ProjectRoot)),
                         WorkingDirectory = Path.GetDirectoryName(brokerExe),
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
+                    // Not an argument: every user of the machine can list those.
+                    startInfo.EnvironmentVariables[TokenVariable] = spawnToken;
                     process = Process.Start(startInfo);
                     if (process == null)
                     {
@@ -690,12 +692,14 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        internal const string TokenVariable = "KITWRIGHT_BROKER_TOKEN";
+
         // The broker reads its protocol version from here rather than declaring its own, so a bump
         // touches one file. Dropping the argument would make it answer 0 and fail every health
         // probe, which is the same silent fallback-to-HTTP a mismatched constant used to cause.
-        internal static string BuildSpawnArguments(string brokerExe, int port, string token, string pin)
+        internal static string BuildSpawnArguments(string brokerExe, int port, string pin)
         {
-            return Quote(brokerExe) + " --port " + port + " --token " + token +
+            return Quote(brokerExe) + " --port " + port +
                    " --pin " + pin + " --protocol " + MCPBrokerProtocol.Version;
         }
 

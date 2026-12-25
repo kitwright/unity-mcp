@@ -1317,6 +1317,13 @@ namespace KitWright.Editor.MCP.Server
             if (content.Contains("rmcp_client"))
                 return content;
 
+            // TOML forbids a [features] table next to "features.x = ..." or "features = {...}", and Codex
+            // then reads nothing of the file.
+            var rootFeatures = ScanToml(content).Keys
+                .FirstOrDefault(key => key.Table.Length == 0 && key.Key[0] == "features");
+            if (rootFeatures != null)
+                return rootFeatures.Key.Length > 1 ? "features.rmcp_client = true\n" + content : content;
+
             var features = FeaturesHeader.Match(content);
             if (features.Success)
             {

@@ -387,6 +387,11 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("[features]\nrmcp_client = true\nfoo = 1\n",
                 ClientConfigPanel.EnsureCodexRmcpFeature("[features]\nfoo = 1\n"));
+
+            Assert.AreEqual("features.rmcp_client = true\nfeatures.foo = 1\n[a]\nb = 1\n",
+                ClientConfigPanel.EnsureCodexRmcpFeature("features.foo = 1\n[a]\nb = 1\n"));
+            const string inline = "features = { foo = 1 }\n";
+            Assert.AreEqual(inline, ClientConfigPanel.EnsureCodexRmcpFeature(inline));
         }
 
         [Test]

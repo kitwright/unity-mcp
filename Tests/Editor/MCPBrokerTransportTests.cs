@@ -487,14 +487,16 @@ namespace KitWright.Editor
                 Assert.IsFalse(MCPBrokerProcessManager.HoldsPort(paths, port));
 
                 var exe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
-                old = Process.Start(new ProcessStartInfo
+                var oldInfo = new ProcessStartInfo
                 {
                     FileName = mono,
-                    Arguments = MCPBrokerProcessManager.BuildSpawnArguments(exe, port, "oldtoken", "pin")
+                    Arguments = MCPBrokerProcessManager.BuildSpawnArguments(exe, port, "pin")
                         .Replace("--protocol " + MCPBrokerProtocol.Version, "--protocol 1"),
                     UseShellExecute = false,
                     CreateNoWindow = true
-                });
+                };
+                oldInfo.EnvironmentVariables[MCPBrokerProcessManager.TokenVariable] = "oldtoken";
+                old = Process.Start(oldInfo);
                 File.WriteAllText(paths.PidFilePath, old.Id + "\n" + port + "\noldtoken\n1\n");
                 for (var i = 0; i < 50 && !MCPBrokerProcessManager.HoldsPort(paths, port); i++) Thread.Sleep(100);
 
@@ -1070,13 +1072,15 @@ namespace KitWright.Editor
         [Test]
         public void BrokerSpawn_PassesTheEditorsProtocolVersionToABrokerThatReadsIt()
         {
-            var args = MCPBrokerProcessManager.BuildSpawnArguments(@"C:\b\broker.exe", 8765, "tok", "abc123");
+            var args = MCPBrokerProcessManager.BuildSpawnArguments(@"C:\b\broker.exe", 8765, "abc123");
             StringAssert.Contains("--protocol " + MCPBrokerProtocol.Version, args,
                 "without this the broker answers 0, fails every health probe, and the transport " +
                 "silently falls back to in-process HTTP");
 
             var source = AssetDatabase.LoadAssetAtPath<TextAsset>(ResolveBrokerSourceAssetPath());
             Assert.NotNull(source, "Broker source TextAsset not found");
+            StringAssert.Contains(MCPBrokerProcessManager.TokenVariable, source.text,
+                "without its token the broker exits at once");
             StringAssert.Contains("\"--protocol\"", source.text,
                 "the broker must still read the argument the editor sends");
             Assert.That(source.text, Does.Not.Match(@"const\s+int\s+ProtocolVersion"),

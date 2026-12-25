@@ -117,7 +117,7 @@ namespace KitWright.UnityMcp.Broker
         public static int Main(string[] args)
         {
             var port = 8765;
-            Token = string.Empty;
+            Token = Environment.GetEnvironmentVariable("KITWRIGHT_BROKER_TOKEN") ?? string.Empty;
             ProjectPin = string.Empty;
 
             for (var i = 0; i < args.Length; i++)
@@ -125,12 +125,6 @@ namespace KitWright.UnityMcp.Broker
                 if (args[i] == "--port" && i + 1 < args.Length)
                 {
                     int.TryParse(args[++i], out port);
-                    continue;
-                }
-
-                if (args[i] == "--token" && i + 1 < args.Length)
-                {
-                    Token = args[++i] ?? string.Empty;
                     continue;
                 }
 

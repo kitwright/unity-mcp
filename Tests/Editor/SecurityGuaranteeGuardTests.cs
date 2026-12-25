@@ -96,8 +96,7 @@ namespace KitWright.Editor.Tests
                 {
                     if (!Regex.IsMatch(lines[i], @"\b(Debug\.Log\w*|Log)\s*\("))
                         continue;
-                    // Arguments is the spawn command line, which carries --token. The lookbehind
-                    // keeps the CancellationToken idiom out: cts.Token is qualified, every real
+                    // The lookbehind keeps the CancellationToken idiom out: cts.Token is qualified, every real
                     // token identifier here (Token, _token, token, spawnToken) is not.
                     if (!Regex.IsMatch(lines[i],
                             @"(?<![\w.])_?[Tt]oken\b|BuildSpawnArguments|\bArguments\b"))

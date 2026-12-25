@@ -37,6 +37,8 @@
 - `open_scene` refuses a file that is not a scene, and Play Mode, before it saves or drops unsaved changes.
 - `execute_code` no longer blocks a string that starts with an escaped backslash, such as `Replace("\\", "/")`, as a network path.
 - When a modal dialog blocks the Editor, the error tells the agent to ask the user to close it instead of retrying.
+- Configure for Codex no longer adds a `[features]` table to a config that sets `features.x` or `features = {...}`; Codex refused the whole file.
+- The broker gets its token in an environment variable. It was a command line argument, which other users of the machine can list.
 
 ## [1.1.0] - 2026-12-08
 
