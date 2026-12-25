@@ -20,6 +20,7 @@ namespace KitWright.Editor.Services
         private static bool _subscribed;
         // The reload after a successful compile drops LatestMessages, and the warnings with it.
         private const string WarningsKey = "KitWright.Compilation.Warnings";
+        private static string _savedWarnings;
         private static volatile bool _pipelineCompilationRunning;
 
         public static CompilationService Instance { get; private set; }
@@ -121,6 +122,7 @@ namespace KitWright.Editor.Services
             List<CompilerMessage> messages;
             lock (SyncRoot)
             {
+                ReadSavedWarnings();
                 messages = LatestMessages.ToList();
             }
 
@@ -168,16 +170,14 @@ namespace KitWright.Editor.Services
             RestoreWarnings();
         }
 
-        internal static void RestoreWarnings()
-        {
-            var json = SessionState.GetString(WarningsKey, string.Empty);
-            if (json.Length == 0)
-                return;
+        // Parsed only when somebody asks: this runs on every reload, and Json.NET's first use in a domain is slow.
+        internal static void RestoreWarnings() => _savedWarnings = SessionState.GetString(WarningsKey, string.Empty);
 
-            lock (SyncRoot)
-            {
-                LatestMessages.AddRange(JsonConvert.DeserializeObject<CompilerMessage[]>(json));
-            }
+        private static void ReadSavedWarnings()
+        {
+            if (!string.IsNullOrEmpty(_savedWarnings))
+                LatestMessages.InsertRange(0, JsonConvert.DeserializeObject<CompilerMessage[]>(_savedWarnings));
+            _savedWarnings = null;
         }
 
         private static async Task<bool> WaitForCompilationToStartAsync(int timeoutSeconds)
@@ -203,6 +203,7 @@ namespace KitWright.Editor.Services
             lock (SyncRoot)
             {
                 LatestMessages.Clear();
+                _savedWarnings = null;
                 SessionState.EraseString(WarningsKey);
 
                 // A waiter that got here first is holding the current source, and only the source
@@ -233,6 +234,7 @@ namespace KitWright.Editor.Services
             lock (SyncRoot)
             {
                 waitSource = _compilationFinishedTcs;
+                ReadSavedWarnings();
                 SessionState.SetString(WarningsKey, JsonConvert.SerializeObject(
                     LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
             }
