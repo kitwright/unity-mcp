@@ -550,7 +550,7 @@ build_upm_branch() {
 
   (
     cd "$worktree_dir"
-    git rm -rq Tests
+    git rm -rq Tests Tests.meta
     git commit -q -m "chore(upm): strip the package-maintainer test suite for v$VERSION"
   )
 

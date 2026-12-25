@@ -1300,6 +1300,79 @@ namespace KitWright.Editor
             }
         }
 
+        // The test runner fails a test that logs an error, so a stop that logs its own abort is red here.
+        [UnityTest]
+        public IEnumerator BrokerTransport_StopDuringAPushLogsNoError()
+        {
+            var port = GetFreeTcpPort();
+            var listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+
+            var pulls = 0;
+            Socket heldPull = null;
+            Socket heldPush = null;
+            var serving = Task.Run(() =>
+            {
+                while (true)
+                {
+                    Socket socket;
+                    try { socket = listener.AcceptSocket(); }
+                    catch { return; }
+
+                    var head = ReadRequestHead(socket);
+                    if (head.Contains(MCPBrokerProtocol.PushPath))
+                    {
+                        heldPush = socket;
+                        continue;
+                    }
+
+                    var body = Array.Empty<byte>();
+                    if (head.Contains(MCPBrokerProtocol.PullPath))
+                    {
+                        if (++pulls > 1)
+                        {
+                            heldPull = socket;
+                            continue;
+                        }
+
+                        body = Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_editor_state\",\"arguments\":{}}}");
+                    }
+
+                    try
+                    {
+                        socket.Send(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\n" + MCPBrokerProtocol.ReqIdHeader +
+                            ": 1\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n"));
+                        socket.Send(body);
+                        socket.Close();
+                    }
+                    catch { }
+                }
+            });
+
+            var transport = new MCPBrokerClientTransport(port, "token");
+            transport.OnRequestReceived += (request, sendResponse) => sendResponse(CreateToolTextResponse(request.Id, "ok"));
+            try
+            {
+                Assert.IsTrue(transport.StartAsync().Result, "transport should attach to the fake broker");
+
+                var waited = Stopwatch.StartNew();
+                while (heldPush == null && waited.ElapsedMilliseconds < 5000)
+                    yield return null;
+                Assert.IsNotNull(heldPush, "the transport never pushed the answer");
+
+                transport.Stop();
+                yield return new WaitForSecondsRealtime(0.5f);
+            }
+            finally
+            {
+                transport.Dispose();
+                try { heldPull?.Close(); } catch { }
+                try { heldPush?.Close(); } catch { }
+                listener.Stop();
+                serving.Wait(2000);
+            }
+        }
+
         // The broker hands one request to each pull and never waits for the one before it, so the
         // only thing that serialized broker mode was the editor awaiting the handler before pulling
         // again: a ping sent behind a slow call sat in the broker queue until that call answered.

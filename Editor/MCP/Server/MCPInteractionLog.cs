@@ -139,6 +139,11 @@ namespace KitWright.Editor.MCP.Server
             var trimmed = result.TrimStart();
             if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
                 return result;
+            // Nearly every result has one, and finding it needs no parse of the data behind it.
+            var message = KitWright.Editor.Tools.Helpers.JsonParse.Member(result, "message")?.ToString();
+            if (!string.IsNullOrEmpty(message))
+                return message;
+
             try
             {
                 var root = Newtonsoft.Json.Linq.JToken.Parse(result);

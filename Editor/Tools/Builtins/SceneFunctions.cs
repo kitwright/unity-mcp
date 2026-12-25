@@ -144,18 +144,40 @@ namespace KitWright.Editor.Tools.Builtins
         public static string SetActiveScene(
             [ToolParam("Open scene name or path")] string scene)
         {
+            var error = FindOpenScene(scene, out var s);
+            if (error != null)
+                return error;
+            if (!s.isLoaded)
+                return ToolResultFormatter.Error("SCENE_NOT_LOADED", new { scene });
+            SceneManager.SetActiveScene(s);
+            return $"Active scene: {s.name}";
+        }
+
+        // A path is exact; a name only counts when one open scene has it.
+        private static string FindOpenScene(string scene, out Scene found)
+        {
+            found = default;
+            var named = new System.Collections.Generic.List<Scene>();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var s = SceneManager.GetSceneAt(i);
-                if (s.name == scene || s.path == scene)
+                if (s.path == scene)
                 {
-                    if (!s.isLoaded)
-                        return ToolResultFormatter.Error("SCENE_NOT_LOADED", new { scene });
-                    SceneManager.SetActiveScene(s);
-                    return $"Active scene: {s.name}";
+                    found = s;
+                    return null;
                 }
+                if (s.name == scene)
+                    named.Add(s);
             }
-            return ToolResultFormatter.Error("SCENE_NOT_OPEN", new { scene, hint = "Open it first (open_scene with additive=true)." });
+
+            if (named.Count == 0)
+                return ToolResultFormatter.Error("SCENE_NOT_OPEN", new { scene, hint = "Open it first (open_scene with additive=true)." });
+            if (named.Count > 1)
+                return ToolResultFormatter.Error("AMBIGUOUS_SCENE", new { scene, paths = named.ConvertAll(DisplayName) },
+                    "Several open scenes have this name; pass the path.");
+
+            found = named[0];
+            return null;
         }
 
         [Description("Close/unload an open scene (used in multi-scene editing). Cannot close the only open scene. Identify by name or path; optionally remove it from the Hierarchy entirely. A modified scene is saved first by default; pass discard_unsaved to drop it instead, or save_first=false to fail rather than write.")]
@@ -168,29 +190,25 @@ namespace KitWright.Editor.Tools.Builtins
             if (SceneManager.sceneCount <= 1)
                 return ToolResultFormatter.Error("CANNOT_CLOSE_LAST_SCENE", new { hint = "At least one scene must stay open." });
 
-            for (int i = 0; i < SceneManager.sceneCount; i++)
-            {
-                var s = SceneManager.GetSceneAt(i);
-                if (s.name == scene || s.path == scene)
-                {
-                    if (s.isDirty && discard_unsaved)
-                    {
-                        if (ClearSceneDirtiness == null)
-                            return DiscardUnavailableError();
-                        ClearSceneDirtiness.Invoke(null, new object[] { s });
-                    }
-                    else if (s.isDirty && (!save_first || string.IsNullOrEmpty(s.path) || !EditorSceneManager.SaveScene(s)))
-                        return ToolResultFormatter.Error(save_first ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
-                        {
-                            scene = DisplayName(s),
-                            hint = save_first ? PathlessSceneHint : DirtySceneHint
-                        });
+            var error = FindOpenScene(scene, out var s);
+            if (error != null)
+                return error;
 
-                    EditorSceneManager.CloseScene(s, remove);
-                    return $"Closed scene: {scene}";
-                }
+            if (s.isDirty && discard_unsaved)
+            {
+                if (ClearSceneDirtiness == null)
+                    return DiscardUnavailableError();
+                ClearSceneDirtiness.Invoke(null, new object[] { s });
             }
-            return ToolResultFormatter.Error("SCENE_NOT_OPEN", new { scene });
+            else if (s.isDirty && (!save_first || string.IsNullOrEmpty(s.path) || !EditorSceneManager.SaveScene(s)))
+                return ToolResultFormatter.Error(save_first ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
+                {
+                    scene = DisplayName(s),
+                    hint = save_first ? PathlessSceneHint : DirtySceneHint
+                });
+
+            EditorSceneManager.CloseScene(s, remove);
+            return $"Closed scene: {scene}";
         }
 
         [Description("Create a new scene and save it. template 'default' adds a Main Camera and a Directional Light, 'empty' adds nothing. " +

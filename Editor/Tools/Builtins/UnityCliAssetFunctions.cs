@@ -138,6 +138,14 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 #if KITWRIGHT_ANIMATION
+        // An edit to a clip imported from a model is gone at the next reimport.
+        internal static object ReadOnlyClipError(AnimationClip clip, string path) =>
+            AssetImporter.GetAtPath(path) is ModelImporter || !MaterialFunctions.IsEditableMaterial(path, true,
+                (clip.hideFlags & HideFlags.NotEditable) != 0, MaterialFunctions.IsWritablePackageAsset(path))
+                ? Response.Error("CLIP_READ_ONLY", new { clip = path },
+                    "This clip is imported (from a model) or read-only, so an edit would be lost. Duplicate it to a .anim asset and edit that.")
+                : null;
+
         [Description("Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, " +
                      "weightedMode?: None|In|Out|Both}. tangents shapes the keys that give none: 'linear' (default, straight lines between " +
                      "keys) or 'flat' (0). property is the serialized field, for a Transform a single axis: 'm_LocalPosition.x'. Re-running for " +
@@ -155,6 +163,8 @@ namespace KitWright.Editor.Tools.Builtins
             var clipPath = AssetPath(clip);
             var animation = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
             if (animation == null) return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip = clipPath });
+            var readOnly = ReadOnlyClipError(animation, clipPath);
+            if (readOnly != null) return readOnly;
 
             var componentType = TypeResolver.Resolve(type);
             if (componentType == null) return Response.Error("TYPE_NOT_FOUND", new { type });

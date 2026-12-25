@@ -320,10 +320,11 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Renamed sorting layer '{old_name}' to '{new_name}'.");
         }
 
-        [Description("Remove a sorting layer by name. The built-in 'Default' layer cannot be removed.")]
+        [Description("Remove a sorting layer by name. Destructive: requires confirm=true. The built-in 'Default' layer cannot be removed.")]
         [ToolProvider("ProjectSettings")]
         public static object RemoveSortingLayer(
-            [ToolParam("Sorting layer name to remove")] string name)
+            [ToolParam("Sorting layer name to remove")] string name,
+            [ToolParam("Must be true to actually remove the layer", Required = false)] bool confirm = false)
         {
             if (name == "Default")
                 return Response.Error("CANNOT_REMOVE_DEFAULT", new { name });
@@ -334,6 +335,9 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 if (layersProp.GetArrayElementAtIndex(i).FindPropertyRelative("name").stringValue == name)
                 {
+                    if (!confirm)
+                        return Response.Error("CONFIRM_REQUIRED", new { name },
+                            "Renderers on this layer fall back to Default. Pass confirm=true to remove it.");
                     layersProp.DeleteArrayElementAtIndex(i);
                     tagManager.ApplyModifiedProperties();
                     FlushSortingLayers();

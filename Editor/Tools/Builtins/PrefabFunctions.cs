@@ -176,8 +176,14 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Prefab stage saved: {stage.assetPath}");
         }
 
+        // Internal in 2022.3 and 6000.3. Auto Save writes edits to the asset between calls, out of a discard's reach.
+        private static readonly System.Reflection.PropertyInfo StageAutoSave =
+            typeof(UnityEditor.SceneManagement.PrefabStage).GetProperty("autoSave",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
         [Description("Close the currently open prefab stage and return to the main stage. By default pending edits are " +
-                     "saved first; pass save=false to DISCARD unsaved edits. Never shows a blocking save dialog: " +
+                     "saved first; pass save=false to DISCARD unsaved edits (with Prefab Mode's Auto Save on, earlier edits are " +
+                     "already in the asset and stay; the answer says so). Never shows a blocking save dialog: " +
                      "discarding clears the stage's dirty flag before closing.")]
         public static object ClosePrefabStage(
             [ToolParam("Save pending edits before closing (false discards them)", Required = false)] bool save = true)
@@ -188,6 +194,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var assetPath = stage.assetPath;
             var wasDirty = stage.scene.isDirty;
+            var autoSave = !save && StageAutoSave?.GetValue(stage) is true;
 
             if (save && wasDirty)
             {
@@ -201,7 +208,9 @@ namespace KitWright.Editor.Tools.Builtins
             stage.ClearDirtiness();
             UnityEditor.SceneManagement.StageUtility.GoToMainStage();
 
-            var action = !wasDirty ? "no pending edits" : (save ? "edits saved" : "edits discarded");
+            var action = !wasDirty ? "no pending edits" : (save ? "edits saved" : "unsaved edits discarded");
+            if (autoSave)
+                action += "; Auto Save is on, so edits made before this call may already be saved in the asset and were NOT discarded";
             return Response.Success($"Prefab stage closed: {assetPath} ({action})");
         }
 

@@ -218,14 +218,20 @@ namespace KitWright.Editor.MCP.Server
                 {
                     ["content"] = content
                 };
-                if (TryParseEnvelope(result, out var envelope, out var isError))
+                // Version strings are ISO dates, so ordinal compare is a revision compare.
+                // structuredContent is the same payload again, so a spilled result drops it.
+                if (!spilled && string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0)
                 {
-                    // Version strings are ISO dates, so ordinal compare is a revision compare.
-                    // structuredContent is the same payload again, so a spilled result drops it.
-                    if (!spilled && string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0)
+                    if (TryParseEnvelope(result, out var envelope, out var isError))
+                    {
                         callResult["structuredContent"] = envelope;
-                    if (isError)
-                        callResult["isError"] = true;
+                        if (isError)
+                            callResult["isError"] = true;
+                    }
+                }
+                else if (ToolResultFormatter.IsError(result))
+                {
+                    callResult["isError"] = true;
                 }
 
                 return new MCPResponse

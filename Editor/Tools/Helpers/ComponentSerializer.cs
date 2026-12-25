@@ -178,6 +178,8 @@ namespace KitWright.Editor.Tools.Helpers
             public string Field;
             public bool Success;
             public string Error;
+            [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+            public string Warning;
         }
 
         /// <summary>
@@ -203,13 +205,15 @@ namespace KitWright.Editor.Tools.Helpers
                     if (serializedProperty == null)
                     {
                         // Reflection fallback for non-serialized public properties (e.g. Renderer.material, Time.timeScale-style)
-                        var reflected = TryWriteViaReflection(component, prop.Name, prop.Value, out var reflectionError);
+                        var reflected = TryWriteViaReflection(component, prop.Name, prop.Value, out var fieldName, out var reflectionError);
                         // The write bypassed the SerializedObject, whose stale copy the next
                         // ApplyModifiedProperties would otherwise write back over it.
                         so.Update();
                         if (reflected)
                         {
                             fr.Success = true;
+                            if (fieldName != null && so.FindProperty(fieldName) == null)
+                                fr.Warning = $"'{fieldName}' is not serialized: the value is set in memory only and is lost on reload.";
                         }
                         else
                         {
@@ -600,9 +604,11 @@ namespace KitWright.Editor.Tools.Helpers
 
         // ---------- Reflection fallback ----------
 
-        private static bool TryWriteViaReflection(UnityEngine.Object component, string name, JToken value, out string error)
+        private static bool TryWriteViaReflection(UnityEngine.Object component, string name, JToken value,
+            out string fieldName, out string error)
         {
             error = null;
+            fieldName = null;
             var type = component.GetType();
             var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
             if (prop != null && prop.CanWrite)
@@ -628,6 +634,7 @@ namespace KitWright.Editor.Tools.Helpers
                 {
                     var converted = ConvertJTokenToType(value, field.FieldType);
                     field.SetValue(component, converted);
+                    fieldName = field.Name;
                     return true;
                 }
                 catch (Exception ex) { error = ex.Message; return false; }

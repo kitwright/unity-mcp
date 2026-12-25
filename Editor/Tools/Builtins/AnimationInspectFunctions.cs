@@ -154,6 +154,9 @@ namespace KitWright.Editor.Tools.Builtins
             var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
             if (clip == null)
                 return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+            var readOnly = UnityCliAssetFunctions.ReadOnlyClipError(clip, clip_path);
+            if (readOnly != null)
+                return readOnly;
 
             var componentType = TypeResolver.Resolve(type);
             if (componentType == null)

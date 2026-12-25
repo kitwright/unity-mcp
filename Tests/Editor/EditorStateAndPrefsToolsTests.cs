@@ -42,8 +42,8 @@ namespace KitWright.Editor.Tests
             var layer = LayerMask.NameToLayer(Layer);
             if (layer >= 8)
                 SetTagsLayers("{\"setLayers\":[{\"index\":" + layer + ",\"name\":\"\"}]}");
-            Call("remove_sorting_layer", "name", SortingLayer);
-            Call("remove_sorting_layer", "name", RenamedSortingLayer);
+            Call("remove_sorting_layer", "name", SortingLayer, "confirm", "true");
+            Call("remove_sorting_layer", "name", RenamedSortingLayer, "confirm", "true");
             Call("delete_editor_pref", "key", PrefKey);
             Call("delete_player_pref", "key", PrefKey);
 
@@ -111,7 +111,9 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Lists("get_sorting_layers", RenamedSortingLayer));
             Assert.IsFalse(Lists("get_sorting_layers", SortingLayer), "The old name should be gone, not duplicated.");
 
-            AssertSuccess(Call("remove_sorting_layer", "name", RenamedSortingLayer));
+            Assert.AreEqual("CONFIRM_REQUIRED", (string)Call("remove_sorting_layer", "name", RenamedSortingLayer)["code"]);
+            Assert.IsTrue(Lists("get_sorting_layers", RenamedSortingLayer), "Without confirm nothing may be removed.");
+            AssertSuccess(Call("remove_sorting_layer", "name", RenamedSortingLayer, "confirm", "true"));
             Assert.IsFalse(Lists("get_sorting_layers", RenamedSortingLayer));
         }
 
