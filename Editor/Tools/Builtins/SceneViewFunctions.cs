@@ -35,7 +35,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null) return ObjectsHelper.NotFound("target", target);
 
             var t = go.transform;
-            view.AlignViewToObject(t);
+            // view.AlignViewToObject animates there, so the reply and a capture would still see the old pose.
+            view.size = 10f;
+            view.LookAt(t.position + t.forward * view.cameraDistance, t.rotation, view.size, view.orthographic, true);
             view.Repaint();
 
             return Response.Success($"Aligned Scene View to '{go.name}'.", DescribeView(view));
@@ -87,7 +89,7 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 Selection.activeGameObject = go;
-                view.FrameSelected();
+                view.FrameSelected(false, true);
             }
             finally
             {
@@ -113,6 +115,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object DescribeView(SceneView view)
         {
+            // The camera transform follows the view only when the window draws.
+            ScreenshotFunctions.TryRepaintNow(view);
             var cam = view.camera;
             return new
             {

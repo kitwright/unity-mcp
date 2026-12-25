@@ -25,6 +25,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (sceneView == null)
                 return ToolResultFormatter.Error("SCENE_VIEW_NOT_OPEN", new { hint = "Open a Scene View window first." });
 
+            TryRepaintNow(sceneView);
             var camera = sceneView.camera;
             if (camera == null)
                 return ToolResultFormatter.Error("SCENE_VIEW_CAMERA_UNAVAILABLE");
