@@ -30,7 +30,7 @@
 
 | 工具 | 参数 | 返回值 | 说明 |
 |---|---|---|---|
-| `get_performance_snapshot` | `sample_frames`(int,可选,默认 1,限制在 1–30) | CPU/GPU 平均帧时间(ms)+ 估算 FPS | 使用 `UnityEngine.FrameTimingManager`。**不需要**先调用 `profiler_start`。如果暂时没有可用的计时样本,会回退到 `Time.unscaledDeltaTime`。 |
+| `get_performance_snapshot` | `sample_frames`(int,可选,默认 30,限制在 1–30) | CPU/GPU 平均帧时间(ms)+ 估算 FPS,仅限 Play Mode | 使用 `UnityEngine.FrameTimingManager`。**不需要**先调用 `profiler_start`。如果暂时没有可用的计时样本,会回退到 `Time.unscaledDeltaTime`。 |
 | `get_counters` | `names`(string,可选,逗号分隔) | 每个计数器一行:`last`、`current`、`unit` | 读取 `profiler_start` 启动的常驻 recorder。没有会话时只读 Memory 类计数器(一次性读取,recorder 随后释放)并给出提示;此时按名字请求 Render 类计数器会返回 `UNKNOWN_COUNTERS`,因为它们需要先 `profiler_start` 并等几帧。 |
 
 #### 默认计数器

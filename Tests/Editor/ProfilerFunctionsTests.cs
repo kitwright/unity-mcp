@@ -36,7 +36,8 @@ namespace KitWright.Editor.Tests
 
                 var frameTiming = PerformanceFunctions.GetPerformanceSnapshot(include_scene_counts: false, sample_frames: 5);
                 Assert.That(frameTiming, Does.Contain("Frame Timing:"));
-                Assert.That(frameTiming, Does.Contain("Frame"));
+                Assert.That(frameTiming, Does.Contain("not measured in Edit Mode"));
+                Assert.That(frameTiming, Does.Not.Contain("Approx FPS"));
 
                 var counters = ProfilerFunctions.GetCounters();
                 Assert.That(counters, Is.Not.Null);

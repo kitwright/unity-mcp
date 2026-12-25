@@ -22,7 +22,7 @@ namespace KitWright.Editor.Tools.Builtins
         [ReadOnlyTool]
         public static string GetPerformanceSnapshot(
             [ToolParam("Include scene object and renderer counts", Required = false)] bool include_scene_counts = true,
-            [ToolParam("Number of recent frames to sample and average for the frame timing (1-30)", Required = false)] int sample_frames = 1)
+            [ToolParam("Number of recent frames to sample and average for the frame timing (1-30)", Required = false)] int sample_frames = 30)
         {
             try
             {
@@ -115,6 +115,13 @@ namespace KitWright.Editor.Tools.Builtins
         private static void AppendFrameTiming(StringBuilder sb, int sampleFrames)
         {
             sb.AppendLine("Frame Timing:");
+
+            // An idle editor repaints every few hundred ms, which reads as a game at 3 FPS.
+            if (!EditorApplication.isPlaying)
+            {
+                sb.AppendLine("- not measured in Edit Mode (it would time the editor, not the game). Call enter_play_mode, then call again.");
+                return;
+            }
 
             var fallbackFrameMs = Time.unscaledDeltaTime > 0f
                 ? Time.unscaledDeltaTime * 1000.0

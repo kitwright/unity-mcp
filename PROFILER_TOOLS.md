@@ -30,7 +30,7 @@ These 13 tools close that gap. They're intentionally built as small, focused, fl
 
 | Tool | Params | Returns | Notes |
 |---|---|---|---|
-| `get_performance_snapshot` | `sample_frames` (int, optional, default 1, clamped 1–30) | Avg CPU/GPU frame time (ms) + approx FPS | Uses `UnityEngine.FrameTimingManager`. Does **not** require `profiler_start`. Falls back to `Time.unscaledDeltaTime` if no timing samples are available yet. |
+| `get_performance_snapshot` | `sample_frames` (int, optional, default 30, clamped 1–30) | Avg CPU/GPU frame time (ms) + approx FPS, Play Mode only | Uses `UnityEngine.FrameTimingManager`. Does **not** require `profiler_start`. Falls back to `Time.unscaledDeltaTime` if no timing samples are available yet. |
 | `get_counters` | `names` (string, optional, comma-separated) | One line per counter: `last`, `current`, `unit` | Reads the persistent recorders started by `profiler_start`. Without a session it reads only the Memory counters, once, from recorders disposed afterwards, and says so; a Render counter asked for by name then answers `UNKNOWN_COUNTERS`, because it needs `profiler_start` and a few frames. |
 
 #### Default counters
