@@ -506,8 +506,17 @@ namespace KitWright.Editor.Tools.Builtins
                 : new ReturnValueReader(ownTextFirst: false).Read(value);
 
         // Invariant: on a comma-decimal system 1.5 otherwise reads "1,5".
-        private static string TextOf(object value) =>
-            value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
+        private static string TextOf(object value)
+        {
+            if (value is UnityEngine.Object obj && obj != null)
+            {
+                // A TextAsset (a MonoScript is one) prints its whole file.
+                var text = obj is TextAsset ? $"{obj.name} ({obj.GetType().FullName})" : obj.ToString();
+                return $"{text} instanceId={ObjectIdCodec.GetSerializableId(obj)}";
+            }
+
+            return value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
+        }
 
         /// <summary>
         /// Reads a returned object into JSON. Not Json.NET's own walk: that one follows a Unity object into the whole

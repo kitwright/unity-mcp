@@ -539,7 +539,8 @@ public class CommandSyntax : IKitWrightCommand
             var go = new GameObject("ReturnedObject");
             try
             {
-                Assert.AreEqual(go.transform.ToString(), ScriptExecutionFunctions.DescribeReturnValue(go.transform));
+                Assert.AreEqual(go.transform + " instanceId=" + KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(go.transform),
+                    ScriptExecutionFunctions.DescribeReturnValue(go.transform));
                 StringAssert.Contains("ReturnedObject", Json(new[] { go }));
             }
             finally
@@ -567,6 +568,22 @@ public class CommandSyntax : IKitWrightCommand
             Assert.AreEqual("[[\"a\",1]]", Json(new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1 }.ToList()));
             Assert.AreEqual("{\"x\":{\"y\":1}}", Json(Newtonsoft.Json.Linq.JObject.Parse("{\"x\":{\"y\":1}}")));
             Assert.AreEqual("\"named\"", Json(new NamedData()));
+        }
+
+        [Test]
+        public void DescribeReturnValue_DoesNotDumpATextAsset()
+        {
+            var asset = new TextAsset("KwWholeFile") { name = "Notes" };
+            try
+            {
+                var text = (string)ScriptExecutionFunctions.DescribeReturnValue(asset);
+                StringAssert.StartsWith("Notes (UnityEngine.TextAsset) instanceId=", text);
+                StringAssert.DoesNotContain("KwWholeFile", text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
         }
 
         [Test]
