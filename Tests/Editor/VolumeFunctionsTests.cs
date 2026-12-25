@@ -2,6 +2,7 @@
 
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
+using UnityEngine;
 #if KITWRIGHT_URP
 using UnityEngine.Rendering.Universal;
 #endif
@@ -17,6 +18,25 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(typeof(Bloom), VolumeFunctions.ResolveOverrideType("bloom"));
             Assert.AreEqual(typeof(Tonemapping), VolumeFunctions.ResolveOverrideType("Tonemapping"));
             Assert.AreEqual(typeof(Vignette), VolumeFunctions.ResolveOverrideType("VIGNETTE"));
+        }
+
+        [Test]
+        public void PostProcessingWarning_NamesACameraThatDoesNotRenderIt()
+        {
+            var go = new GameObject("KwNoPostCamera");
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                StringAssert.Contains("KwNoPostCamera", VolumeFunctions.PostProcessingWarning(new[] { camera }));
+                Assert.IsNull(go.GetComponent<UniversalAdditionalCameraData>(), "Looking must not add the component.");
+
+                go.AddComponent<UniversalAdditionalCameraData>().renderPostProcessing = true;
+                Assert.IsNull(VolumeFunctions.PostProcessingWarning(new[] { camera }));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
         }
 
         [Test]

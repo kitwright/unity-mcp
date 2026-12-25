@@ -12,6 +12,7 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor.SceneManagement;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 #endif
 
 namespace KitWright.Editor.Tools.Builtins
@@ -81,7 +82,7 @@ namespace KitWright.Editor.Tools.Builtins
                 profilePath = path,
                 global,
                 priority,
-                warning
+                warning = warning ?? PostProcessingWarning(Camera.allCameras)
             });
 #else
             return UrpRequired();
@@ -143,7 +144,7 @@ namespace KitWright.Editor.Tools.Builtins
             EditorUtility.SetDirty(profile);
 
             return Response.Success($"Added '{type.Name}' to '{target}'.",
-                new { override_type = type.Name, allParametersOverridden = override_all_parameters });
+                new { override_type = type.Name, allParametersOverridden = override_all_parameters, warning = PostProcessingWarning(Camera.allCameras) });
 #else
             return UrpRequired();
 #endif
@@ -253,6 +254,15 @@ namespace KitWright.Editor.Tools.Builtins
 
         // A name shared by a URP type and an HDRP or project type resolves to the URP one, since this
         // tool is for URP; any other tie is refused rather than settled by assembly load order.
+        // TryGetComponent: URP's GetUniversalAdditionalCameraData would add the missing component to the scene.
+        internal static string PostProcessingWarning(Camera[] cameras)
+        {
+            if (cameras.Length == 0 || cameras.Any(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing))
+                return null;
+            return $"No enabled camera renders post-processing, so this does not show: set m_RenderPostProcessing to true on the " +
+                   $"UniversalAdditionalCameraData of '{cameras[0].name}' (set_component_properties).";
+        }
+
         internal static Type ResolveOverrideType(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
