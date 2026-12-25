@@ -22,6 +22,8 @@ namespace KitWright.Editor.Tests
                 var refusal = BuildAsyncFunctions.UnsavedBuildRefusal();
                 StringAssert.Contains("SCENE_HAS_UNSAVED_CHANGES", refusal);
                 StringAssert.Contains(path, refusal);
+                // The test runner's scene is open too, and save_scene only reaches the active one.
+                StringAssert.Contains("close_scene", refusal);
             }
             finally { SceneFunctionsTests.CloseAndDelete(path); }
         }

@@ -148,7 +148,11 @@ namespace KitWright.Editor.Tools.Builtins
             return dirty.Count == 0
                 ? null
                 : ToolResultFormatter.Error("SCENE_HAS_UNSAVED_CHANGES", new { scenes = dirty },
-                    "Nothing was built. Call save_scene first.");
+                    SceneManager.sceneCount == 1
+                        ? "Nothing was built. Call save_scene first."
+                        // save_scene reaches only the active scene.
+                        : "Nothing was built. save_scene saves the active scene; for another, close_scene (saves it), " +
+                          "then open_scene with additive=true.");
         }
 
         [Description("Report the current or most recent build started with build: idle, queued, building or completed. A completed " +
