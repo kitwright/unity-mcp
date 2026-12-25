@@ -1,6 +1,9 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
 using KitWright.Editor.MCP.Server;
 using NUnit.Framework;
 
@@ -18,6 +21,58 @@ namespace KitWright.Editor.Tests
         public void AScriptReleasedIn100_StillShips(string guid)
         {
             Assert.That(UnityEditor.AssetDatabase.GUIDToAssetPath(guid), Does.EndWith(".cs"));
+        }
+
+        [Test]
+        public void FilteredPackage_KeepsTheDependencyManifestAndDropsForeignAssets()
+        {
+            var text = Filter("Assets/unity-mcp",
+                ("packagemanagermanifest/asset", "{\"dependencies\":{}}"),
+                ("aaa/pathname", "Assets/unity-mcp/Editor/X.cs"),
+                ("bbb/pathname", "Assets/Other/Y.cs"));
+
+            Assert.That(text, Does.Contain("packagemanagermanifest/asset"));
+            Assert.That(text, Does.Contain("Assets/unity-mcp/Editor/X.cs"));
+            Assert.That(text, Does.Not.Contain("Assets/Other/Y.cs"));
+        }
+
+        // Runs the updater's filter over a minimal unitypackage and returns the resulting tar as text.
+        private static string Filter(string installRoot, params (string name, string content)[] entries)
+        {
+            var source = Path.GetTempFileName();
+            var destination = Path.GetTempFileName();
+            try
+            {
+                using (var gzip = new GZipStream(File.Create(source), CompressionMode.Compress))
+                {
+                    foreach (var (name, content) in entries)
+                    {
+                        var payload = Encoding.UTF8.GetBytes(content);
+                        var header = new byte[512];
+                        Encoding.ASCII.GetBytes(name).CopyTo(header, 0);
+                        Encoding.ASCII.GetBytes(Convert.ToString(payload.Length, 8).PadLeft(11, '0')).CopyTo(header, 124);
+                        gzip.Write(header, 0, header.Length);
+                        gzip.Write(payload, 0, payload.Length);
+                        gzip.Write(new byte[512], 0, (512 - payload.Length % 512) % 512);
+                    }
+
+                    gzip.Write(new byte[1024], 0, 1024);
+                }
+
+                UpdateChecker.CreateFilteredUnityPackage(source, destination, installRoot);
+
+                using (var gzip = new GZipStream(File.OpenRead(destination), CompressionMode.Decompress))
+                using (var plain = new MemoryStream())
+                {
+                    gzip.CopyTo(plain);
+                    return Encoding.UTF8.GetString(plain.ToArray());
+                }
+            }
+            finally
+            {
+                File.Delete(source);
+                File.Delete(destination);
+            }
         }
 
         [Test]

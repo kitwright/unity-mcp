@@ -321,7 +321,7 @@ namespace KitWright.Editor.MCP.Server
 #endif
         }
 
-        private static string CreateFilteredUnityPackage(string sourcePath, string destinationPath, string installRootPath)
+        internal static string CreateFilteredUnityPackage(string sourcePath, string destinationPath, string installRootPath)
         {
             var importRoot = NormalizePackagePath(string.IsNullOrWhiteSpace(installRootPath)
                 ? DefaultAssetRoot
@@ -363,7 +363,9 @@ namespace KitWright.Editor.MCP.Server
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var entry = entries[i];
-                    if (!entry.IsRoot && !allowedFolders.Contains(entry.PackageFolder))
+                    // The dependency manifest has no pathname; without it Unity never offers to install them.
+                    if (!entry.IsRoot && entry.PackageFolder != "packagemanagermanifest" &&
+                        !allowedFolders.Contains(entry.PackageFolder))
                         continue;
 
                     gzipStream.Write(entry.Header, 0, entry.Header.Length);
