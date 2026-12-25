@@ -64,6 +64,9 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                return Response.Error("EDIT_MODE_REQUIRED", hint: "Call exit_play_mode first, then run_tests.");
+
             // A patched script stays newer than its dll until Unity compiles, so only the compile errors count then.
             var patching = Interop.KitWrightEngine.IsEnabled || Interop.HotReload.IsPatching;
             var refused = CompileRefusal(
@@ -334,6 +337,17 @@ namespace KitWright.Editor.Tools.Builtins
             SessionState.SetString(ActiveJobKey, job.ToString(Newtonsoft.Json.Formatting.None));
         }
 
+        // A run that dies in the runner (a prebuild setup that throws) never reaches RunFinished.
+        internal static void MarkFailed(JObject job, string message)
+        {
+            job["status"] = "failed";
+            job["error"] = message;
+            job["hint"] = "The test run itself failed. get_console_logs has the cause.";
+            job["finishedAt"] = FormatTimestamp(DateTime.Now);
+            job.Remove("currentTest");
+            job.Remove("currentTestStartedAt");
+        }
+
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
             job.Value<bool?>("hasFilters") == true &&
@@ -392,8 +406,17 @@ namespace KitWright.Editor.Tools.Builtins
             AssemblyReloadEvents.beforeAssemblyReload += TestRunnerFunctions.WakeJobWaiters;
         }
 
-        private sealed class Callbacks : ICallbacks
+        private sealed class Callbacks : IErrorCallbacks
         {
+            public void OnError(string message)
+            {
+                var job = TestRunnerFunctions.LoadJob();
+                if (job == null || job.Value<string>("status") != "running") return;
+                TestRunnerFunctions.MarkFailed(job, message);
+                TestRunnerFunctions.SaveJob(job);
+                TestRunnerFunctions.WakeJobWaiters();
+            }
+
             public void RunStarted(ITestAdaptor testsToRun)
             {
                 var job = TestRunnerFunctions.LoadJob();

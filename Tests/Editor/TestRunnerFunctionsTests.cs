@@ -65,6 +65,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ARunThatDiesInTheRunnerStopsBeingRunning()
+        {
+            var callbacks = typeof(TestRunnerJobTracker).GetNestedType("Callbacks", System.Reflection.BindingFlags.NonPublic);
+            Assert.IsTrue(typeof(UnityEditor.TestTools.TestRunner.Api.IErrorCallbacks).IsAssignableFrom(callbacks),
+                "only IErrorCallbacks hears about a run that failed");
+
+            var job = Job("running", hasFilters: false, totalTests: 0);
+            TestRunnerFunctions.MarkFailed(job, "boom");
+
+            Assert.AreEqual("failed", (string)job["status"]);
+            Assert.AreEqual("boom", (string)job["error"]);
+        }
+
+        [Test]
         public void AScriptThatIsNotPendingIsNotCountedAsUnknown()
         {
             var path = System.IO.Path.GetTempFileName();
