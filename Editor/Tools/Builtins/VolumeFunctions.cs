@@ -128,8 +128,8 @@ namespace KitWright.Editor.Tools.Builtins
             profile.components.RemoveAll(c => c == null);
             var comp = (VolumeComponent)profile.Add(type, overrides: override_all_parameters);
             comp.active = true;
-            Undo.RegisterCreatedObjectUndo(comp, "Add Volume Override");
 
+            // No RegisterCreatedObjectUndo: its redo brings the object back outside the asset, a null entry.
             // The override is a ScriptableObject of its own. Unless it is stored inside the profile
             // asset, no file owns it: the profile serializes a reference to an object that is
             // nowhere on disk, that reads back as null, and the override is gone after a reload -
