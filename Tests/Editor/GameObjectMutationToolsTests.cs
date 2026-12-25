@@ -69,6 +69,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void RemoveComponentPointsAtAndRemovesAMissingScript()
+        {
+            var component = subject.AddComponent<UnityEngine.EventSystems.EventTrigger>();
+            var serialized = new SerializedObject(component);
+            serialized.FindProperty("m_Script").objectReferenceValue = null;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            var refused = Refused("remove_component", "target", Subject, "component_type", "KwGoneScript");
+            StringAssert.Contains("MissingScript", (string)refused["hint"]);
+
+            Ok("remove_component", "target", Subject, "component_type", "MissingScript");
+            Assert.AreEqual(0, GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(subject));
+        }
+
+        [Test]
         public void SetActiveSaysWhenAParentStillHidesTheObject()
         {
             var parent = new GameObject(Orphan);

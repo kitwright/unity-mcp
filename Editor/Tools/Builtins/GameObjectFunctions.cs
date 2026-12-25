@@ -300,16 +300,26 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
+            if (string.Equals(component_type?.Trim(), "MissingScript", System.StringComparison.OrdinalIgnoreCase))
+                return RemoveMissingScripts(go);
+
+            var missing = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);
+            var missingHint = missing > 0
+                ? $"'{go.name}' has {missing} missing script(s); pass component_type='MissingScript' to remove them."
+                : null;
+
             var type = TypeResolver.ResolveComponent(component_type);
             if (type == null)
-                return TypeResolver.UnresolvedError(component_type, "COMPONENT_TYPE_NOT_FOUND", "component_type");
+                return missing > 0
+                    ? Response.Error("COMPONENT_TYPE_NOT_FOUND", new { component_type }, missingHint)
+                    : TypeResolver.UnresolvedError(component_type, "COMPONENT_TYPE_NOT_FOUND", "component_type");
 
             if (type == typeof(Transform))
                 return Response.Error("CANNOT_REMOVE_TRANSFORM", new { target = go.name });
 
             var matches = go.GetComponents(type);
             if (matches == null || matches.Length == 0)
-                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type, target = go.name });
+                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type, target = go.name }, missingHint);
             if (index < 0 || index >= matches.Length)
                 return Response.Error("INDEX_OUT_OF_RANGE", new { index, count = matches.Length });
 
@@ -322,6 +332,22 @@ namespace KitWright.Editor.Tools.Builtins
 
             return Response.Success($"Removed {component_type} from '{go.name}'.",
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), type = type.Name, remaining = matches.Length - 1 });
+        }
+
+        private static object RemoveMissingScripts(GameObject go)
+        {
+            if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go) == 0)
+                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type = "MissingScript", target = go.name });
+
+            Undo.RegisterCompleteObjectUndo(go, $"Remove missing scripts from {go.name}");
+            var removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(go);
+            if (removed == 0)
+                return Response.Error("REMOVE_COMPONENT_FAILED", new { component_type = "MissingScript", target = go.name },
+                    "Unity kept them; on a prefab instance, open the source prefab with open_prefab_stage and remove them there.");
+
+            EditorUtility.SetDirty(go);
+            return Response.Success($"Removed {removed} missing script(s) from '{go.name}'. Undo may not bring back their saved values.",
+                new { instanceId = ObjectIdCodec.GetSerializableId(go), removed });
         }
 
         [Description("Set tag and/or layer on a GameObject.")]
