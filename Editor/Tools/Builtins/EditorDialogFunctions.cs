@@ -14,7 +14,7 @@ namespace KitWright.Editor.Tools.Builtins
     internal static class EditorDialogFunctions
     {
         [Description("Report the modal dialog currently blocking the Unity editor: its title, message and button " +
-                     "captions. Returns none when nothing is blocking. Answers while a modal owns the editor loop, " +
+                     "captions. Windows only; open=false means none was detected. Answers while a modal owns the editor loop, " +
                      "unlike every other tool, because it reads window state instead of asking the editor. It cannot " +
                      "answer during a recompile or domain reload: the MCP backend is torn down there, so this call " +
                      "gets the same 'Unity is recompiling scripts' notice as any other tool.")]
@@ -22,8 +22,9 @@ namespace KitWright.Editor.Tools.Builtins
         [OffEditorThread]
         public static object GetEditorDialog()
         {
+#if UNITY_EDITOR_WIN
             if (!Win32Dialogs.TryDescribeBlockingDialog(out var title, out var message, out var buttons))
-                return Response.Success("No modal dialog is blocking the editor.", new { open = false });
+                return Response.Success("No modal dialog detected.", new { open = false });
 
             return Response.Success($"Modal dialog '{title}' is blocking the editor.",
                 new { open = true, title, message, buttons },
@@ -31,6 +32,10 @@ namespace KitWright.Editor.Tools.Builtins
                     ? "Pass one of these captions to dismiss_editor_dialog."
                     : "A Unity window draws its own buttons, so none are listed. " +
                       $"dismiss_editor_dialog accepts button='{Win32Dialogs.CloseCaption}' here, which closes it - the same as Cancel.");
+#else
+            return Response.Error("PLATFORM_UNSUPPORTED", hint:
+                "Dialogs can only be read on Windows, so one may be open. If calls stall, ask the user to check the Unity editor.");
+#endif
         }
 
         [Description("Click a button on the modal dialog blocking the editor, to unstick it without leaving the chair. " +

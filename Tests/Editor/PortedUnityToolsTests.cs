@@ -129,6 +129,12 @@ namespace KitWright.Editor.Tests
             AssertError(WaitFunctions.WaitStatus("nope"), "WAIT_NOT_FOUND");
         }
 
+#if !UNITY_EDITOR_WIN
+        [Test]
+        public void GetEditorDialog_DoesNotReportNoDialogWhereItCannotLook() =>
+            AssertError(EditorDialogFunctions.GetEditorDialog(), "PLATFORM_UNSUPPORTED");
+#endif
+
         [Test]
         public void WaitFor_KeepsTheTargetItFoundUntilItStopsBeingThatObject()
         {
