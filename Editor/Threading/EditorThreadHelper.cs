@@ -395,6 +395,19 @@ namespace KitWright.Editor.Threading
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
+        // For what must also happen while Unity is in the background, where it is during an agent's work: Unity holds
+        // EditorApplication.delayCall back until its window is active again, and update keeps ticking.
+        internal static void OnNextUpdate(Action action)
+        {
+            EditorApplication.CallbackFunction once = null;
+            once = () =>
+            {
+                EditorApplication.update -= once;
+                action();
+            };
+            EditorApplication.update += once;
+        }
+
         internal void ProcessQueues()
         {
             Interlocked.Exchange(ref s_lastPumpTicks, System.Diagnostics.Stopwatch.GetTimestamp());

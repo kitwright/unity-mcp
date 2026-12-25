@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -11,6 +12,7 @@ using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor.Compilation;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -152,6 +154,26 @@ namespace KitWright.Editor.Tests
                 messages.AddRange(backup);
                 finished.Invoke(null, new object[] { null });
             }
+        }
+
+        [UnityTest]
+        public IEnumerator Recovery_RunsAtOnceWhenNothingCompilesAndOtherwiseOnceTheCompileEnds()
+        {
+            var runs = 0;
+            CompilationService.IsCompilingOverride = false;
+            MCPServerService.WaitForCompilationThen(() => runs++);
+            Assert.AreEqual(1, runs, "a redelivered call reads the record right after the start");
+
+            CompilationService.IsCompilingOverride = true;
+            MCPServerService.WaitForCompilationThen(() => runs++);
+            for (var i = 0; i < 3; i++)
+                yield return null;
+            Assert.AreEqual(1, runs);
+
+            CompilationService.IsCompilingOverride = false;
+            for (var i = 0; i < 5; i++)
+                yield return null;
+            Assert.AreEqual(2, runs);
         }
 
         // Blocking on a task that is still waiting would deadlock the editor thread it resumes on.

@@ -20,12 +20,10 @@ namespace KitWright.Editor.MCP.Server
     /// </summary>
     internal static class MCPClientConfigAutoRewrite
     {
-        /// <summary>Schedule a sweep on the editor thread. Safe to call from any thread.</summary>
+        /// <summary>Schedule a sweep for the next editor tick. Call it from the editor thread.</summary>
         public static void Schedule(int port)
         {
-            // The URL is built inside the callback because the pin comes from Application.dataPath,
-            // which only the editor thread may read.
-            EditorApplication.delayCall += () => Run(ClientConfigPanel.BuildServerUrl(port));
+            Threading.EditorThreadHelper.OnNextUpdate(() => Run(ClientConfigPanel.BuildServerUrl(port)));
         }
 
         public static void Run(string serverUrl)

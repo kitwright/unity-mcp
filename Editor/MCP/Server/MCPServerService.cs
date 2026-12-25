@@ -1032,24 +1032,20 @@ namespace KitWright.Editor.MCP.Server
                 Debug.LogWarning($"[KitWright MCP Server] Recovery detected for '{toolName}'. {summary}");
         }
 
-        private static void WaitForCompilationThen(Action onReady)
+        // At once when nothing compiles: the redelivered call that needs the record is already on its way.
+        internal static void WaitForCompilationThen(Action onReady)
         {
-            if (!CompilationService.IsActuallyCompiling)
-            {
-                EditorApplication.delayCall += () => onReady();
-                return;
-            }
-
             void CheckCompilation()
             {
                 if (CompilationService.IsActuallyCompiling)
                     return;
 
                 EditorApplication.update -= CheckCompilation;
-                EditorApplication.delayCall += () => onReady();
+                onReady();
             }
 
             EditorApplication.update += CheckCompilation;
+            CheckCompilation();
         }
     }
 }

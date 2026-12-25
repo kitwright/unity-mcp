@@ -302,7 +302,7 @@ namespace KitWright.Editor.MCP.Server
 
         public void OnEntryAdded(MCPLogEntry entry)
         {
-            EditorApplication.delayCall += () => Append(entry);
+            Threading.EditorThreadHelper.OnNextUpdate(() => Append(entry));
         }
 
         internal void Append(MCPLogEntry entry)

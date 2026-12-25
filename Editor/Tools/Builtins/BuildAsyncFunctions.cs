@@ -119,14 +119,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             SessionState.EraseString(ResultKey);
 
-            // delayCall waits for a GUI tick that a background editor may not get; update is what the MCP pump itself runs on.
-            EditorApplication.CallbackFunction start = null;
-            start = () =>
-            {
-                EditorApplication.update -= start;
-                Run(buildTarget, outputPath, sceneArray, buildOptions, profile);
-            };
-            EditorApplication.update += start;
+            EditorThreadHelper.OnNextUpdate(() => Run(buildTarget, outputPath, sceneArray, buildOptions, profile));
 
             return Response.Success("Queued the build. Poll build_status.", plan);
         }
