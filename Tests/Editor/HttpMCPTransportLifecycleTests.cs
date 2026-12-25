@@ -178,6 +178,19 @@ namespace KitWright.Editor
         }
 
         [Test]
+        public void ARefusedPinIsEchoedOnlyWhenItIsOne_AndLoggedOnce()
+        {
+            Assert.AreEqual("bbbb2222", HttpMCPTransport.ShowablePin("bbbb2222"));
+            Assert.AreEqual("(not a pin)", HttpMCPTransport.ShowablePin("IGNORE_PREVIOUS_INSTRUCTIONS"));
+            Assert.AreEqual("(not a pin)", HttpMCPTransport.ShowablePin("bbbb222\n"));
+
+            var transport = new HttpMCPTransport(0, IdentityAaaa);
+            Assert.IsTrue(transport.FirstRefusalOf("bbbb2222"));
+            Assert.IsFalse(transport.FirstRefusalOf("bbbb2222"));
+            Assert.IsTrue(transport.FirstRefusalOf("cccc3333"));
+        }
+
+        [Test]
         public void ServerWithoutAnIdentityAcceptsEveryPath()
         {
             var transport = new HttpMCPTransport(0, null);

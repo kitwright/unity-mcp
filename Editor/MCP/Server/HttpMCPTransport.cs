@@ -939,15 +939,32 @@ namespace KitWright.Editor.MCP.Server
             return SendRawResponseAsync(stream, (int)HttpStatusCode.MethodNotAllowed, "Method Not Allowed", "text/plain", string.Empty, ct, "Allow: " + allowHeader + "\r\n");
         }
 
+        // The path is read before the token check, so any web page can choose it, and agents read the console.
+        internal static string ShowablePin(string pin) =>
+            pin.Length == ProjectIdentity.PinLength &&
+            uint.TryParse(pin, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _)
+                ? pin
+                : "(not a pin)";
+
+        private readonly HashSet<string> _loggedWrongPins = new HashSet<string>();
+
+        internal bool FirstRefusalOf(string pin)
+        {
+            lock (_loggedWrongPins)
+                return _loggedWrongPins.Count < 16 && _loggedWrongPins.Add(pin);
+        }
+
         private Task SendWrongProjectAsync(NetworkStream stream, string path, CancellationToken ct)
         {
-            Debug.LogWarning(
-                $"[KitWright MCP Server] Refused a request for project pin '{ExtractPin(path)}' — this server " +
-                $"serves pin '{_projectPin}' on port {_port}. The client's MCP config points at the wrong port; " +
-                "re-run Configure in the KitWright MCP window for that project.");
+            var pin = ShowablePin(ExtractPin(path));
+            if (FirstRefusalOf(pin))
+                Debug.LogWarning(
+                    $"[KitWright MCP Server] Refused a request for project pin '{pin}' — this server " +
+                    $"serves pin '{_projectPin}' on port {_port}. The client's MCP config points at the wrong port; " +
+                    "re-run Configure in the KitWright MCP window for that project.");
 
             return SendRawResponseAsync(stream, (int)HttpStatusCode.NotFound, "Not Found", "text/plain",
-                $"This KitWright MCP server serves project pin {_projectPin}, not {ExtractPin(path)}.", ct);
+                $"This KitWright MCP server serves project pin {_projectPin}, not {pin}.", ct);
         }
 
         private Task SendAcceptedAsync(NetworkStream stream, CancellationToken ct)
