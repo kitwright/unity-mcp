@@ -452,7 +452,7 @@ namespace KitWright.Editor.Tools.Builtins
         // -------- Helpers --------
 
         internal const string ClipNameDescription = "Which clip, when the file holds several (e.g. an FBX)";
-        internal const string ClipNameHint = "data.available lists the clips in the file; pass one as clip_name.";
+        internal const string ClipNameHint = "data.available lists the clips in the file; pass one as clip_name. If it is empty, that path holds no AnimationClip: find one with find_assets.";
 
         // LoadAssetAtPath hands back whichever clip of a model file comes first, so several need a name.
         internal static AnimationClip ResolveClip(string clipPath, string clipName, out string code, out object detail)

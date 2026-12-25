@@ -116,8 +116,9 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AddAnimatorState_MissingClipIsAnErrorNotAStateWithNoMotion()
         {
-            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND",
-                AnimationFunctions.AddAnimatorState(ControllerPath, "Run", Folder + "/NoSuch.anim"));
+            var refused = AnimationFunctions.AddAnimatorState(ControllerPath, "Run", Folder + "/NoSuch.anim");
+            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND", refused);
+            StringAssert.Contains("find_assets", refused, "With no clip to pick, the hint must say how to find one.");
         }
 
         [Test]
