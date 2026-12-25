@@ -54,7 +54,7 @@ namespace KitWright.Editor.MCP.Server
 
             AddToggleCard(settingsFoldout,
                 "Hot reload",
-                "Patches saved .cs edits into the running Editor without a domain reload. Off: edits compile as usual, and Unity compiles what was already patched. It also stays off by itself after an Editor crash inside a patch (see get_code_patching_status).",
+                "Patches saved .cs edits into the running Editor without a domain reload. Off: edits compile as usual, and Unity compiles what was already patched. It also stays off by itself after an Editor crash inside a patch (see get_code_patching_status). Applies to every project on this machine.",
                 !EditorPrefs.GetBool(KitWrightEngine.OffKey, false),
                 value =>
                 {
