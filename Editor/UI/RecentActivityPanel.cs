@@ -11,7 +11,7 @@ namespace KitWright.Editor.MCP.Server
 {
     internal sealed class RecentActivityPanel : IDisposable
     {
-        private readonly MCPServerService _server;
+        private readonly MCPInteractionLog _log;
         private readonly List<Texture2D> _previewTextures = new List<Texture2D>();
         private readonly Dictionary<string, Button> _filterButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Label> _filterLabels = new Dictionary<string, Label>();
@@ -22,9 +22,9 @@ namespace KitWright.Editor.MCP.Server
         private const float BottomThreshold = 20f;
         private bool _stickToBottom = true;
 
-        public RecentActivityPanel(MCPServerService server)
+        public RecentActivityPanel(MCPInteractionLog log)
         {
-            _server = server;
+            _log = log;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
@@ -36,6 +36,10 @@ namespace KitWright.Editor.MCP.Server
             // Rebuild synchronously: RenderEntries uploads fresh textures from the on-disk PNGs, so it
             // replaces the context-lost (black) ones immediately. A delayCall waits for the next editor
             // tick, which on an idle editor can be a few hundred ms -- long enough to see a black flash.
+            // Nothing uploaded means nothing went black, and the rebuild costs every card.
+            if (_previewTextures.Count == 0)
+                return;
+
             if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode)
                 RenderEntries();
         }
@@ -129,7 +133,7 @@ namespace KitWright.Editor.MCP.Server
 
             var clearButton = new Button(() =>
             {
-                _server.InteractionLog.Clear();
+                _log.Clear();
                 ClearPreviewTextures();
                 _scrollView?.contentContainer.Clear();
                 RefreshFilterCounts();
@@ -195,7 +199,7 @@ namespace KitWright.Editor.MCP.Server
             if (_filterButtons.Count == 0)
                 return;
 
-            var entries = _server.InteractionLog.GetEntries();
+            var entries = _log.GetEntries();
             var success = 0;
             var interrupted = 0;
             var error = 0;
@@ -272,7 +276,7 @@ namespace KitWright.Editor.MCP.Server
 
             // GetEntries is newest-first; the cards read oldest-first so a live append lands at
             // the bottom, where stick-to-bottom and ScrollToBottom expect the newest one.
-            var entries = _server.InteractionLog.GetEntries();
+            var entries = _log.GetEntries();
             for (int i = entries.Count - 1; i >= 0; i--)
             {
                 if (PassesFilter(entries[i].Status))
