@@ -161,12 +161,14 @@ namespace KitWright.Editor.Tools.Builtins
             // GetEntryInternal, so a user who muted Log+Warning while chasing an error would be
             // told the console is empty while it is full. Force the level bits on for the read and
             // restore the user's flags after. Mechanism from CoplayDev/unity-mcp issue #1239 (MIT).
+            // The window's search box filters the same way.
+            var searchText = ClearConsoleSearch(logEntriesType, out var setSearchMethod);
             var forcedBits = ForceConsoleLevelBits(logEntriesType, out var setFlagMethod);
             try
             {
                 int totalCount = (int)getCountMethod.Invoke(null, null);
                 if (totalCount == 0)
-                    return "Console reports no entries (the Console window's search box, if set, also filters this read)";
+                    return "Console reports no entries";
 
                 startMethod.Invoke(null, null);
                 try
@@ -209,7 +211,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 if (lines.Count == 0)
-                    return $"No {log_type} entries matched in console (the Console window's search box, if set, also filters this read)";
+                    return $"No {log_type} entries matched in console";
 
                 var sb = new StringBuilder();
                 var uniqueCount = UnityLogsRepository.AppendLines(sb, lines, group_duplicates);
@@ -230,6 +232,8 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 foreach (var bit in forcedBits)
                     setFlagMethod.Invoke(null, new object[] { bit, false });
+                if (searchText != null)
+                    setSearchMethod.Invoke(null, new object[] { searchText });
             }
         }
 
@@ -249,6 +253,19 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string ConsoleModeLabel(int mode) =>
             (mode & ConsoleErrorModes) != 0 ? "ERROR" : (mode & ConsoleWarningModes) != 0 ? "WARN" : "LOG";
+
+        // Returns the text to put back, or null when the search box was not filtering.
+        private static string ClearConsoleSearch(Type logEntriesType, out MethodInfo setMethod)
+        {
+            const BindingFlags anyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            setMethod = logEntriesType.GetMethod("SetFilteringText", anyStatic);
+            var text = logEntriesType.GetMethod("GetFilteringText", anyStatic)?.Invoke(null, null) as string;
+            if (setMethod == null || string.IsNullOrEmpty(text))
+                return null;
+
+            setMethod.Invoke(null, new object[] { string.Empty });
+            return text;
+        }
 
         // LogLevelLog, LogLevelWarning, LogLevelError in UnityEditor's console flags.
         internal static readonly int[] ConsoleLevelBits = { 1 << 7, 1 << 8, 1 << 9 };

@@ -529,6 +529,33 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ConsoleRead_SeesPastTheSearchBox_AndPutsItsTextBack()
+        {
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var entries = System.Type.GetType("UnityEditor.LogEntries, UnityEditor");
+            var set = entries.GetMethod("SetFilteringText", any);
+            var get = entries.GetMethod("GetFilteringText", any);
+            var token = "KitWrightSearch_" + System.Guid.NewGuid().ToString("N");
+            var before = (string)get.Invoke(null, null);
+            LogAssert.Expect(LogType.Error, token);
+            Debug.LogError(token);
+            try
+            {
+                set.Invoke(null, new object[] { "matches nothing " + token });
+
+                var errors = Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs("error", source: "console", filter_text: token);
+
+                Assert.That(errors, Does.Contain("[ERROR] " + token));
+                Assert.AreEqual("matches nothing " + token, get.Invoke(null, null));
+            }
+            finally
+            {
+                set.Invoke(null, new object[] { before ?? string.Empty });
+            }
+        }
+
+        [Test]
         public void MissingConsoleLevelBits_ReportsTheLevelsTheConsoleWindowIsHiding()
         {
             // 7682 = a reported consoleFlags value: LogLevelError (1<<9) on, Log (1<<7) and Warning (1<<8) off.
