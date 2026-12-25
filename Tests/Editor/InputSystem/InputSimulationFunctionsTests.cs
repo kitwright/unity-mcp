@@ -648,6 +648,25 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator SimulateTouch_SaysThatAStandaloneInputModuleDoesNotSeeIt()
+        {
+            RequireInputSystemActive();
+            var eventSystem = Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI");
+            if (eventSystem == null)
+                Assert.Ignore("uGUI is not installed.");
+            yield return new EnterPlayMode();
+            var go = new GameObject("KwEventSystem", Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI"),
+                Type.GetType("UnityEngine.EventSystems.StandaloneInputModule, UnityEngine.UI"));
+            foreach (var step in Frames(3))
+                yield return step;
+
+            StringAssert.Contains("StandaloneInputModule", InputSimulationFunctions.SimulateTouch(10, 10));
+
+            UnityEngine.Object.Destroy(go);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator SimulateMouseDrag_TwoAtOnceRunOneAfterTheOther()
         {
             RequireInputSystemActive();

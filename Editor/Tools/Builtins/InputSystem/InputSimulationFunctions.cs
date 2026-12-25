@@ -197,7 +197,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // The release has to be read before the reply, or the next gesture's press lands in the same frame.
                 await NextFrameAfter(0f);
 
-                return FormattableString.Invariant($"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + PausedNote();
+                return FormattableString.Invariant($"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + UiNote() + PausedNote();
             }
             catch (Exception ex)
             {
@@ -243,17 +243,17 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     case "press":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
-                        return FormattableString.Invariant($"Touch {touch_id} began at ({position.x:0.#},{position.y:0.#}) and is still down") + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} began at ({position.x:0.#},{position.y:0.#}) and is still down") + UiNote() + PausedNote();
 
                     case "release":
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position);
-                        return FormattableString.Invariant($"Touch {touch_id} ended at ({position.x:0.#},{position.y:0.#})") + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} ended at ({position.x:0.#},{position.y:0.#})") + UiNote() + PausedNote();
 
                     default:
                         var hold = Mathf.Clamp(duration <= 0f ? 0.05f : duration, 0.05f, 5f);
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
                         ReleaseAfter(hold, () => QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position));
-                        return FormattableString.Invariant($"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s") + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s") + UiNote() + PausedNote();
                 }
             }
             catch (Exception ex)
@@ -320,7 +320,7 @@ namespace KitWright.Editor.Tools.Builtins
 
                 await NextFrameAfter(0f);
 
-                return FormattableString.Invariant($"Touch {touch_id} swiped from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + PausedNote();
+                return FormattableString.Invariant($"Touch {touch_id} swiped from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + UiNote() + PausedNote();
             }
             catch (Exception ex)
             {
@@ -442,6 +442,18 @@ namespace KitWright.Editor.Tools.Builtins
             return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_DISABLED",
                 $"The {kind} was turned off with InputSystem.DisableDevice, so the game reads nothing from it." +
                 (device is Mouse ? " The Device Simulator does that while it is open: use simulate_touch_drag." : string.Empty));
+        }
+
+        // StandaloneInputModule polls the old Input Manager, which no queued event reaches. By reflection: this
+        // assembly does not reference uGUI.
+        private static string UiNote()
+        {
+            var eventSystem = Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI")
+                ?.GetProperty("current")?.GetValue(null);
+            var module = eventSystem?.GetType().GetProperty("currentInputModule")?.GetValue(eventSystem);
+            return module?.GetType().Name == "StandaloneInputModule"
+                ? ". Note: uGUI did not see this: the scene's StandaloneInputModule reads the old Input Manager. simulate_mouse_click does click it."
+                : string.Empty;
         }
 
         private static string PausedNote() => EditorApplication.isPaused
