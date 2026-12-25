@@ -36,8 +36,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
                 AtomicFile.WriteAllText(fullPath, contents ?? DefaultShader(name));
-                AssetDatabase.ImportAsset(relativePath);
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                AssetDatabase.ImportAsset(relativePath, ImportAssetOptions.ForceSynchronousImport);
 
                 var shader = AssetDatabase.LoadAssetAtPath<Shader>(relativePath);
                 var errors = shader == null ? null : CompileErrors(shader);

@@ -164,6 +164,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (blocked != null)
                 return blocked;
 
+            // Unimported, the next refresh would still ask about the scene that was just read from disk.
+            if (OpenFileSync.Changed(path) && !(additive && SceneManager.GetSceneByPath(path).isLoaded))
+                AssetDatabase.ImportAsset(path);
+
             if (additive)
             {
                 var added = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);

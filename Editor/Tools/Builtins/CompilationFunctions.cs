@@ -45,6 +45,11 @@ namespace KitWright.Editor.Tools.Builtins
                 if (compilationService == null)
                     return ToolResultFormatter.Error("COMPILATION_SERVICE_UNAVAILABLE");
 
+                string[] reloaded = null;
+                var refusal = force_refresh ? OpenFileSync.Sync(out reloaded) : null;
+                if (refusal != null)
+                    return refusal;
+
                 var startTime = DateTime.UtcNow;
                 bool completed = await compilationService
                     .WaitForCompilationAsync(force_refresh, timeout_seconds);
@@ -70,7 +75,8 @@ namespace KitWright.Editor.Tools.Builtins
                     return failure;
 
                 double elapsed = (DateTime.UtcNow - startTime).TotalSeconds;
-                return ScriptsNewerThanCompilationError() ?? $"Compilation complete ({elapsed:F1}s). No errors detected.";
+                var done = ScriptsNewerThanCompilationError() ?? $"Compilation complete ({elapsed:F1}s). No errors detected.";
+                return reloaded == null ? done : AttachData(done, "reloaded_scenes", new JArray(reloaded));
             }
             catch (Exception ex)
             {
@@ -134,6 +140,16 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static async Task<string> RecompileAsync(int timeout_seconds, bool wait)
+        {
+            var refusal = OpenFileSync.Sync(out var reloaded);
+            if (refusal != null)
+                return refusal;
+
+            var result = await CompileAsync(timeout_seconds, wait);
+            return reloaded == null ? result : AttachData(result, "reloaded_scenes", new JArray(reloaded));
+        }
+
+        private static async Task<string> CompileAsync(int timeout_seconds, bool wait)
         {
             if (Interop.KitWrightEngine.IsEnabled)
             {
@@ -314,11 +330,15 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string AttachPlayModeErrors(string result, string playModeErrors)
         {
-            if (string.IsNullOrEmpty(playModeErrors))
-                return result;
+            return string.IsNullOrEmpty(playModeErrors)
+                ? result
+                : AttachData(result, "play_mode_console_errors", playModeErrors);
+        }
 
+        private static string AttachData(string result, string name, JToken value)
+        {
             if (!ToolResultFormatter.IsError(result))
-                return ToolResultFormatter.Success(result, new { play_mode_console_errors = playModeErrors });
+                return ToolResultFormatter.Success(result, new JObject { [name] = value });
 
             var response = JObject.Parse(result);
             var data = response["data"] as JObject;
@@ -328,7 +348,7 @@ namespace KitWright.Editor.Tools.Builtins
                 response["data"] = data;
             }
 
-            data["play_mode_console_errors"] = playModeErrors;
+            data[name] = value;
             return response.ToString(Formatting.None);
         }
 

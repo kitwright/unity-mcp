@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Helpers
 {
@@ -156,14 +157,17 @@ namespace KitWright.Editor.Tools.Helpers
         /// </summary>
         public static void ImportWrittenFile(string fullPath)
         {
-            if (!Interop.KitWrightEngine.IsEnabled)
+            // A full refresh over a changed open file raises Unity's dialog, so only the written file is imported then,
+            // and not even that when it is the open scene itself; the next recompile takes it.
+            var blocked = OpenFileSync.Blocked();
+            if (!Interop.KitWrightEngine.IsEnabled && !blocked)
             {
                 AssetDatabase.Refresh();
                 return;
             }
 
             var assetPath = EngineImportPath(fullPath, GetProjectRoot());
-            if (assetPath != null)
+            if (assetPath != null && !(blocked && SceneManager.GetSceneByPath(assetPath).isLoaded))
                 AssetDatabase.ImportAsset(assetPath);
         }
 

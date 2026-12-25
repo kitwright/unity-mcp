@@ -2,7 +2,12 @@
 
 using System.IO;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tests
 {
@@ -25,6 +30,104 @@ namespace KitWright.Editor.Tests
         {
             if (Directory.Exists(TestFolder))
                 Directory.Delete(TestFolder, true);
+        }
+
+        private const string DiskFolder = "Assets/__KitWrightDiskTests";
+
+        // Written by hand: NewScene cannot add beside the untitled scene a batch run starts with.
+        private static void WriteScene(string path, string objectName)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path,
+                "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &1\nGameObject:\n  serializedVersion: 6\n" +
+                "  m_Component:\n  - component: {fileID: 2}\n  m_Name: " + objectName + "\n  m_IsActive: 1\n" +
+                "--- !u!4 &2\nTransform:\n  m_GameObject: {fileID: 1}\n");
+        }
+
+        private static Scene OpenFromDisk(string path)
+        {
+            WriteScene(path, "Before");
+            AssetDatabase.ImportAsset(path);
+            return EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+        }
+
+        private static void CloseAndDelete(string path)
+        {
+            EditorSceneManager.CloseScene(SceneManager.GetSceneByPath(path), true);
+            AssetDatabase.DeleteAsset(DiskFolder);
+        }
+
+        [Test]
+        public void Sync_CleanSceneChangedOnDisk_IsReadAgain_OnlyOnce()
+        {
+            var path = DiskFolder + "/Sub/Clean.unity";
+            OpenFromDisk(path);
+            try
+            {
+                Assert.IsNull(OpenFileSync.Sync(out var none));
+                Assert.IsNull(none);
+
+                WriteScene(path, "AfterOutsideEdit");
+                Assert.IsNull(OpenFileSync.Sync(out var reloaded));
+
+                CollectionAssert.AreEqual(new[] { path }, reloaded);
+                Assert.AreEqual("AfterOutsideEdit", SceneManager.GetSceneByPath(path).GetRootGameObjects()[0].name);
+                Assert.IsFalse(OpenFileSync.Blocked());
+            }
+            finally { CloseAndDelete(path); }
+        }
+
+        [Test]
+        public void Sync_ModifiedSceneChangedOnDisk_IsRefusedAndKept()
+        {
+            var path = DiskFolder + "/Dirty.unity";
+            var scene = OpenFromDisk(path);
+            try
+            {
+                scene.GetRootGameObjects()[0].name = "Unsaved";
+                EditorSceneManager.MarkSceneDirty(scene);
+                WriteScene(path, "AfterOutsideEdit");
+
+                StringAssert.Contains("SCENE_CHANGED_ON_DISK", OpenFileSync.Sync(out var reloaded));
+
+                Assert.IsNull(reloaded);
+                Assert.IsTrue(OpenFileSync.Blocked());
+                Assert.AreEqual("Unsaved", scene.GetRootGameObjects()[0].name);
+
+                EditorSceneManager.SaveScene(scene);
+                Assert.IsNull(OpenFileSync.Sync(out _), "saving over the file settles it");
+            }
+            finally { CloseAndDelete(path); }
+        }
+
+        [Test]
+        public void Sync_DirtyPrefabStageChangedOnDisk_IsRefused_ButNotAfterItsOwnSave()
+        {
+            var path = DiskFolder + "/Staged.prefab";
+            Directory.CreateDirectory(DiskFolder);
+            AssetDatabase.Refresh();
+            var source = new GameObject("Staged");
+            PrefabUtility.SaveAsPrefabAsset(source, path);
+            Object.DestroyImmediate(source);
+            var stage = PrefabStageUtility.OpenPrefab(path);
+            try
+            {
+                new GameObject("Kid").transform.SetParent(stage.prefabContentsRoot.transform);
+                EditorSceneManager.MarkSceneDirty(stage.scene);
+                PrefabFunctions.SavePrefabStage();
+                EditorSceneManager.MarkSceneDirty(stage.scene);
+                Assert.IsNull(OpenFileSync.Sync(out _));
+
+                File.AppendAllText(path, "\n");
+
+                StringAssert.Contains("PREFAB_STAGE_DIRTY", OpenFileSync.Sync(out _));
+            }
+            finally
+            {
+                stage.ClearDirtiness();
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(DiskFolder);
+            }
         }
 
         [Test]

@@ -98,7 +98,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             AssetDatabase.CreateAsset(material, fullPath);
-            AssetDatabase.Refresh();
 
             string pipelineInfo = actualShader != shader ? $" (auto-detected: {actualShader})" : "";
             return $"Created material '{name}' at {fullPath}{pipelineInfo}";

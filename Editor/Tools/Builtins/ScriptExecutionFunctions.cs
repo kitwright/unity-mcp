@@ -86,8 +86,16 @@ namespace KitWright.Editor.Tools.Builtins
             // The refresh can trigger an import and a domain reload, which tears down Play Mode
             // and never returns to the caller. The parameter doc has always promised this is
             // skipped while playing; only the check was missing.
+            string[] reloaded = null;
             if (!skip_refresh && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
+                var refusal = OpenFileSync.Sync(out reloaded);
+                if (refusal != null)
+                {
+                    AppendHistory(code, false, "Blocked: an open file changed on disk");
+                    return refusal;
+                }
+
                 try
                 {
                     await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
@@ -139,6 +147,8 @@ namespace KitWright.Editor.Tools.Builtins
                 if (result is PendingRun pending)
                     result = await FinishAsync(pending, TaskLimitFor(timeout_seconds, clock.Elapsed), loopBudget, cancellation);
                 AppendHistory(code, IsSuccess(result), SummarizeResult(result));
+                if (reloaded != null)
+                    result = WithField(result, "reloaded_scenes", new JArray(reloaded));
                 return staleCode == null ? result : WithStaleCode(result, staleCode);
             }
             catch (Exception ex)
@@ -166,12 +176,14 @@ namespace KitWright.Editor.Tools.Builtins
                   "without the edits since. request_recompile lists the errors."
                 : null);
 
-        internal static object WithStaleCode(object result, string staleCode)
+        internal static object WithStaleCode(object result, string staleCode) => WithField(result, "stale_code", staleCode);
+
+        private static object WithField(object result, string name, JToken value)
         {
             try
             {
                 var response = JObject.FromObject(result);
-                response["stale_code"] = staleCode;
+                response[name] = value;
                 return response;
             }
             catch (JsonException)
