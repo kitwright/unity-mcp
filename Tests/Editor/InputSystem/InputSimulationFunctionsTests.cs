@@ -76,9 +76,7 @@ namespace KitWright.Editor.Tests
         /// <summary>
         /// Samples the devices the way a game does: once per player frame, from inside the player
         /// loop. Reading the same controls from the test body instead reads whatever buffer the last
-        /// editor update left behind, which reports an injected press as gone on the next frame even
-        /// while the running game still sees it held. Anything asserting about input across frames
-        /// has to be measured from here.
+        /// editor update left behind, which says nothing about what the running game sees.
         /// </summary>
         private sealed class InputSampler : MonoBehaviour
         {
@@ -86,6 +84,9 @@ namespace KitWright.Editor.Tests
             public readonly List<float> MouseX = new List<float>();
             public readonly List<bool> TouchDown = new List<bool>();
             public readonly List<float> TouchX = new List<float>();
+            public int SpacePresses;
+            public bool W, A, South, DpadUp, DpadDown;
+            public float StickX, LeftTrigger, RightTrigger;
 
             private void Update()
             {
@@ -102,8 +103,30 @@ namespace KitWright.Editor.Tests
                     TouchDown.Add(touch.primaryTouch.press.isPressed);
                     TouchX.Add(touch.primaryTouch.position.ReadValue().x);
                 }
+
+                var keyboard = Keyboard.current;
+                if (keyboard != null)
+                {
+                    if (keyboard.spaceKey.wasPressedThisFrame)
+                        SpacePresses++;
+                    W = keyboard.wKey.isPressed;
+                    A = keyboard.aKey.isPressed;
+                }
+
+                var pad = Gamepad.current;
+                if (pad != null)
+                {
+                    South = pad.buttonSouth.isPressed;
+                    DpadUp = pad.dpad.up.isPressed;
+                    DpadDown = pad.dpad.down.isPressed;
+                    StickX = pad.leftStick.ReadValue().x;
+                    LeftTrigger = pad.leftTrigger.ReadValue();
+                    RightTrigger = pad.rightTrigger.ReadValue();
+                }
             }
         }
+
+        private static InputSampler Sampler() => new GameObject("KwInputProbe").AddComponent<InputSampler>();
 
         private static IEnumerable<float> WhileDown(IReadOnlyList<bool> down, IReadOnlyList<float> x)
         {
@@ -112,130 +135,150 @@ namespace KitWright.Editor.Tests
                     yield return x[i];
         }
 
-        private InputSettings.EditorInputBehaviorInPlayMode? previousInputBehavior;
-
-        [TearDown]
-        public void RestoreInputBehavior()
+        // With the old Input Manager alone the player loop never runs the Input System, and the tools say so.
+        private static void RequireInputSystemActive()
         {
-            if (previousInputBehavior != null)
-                InputSystem.settings.editorInputBehaviorInPlayMode = previousInputBehavior.Value;
-
-            previousInputBehavior = null;
+#if !ENABLE_INPUT_SYSTEM
+            Assert.Ignore("Active Input Handling is the old Input Manager only, so the player loop reads no Input System event.");
+#endif
         }
 
-        /// <summary>
-        /// Probes the raw house pattern with no tool code in the way, so a gamepad assertion can tell
-        /// "the tool is wrong" from "the Input System will not route this here". In the editor it can
-        /// drop input for devices that respect Game View focus, and a batchmode run has no Game View at
-        /// all, so the focus rule is lifted first and restored in TearDown.
-        /// </summary>
-        /// <summary>
-        /// Under the default PointersAndKeyboardsRespectGameViewFocus, Unity resets pointer devices
-        /// every frame when no Game View has focus - which is the normal case for a run driven from
-        /// outside the editor. An injected press survives the tick it was written in and nothing
-        /// after it, so anything that spans frames has to lift the rule first.
-        /// </summary>
-        private void LiftGameViewFocusRule()
+        private static IEnumerable<object> Frames(int count)
         {
-            previousInputBehavior = InputSystem.settings.editorInputBehaviorInPlayMode;
-            InputSystem.settings.editorInputBehaviorInPlayMode =
-                InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
-        }
-
-        private void RequireWorkingGamepadInjection()
-        {
-            LiftGameViewFocusRule();
-
-            var gamepad = InputSystem.GetDevice<Gamepad>() ?? InputSystem.AddDevice<Gamepad>();
-            WriteSouth(gamepad, 1f);
-            var landed = gamepad.buttonSouth.isPressed;
-            WriteSouth(gamepad, 0f);
-
-            if (!landed)
+            var target = Time.frameCount + count;
+            var giveUp = EditorApplication.timeSinceStartup + 10;
+            while (Time.frameCount < target && EditorApplication.timeSinceStartup < giveUp)
             {
-                Assert.Ignore("Raw Input System state events do not reach a synthetic Gamepad here: batchmode " +
-                              $"has no Game View to route device input to (wrote to id={gamepad.deviceId}, " +
-                              $"added={gamepad.added}, enabled={gamepad.enabled}). simulate_touch and " +
-                              "simulate_key_press do land, and their own tests cover the injection path.");
-            }
-        }
-
-        /// <summary>
-        /// The pointer counterpart of <see cref="RequireWorkingGamepadInjection"/>, and the same
-        /// question: is the device unreachable here, or is the tool wrong? Under the default
-        /// PointersAndKeyboardsRespectGameViewFocus, Unity resets pointer devices every frame when no
-        /// Game View has focus, and a batchmode run has no Game View at all - so an injected pointer
-        /// is gone before the player loop samples it and nothing spanning frames can be asserted.
-        /// Lifting the rule instead is not an option here: it routes the real mouse of whoever runs
-        /// the editor into the same device these tests read.
-        /// </summary>
-        private static void RequirePointersRoutedToAGameView()
-        {
-            if (Application.isBatchMode)
-            {
-                Assert.Ignore("A batchmode run has no Game View to route pointer input to, so an injected " +
-                              "mouse or touch is reset before the player loop reads it. The single-tick " +
-                              "assertions above still cover the injection path itself.");
-            }
-        }
-
-        /// <summary>
-        /// The second half of <see cref="RequirePointersRoutedToAGameView"/>: batchmode is not the only place the
-        /// player loop never sees the pointer. An editor that is not in the foreground does not tick Play Mode
-        /// (runInBackground is off) or resets pointer devices because no Game View has focus, and the sampler then
-        /// records no frame with the button down. Nothing spanning frames can be asserted in that state, and it
-        /// says nothing about the tool, so it is inconclusive rather than a failure.
-        /// </summary>
-        private static void IgnoreWhenThePlayerLoopNeverSawThePointerDown(System.Collections.Generic.ICollection<float> down, string diag)
-        {
-            if (down.Count == 0)
-            {
-                Assert.Ignore("The player loop never sampled the pointer with the button down: the editor is not in " +
-                              "the foreground, so Play Mode is not ticking or pointer devices are reset for lack of " +
-                              "Game View focus. " + diag);
-            }
-        }
-
-        private static void WriteSouth(Gamepad gamepad, float value)
-        {
-            using (StateEvent.From(gamepad, out var eventPtr))
-            {
-                gamepad.buttonSouth.WriteValueIntoEvent(value, eventPtr);
-                InputSystem.QueueEvent(eventPtr);
+                EditorApplication.QueuePlayerLoopUpdate();
+                yield return null;
             }
 
-            InputSystem.Update();
+            if (Time.frameCount < target)
+                Assert.Ignore("Play Mode is not ticking here, so the player loop reads no input.");
         }
 
-        private static string Diagnose(string answer)
+        [Test]
+        public void LiftedFocusRulesGoBackToWhatTheyWere()
         {
-            var gamepad = Gamepad.current;
-            return $"tool said [{answer}]; devices=[{string.Join(", ", InputSystem.devices.Select(d => d.name))}]; " +
-                   $"south={gamepad?.buttonSouth.ReadValue()}; leftTrigger={gamepad?.leftTrigger.ReadValue()}; " +
-                   $"leftStick={gamepad?.leftStick.ReadValue()}; updateMode={InputSystem.settings.updateMode}";
+            var settings = InputSystem.settings;
+            var behavior = settings.editorInputBehaviorInPlayMode;
+            var background = settings.backgroundBehavior;
+            try
+            {
+                settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.PointersAndKeyboardsRespectGameViewFocus;
+                settings.backgroundBehavior = InputSettings.BackgroundBehavior.ResetAndDisableNonBackgroundDevices;
+
+                InputSimulationFunctions.LiftFocusRules();
+                InputSimulationFunctions.LiftFocusRules();
+                Assert.AreEqual(InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView, settings.editorInputBehaviorInPlayMode);
+                Assert.AreEqual(InputSettings.BackgroundBehavior.IgnoreFocus, settings.backgroundBehavior);
+
+                InputSimulationFunctions.RestoreFocusRules();
+                Assert.AreEqual(InputSettings.EditorInputBehaviorInPlayMode.PointersAndKeyboardsRespectGameViewFocus, settings.editorInputBehaviorInPlayMode);
+                Assert.AreEqual(InputSettings.BackgroundBehavior.ResetAndDisableNonBackgroundDevices, settings.backgroundBehavior);
+            }
+            finally
+            {
+                InputSimulationFunctions.RestoreFocusRules();
+                settings.editorInputBehaviorInPlayMode = behavior;
+                settings.backgroundBehavior = background;
+            }
         }
 
         // Everything below enters Play Mode, because the injection itself is the part that cannot be
         // checked any other way: outside Play Mode every one of these tools returns PLAY_MODE_REQUIRED
         // before touching a device, so an Edit Mode assertion proves only that the guard works.
         [UnityTest]
+        public IEnumerator SimulateKeyPress_IsAPressThisFrameForTheGame()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var sampler = Sampler();
+
+            InputSimulationFunctions.SimulateKeyPress("space");
+            foreach (var step in Frames(8))
+                yield return step;
+
+            Assert.AreEqual(1, sampler.SpacePresses, "the game has to see wasPressedThisFrame in exactly one frame");
+
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator SimulateKeyPress_ReachesTheGameWithoutFocusAndPutsTheRulesBack()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var behavior = InputSystem.settings.editorInputBehaviorInPlayMode;
+            var background = InputSystem.settings.backgroundBehavior;
+            var sampler = Sampler();
+
+            InputSimulationFunctions.SimulateKeyPress("w", action: "press");
+            InputSimulationFunctions.SimulateKeyPress("a", action: "press");
+            Assert.AreEqual(InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView,
+                InputSystem.settings.editorInputBehaviorInPlayMode);
+            Assert.AreEqual(InputSettings.BackgroundBehavior.IgnoreFocus, InputSystem.settings.backgroundBehavior);
+
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.IsTrue(sampler.W, "the second press of one tick must not release the first");
+            Assert.IsTrue(sampler.A);
+
+            InputSimulationFunctions.SimulateKeyPress("w", action: "release");
+            InputSimulationFunctions.SimulateKeyPress("a", action: "release");
+            foreach (var step in Frames(8))
+                yield return step;
+
+            Assert.IsFalse(sampler.W || sampler.A);
+            Assert.AreEqual(behavior, InputSystem.settings.editorInputBehaviorInPlayMode);
+            Assert.AreEqual(background, InputSystem.settings.backgroundBehavior);
+
+            yield return new ExitPlayMode();
+        }
+
+        // No player frame reads anything while paused, so a step that waits for one only runs into its give-up.
+        [UnityTest]
+        public IEnumerator SimulateMouseDrag_WhilePausedTakesItsDurationAndNoLonger()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            EditorApplication.isPaused = true;
+
+            var startedAt = EditorApplication.timeSinceStartup;
+            var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 1f);
+            while (!drag.IsCompleted)
+                yield return null;
+            var elapsed = EditorApplication.timeSinceStartup - startedAt;
+            EditorApplication.isPaused = false;
+
+            StringAssert.Contains("paused", drag.Result);
+            // Waiting out the give-up on each of the 30 steps takes over 15 s.
+            Assert.Less(elapsed, 8d, drag.Result);
+
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator SimulateTouch_DrivesARealTouchscreenDeviceUpAndDown()
         {
+            RequireInputSystemActive();
             yield return new EnterPlayMode();
+            var sampler = Sampler();
 
             InputSimulationFunctions.SimulateTouch(120, 140, "press");
             Assert.IsNotNull(Touchscreen.current, "the tool is expected to add a Touchscreen when none exists");
-            Assert.IsTrue(Touchscreen.current.primaryTouch.press.isPressed, "a press should leave the touch down");
-            Assert.AreEqual(120f, Touchscreen.current.primaryTouch.position.ReadValue().x, 1f);
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.IsTrue(sampler.TouchDown.Last(), "a press should leave the touch down");
+            Assert.AreEqual(120f, sampler.TouchX.Last(), 1f);
 
             InputSimulationFunctions.SimulateTouch(120, 140, "release");
-            Assert.IsFalse(Touchscreen.current.primaryTouch.press.isPressed, "a release should lift it");
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.IsFalse(sampler.TouchDown.Last(), "a release should lift it");
 
-            RequirePointersRoutedToAGameView();
-
-            var probe = new GameObject("KwTouchSwipeProbe");
-            var sampler = probe.AddComponent<InputSampler>();
-
+            sampler.TouchDown.Clear();
+            sampler.TouchX.Clear();
             var swipe = InputSimulationFunctions.SimulateTouchDrag(20, 20, 200, 240);
             while (!swipe.IsCompleted)
                 yield return null;
@@ -243,15 +286,9 @@ namespace KitWright.Editor.Tests
 
             var down = WhileDown(sampler.TouchDown, sampler.TouchX).ToList();
             var diag = $"downSamples=[{string.Join(",", down)}] tool=[{swipe.Result}]";
-            UnityEngine.Object.DestroyImmediate(probe);
 
             StringAssert.Contains("swiped", swipe.Result);
-            IgnoreWhenThePlayerLoopNeverSawThePointerDown(down, diag);
 
-            // Sampled from the player loop, because that is the only place the answer is real: read
-            // from the test body instead, the device reports the finger up on the very next frame
-            // while the running game still sees it held.
-            //
             // Every phase used to be queued inside one editor tick, so a game got the whole swipe in
             // a single frame - one pointer position, never the press at the source. Spreading the
             // steps over frames is what these samples prove.
@@ -274,38 +311,26 @@ namespace KitWright.Editor.Tests
         [UnityTest]
         public IEnumerator SimulateMouseDrag_LetsTheButtonGoAndSpendsTheDurationItWasGiven()
         {
+            RequireInputSystemActive();
             yield return new EnterPlayMode();
-
-            RequirePointersRoutedToAGameView();
-
-            var probe = new GameObject("KwMouseDragProbe");
-            var sampler = probe.AddComponent<InputSampler>();
+            var sampler = Sampler();
 
             var startedAt = EditorApplication.timeSinceStartup;
             var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 0.4f);
             while (!drag.IsCompleted)
                 yield return null;
-            // One more frame, so the release itself reaches the player loop before it is read.
-            yield return null;
+            // One more frame, so the release itself is sampled before it is read.
+            foreach (var step in Frames(1))
+                yield return step;
 
             var elapsed = EditorApplication.timeSinceStartup - startedAt;
             var down = WhileDown(sampler.MouseDown, sampler.MouseX).ToList();
             var diag = $"downSamples=[{string.Join(",", down)}] elapsed={elapsed:F3} " +
                        $"lastDown={sampler.MouseDown.LastOrDefault()} lastX={sampler.MouseX.LastOrDefault()} " +
                        $"tool=[{drag.Result}]";
-            UnityEngine.Object.DestroyImmediate(probe);
 
-            IgnoreWhenThePlayerLoopNeverSawThePointerDown(down, diag);
-
-            // Sampled from the player loop: read from the test body instead, the device reports the
-            // button up on the very next frame while the running game still sees it held.
             Assert.IsFalse(sampler.MouseDown.Last(), "a finished drag must not leave the button held. " + diag);
             Assert.AreEqual(200f, sampler.MouseX.Last(), 1f, "the pointer ends where it was sent. " + diag);
-
-            // uGUI reads the pointer in EventSystem.Update(), which does not run between two
-            // InputSystem.Update() calls inside one editor tick. Queued that way the press, the whole
-            // path and the release all arrive at the end point, so a drag handler sees one position
-            // and never the press at the source.
             Assert.Greater(down.Distinct().Count(), 2,
                 "the pointer has to move across frames while the button is down, not jump once. " + diag);
             Assert.Less(down.First(), 60f, "the drag is seen starting near the source. " + diag);
@@ -319,23 +344,24 @@ namespace KitWright.Editor.Tests
         [UnityTest]
         public IEnumerator SimulateGamepad_KeepsAHeldButtonWhileTheStickMoves()
         {
+            RequireInputSystemActive();
             yield return new EnterPlayMode();
-
-            RequireWorkingGamepadInjection();
+            var sampler = Sampler();
 
             var pressAnswer = InputSimulationFunctions.SimulateGamepad("south", "press");
             Assert.IsNotNull(Gamepad.current, $"the tool is expected to add a Gamepad when none exists; it said [{pressAnswer}]");
-            Assert.IsTrue(Gamepad.current.buttonSouth.isPressed, Diagnose(pressAnswer));
-
-            // The regression this merge exists for: a gamepad state event carries the whole device, so
-            // a partial update that did not read the device first would release the held button here.
+            // Same tick: a partial update must not release what the game has not even read yet.
             InputSimulationFunctions.SimulateGamepad(button: null, left_stick_x: 1f);
-            Assert.IsTrue(Gamepad.current.buttonSouth.isPressed, "moving a stick must not release a held button");
-            Assert.Greater(Gamepad.current.leftStick.ReadValue().x, 0.5f);
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.IsTrue(sampler.South, "moving a stick must not release a held button");
+            Assert.Greater(sampler.StickX, 0.5f);
 
             InputSimulationFunctions.SimulateGamepad("south", "release");
-            Assert.IsFalse(Gamepad.current.buttonSouth.isPressed);
-            Assert.Greater(Gamepad.current.leftStick.ReadValue().x, 0.5f, "releasing a button must not centre the stick");
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.IsFalse(sampler.South);
+            Assert.Greater(sampler.StickX, 0.5f, "releasing a button must not centre the stick");
 
             yield return new ExitPlayMode();
         }
@@ -343,24 +369,28 @@ namespace KitWright.Editor.Tests
         [UnityTest]
         public IEnumerator SimulateGamepad_MovesTheAnalogTriggerAndNotTheDpad()
         {
+            RequireInputSystemActive();
             yield return new EnterPlayMode();
-
-            RequireWorkingGamepadInjection();
+            var sampler = Sampler();
 
             var answer = InputSimulationFunctions.SimulateGamepad(button: null, left_trigger: 1f, right_trigger: 0.5f);
+            foreach (var step in Frames(3))
+                yield return step;
 
-            Assert.Greater(Gamepad.current.leftTrigger.ReadValue(), 0.9f, Diagnose(answer));
-            Assert.AreEqual(0.5f, Gamepad.current.rightTrigger.ReadValue(), 0.05f, Diagnose(answer));
+            Assert.Greater(sampler.LeftTrigger, 0.9f, answer);
+            Assert.AreEqual(0.5f, sampler.RightTrigger, 0.05f, answer);
 
             // GamepadButton.LeftTrigger is 32, outside GamepadState's 32-bit mask, so writing it through
             // that bitmask would have folded it onto bit 0 - D-pad Up.
-            Assert.IsFalse(Gamepad.current.dpad.up.isPressed, "the trigger must not fold onto the D-pad");
-            Assert.IsFalse(Gamepad.current.dpad.down.isPressed);
+            Assert.IsFalse(sampler.DpadUp, "the trigger must not fold onto the D-pad");
+            Assert.IsFalse(sampler.DpadDown);
 
             // Named as a button it is a full press, and still not the D-pad.
             InputSimulationFunctions.SimulateGamepad("left_trigger", "press");
-            Assert.Greater(Gamepad.current.leftTrigger.ReadValue(), 0.9f);
-            Assert.IsFalse(Gamepad.current.dpad.up.isPressed, "the trigger must not fold onto the D-pad");
+            foreach (var step in Frames(3))
+                yield return step;
+            Assert.Greater(sampler.LeftTrigger, 0.9f);
+            Assert.IsFalse(sampler.DpadUp, "the trigger must not fold onto the D-pad");
 
             yield return new ExitPlayMode();
         }
