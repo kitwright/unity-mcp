@@ -44,6 +44,8 @@ namespace KitWright.Editor.Tools.Builtins
                     name,
                     hint = "Use a plain name: not empty, no folders, '..', ':', characters a file name cannot hold or a Windows device name (CON, NUL, COM1 ...)."
                 });
+            var tooLong = AssetFunctions.LongNameError($"Assets/{name}.asset");
+            if (tooLong != null) return tooLong;
             if (!(IsTerrainSize(width) && IsTerrainSize(length) && IsTerrainSize(height)))
                 return Response.Error("INVALID_SIZE", new
                 {

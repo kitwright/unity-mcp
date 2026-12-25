@@ -31,7 +31,8 @@ namespace KitWright.Editor.Tools.Builtins
             var fullPath = (givenPath.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase)
                     ? givenPath
                     : Path.Combine(givenPath, go.name + ".prefab")).Replace('\\', '/');
-            var refusal = AuthoringRoot.Refuse(ref fullPath, "save_path");
+            var refusal = AuthoringRoot.Refuse(ref fullPath, "save_path")
+                ?? AssetFunctions.LongNameError(fullPath);
             if (refusal != null) return refusal;
 
             string absolutePath;
@@ -265,7 +266,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_ARGUMENT", new { base_prefab_path, variant_path });
 
             var refusal = AuthoringRoot.Refuse(ref base_prefab_path, "base_prefab_path")
-                ?? AuthoringRoot.Refuse(ref variant_path, "variant_path");
+                ?? AuthoringRoot.Refuse(ref variant_path, "variant_path")
+                ?? AssetFunctions.LongNameError(variant_path);
             if (refusal != null) return refusal;
 
             string variantAbsolutePath;

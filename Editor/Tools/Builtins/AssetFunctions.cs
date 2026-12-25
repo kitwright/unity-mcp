@@ -288,21 +288,31 @@ namespace KitWright.Editor.Tools.Builtins
         internal static readonly char[] InvalidNameChars =
             Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\' }).Distinct().ToArray();
 
+        // A file name holds 255 and Unity adds ".meta"; past that it raises a modal dialog instead of failing.
+        private const int MaxNameLength = 250;
+
+        internal static string LongNameError(string path) =>
+            path != null && path.Split('/', '\\').Any(s => s.Length > MaxNameLength)
+                ? ToolResultFormatter.Error("INVALID_PATH", new { path },
+                    $"A file or folder name may hold at most {MaxNameLength} characters.")
+                : null;
+
         // Unity renames or hides an asset whose name has a leading or trailing dot or space or a
         // character a file name cannot hold, so the one that appears is not the one asked for.
         internal static bool IsValidAssetName(string name) =>
-            !string.IsNullOrEmpty(name) && name.Trim(' ', '.') == name && name.IndexOfAny(InvalidNameChars) < 0;
+            !string.IsNullOrEmpty(name) && name.Length <= MaxNameLength && name.Trim(' ', '.') == name &&
+            name.IndexOfAny(InvalidNameChars) < 0;
 
         // Unity skips a folder ending in '~' on import, so an asset saved inside one never shows up.
         internal static bool IsValidFolderName(string name) =>
             IsValidAssetName(name) && !name.EndsWith("~", StringComparison.Ordinal);
 
         private const string AssetPathHint =
-            "The path must be an asset under Assets/ or Packages/ (not those folders themselves), with no '..' segments.";
+            "The path must be an asset under Assets/ or Packages/ (not those folders themselves), with no '..' segments and no name over 250 characters.";
 
         private const string FolderPathHint =
             "save_path must be a folder under Assets/ with no '..' segments, and no folder or file name that starts or ends " +
-            "with a dot or space, ends with '~', or holds a character a file name cannot.";
+            "with a dot or space, ends with '~', is over 250 characters or holds a character a file name cannot.";
 
         // The one spelling that reaches Unity: forward slashes, no empty segments, no trailing '.' or
         // space (Windows drops them, so a check for ".meta" on the raw text would miss ".meta."). A path

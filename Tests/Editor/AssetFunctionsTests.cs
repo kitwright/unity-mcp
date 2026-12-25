@@ -231,5 +231,34 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("FILE_IN_THE_WAY", SceneFunctions.CreateNewScene("S", file + "/", additive: true));
             Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
         }
+
+        [Test]
+        public void ANameOver250Characters_IsRefusedBeforeUnitySeesIt()
+        {
+            var longName = new string('d', 251);
+            Assert.IsFalse(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{longName}", out _));
+            Assert.IsFalse(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{longName}/a.txt", out _));
+            Assert.IsTrue(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{new string('d', 250)}", out _));
+        }
+
+        [Test]
+        public void ALongNewName_IsRefused_ByTheToolsThatDoNotNormalizeTheirPath()
+        {
+            var longPath = $"{_folder}/{new string('d', 260)}.prefab";
+            var go = new GameObject("KwLongName");
+            try
+            {
+                var source = _folder + "/Source.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, source);
+
+                StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefab(go.name, longPath)));
+                StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefabVariant(source, longPath)));
+                StringAssert.Contains("250", SceneFunctions.CreateNewScene(new string('d', 260), _folder + "/", additive: true));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }

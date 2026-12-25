@@ -237,6 +237,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             var fullPath = System.IO.Path.Combine(save_path, name + ".unity").Replace('\\', '/');
             PathSafety.ResolveProjectPath(fullPath);
+            var tooLong = AssetFunctions.LongNameError(fullPath);
+            if (tooLong != null)
+                return tooLong;
 
             // Saving over an existing scene asset keeps its GUID, so the build list and every
             // SceneAsset reference would silently resolve to the new empty scene. Refuse before
