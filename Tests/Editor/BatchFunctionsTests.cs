@@ -441,6 +441,26 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator BatchExecute_RefusesArgumentsOutsideParams()
+        {
+            const string create = "{\"name\":\"create_game_object\",\"params\":{\"name\":\"kw-batch-misplaced\"}},";
+            var misplaced = new[]
+            {
+                "\"arguments\":{\"name\":\"kw-batch-misplaced\"}",
+                "\"Params\":{\"name\":\"kw-batch-misplaced\"}",
+                "\"params\":\"{\\\"name\\\":\\\"kw-batch-misplaced\\\"}\"",
+            };
+            foreach (var wrong in misplaced)
+            {
+                var batch = BatchFunctions.BatchExecute("[" + create + "{\"name\":\"create_game_object\"," + wrong + "}]");
+                yield return WaitForTask(batch);
+
+                Assert.AreEqual("INVALID_COMMAND", JObject.Parse(JsonConvert.SerializeObject(batch.Result))["code"].Value<string>(), wrong);
+                Assert.IsNull(GameObject.Find("kw-batch-misplaced"), "nothing ran, not even the well-formed command before it");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BatchExecute_PassesDollarTextThroughUntouched()
         {
             var batch = BatchFunctions.BatchExecute(

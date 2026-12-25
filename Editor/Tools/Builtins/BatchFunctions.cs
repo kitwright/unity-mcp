@@ -103,6 +103,21 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            // Ignoring a misplaced argument runs the tool on its defaults: close_prefab_stage would save a
+            // prefab the caller said to discard. Checked for every command before any of them runs.
+            for (int i = 0; i < parsed.Count; i++)
+            {
+                if (!(parsed[i] is JObject command))
+                    continue;
+
+                var unexpected = command.Properties().Select(p => p.Name)
+                    .Where(key => key != "name" && key != "params" && key != "id").ToArray();
+                var given = command["params"];
+                if (unexpected.Length > 0 || (given != null && given.Type != JTokenType.Object && given.Type != JTokenType.Null))
+                    return Response.Error("INVALID_COMMAND", new { index = i, name = names[i], unexpected },
+                        "A command is {\"name\", \"params\": {..}} plus an optional \"id\"; put the tool's arguments in an object under params. Nothing ran.");
+            }
+
             if (dryRun)
             {
                 var unknown = names.Select((n, at) => new { index = at, name = n })
