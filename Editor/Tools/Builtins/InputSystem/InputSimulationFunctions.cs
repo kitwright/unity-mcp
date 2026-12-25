@@ -402,9 +402,16 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        // Updating in FixedUpdate, the Input System has no update at timeScale 0, and an extra one leaves every event
+        // in the queue: it takes only those older than fixedUnscaledTime.
+        private static bool GameReadsNoInput() =>
+            InputSystem.settings.updateMode == InputSettings.UpdateMode.ProcessEventsInFixedUpdate && Time.timeScale == 0f;
+
         private static string InputHandlingError() =>
 #if ENABLE_INPUT_SYSTEM
-            null;
+            !GameReadsNoInput() ? null : ToolResultFormatter.ErrorMessage("INPUT_NOT_READ",
+                "This project's Input System updates in FixedUpdate and Time.timeScale is 0, so the game reads no input now, " +
+                "from a real device either. Raise it with set_time_scale; simulate_mouse_click works without it.");
 #else
             ToolResultFormatter.ErrorMessage("INPUT_SYSTEM_NOT_ACTIVE",
                 "Active Input Handling is the old Input Manager only, which simulated Input System events never reach. " +
@@ -478,15 +485,8 @@ namespace KitWright.Editor.Tools.Builtins
         // InputSystem.Update() from the editor tick is a frame of its own that no script ever runs in.
         private static void WakePlayerLoop()
         {
-            if (PlayerLoopSkipsInput())
-                InputSystem.Update();
-            else
-                EditorApplication.QueuePlayerLoopUpdate();
+            EditorApplication.QueuePlayerLoopUpdate();
         }
-
-        // No FixedUpdate runs at timeScale 0, so the player loop would never read an event.
-        private static bool PlayerLoopSkipsInput() =>
-            InputSystem.settings.updateMode == InputSettings.UpdateMode.ProcessEventsInFixedUpdate && Time.timeScale == 0f;
 
         // Held from the first event until everything is released and read.
         private static bool Lease(InputDevice device)
@@ -600,12 +600,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var tcs = new TaskCompletionSource<bool>();
             var read = inputUpdates + 1;
-            var frame = Time.frameCount;
             // A paused or stalled player loop must not keep the call from ever returning.
             var giveUp = EditorApplication.timeSinceStartup + seconds + 0.5;
             Schedule(seconds,
-                () => inputUpdates >= read || EditorApplication.isPaused ||
-                      (PlayerLoopSkipsInput() && Time.frameCount > frame) ||
+                () => inputUpdates >= read || EditorApplication.isPaused || GameReadsNoInput() ||
                       EditorApplication.timeSinceStartup >= giveUp || !EditorApplication.isPlaying,
                 () => tcs.TrySetResult(true));
             return tcs.Task;
@@ -615,11 +613,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             // The game has to have read the press before it is lifted, however short the hold.
             var read = inputUpdates + 2;
-            // Without input updates of its own the loop only shows the press to scripts, so count frames instead.
-            var frame = Time.frameCount + 2;
-            Schedule(seconds,
-                () => inputUpdates >= read || (PlayerLoopSkipsInput() && Time.frameCount >= frame) || !EditorApplication.isPlaying,
-                release);
+            Schedule(seconds, () => inputUpdates >= read || !EditorApplication.isPlaying, release);
         }
 
         // EditorApplication.update is the only tick a tool can schedule against while Play Mode runs.

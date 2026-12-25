@@ -17,6 +17,17 @@ namespace KitWright.Editor.Tests
 {
     public sealed class InputSimulationFunctionsTests
     {
+        // A failed test stops before its own ExitPlayMode, and the next one would run in the Play Mode it left.
+        [UnityTearDown]
+        public IEnumerator LeavePlayMode()
+        {
+            // Setting it opens the Game view, an error without a graphics device.
+            if (EditorApplication.isPaused)
+                EditorApplication.isPaused = false;
+            if (EditorApplication.isPlaying)
+                yield return new ExitPlayMode();
+        }
+
         [Test]
         public void FindGamepadButton_AcceptsTheSnakeCaseNamesTheToolAdvertises()
         {
@@ -240,7 +251,7 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator SimulateKeyPress_IsReleasedWithFixedUpdateInputAtTimeScaleZero()
+        public IEnumerator WithFixedUpdateInputTheToolsRefuseOnlyWhileTimeScaleIsZero()
         {
             RequireInputSystemActive();
             yield return new EnterPlayMode();
@@ -248,16 +259,19 @@ namespace KitWright.Editor.Tests
             var timeScale = Time.timeScale;
             try
             {
-                InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
                 Time.timeScale = 0f;
-                var sampler = Sampler();
-
-                InputSimulationFunctions.SimulateKeyPress("space");
+                StringAssert.Contains("tapped", InputSimulationFunctions.SimulateKeyPress("space"),
+                    "input read in Update does not need FixedUpdate to run");
                 foreach (var step in Frames(8))
                     yield return step;
 
-                Assert.IsTrue(sampler.SpaceSeen, "the game never saw the key down");
-                Assert.IsFalse(sampler.Space, "the tapped key is still held");
+                InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateKeyPress("space"));
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateKeyCombo("w,a"));
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240).Result);
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateTouch(10, 20));
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateTouchDrag(10, 20, 200, 240).Result);
+                StringAssert.Contains("INPUT_NOT_READ", InputSimulationFunctions.SimulateGamepad("south"));
             }
             finally
             {
@@ -269,7 +283,7 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator SimulateMouseDrag_WithFixedUpdateInputAtTimeScaleZeroDoesNotWaitOutEachStep()
+        public IEnumerator SimulateMouseDrag_ThatStopsFixedUpdateDoesNotWaitOutEachStep()
         {
             RequireInputSystemActive();
             yield return new EnterPlayMode();
@@ -278,18 +292,20 @@ namespace KitWright.Editor.Tests
             try
             {
                 InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
-                Time.timeScale = 0f;
+                Time.timeScale = 1f;
                 foreach (var step in Frames(2))
                     yield return step;
 
                 var startedAt = EditorApplication.timeSinceStartup;
                 var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 1f);
+                Time.timeScale = 0f;
                 while (!drag.IsCompleted)
                 {
                     EditorApplication.QueuePlayerLoopUpdate();
                     yield return null;
                 }
 
+                StringAssert.Contains("Mouse drag", drag.Result);
                 // Waiting out the give-up on each of the 30 steps takes over 15 s.
                 Assert.Less(EditorApplication.timeSinceStartup - startedAt, 8d, drag.Result);
             }
@@ -307,6 +323,8 @@ namespace KitWright.Editor.Tests
         public IEnumerator SimulateMouseDrag_WhilePausedTakesItsDurationAndNoLonger()
         {
             RequireInputSystemActive();
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("No graphics device: pausing opens the Game view, which logs an error without one.");
             yield return new EnterPlayMode();
             EditorApplication.isPaused = true;
 
