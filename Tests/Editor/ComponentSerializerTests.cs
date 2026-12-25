@@ -711,6 +711,45 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(asset);
             }
         }
+
+        private sealed class ExactValueFixture : ScriptableObject
+        {
+            public int Count;
+            public bool Flag;
+            public Vector2 Offset;
+            public Vector2Int Cell;
+        }
+
+        // Each of these was stored as something else (2, (1,2), true) and reported as written.
+        [Test]
+        public void WriteProperties_AValueTheFieldCannotHoldExactlyIsRefused()
+        {
+            var asset = ScriptableObject.CreateInstance<ExactValueFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Count"": 1.7, ""Flag"": 2, ""Offset"": [1,2,3], ""Cell"": {""x"": 1.5, ""y"": 0}}"));
+
+                Assert.IsTrue(results.All(r => !r.Success), "every one of the four values has to be refused");
+                Assert.AreEqual(0, asset.Count);
+                Assert.IsFalse(asset.Flag);
+                Assert.AreEqual(Vector2.zero, asset.Offset);
+                Assert.AreEqual(Vector2Int.zero, asset.Cell);
+
+                results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Count"": 3.0, ""Flag"": 1, ""Offset"": {""x"": 1, ""y"": 2}, ""Cell"": [4, 5]}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(3, asset.Count);
+                Assert.IsTrue(asset.Flag);
+                Assert.AreEqual(new Vector2(1f, 2f), asset.Offset);
+                Assert.AreEqual(new Vector2Int(4, 5), asset.Cell);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
     }
 
     internal sealed class ScriptableObjectReadProbe : ScriptableObject

@@ -261,16 +261,16 @@ namespace KitWright.Editor.Tools.Helpers
             switch (p.numericType)
             {
                 case SerializedPropertyNumericType.UInt32:
-                    p.uintValue = unchecked((uint)value.ToObject<long>());
+                    p.uintValue = unchecked((uint)Whole(value).ToObject<long>());
                     break;
                 case SerializedPropertyNumericType.UInt64:
-                    p.ulongValue = ToUnsigned64(value);
+                    p.ulongValue = ToUnsigned64(Whole(value));
                     break;
                 case SerializedPropertyNumericType.Int64:
-                    p.longValue = value.ToObject<long>();
+                    p.longValue = Whole(value).ToObject<long>();
                     break;
                 default:
-                    p.intValue = value.ToObject<int>();
+                    p.intValue = Whole(value).ToObject<int>();
                     break;
             }
         }
@@ -300,7 +300,7 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.Integer:
                         WriteInteger(p, value); return true;
                     case SerializedPropertyType.Boolean:
-                        p.boolValue = value.ToObject<bool>(); return true;
+                        p.boolValue = ToBool(value); return true;
                     case SerializedPropertyType.Float:
                         // A double field is also SerializedPropertyType.Float, and floatValue rounds
                         // it on the way in: 16777217 was stored as 16777216 and reported as written.
@@ -312,7 +312,7 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.String:
                         p.stringValue = value.ToObject<string>() ?? string.Empty; return true;
                     case SerializedPropertyType.LayerMask:
-                        p.intValue = value.ToObject<int>(); return true;
+                        p.intValue = Whole(value).ToObject<int>(); return true;
                     case SerializedPropertyType.Vector2:
                         if (TryParseVector(value, 2, out var v2arr))
                         { p.vector2Value = new Vector2(v2arr[0], v2arr[1]); return true; }
@@ -336,11 +336,11 @@ namespace KitWright.Editor.Tools.Helpers
                         break;
                     case SerializedPropertyType.Vector2Int:
                         if (TryParseVector(value, 2, out var v2int))
-                        { p.vector2IntValue = new Vector2Int(Mathf.RoundToInt(v2int[0]), Mathf.RoundToInt(v2int[1])); return true; }
+                        { p.vector2IntValue = new Vector2Int(ToWhole(v2int[0]), ToWhole(v2int[1])); return true; }
                         break;
                     case SerializedPropertyType.Vector3Int:
                         if (TryParseVector(value, 3, out var v3int))
-                        { p.vector3IntValue = new Vector3Int(Mathf.RoundToInt(v3int[0]), Mathf.RoundToInt(v3int[1]), Mathf.RoundToInt(v3int[2])); return true; }
+                        { p.vector3IntValue = new Vector3Int(ToWhole(v3int[0]), ToWhole(v3int[1]), ToWhole(v3int[2])); return true; }
                         break;
                     case SerializedPropertyType.Enum:
                         // The read side answers {name, value}; handing that straight back was refused
@@ -376,14 +376,14 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.ObjectReference:
                         return TryWriteObjectReference(p, value, out error);
                     case SerializedPropertyType.ArraySize:
-                        p.arraySize = value.ToObject<int>(); return true;
+                        p.arraySize = Whole(value).ToObject<int>(); return true;
                     default:
                         if (p.isArray && value is JArray arr)
                             return TryWriteArray(p, arr, out error);
                         error = $"Unsupported property type {p.propertyType}";
                         return false;
                 }
-                error = $"Could not parse value for {p.propertyType}: {value.Type}";
+                error = $"Could not parse value for {p.propertyType}: {value.Type}; expected {Expected(p.propertyType)}.";
                 return false;
             }
             catch (Exception ex)
@@ -541,14 +541,15 @@ namespace KitWright.Editor.Tools.Helpers
         private static bool TryParseVector(JToken value, int dims, out float[] components)
         {
             components = null;
-            if (value is JArray arr && arr.Count >= dims)
+            // Extra members were dropped and the write still reported success.
+            if (value is JArray arr && arr.Count == dims)
             {
                 components = new float[dims];
                 for (int i = 0; i < dims; i++)
                     components[i] = ToFiniteFloat(arr[i]);
                 return true;
             }
-            if (value is JObject obj)
+            if (value is JObject obj && obj.Count == dims)
             {
                 components = new float[dims];
                 string[] keys = { "x", "y", "z", "w" };
@@ -562,6 +563,41 @@ namespace KitWright.Editor.Tools.Helpers
             }
             return false;
         }
+
+        private static string Expected(SerializedPropertyType type)
+        {
+            switch (type)
+            {
+                case SerializedPropertyType.Vector2:
+                case SerializedPropertyType.Vector2Int: return "{x,y} or [x,y]";
+                case SerializedPropertyType.Vector3:
+                case SerializedPropertyType.Vector3Int: return "{x,y,z} or [x,y,z]";
+                case SerializedPropertyType.Vector4: return "{x,y,z,w} or [x,y,z,w]";
+                case SerializedPropertyType.Quaternion: return "{x,y,z} Euler angles or {x,y,z,w}";
+                case SerializedPropertyType.Color: return "{r,g,b,a}";
+                case SerializedPropertyType.Rect: return "{x,y,width,height}";
+                case SerializedPropertyType.Enum: return "a name or a number";
+                default: return "another JSON type";
+            }
+        }
+
+        // ToObject<int> rounds 1.7 to 2 and ToObject<bool> takes any non-zero number: a value nobody sent
+        // was stored and reported as written.
+        private static JToken Whole(JToken token) =>
+            token.Type == JTokenType.Float && token.Value<double>() % 1 != 0
+                ? throw new ArgumentException($"'{token}' is not a whole number.")
+                : token;
+
+        private static int ToWhole(float component) =>
+            component % 1 == 0
+                ? checked((int)component)
+                : throw new ArgumentException($"'{component}' is not a whole number.");
+
+        private static bool ToBool(JToken token) =>
+            token.Type == JTokenType.Float ||
+            token.Type == JTokenType.Integer && token.ToString() != "0" && token.ToString() != "1"
+                ? throw new ArgumentException($"'{token}' is not a boolean: pass true or false.")
+                : token.ToObject<bool>();
 
         // NaN and Infinity arrive as JSON literals or as the strings "NaN"/"Infinity", and ToObject<float>
         // takes all of them. Unity stores them without complaint and a transform or light is then
@@ -645,15 +681,22 @@ namespace KitWright.Editor.Tools.Helpers
         private static object ConvertJTokenToType(JToken token, Type targetType)
         {
             if (targetType == typeof(string)) return token.ToObject<string>();
-            if (targetType == typeof(int)) return token.ToObject<int>();
-            if (targetType == typeof(long)) return token.ToObject<long>();
+            if (targetType == typeof(int)) return Whole(token).ToObject<int>();
+            if (targetType == typeof(long)) return Whole(token).ToObject<long>();
             if (targetType == typeof(float)) return ToFiniteFloat(token);
             if (targetType == typeof(double)) return ToFiniteDouble(token);
-            if (targetType == typeof(bool)) return token.ToObject<bool>();
+            if (targetType == typeof(bool)) return ToBool(token);
             if (targetType.IsEnum) return Enum.Parse(targetType, token.ToObject<string>(), ignoreCase: true);
-            if (targetType == typeof(Vector2) && TryParseVector(token, 2, out var v2)) return new Vector2(v2[0], v2[1]);
-            if (targetType == typeof(Vector3) && TryParseVector(token, 3, out var v3)) return new Vector3(v3[0], v3[1], v3[2]);
-            if (targetType == typeof(Vector4) && TryParseVector(token, 4, out var v4)) return new Vector4(v4[0], v4[1], v4[2], v4[3]);
+            // Refused here: ToObject below would zero a missing member and drop an extra one.
+            if (targetType == typeof(Vector2))
+                return TryParseVector(token, 2, out var v2) ? new Vector2(v2[0], v2[1])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector2)}.");
+            if (targetType == typeof(Vector3))
+                return TryParseVector(token, 3, out var v3) ? new Vector3(v3[0], v3[1], v3[2])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector3)}.");
+            if (targetType == typeof(Vector4))
+                return TryParseVector(token, 4, out var v4) ? new Vector4(v4[0], v4[1], v4[2], v4[3])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector4)}.");
             if (typeof(UnityEngine.Object).IsAssignableFrom(targetType))
             {
                 string id = null;
