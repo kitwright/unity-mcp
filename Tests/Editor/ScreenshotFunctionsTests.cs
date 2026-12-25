@@ -55,8 +55,8 @@ namespace KitWright.Editor.Tests
             private void OnGUI() => UnityEditor.EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), Fill);
         }
 
-        [Test]
-        public void CaptureEditorWindow_WithoutFocus_CapturesAHiddenTabAndGivesTheTabBack()
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator CaptureEditorWindow_WithoutFocus_CapturesAHiddenTabAndGivesTheTabBack()
         {
             if (Application.isBatchMode || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
                 Assert.Ignore("No window is drawn here.");
@@ -74,11 +74,24 @@ namespace KitWright.Editor.Tests
                 front.Fill = Color.red;
                 front.ShowTab();
 
+                // A window just made is grabbed as black until the editor has presented it, some ticks later.
+                image = new Texture2D(2, 2);
+                var until = DateTime.UtcNow.AddSeconds(10);
+                do
+                {
+                    yield return null;
+                    ScreenshotFunctions.CaptureEditorWindow("KwShownTab", save_to_file: true, output_path: Relative);
+                    if (File.Exists(path))
+                        image.LoadImage(File.ReadAllBytes(path));
+                } while (image.GetPixel(image.width / 2, image.height / 2).maxColorComponent < 0.1f && DateTime.UtcNow < until);
+
+                if (image.GetPixel(image.width / 2, image.height / 2).maxColorComponent < 0.1f)
+                    Assert.Ignore("There is no rendered view of a new window here.");
+
                 var answer = ScreenshotFunctions.CaptureEditorWindow("KwHiddenTab", save_to_file: true,
                     output_path: Relative, focus: false);
 
                 Assert.IsTrue(File.Exists(path), answer);
-                image = new Texture2D(2, 2);
                 image.LoadImage(File.ReadAllBytes(path));
                 AssertGreen(image.GetPixel(image.width / 2, image.height / 2));
                 var host = typeof(UnityEditor.EditorWindow)
@@ -86,6 +99,19 @@ namespace KitWright.Editor.Tests
                 Assert.AreSame(front, host.GetType()
                     .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .GetValue(host), "the selected tab has to be given back");
+
+                // Each switch of tab, asked for or not: the grab must not hand back the tab painted before it.
+                foreach (var (title, focus, green) in new[]
+                         { ("KwShownTab", true, false), ("KwHiddenTab", true, true), ("KwShownTab", false, false), ("KwHiddenTab", false, true) })
+                {
+                    answer = ScreenshotFunctions.CaptureEditorWindow(title, save_to_file: true, output_path: Relative, focus: focus);
+                    image.LoadImage(File.ReadAllBytes(path));
+                    var middle = image.GetPixel(image.width / 2, image.height / 2);
+                    if (green)
+                        AssertGreen(middle);
+                    else
+                        AssertRed(middle);
+                }
             }
             finally
             {

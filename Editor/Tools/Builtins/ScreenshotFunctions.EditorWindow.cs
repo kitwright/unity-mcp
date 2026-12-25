@@ -80,10 +80,13 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 if (selected != null && selected != target)
-                {
                     target.ShowTab();
-                    TryRepaintNow(target);
-                }
+
+                // A grab can hand back an older buffer of the swapchain, which after a tab switch shows another window:
+                // one repaint for each of its buffers.
+                TryRepaintNow(target);
+                TryRepaintNow(target);
+                TryRepaintNow(target);
 
                 // Read after the swap: a hidden tab can hold a stale size.
                 var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
