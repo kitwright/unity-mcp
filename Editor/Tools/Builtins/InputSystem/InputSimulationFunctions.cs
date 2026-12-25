@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 using UnityEngine;
@@ -32,6 +34,11 @@ namespace KitWright.Editor.Tools.Builtins
         private static int inputUpdates;
         private static int idleFrom;
         private static bool leased;
+
+        // One gesture at a time per pointer: two on one interleave into a path neither call asked for. Two touch ids
+        // stay independent, which is how a pinch is made.
+        private static readonly SemaphoreSlim MouseDragGate = new SemaphoreSlim(1, 1);
+        private static readonly Dictionary<int, SemaphoreSlim> TouchDragGates = new Dictionary<int, SemaphoreSlim>();
 
         [Description("Simulate keyboard input in Play Mode. Queues key events that the Unity Input System will process. Supports key names like W, A, S, D, Space, LeftShift, E, Q, and number keys. " +
                      "action=press with a duration holds the key that long and then releases it; without one it stays down until action=release.")]
@@ -146,6 +153,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (buttonError != null)
                 return buttonError;
 
+            await MouseDragGate.WaitAsync(RequestCancellation.EntryToken);
             try
             {
                 var mouse = EnsureMouse();
@@ -187,6 +195,10 @@ namespace KitWright.Editor.Tools.Builtins
             catch (Exception ex)
             {
                 return ToolResultFormatter.Exception(ex);
+            }
+            finally
+            {
+                MouseDragGate.Release();
             }
         }
 
@@ -259,6 +271,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (handlingError != null)
                 return handlingError;
 
+            if (!TouchDragGates.TryGetValue(touch_id, out var gate))
+                TouchDragGates[touch_id] = gate = new SemaphoreSlim(1, 1);
+
+            await gate.WaitAsync(RequestCancellation.EntryToken);
             try
             {
                 var touchscreen = EnsureDevice<Touchscreen>();
@@ -298,6 +314,10 @@ namespace KitWright.Editor.Tools.Builtins
             catch (Exception ex)
             {
                 return ToolResultFormatter.Exception(ex);
+            }
+            finally
+            {
+                gate.Release();
             }
         }
 

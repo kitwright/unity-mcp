@@ -342,6 +342,26 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator SimulateMouseDrag_TwoAtOnceRunOneAfterTheOther()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var sampler = Sampler();
+
+            var first = InputSimulationFunctions.SimulateMouseDrag(10, 20, 100, 20, 0.2f);
+            var second = InputSimulationFunctions.SimulateMouseDrag(200, 20, 300, 20, 0.2f);
+            while (!first.IsCompleted || !second.IsCompleted)
+                yield return null;
+            foreach (var step in Frames(1))
+                yield return step;
+
+            var presses = sampler.MouseDown.Where((down, i) => down && (i == 0 || !sampler.MouseDown[i - 1])).Count();
+            Assert.AreEqual(2, presses, "each gesture has its own press and release");
+
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator SimulateGamepad_KeepsAHeldButtonWhileTheStickMoves()
         {
             RequireInputSystemActive();
