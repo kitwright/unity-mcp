@@ -1,5 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using System.Collections.Generic;
+using System.Reflection;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 
@@ -19,6 +21,7 @@ namespace KitWright.Editor.Tools.Builtins
             // PerformUndo returns nothing; the event is the only word on what, if anything, was reverted.
             string undoName = null;
             var stepped = false;
+            var wasEmpty = IsStackEmpty(redo);
             UnityEditor.Undo.UndoRedoEventCallback record = (in UndoRedoInfo info) =>
             {
                 stepped = true;
@@ -36,7 +39,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var verb = redo ? "redo" : "undo";
-            if (!stepped)
+            if (!stepped || wasEmpty)
                 return Response.Error(redo ? "NOTHING_TO_REDO" : "NOTHING_TO_UNDO", new { performed = false },
                     $"The {verb} stack is empty; nothing changed.");
 
@@ -46,6 +49,21 @@ namespace KitWright.Editor.Tools.Builtins
                 undoName,
                 currentGroupName = UnityEditor.Undo.GetCurrentGroupName()
             });
+        }
+
+        // Unity 2022.3 raises undoRedoEvent, with the previous step's name, for an empty stack too.
+        private static bool IsStackEmpty(bool redo)
+        {
+            var getRecords = typeof(UnityEditor.Undo).GetMethod("GetRecords",
+                BindingFlags.Static | BindingFlags.NonPublic, null,
+                new[] { typeof(List<string>), typeof(List<string>) }, null);
+            if (getRecords == null)
+                return false;
+
+            var undoRecords = new List<string>();
+            var redoRecords = new List<string>();
+            getRecords.Invoke(null, new object[] { undoRecords, redoRecords });
+            return (redo ? redoRecords : undoRecords).Count == 0;
         }
 
         [Description("Read the current state of the Editor's undo stack (top group name and index). NOTE: this reflects the shared Editor's global undo stack, which includes whatever the user last did too; use with care.")]
