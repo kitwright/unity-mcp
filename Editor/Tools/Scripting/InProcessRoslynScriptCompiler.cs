@@ -186,8 +186,15 @@ namespace KitWright.Editor.Tools.Scripting
             return ScriptCompilationResult.Success(CompilerName, load ? Assembly.Load(emitted) : null, warnings);
         }
 
-        internal static string DefaultRoslynDirectory() =>
-            Path.Combine(EditorApplication.applicationContentsPath, "MonoBleedingEdge", "lib", "mono", "4.5");
+        internal static string DefaultRoslynDirectory() => RoslynDirectoryIn(RoslynCscScriptCompiler.GetUnityToolRoots());
+
+        // Some Editors keep MonoBleedingEdge under Resources/Scripting; looked for only at the top, every
+        // snippet there went to the slower csc process.
+        internal static string RoslynDirectoryIn(IEnumerable<string> toolRoots)
+        {
+            var candidates = toolRoots.Select(root => Path.Combine(root, "MonoBleedingEdge", "lib", "mono", "4.5")).ToList();
+            return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
+        }
 
         internal struct Diagnostic
         {

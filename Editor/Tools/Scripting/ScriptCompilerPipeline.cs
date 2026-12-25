@@ -601,7 +601,7 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        private static IEnumerable<string> GetUnityToolRoots()
+        internal static IEnumerable<string> GetUnityToolRoots()
         {
             var roots = new List<string>();
             var applicationContentsPath = EditorApplication.applicationContentsPath;
