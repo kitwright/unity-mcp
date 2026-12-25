@@ -106,6 +106,31 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void TheFolderWatchGoesOnAfterAChangeThatThrows()
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                using (var watch = new WindowsFolderWatch(folder))
+                {
+                    File.WriteAllText(Path.Combine(folder, "a.txt"), "");
+                    var complete = true;
+                    for (var i = 0; complete && i < 500; i++, Thread.Sleep(10))
+                        complete = watch.Read((_, __, ___) => throw new ArgumentException("bad name"));
+                    Assert.IsFalse(complete);
+
+                    var after = Path.Combine(folder, "after.txt");
+                    File.WriteAllText(after, "");
+                    var found = false;
+                    for (var i = 0; !found && i < 500; i++, Thread.Sleep(10))
+                        watch.Read((_, path, __) => found |= path == after);
+                    Assert.IsTrue(found);
+                }
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Test]
         public void TheFolderWatchWorksOnANetworkShare()
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;

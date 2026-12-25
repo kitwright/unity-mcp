@@ -279,7 +279,16 @@ namespace KitWright.HotReload.Editor
                 var error = ended ? 0 : Marshal.GetLastWin32Error();
                 if (error == ErrorIoIncomplete) break;
                 if (error == ErrorInvalidParameter) size = ShareBufferBytes;
-                if (ended && bytes > 0) Report(changed);
+                if (ended && bytes > 0)
+                {
+                    // Listen must still follow, or every later call would read this buffer and throw again.
+                    try { Report(changed); }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"[KitWright Hot Reload] A change under {dir} could not be read: {e.Message}");
+                        complete = false;
+                    }
+                }
                 else complete = false;
                 Listen();
             }
