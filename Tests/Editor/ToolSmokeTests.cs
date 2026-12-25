@@ -97,6 +97,18 @@ namespace KitWright.Editor.Tests
             {
                 cube.name = "CapabilityCube_" + Guid.NewGuid().ToString("N");
                 AssertSuccess(MeshFunctions.GetMeshInfo(cube.name));
+
+                var parent = new GameObject("KwSmokeMeshParent");
+                try
+                {
+                    cube.transform.SetParent(parent.transform);
+                    AssertSuccess(MeshFunctions.GetMeshInfo(parent.name));
+                }
+                finally
+                {
+                    cube.transform.SetParent(null);
+                    UnityEngine.Object.DestroyImmediate(parent);
+                }
 #if KITWRIGHT_PHYSICS
                 AssertSuccess(PhysicsQueryFunctions.PhysicsRaycast("0,0,-5", "0,0,1", 20f));
                 AssertSuccess(PhysicsQueryFunctions.PhysicsOverlap("0,0,0", "box", size: "2,2,2"));

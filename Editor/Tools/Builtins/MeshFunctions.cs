@@ -48,10 +48,12 @@ namespace KitWright.Editor.Tools.Builtins
             if (meshes.Count > 0)
                 resolvedVia = "asset";
 
-            // 2) Otherwise resolve as a scene GameObject: MeshFilter.sharedMesh, else SkinnedMeshRenderer.sharedMesh.
+            // 2) Otherwise a prefab asset or scene GameObject: its own mesh, else the meshes of its children.
+            var childPaths = new Dictionary<Mesh, string>();
             if (meshes.Count == 0)
             {
-                var go = ObjectsHelper.FindTarget(target);
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(target);
+                if (go == null) go = ObjectsHelper.FindTarget(target);
                 if (go != null)
                 {
                     var mf = go.GetComponent<MeshFilter>();
@@ -69,6 +71,20 @@ namespace KitWright.Editor.Tools.Builtins
                             resolvedVia = "gameObject:SkinnedMeshRenderer";
                         }
                     }
+
+                    if (meshes.Count == 0)
+                    {
+                        foreach (var child in go.GetComponentsInChildren<Transform>(true))
+                        {
+                            var mesh = child.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh
+                                : child.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null;
+                            if (mesh == null || childPaths.ContainsKey(mesh)) continue;
+                            childPaths[mesh] = ObjectsHelper.GetGameObjectPath(child.gameObject);
+                            meshes.Add(mesh);
+                        }
+                        if (meshes.Count > 0)
+                            resolvedVia = "gameObject:children";
+                    }
                 }
             }
 
@@ -76,13 +92,16 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("MESH_NOT_FOUND", new
                 {
                     target,
-                    hint = "No mesh at that asset path (or its sub-assets), and no scene GameObject with a " +
-                           "MeshFilter.sharedMesh / SkinnedMeshRenderer.sharedMesh matched. Check the path/name."
+                    hint = "No mesh at that asset path (or its sub-assets), and no prefab or scene GameObject with a " +
+                           "MeshFilter.sharedMesh / SkinnedMeshRenderer.sharedMesh (on it or its children) matched. Check the path/name."
                 });
 
-            var described = new List<object>(meshes.Count);
+            var described = new List<object>();
             foreach (var mesh in meshes)
-                described.Add(Describe(mesh));
+            {
+                if (described.Count == MaxDescribedMeshes) break;
+                described.Add(Describe(mesh, childPaths.TryGetValue(mesh, out var childPath) ? childPath : null));
+            }
 
             return Response.Success(
                 $"Resolved {meshes.Count} mesh(es) from '{target}' (via {resolvedVia}).",
@@ -91,7 +110,9 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
-        private static object Describe(Mesh mesh)
+        private const int MaxDescribedMeshes = 50;
+
+        private static object Describe(Mesh mesh, string childPath)
         {
             // Count indices per submesh instead of reading mesh.triangles. The latter allocates a
             // full index-array copy and throws for non-readable meshes, which is costly for the
@@ -127,6 +148,7 @@ namespace KitWright.Editor.Tools.Builtins
             return new
             {
                 name = mesh.name,
+                childPath,
                 instanceId = ObjectIdCodec.GetSerializableId(mesh),
                 vertexCount = mesh.vertexCount,
                 triangleCount,
