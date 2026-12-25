@@ -12,6 +12,8 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Prefab")]
     internal static class PrefabFunctions
     {
+        private const string FailedHint = "Unity logs the reason in the Console: call get_console_logs.";
+
         [Description("Create a prefab from a GameObject in the scene. Refuses to replace an existing prefab unless overwrite=true. " +
                      "A GameObject that is already a prefab instance is saved as a Variant of its source, and the reply says so.")]
         public static object CreatePrefab(
@@ -52,7 +54,7 @@ namespace KitWright.Editor.Tools.Builtins
             var source = PrefabUtility.GetCorrespondingObjectFromSource(go);
             var prefab = PrefabUtility.SaveAsPrefabAssetAndConnect(go, fullPath, InteractionMode.UserAction);
             if (prefab == null)
-                return Response.Error("PREFAB_CREATE_FAILED", new { path = fullPath });
+                return Response.Error("PREFAB_CREATE_FAILED", new { path = fullPath }, FailedHint);
 
             var sourcePath = source == null ? null : AssetDatabase.GetAssetPath(source);
             return Response.Success(string.IsNullOrEmpty(sourcePath) || string.Equals(sourcePath, fullPath, System.StringComparison.OrdinalIgnoreCase)
@@ -77,7 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
             if (instance == null)
-                return Response.Error("PREFAB_INSTANTIATE_FAILED", new { prefab_path });
+                return Response.Error("PREFAB_INSTANTIATE_FAILED", new { prefab_path }, FailedHint);
 
             StageUtility.PlaceGameObjectInCurrentStage(instance);
             Undo.RegisterCreatedObjectUndo(instance, "Instantiate prefab");
@@ -147,7 +149,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(prefab_path);
             if (stage == null)
-                return Response.Error("PREFAB_STAGE_OPEN_FAILED", new { prefab_path });
+                return Response.Error("PREFAB_STAGE_OPEN_FAILED", new { prefab_path }, FailedHint);
 
             return Response.Success(FormatPrefabStageStatus(stage, "opened"));
         }
@@ -171,7 +173,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var saved = PrefabUtility.SaveAsPrefabAsset(stage.prefabContentsRoot, stage.assetPath, out var success);
             if (!success || saved == null)
-                return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { stage.assetPath });
+                return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { stage.assetPath }, FailedHint);
 
             stage.ClearDirtiness();
             return Response.Success($"Prefab stage saved: {stage.assetPath}");
@@ -274,13 +276,13 @@ namespace KitWright.Editor.Tools.Builtins
 
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(basePrefab);
             if (instance == null)
-                return Response.Error("PREFAB_INSTANTIATE_FAILED", new { base_prefab_path });
+                return Response.Error("PREFAB_INSTANTIATE_FAILED", new { base_prefab_path }, FailedHint);
 
             try
             {
                 var variant = PrefabUtility.SaveAsPrefabAsset(instance, variant_path, out var success);
                 if (!success || variant == null)
-                    return Response.Error("VARIANT_CREATE_FAILED", new { variant_path });
+                    return Response.Error("VARIANT_CREATE_FAILED", new { variant_path }, FailedHint);
 
                 return Response.Success($"Created prefab variant '{variant.name}' at {variant_path} (base: {base_prefab_path})");
             }
