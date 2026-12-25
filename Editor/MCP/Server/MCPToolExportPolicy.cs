@@ -91,6 +91,10 @@ namespace KitWright.Editor.MCP.Server
             "set_tool_profile",
             "execute_menu_item",
 
+            // Named by EDITOR_NOT_PUMPING, and set_tool_profile cannot run to reveal them behind a dialog.
+            "get_editor_dialog",
+            "dismiss_editor_dialog",
+
             // The skills shipped with the add-on (/match, /playtest, /agentplay) are step-by-step tool
             // scripts, and a tool outside the exported set is not merely slower to reach: it is absent
             // from tools/list, so the agent following the skill gets no error to read and improvises.

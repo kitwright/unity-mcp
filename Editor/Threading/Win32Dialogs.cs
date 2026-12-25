@@ -63,15 +63,28 @@ namespace KitWright.Editor.Threading
 #endif
 
         /// <summary>
-        /// The blocking dialog's title and buttons, or null when nothing conclusive is visible.
+        /// The blocking dialog's title, message and buttons, or null when nothing conclusive is visible.
         /// A progress bar asks nothing, so it is not one.
         /// </summary>
         public static string BlockingDialog()
         {
-            if (!TryDescribeBlockingDialog(out var title, out _, out var buttons, out var progress) || progress)
+            if (!TryDescribeBlockingDialog(out var title, out var message, out var buttons, out var progress) || progress)
                 return null;
 
-            return buttons.Length == 0 ? title : $"{title} [buttons: {string.Join(" | ", buttons)}]";
+            return Describe(title, message, buttons);
+        }
+
+        internal static string Describe(string title, string message, string[] buttons)
+        {
+            const int maxMessage = 300;
+            var text = title;
+            if (!string.IsNullOrWhiteSpace(message))
+            {
+                var body = string.Join(" ", message.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+                text += ": " + (body.Length > maxMessage ? body.Substring(0, maxMessage) + "..." : body);
+            }
+
+            return buttons.Length == 0 ? text : $"{text} [buttons: {string.Join(" | ", buttons)}]";
         }
 
         internal static bool TryDescribeBlockingDialog(

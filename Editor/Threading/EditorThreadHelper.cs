@@ -91,15 +91,34 @@ namespace KitWright.Editor.Threading
 
             var cause = string.IsNullOrEmpty(dialog)
                 ? "The usual cause is a modal dialog waiting for a click in the Unity window - most often " +
-                  "'Scene(s) Have Been Modified' after something tried to replace a scene with unsaved changes."
-                : $"A modal dialog is open and owns the editor's message loop: {dialog}.";
+                  "'Scene(s) Have Been Modified' after something tried to replace a scene with unsaved changes. " +
+                  "Every call fails the same way until someone answers it, so do not retry or poll: stop and ask the " +
+                  "user to bring Unity to the front and dismiss it, and retry once they say it is done."
+                : $"A modal dialog is open and owns the editor's message loop: {dialog}. " +
+                  "Do not retry or poll: every call fails the same way until it is answered. get_editor_dialog reads " +
+                  "it and dismiss_editor_dialog clicks a button (if you do not have them, ask the user). Where a button " +
+                  "can lose work (Save, Discard), the choice is the user's: ask them.";
 
             return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s, " +
-                   $"so this call is queued and cannot run. {cause} " +
-                   "Every call fails the same way until someone answers it, so do not retry or poll: stop and ask the " +
-                   "user to bring Unity to the front and dismiss it, and retry once they say it is done. " +
-                   "The queued call is dropped rather than left to run once the editor resumes, so a " +
+                   $"so this call cannot run. {cause} " +
+                   "The call is dropped rather than left to run once the editor resumes, so a " +
                    "retry applies it once - unless it had already started, which no cancellation stops.";
+        }
+
+        // Test seams: what a call reads about the loop as it arrives.
+        internal Func<TimeSpan> Idle = () => SinceLastPump;
+        internal Func<string> ReadDialog = Win32Dialogs.BlockingDialog;
+
+        // Behind a dialog that is already up, waiting out the probe only delays the same answer: one
+        // left open for hours cost every call 20 s.
+        private EditorNotPumpingException AlreadyBlocked()
+        {
+            var idle = Idle();
+            if (idle.TotalMilliseconds < PumpStaleMs)
+                return null;
+
+            var dialog = ReadDialog();
+            return dialog == null ? null : new EditorNotPumpingException(BlockedMessage(idle, dialog));
         }
 
         public EditorThreadHelper()
@@ -267,6 +286,10 @@ namespace KitWright.Editor.Threading
             {
                 return asyncFunc();
             }
+
+            var blocked = AlreadyBlocked();
+            if (blocked != null)
+                return Task.FromException<T>(blocked);
 
             var outerTcs = new TaskCompletionSource<T>();
             var ctRegistration = ct.CanBeCanceled

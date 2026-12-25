@@ -159,6 +159,71 @@ namespace KitWright.Editor.Tests
                 "A named dialog must replace the guess, not sit next to it.");
         }
 
+        // A dialog left open for hours cost every call the full 20 s before the same answer.
+        [Test]
+        public void ACallArrivingBehindADialog_IsAnsweredAtOnceAndNeverRuns()
+        {
+            var ran = false;
+            Task<bool> call;
+            using (var helper = new EditorThreadHelper())
+            {
+                call = CallFromAStalledLoop(helper, "Prefab Has Been Modified [buttons: Save | Cancel]",
+                    () => ran = true);
+                Assert.IsTrue(call.IsFaulted, "the answer must not wait for the probe");
+                helper.ProcessQueues();
+            }
+
+            Assert.IsFalse(ran, "a refused call must not run once the dialog closes");
+            Assert.IsInstanceOf<EditorNotPumpingException>(call.Exception?.InnerException);
+            var message = call.Exception.InnerException.Message;
+            StringAssert.Contains("Prefab Has Been Modified [buttons: Save | Cancel]", message);
+            StringAssert.Contains("get_editor_dialog", message);
+            StringAssert.Contains("dismiss_editor_dialog", message);
+            StringAssert.Contains("the choice is the user's", message);
+            Assert.That(MCPToolExportPolicy.DefaultCoreTools,
+                Does.Contain("get_editor_dialog").And.Contain("dismiss_editor_dialog"),
+                "a tool named behind a dialog cannot be unlocked then, so the default profile has to carry it");
+        }
+
+        [Test]
+        public void ACallArrivingAtAStalledLoopWithNoDialog_IsStillQueued()
+        {
+            var ran = false;
+            using (var helper = new EditorThreadHelper())
+            {
+                var call = CallFromAStalledLoop(helper, null, () => ran = true);
+                Assert.IsFalse(call.IsCompleted, "a stall with no dialog may be an import that is about to end");
+                helper.ProcessQueues();
+            }
+
+            Assert.IsTrue(ran);
+        }
+
+        private static Task<bool> CallFromAStalledLoop(EditorThreadHelper helper, string dialog, Action body)
+        {
+            helper.Idle = () => TimeSpan.FromSeconds(30);
+            helper.ReadDialog = () => dialog;
+
+            Task<bool> call = null;
+            Assert.IsTrue(Task.Run(() =>
+            {
+                call = helper.ExecuteAsyncOnEditorThreadAsync(() =>
+                {
+                    body();
+                    return Task.FromResult(true);
+                });
+            }).Wait(TimeSpan.FromSeconds(5)));
+            return call;
+        }
+
+        [Test]
+        public void DialogDescription_CarriesTheMessageOnOneBoundedLine()
+        {
+            Assert.AreEqual("Title: line one line two [buttons: Save | Cancel]",
+                Win32Dialogs.Describe("Title", "line one\r\nline two", new[] { "Save", "Cancel" }));
+            Assert.Less(Win32Dialogs.Describe("Title", new string('x', 2000), Array.Empty<string>()).Length, 320);
+        }
+
         [Test]
         public void FailBlockedCall_CancelsTheItemItJustGaveUpOn()
         {
