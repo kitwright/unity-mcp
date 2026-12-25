@@ -803,6 +803,33 @@ namespace KitWright.Editor
             }
         }
 
+        // The broker owns the port and keeps its own copy of the check the direct transport is tested for.
+        [UnityTest]
+        public IEnumerator BrokerTransport_RefusesAForeignHost()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+
+                var reply = SendRawForReplyAsync(port,
+                    "POST / HTTP/1.1\r\nHost: evil.example:" + port + "\r\nContent-Length: 2\r\n\r\n{}");
+                yield return WaitForTask(reply, 10f);
+                StringAssert.StartsWith("HTTP/1.1 403", reply.Result);
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         private static string RawPost(string body, string extraHeaders = "") =>
             "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n" + extraHeaders +
             "Content-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\n\r\n" + body;
