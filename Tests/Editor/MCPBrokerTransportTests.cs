@@ -664,6 +664,121 @@ namespace KitWright.Editor
             }
         }
 
+        // .NET's JsonContent, and so the C# MCP SDK, posts chunked: it was read as an empty body.
+        [UnityTest]
+        public IEnumerator BrokerTransport_ReadsAChunkedBody()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            MCPBrokerClientTransport transport = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                transport = new MCPBrokerClientTransport(port, connection.Token);
+                transport.OnRequestReceived += (request, sendResponse) =>
+                    sendResponse(CreateToolTextResponse(request.Id, "got " + request.Method));
+                yield return WaitForTask(transport.StartAsync());
+
+                using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) })
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/"))
+                {
+                    request.Headers.TransferEncodingChunked = true;
+                    request.Content = new StringContent(
+                        "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}",
+                        Encoding.UTF8, "application/json");
+                    var reply = client.SendAsync(request);
+                    yield return WaitForTask(reply, 15f);
+                    var body = reply.Result.Content.ReadAsStringAsync();
+                    yield return WaitForTask(body);
+                    StringAssert.Contains("got tools/call", body.Result);
+                }
+
+                var garbled = SendRawForReplyAsync(port,
+                    "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nnope");
+                yield return WaitForTask(garbled, 15f);
+                StringAssert.Contains("-32700", garbled.Result);
+            }
+            finally
+            {
+                transport?.Dispose();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        // A push cut short used to reach the client as the whole answer, and the call was forgotten.
+        [UnityTest]
+        public IEnumerator BrokerTransport_KeepsACallWhosePushWasCutShort()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                var auth = MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                           MCPBrokerProtocol.SessionHeader + ": raw\r\n";
+
+                using (var pull = new TcpClient())
+                {
+                    pull.Connect(IPAddress.Loopback, port);
+                    var ask = Encoding.ASCII.GetBytes("GET " + MCPBrokerProtocol.PullPath + " HTTP/1.1\r\n" + auth + "\r\n");
+                    pull.GetStream().Write(ask, 0, ask.Length);
+                    Thread.Sleep(200);
+
+                    var call = SendToolCallBodyAsync(port, "slow");
+                    var dispatched = new StreamReader(pull.GetStream()).ReadToEndAsync();
+                    yield return WaitForTask(dispatched, 10f);
+                    var reqId = System.Text.RegularExpressions.Regex.Match(
+                        dispatched.Result, MCPBrokerProtocol.ReqIdHeader + ": (\\d+)").Groups[1].Value;
+                    var push = "POST " + MCPBrokerProtocol.PushPath + " HTTP/1.1\r\n" + auth +
+                               MCPBrokerProtocol.ReqIdHeader + ": " + reqId + "\r\nContent-Length: ";
+
+                    using (var cut = new TcpClient())
+                    {
+                        cut.Connect(IPAddress.Loopback, port);
+                        var bytes = Encoding.ASCII.GetBytes(push + "100\r\n\r\n{\"half\":");
+                        cut.GetStream().Write(bytes, 0, bytes.Length);
+                    }
+
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    Assert.IsFalse(call.IsCompleted, "the client was answered with half a result");
+
+                    SendRawAndLeave(port, push + "14\r\n\r\n{\"whole\":true}");
+                    yield return WaitForTask(call, 10f);
+                    Assert.AreEqual("{\"whole\":true}", call.Result);
+                }
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        private static Task<string> SendRawForReplyAsync(int port, string request) => Task.Run(() =>
+        {
+            using (var client = new TcpClient())
+            {
+                client.Connect(IPAddress.Loopback, port);
+                client.ReceiveTimeout = 12000;
+                var bytes = Encoding.ASCII.GetBytes(request);
+                client.GetStream().Write(bytes, 0, bytes.Length);
+                return new StreamReader(client.GetStream()).ReadToEnd();
+            }
+        });
+
         private static void SendRawAndLeave(int port, string request)
         {
             using (var client = new TcpClient())

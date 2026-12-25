@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -905,6 +906,7 @@ namespace KitWright.UnityMcp.Broker
             path = requestLine[1];
 
             var contentLength = 0;
+            var chunked = false;
             for (var i = 1; i < lines.Length; i++)
             {
                 var separator = lines[i].IndexOf(':');
@@ -916,12 +918,26 @@ namespace KitWright.UnityMcp.Broker
                 headers[name] = value;
                 if (name == "content-length")
                     int.TryParse(value, out contentLength);
+                else if (name == "transfer-encoding")
+                    chunked = value.IndexOf("chunked", StringComparison.OrdinalIgnoreCase) >= 0;
             }
 
             if (contentLength < 0 || contentLength > MaxBodyBytes)
                 return false;
 
             var bodyStart = headerEnd + 4;
+            if (chunked)
+            {
+                byte[] decoded;
+                try { decoded = ReadChunkedBody(stream, bytes, bodyStart); }
+                catch { return false; }
+                if (decoded == null)
+                    return false;
+
+                body = Encoding.UTF8.GetString(decoded);
+                return true;
+            }
+
             var bodyBytes = new byte[contentLength];
             var copied = Math.Min(contentLength, bytes.Length - bodyStart);
             if (copied > 0)
@@ -937,8 +953,71 @@ namespace KitWright.UnityMcp.Broker
                 copied += read;
             }
 
+            // A body cut short is not the request: it would run a tool on half its arguments, or
+            // answer a client with half a result.
+            if (copied < contentLength)
+                return false;
+
             body = Encoding.UTF8.GetString(bodyBytes, 0, copied);
             return true;
+        }
+
+        // Null when the body is cut short, malformed or over the limit. .NET's JsonContent sends no
+        // Content-Length, so a client built on it posts every message this way.
+        private static byte[] ReadChunkedBody(Stream stream, byte[] head, int offset)
+        {
+            var body = new MemoryStream();
+            var buffer = new byte[8192];
+            while (true)
+            {
+                var line = ReadBodyLine(stream, head, ref offset);
+                int size;
+                if (line == null || !int.TryParse(line.Split(';')[0].Trim(), NumberStyles.HexNumber,
+                        CultureInfo.InvariantCulture, out size) || size < 0 || size > MaxBodyBytes - body.Length)
+                    return null;
+
+                if (size == 0)
+                {
+                    // Read through the trailers: closing over unread bytes resets the connection.
+                    while (!string.IsNullOrEmpty(line = ReadBodyLine(stream, head, ref offset)))
+                    {
+                    }
+
+                    return line == null ? null : body.ToArray();
+                }
+
+                var held = Math.Min(size, head.Length - offset);
+                body.Write(head, offset, held);
+                offset += held;
+                for (var left = size - held; left > 0;)
+                {
+                    var read = stream.Read(buffer, 0, Math.Min(left, buffer.Length));
+                    if (read == 0)
+                        return null;
+                    body.Write(buffer, 0, read);
+                    left -= read;
+                }
+
+                if (ReadBodyLine(stream, head, ref offset) != string.Empty)
+                    return null;
+            }
+        }
+
+        // The bytes that came with the header first, then the socket. Null at its end or past 1 KB.
+        private static string ReadBodyLine(Stream stream, byte[] head, ref int offset)
+        {
+            var line = new StringBuilder();
+            while (line.Length <= 1024)
+            {
+                var next = offset < head.Length ? head[offset++] : stream.ReadByte();
+                if (next < 0)
+                    return null;
+                if (next == '\n')
+                    return line.ToString().TrimEnd('\r');
+                line.Append((char)next);
+            }
+
+            return null;
         }
 
         private static int FindHeaderEnd(byte[] buffer, int length)

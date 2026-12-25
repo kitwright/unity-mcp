@@ -250,6 +250,56 @@ namespace KitWright.Editor
         }
 
         [UnityTest]
+        public IEnumerator Request_InChunksIsReadAndOneCutShortIsNotRun()
+        {
+            var port = GetFreeTcpPort();
+            var transport = new HttpMCPTransport(port, ProjectIdentityA);
+            var received = new List<string>();
+            transport.OnRequestReceived += (request, sendResponse) =>
+            {
+                lock (received)
+                    received.Add(request.Method);
+                sendResponse(null);
+            };
+
+            try
+            {
+                var start = transport.StartAsync();
+                yield return WaitForTask(start);
+                Assert.IsTrue(start.Result);
+
+                // Half the declared length, then nothing more: it still parses as JSON-like text.
+                using (var cut = new TcpClient())
+                {
+                    cut.Connect(IPAddress.Loopback, port);
+                    var bytes = Encoding.ASCII.GetBytes("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 200\r\n\r\n" +
+                                                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"cut\"}");
+                    cut.GetStream().Write(bytes, 0, bytes.Length);
+                    cut.Client.Shutdown(SocketShutdown.Send);
+                    var closed = cut.GetStream().ReadAsync(new byte[64], 0, 64);
+                    yield return WaitForTask(closed);
+                }
+
+                using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) })
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/"))
+                {
+                    request.Headers.TransferEncodingChunked = true;
+                    request.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"chunked\"}",
+                        Encoding.UTF8, "application/json");
+                    var reply = client.SendAsync(request);
+                    yield return WaitForTask(reply, 15f);
+                    Assert.AreEqual(HttpStatusCode.Accepted, reply.Result.StatusCode);
+                }
+
+                CollectionAssert.AreEqual(new[] { "chunked" }, received);
+            }
+            finally
+            {
+                transport.Dispose();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator Stop_ReleasesOwnedPortForRestart()
         {
             var port = GetFreeTcpPort();

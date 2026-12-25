@@ -234,9 +234,13 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 var handler = OnRequestReceived;
-                if (request == null || handler == null)
+                if (request == null)
                 {
-                    responseJson = SerializeResponse(CreateError(null, -32000, "MCP server is stopping or not ready."));
+                    responseJson = SerializeResponse(CreateError(null, -32700, "Parse error"));
+                }
+                else if (handler == null)
+                {
+                    responseJson = SerializeResponse(CreateError(requestId, -32000, "MCP server is stopping or not ready."));
                 }
                 else if (!TryTakeSession(request, out issuedSessionId))
                 {
@@ -286,7 +290,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                responseJson = SerializeResponse(CreateError(null, -32603, "Internal error: " + ex.Message));
+                responseJson = SerializeResponse(CreateError(requestId, -32603, "Internal error: " + ex.Message));
             }
 
             responseJson = KeepWithinBrokerLimit(responseJson, requestId);
