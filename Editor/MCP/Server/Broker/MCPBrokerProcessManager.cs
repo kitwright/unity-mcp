@@ -626,7 +626,8 @@ namespace KitWright.Editor.MCP.Server
                 state.Pid + "\n" +
                 state.Port + "\n" +
                 state.Token + "\n" +
-                state.Protocol + "\n");
+                state.Protocol + "\n" +
+                ProjectIdentity.PinFromProjectPath(ProjectRoot) + "\n");
         }
 
         private static bool TryReadState(string pidFilePath, out BrokerProcessState state)
@@ -638,8 +639,12 @@ namespace KitWright.Editor.MCP.Server
                     return false;
 
                 var lines = File.ReadAllLines(pidFilePath);
-                if (lines.Length < 4)
+                // A copied or cloned project brings the original's file along in Library: not our broker.
+                if (lines.Length < 4 ||
+                    lines.Length > 4 && lines[4] != ProjectIdentity.PinFromProjectPath(ProjectRoot))
+                {
                     return false;
+                }
 
                 if (!int.TryParse(lines[0], out var pid) ||
                     !int.TryParse(lines[1], out var port) ||

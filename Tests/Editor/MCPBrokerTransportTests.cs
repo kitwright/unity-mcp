@@ -561,6 +561,42 @@ namespace KitWright.Editor
             }
         }
 
+        [Test]
+        public void BrokerProcess_OfAnotherProjectIsLeftAlone()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            string[] own = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+
+                // The pid file as a copy of the project finds it: written by the original.
+                own = File.ReadAllLines(paths.PidFilePath);
+                var foreign = (string[])own.Clone();
+                foreign[4] = "0badc0de";
+                File.WriteAllLines(paths.PidFilePath, foreign);
+
+                Assert.IsFalse(MCPBrokerProcessManager.HoldsPort(paths, port));
+                Assert.IsFalse(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out _));
+                MCPBrokerProcessManager.Stop(paths);
+                Assert.IsTrue(MCPBrokerProcessManager.TryProbeBroker(port, connection.Token, out _));
+            }
+            finally
+            {
+                if (own != null)
+                    File.WriteAllLines(paths.PidFilePath, own);
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         private static void KillIfAlive(int pid)
         {
             try
