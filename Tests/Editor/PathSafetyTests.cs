@@ -105,7 +105,7 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        private static bool TryCreateJunction(string link, string target)
+        internal static bool TryCreateJunction(string link, string target)
         {
             var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {

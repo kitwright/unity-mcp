@@ -164,6 +164,20 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
+            // Only a caller's path: a Library/ junctioned to another drive must keep taking default captures.
+            if (!string.IsNullOrWhiteSpace(outputPath))
+            {
+                try
+                {
+                    PathSafety.RefuseLinkedSegment(normalizedPath, normalizedRoot, outputPath);
+                }
+                catch (PathOutsideProjectException ex)
+                {
+                    error = new { provided = outputPath, hint = ex.Message };
+                    return false;
+                }
+            }
+
             // The capture tools are read-only: they must never replace a source asset, which has no Undo.
             if (File.Exists(normalizedPath) &&
                 (PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Assets")) ||

@@ -353,6 +353,39 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void TryResolveScreenshotOutputPath_RefusesALinkOutOfTheProject()
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                Assert.Ignore("mklink is Windows-only; the reparse-point check itself is not.");
+
+            var projectRoot = MakeTempProjectRoot();
+            var outside = MakeTempProjectRoot();
+            Directory.CreateDirectory(projectRoot);
+            Directory.CreateDirectory(outside);
+            var link = Path.Combine(projectRoot, "Shots");
+            if (!PathSafetyTests.TryCreateJunction(link, outside))
+            {
+                Directory.Delete(projectRoot, true);
+                Directory.Delete(outside, true);
+                Assert.Ignore("Could not create a junction on this machine.");
+            }
+
+            try
+            {
+                Assert.IsFalse(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    "Shots/a.png", "game-view", projectRoot, out var path, out var error));
+                Assert.IsNull(path);
+                Assert.IsNotNull(error);
+            }
+            finally
+            {
+                Directory.Delete(link);
+                Directory.Delete(projectRoot, true);
+                Directory.Delete(outside, true);
+            }
+        }
+
+        [Test]
         public void TryResolveScreenshotOutputPath_RejectsNonPngExtension()
         {
             var projectRoot = MakeTempProjectRoot();

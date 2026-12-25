@@ -93,7 +93,7 @@ namespace KitWright.Editor.Tools.Helpers
         /// project that deliberately links a shared folder into Assets the use of these tools on it,
         /// and the message says which segment did it so that is diagnosable rather than mysterious.
         /// </summary>
-        private static void RefuseLinkedSegment(string resolved, string root, string requested)
+        internal static void RefuseLinkedSegment(string resolved, string root, string requested)
         {
             var rootLength = EnsureTrailingSeparator(root).Length;
 
