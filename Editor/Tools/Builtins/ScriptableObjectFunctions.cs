@@ -59,13 +59,13 @@ namespace KitWright.Editor.Tools.Builtins
             var results = ComponentSerializer.WriteProperties(resolved.Asset, jobj,
                 $"Set properties on {resolved.Asset.GetType().Name}");
 
-            AssetDatabase.SaveAssetIfDirty(resolved.Asset);
-
             int success = results.Count(r => r.Success);
             int fail = results.Count - success;
 
             if (success == 0)
                 return Response.Error("PROPERTY_SET_FAILED", new { assetPath = asset_path, fields = results });
+
+            AssetDatabase.SaveAssetIfDirty(resolved.Asset);
 
             return Response.Success(
                 $"Applied {success} of {results.Count} field(s) on {resolved.Asset.GetType().Name}, asset saved.",

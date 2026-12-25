@@ -484,6 +484,40 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void SetScriptableObjectProperties_NothingApplied_NeitherDirtiesNorSaves()
+        {
+            const string folderName = "__KitWrightScriptableObjectNoWriteTests";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+
+            try
+            {
+                var path = folder + "/Probe.asset";
+                var asset = ScriptableObject.CreateInstance<ScriptableObjectReadProbe>();
+                AssetDatabase.CreateAsset(asset, path);
+                AssetDatabase.SaveAssets();
+                EditorUtility.ClearDirty(asset);
+
+                ComponentSerializer.WriteProperties(asset, new JObject { ["noSuchField"] = 5 });
+                Assert.IsFalse(EditorUtility.IsDirty(asset));
+
+                // An edit the user has not saved yet must not be written out by a call that did nothing.
+                EditorUtility.SetDirty(asset);
+                var response = JObject.FromObject(
+                    ScriptableObjectFunctions.SetScriptableObjectProperties(path, "{\"noSuchField\":5}"));
+
+                Assert.IsFalse(response.Value<bool>("success"), response.ToString());
+                Assert.IsTrue(EditorUtility.IsDirty(asset));
+            }
+            finally
+            {
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         // set_component_property used to be the tool that failed loudly on a bad field name; with it
         // gone, the plural has to fail too when nothing landed, or a typo reads as success.
         [Test]

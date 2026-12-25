@@ -296,7 +296,7 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(component);
+            if (results.Exists(r => r.Success)) EditorUtility.SetDirty(component);
             return results;
         }
 
