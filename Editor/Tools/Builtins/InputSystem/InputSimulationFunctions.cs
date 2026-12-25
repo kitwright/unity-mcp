@@ -14,6 +14,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.EnhancedTouch;
 using UnityEngine.InputSystem.LowLevel;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -572,8 +573,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(SessionState.GetString(SavedFocusKey, string.Empty)))
                 SessionState.SetString(SavedFocusKey, $"{(int)settings.editorInputBehaviorInPlayMode},{(int)settings.backgroundBehavior}");
 
-            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
-            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            SetFocusRules(InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView, InputSettings.BackgroundBehavior.IgnoreFocus);
         }
 
         internal static void RestoreFocusRules()
@@ -583,8 +583,21 @@ namespace KitWright.Editor.Tools.Builtins
                 return;
 
             SessionState.EraseString(SavedFocusKey);
-            InputSystem.settings.editorInputBehaviorInPlayMode = (InputSettings.EditorInputBehaviorInPlayMode)int.Parse(saved[0]);
-            InputSystem.settings.backgroundBehavior = (InputSettings.BackgroundBehavior)int.Parse(saved[1]);
+            SetFocusRules((InputSettings.EditorInputBehaviorInPlayMode)int.Parse(saved[0]), (InputSettings.BackgroundBehavior)int.Parse(saved[1]));
+        }
+
+        // Every settings change makes the Input System set touch simulation to its own editor option: off, even when
+        // the game turned it on.
+        private static void SetFocusRules(InputSettings.EditorInputBehaviorInPlayMode behavior, InputSettings.BackgroundBehavior background)
+        {
+            var simulation = TouchSimulation.instance;
+            var simulating = simulation != null && simulation.enabled;
+
+            InputSystem.settings.editorInputBehaviorInPlayMode = behavior;
+            InputSystem.settings.backgroundBehavior = background;
+
+            if (simulating)
+                TouchSimulation.Enable();
         }
 
         [InitializeOnLoadMethod]

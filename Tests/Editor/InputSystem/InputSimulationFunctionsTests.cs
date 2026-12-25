@@ -319,6 +319,37 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
+        // TouchSimulation turns the mouse off too, but keeps reading what it sends.
+        [UnityTest]
+        public IEnumerator SimulateMouseDrag_StillDrivesTouchSimulation()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            UnityEngine.InputSystem.EnhancedTouch.TouchSimulation.Enable();
+            try
+            {
+                var sampler = Sampler();
+                var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 0.2f);
+                while (!drag.IsCompleted)
+                    yield return null;
+                foreach (var step in Frames(2))
+                    yield return step;
+
+                StringAssert.Contains("Mouse drag", drag.Result);
+                Assert.Contains(true, sampler.TouchDown, Describe(Mouse.current));
+                foreach (var step in Frames(6))
+                    yield return step;
+                Assert.IsTrue(UnityEngine.InputSystem.EnhancedTouch.TouchSimulation.instance.enabled,
+                    "the game turned it on, and a tool that is done leaves it on");
+            }
+            finally
+            {
+                UnityEngine.InputSystem.EnhancedTouch.TouchSimulation.Disable();
+            }
+
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator SimulateKeyPress_ReachesTheGameWithoutFocusAndPutsTheRulesBack()
         {
