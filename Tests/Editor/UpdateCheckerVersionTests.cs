@@ -8,6 +8,18 @@ namespace KitWright.Editor.Tests
 {
     public sealed class UpdateCheckerVersionTests
     {
+        // 1.0.0 scripts that were later merged or dropped. A .unitypackage update never deletes a file,
+        // so each must keep shipping under its GUID to overwrite the old copy, or the update breaks the compile.
+        [TestCase("2182cb21da35b463ba0302746cdc02bb")]
+        [TestCase("3440942aa2a314f4cbd3ccbbdce135ec")]
+        [TestCase("46f9d7c4e4544c72936b288266f3c797")]
+        [TestCase("9875dc04bb61b47fe8d60d0ea3b9aa32")]
+        [TestCase("bb12b7b9f1a314c769af0bf24edc6cd6")]
+        public void AScriptReleasedIn100_StillShips(string guid)
+        {
+            Assert.That(UnityEditor.AssetDatabase.GUIDToAssetPath(guid), Does.EndWith(".cs"));
+        }
+
         [Test]
         public void ParseComparableVersion_ReadsTagsWithAndWithoutTheVPrefix()
         {
