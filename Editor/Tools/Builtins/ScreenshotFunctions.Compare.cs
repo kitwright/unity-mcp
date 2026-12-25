@@ -145,7 +145,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory();
                 if (!TryResolveScreenshotOutputPath(outputPath, "diff", projectRoot, out var resolved, out var pathError))
                 {
-                    error = ToolResultFormatter.Error("DIFF_SAVE_FAILED", pathError);
+                    error = ToolResultFormatter.Error(SaveErrorCode(pathError, "DIFF_SAVE_FAILED"), pathError);
                     return false;
                 }
 

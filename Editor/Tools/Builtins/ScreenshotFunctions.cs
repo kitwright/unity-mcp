@@ -20,7 +20,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         private const string OutputPathParamDescription =
             "Optional output .png path under the Unity project root (absolute, or relative to the project root). " +
-            "Default: " + ScreenshotDirRelative + "/<name>-<timestamp>.png. Only used when save_to_file=true.";
+            "Default: " + ScreenshotDirRelative + "/<name>-<timestamp>.png. Only used when save_to_file=true. " +
+            "An existing file under Assets/ or Packages/ is never replaced.";
 
         // Threshold on RAW PNG bytes for spilling a capture to disk instead of inlining it.
         // The transmitted payload is base64 (~1.33x the raw bytes) and a base64 payload around
@@ -31,6 +32,15 @@ namespace KitWright.Editor.Tools.Builtins
         private const int ScreenshotsKept = 200;
         private const int PruneEveryWrites = 50;
         private static int _writesSincePrune = PruneEveryWrites;
+
+        private sealed class ExistingAssetRefusal
+        {
+            public string provided;
+            public string hint;
+        }
+
+        private static string SaveErrorCode(object error, string fallback) =>
+            error is ExistingAssetRefusal ? "ASSET_EXISTS" : fallback;
 
         internal static bool ShouldSpillScreenshotToFile(long pngBytes, bool saveToFile)
         {
@@ -51,7 +61,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return ImagePrefix + Convert.ToBase64String(pngBytes);
 
             if (!TrySaveScreenshotBytes(pngBytes, outputPath, defaultBaseName, out var savedPath, out var error))
-                return ToolResultFormatter.Error("SCREENSHOT_SAVE_FAILED", error);
+                return ToolResultFormatter.Error(SaveErrorCode(error, "SCREENSHOT_SAVE_FAILED"), error);
 
             return JsonConvert.SerializeObject(Response.Success(
                 autoFallback
@@ -133,6 +143,19 @@ namespace KitWright.Editor.Tools.Builtins
                     provided = outputPath,
                     project_root = normalizedRoot,
                     hint = "output_path must resolve inside the Unity project root."
+                };
+                return false;
+            }
+
+            // The capture tools are read-only: they must never replace a source asset, which has no Undo.
+            if (File.Exists(normalizedPath) &&
+                (PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Assets")) ||
+                 PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Packages"))))
+            {
+                error = new ExistingAssetRefusal
+                {
+                    provided = outputPath,
+                    hint = "A screenshot does not replace a file under Assets/ or Packages/: pick a new name, or write under Library/ or Temp/."
                 };
                 return false;
             }

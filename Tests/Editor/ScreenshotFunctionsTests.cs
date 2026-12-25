@@ -323,6 +323,35 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(error);
         }
 
+        [TestCase("Assets")]
+        [TestCase("Packages")]
+        public void TryResolveScreenshotOutputPath_NeverReplacesAProjectAsset(string folder)
+        {
+            var projectRoot = MakeTempProjectRoot();
+            Directory.CreateDirectory(Path.Combine(projectRoot, folder));
+            Directory.CreateDirectory(Path.Combine(projectRoot, "Library"));
+            File.WriteAllText(Path.Combine(projectRoot, folder, "art.png"), "art");
+            File.WriteAllText(Path.Combine(projectRoot, "Library", "shot.png"), "old shot");
+
+            try
+            {
+                Assert.IsFalse(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    folder + "/art.png", "game-view", projectRoot, out var path, out var error));
+                Assert.IsNull(path);
+                Assert.IsNotNull(error);
+
+                // A new name in the same folder, and an old capture elsewhere, can still be written.
+                Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    folder + "/new.png", "game-view", projectRoot, out _, out _));
+                Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    "Library/shot.png", "game-view", projectRoot, out _, out _));
+            }
+            finally
+            {
+                Directory.Delete(projectRoot, true);
+            }
+        }
+
         [Test]
         public void TryResolveScreenshotOutputPath_RejectsNonPngExtension()
         {
