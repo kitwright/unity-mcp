@@ -9,6 +9,7 @@ using KitWright.Editor.Services;
 using KitWright.Editor.Services.UnityLogs;
 using KitWright.Editor.State;
 using KitWright.Editor.Tools.Helpers;
+using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -426,7 +427,8 @@ namespace KitWright.Editor.Tools.Builtins
                         "The engine imports other assets edited outside the Editor (prefabs, shaders, textures) about 0.3 s after the last save, and asks Unity to recompile for a new or removed script, an asmdef or a plugin. " +
                         "Scenes are not imported: Assets > Refresh imports them, and compiles the scripts over the patch.");
                 case Interop.KitWrightEngine.PatchResult.CompileError:
-                    return ToolResultFormatter.Error("COMPILATION_FAILED", new { verdicts, issues = string.Join("\n", details), changed_at = changedAt });
+                    return ToolResultFormatter.Error("COMPILATION_FAILED",
+                        new { verdicts, issues = CompileErrorHelp.WithSource(details, since.Value), changed_at = changedAt });
                 default:
                     return inPlayMode
                         ? ToolResultFormatter.Error("HOT_RELOAD_NEEDS_RECOMPILE", new { verdicts, reasons = details, changed_at = changedAt },

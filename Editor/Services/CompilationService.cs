@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using KitWright.Editor.Tools.Helpers;
+using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.Compilation;
@@ -22,6 +23,7 @@ namespace KitWright.Editor.Services
         private const string WarningsKey = "KitWright.Compilation.Warnings";
         private static string _savedWarnings;
         private static volatile bool _pipelineCompilationRunning;
+        private static DateTime _compiledUtc;
 
         public static CompilationService Instance { get; private set; }
 
@@ -156,7 +158,7 @@ namespace KitWright.Editor.Services
                 ? $"Compilation issues ({matching.Count} total).{Paging.Suffix(cursor, filtered.Count, matching.Count)}"
                 : $"Compilation issues ({matching.Count} total):";
 
-            return header + "\n" + string.Join("\n", lines);
+            return header + "\n" + CompileErrorHelp.WithSource(lines, _compiledUtc);
         }
 
         private static void EnsureInitialized()
@@ -201,6 +203,7 @@ namespace KitWright.Editor.Services
         private static void HandleCompilationStarted(object context)
         {
             _pipelineCompilationRunning = true;
+            _compiledUtc = DateTime.UtcNow;
             lock (SyncRoot)
             {
                 LatestMessages.Clear();

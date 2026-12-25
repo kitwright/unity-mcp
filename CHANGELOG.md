@@ -4,6 +4,7 @@
 
 ### Added
 - `execute_code` adds a `using` the snippet left out when only one namespace has the name, and says which in `added_usings`. For a wrong member or an ambiguous name the hint lists the real choices.
+- Compile errors of the project's scripts come with the source line they are about. For a name the compiler does not know a hint says what is missing: the `using`, or which reference to add to which `.asmdef`. For a wrong member it lists the ones the type has.
 - `execute_code` takes `await` and `using` lines in a bare body, and waits for the task a snippet returns.
 - The server tells a connecting client how to work with it: when to use `execute_code`, how to check compile errors, and how to reach tools the current profile hides.
 - A point read off a screenshot can be passed to the click, drag and touch tools as it is, with the new `image_width`; every screenshot says its own size and the screen's.

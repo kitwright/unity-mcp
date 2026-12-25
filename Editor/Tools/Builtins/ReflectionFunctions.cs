@@ -573,6 +573,12 @@ namespace KitWright.Editor.Tools.Builtins
             return ExactCase(shortName) ?? (IReadOnlyList<Type>)Array.Empty<Type>();
         }
 
+        internal static List<string> AssembliesWithNamespace(string ns)
+        {
+            EnsureIndex();
+            return s_publicTypes.Where(t => t.Namespace == ns).Select(t => t.Assembly).Distinct().Select(a => a.GetName().Name).ToList();
+        }
+
         /// <summary>Namespaces with a public extension method of that name; for any type when the receiver is not known.</summary>
         internal static IEnumerable<string> NamespacesExtending(Type receiver, string method)
         {

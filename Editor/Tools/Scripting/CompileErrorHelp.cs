@@ -2,10 +2,13 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Builtins;
+using UnityEditor;
+using UnityEditor.Compilation;
 
 namespace KitWright.Editor.Tools.Scripting
 {
@@ -40,6 +43,171 @@ namespace KitWright.Editor.Tools.Scripting
         {
             var hints = Try(() => errors.Select(error => HintFor(source, error)).Where(hint => hint != null).Distinct().Take(MaxHints).ToList());
             return hints == null || hints.Count == 0 ? null : string.Join("\n", hints);
+        }
+
+        private const int MaxQuotedLines = 10;
+        private const int MaxQuotedLength = 160;
+
+        private static readonly Regex ScriptError = new Regex(
+            @"^(?:- \[Error\] )?(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): error (?<code>CS\d+): (?<text>.*)", RegexOptions.Singleline);
+
+        /// <summary>
+        /// Compile errors of the project's own scripts, the first ten with their source line, so that the fix does not start with
+        /// reading the file, and last what the missing names need: an import, or a reference between assemblies.
+        /// </summary>
+        /// <param name="compiledUtc">A file saved after this has other lines than the compiler read, and is left alone.</param>
+        internal static string WithSource(IEnumerable<string> errors, DateTime compiledUtc)
+        {
+            var text = new List<string>();
+            var hints = new List<string>();
+            var sources = new Dictionary<string, string>();
+            var assemblies = new Lazy<UnityEditor.Compilation.Assembly[]>(() => CompilationPipeline.GetAssemblies(AssembliesType.Editor));
+            var looked = 0;
+            foreach (var error in errors)
+            {
+                text.Add(error);
+                var match = ScriptError.Match(error);
+                if (!match.Success || ++looked > MaxQuotedLines)
+                    continue;
+
+                var file = match.Groups["file"].Value;
+                if (!sources.TryGetValue(file, out var source))
+                    sources[file] = source = Try(() => SourceAsCompiled(file, compiledUtc));
+                if (source == null)
+                    continue;
+
+                var found = new ScriptCompilationError
+                {
+                    line = int.Parse(match.Groups["line"].Value), column = int.Parse(match.Groups["column"].Value),
+                    code = match.Groups["code"].Value, text = match.Groups["text"].Value
+                };
+                var line = LineAt(source, found.line);
+                if (line.Length > 0)
+                    text.Add("    " + (line.Length <= MaxQuotedLength ? line : line.Substring(0, MaxQuotedLength) + "..."));
+
+                var hint = hints.Count < MaxHints ? Try(() => ProjectHint(file, source, found, assemblies)) : null;
+                if (hint != null && !hints.Contains(hint))
+                    hints.Add(hint);
+            }
+
+            return string.Join("\n", text.Concat(hints.Select(hint => "Hint: " + hint)));
+        }
+
+        private static string SourceAsCompiled(string file, DateTime compiledUtc)
+        {
+            var path = Path.GetFullPath(file);
+            return File.Exists(path) && File.GetLastWriteTimeUtc(path) <= compiledUtc ? File.ReadAllText(path) : null;
+        }
+
+        private static string LineAt(string source, int line)
+        {
+            var lines = source.Split('\n');
+            return line < 1 || line > lines.Length ? string.Empty : lines[line - 1].Trim();
+        }
+
+        internal static string ProjectHint(
+            string file, string source, ScriptCompilationError error, Lazy<UnityEditor.Compilation.Assembly[]> assemblies)
+        {
+            var quoted = Regex.Matches(error.text ?? string.Empty, "'([^']+)'");
+            switch (error.code)
+            {
+                case "CS0117":
+                case "CS1061":
+                    // The loaded copy is the one of the last compile that worked. If it has the member, the type was changed since.
+                    var type = quoted.Count < 2 ? null : TypeWritten(source, quoted[0].Groups[1].Value);
+                    return type == null || type.GetMember(quoted[1].Groups[1].Value).Length > 0
+                        ? null
+                        : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value);
+
+                case "CS0246":
+                case "CS0234":
+                case "CS0103":
+                    // Of `using A.B.C;` the compiler names the first part it does not know, which can be A.
+                    var import = Regex.Match(LineAt(source, error.line), @"^using\s+([\w.]+)\s*;");
+                    if (import.Success)
+                        return NamespaceHint(import.Groups[1].Value, file, source, assemblies);
+
+                    return (error.code == "CS0234" && quoted.Count > 1
+                               ? NamespaceHint(quoted[1].Groups[1].Value + "." + quoted[0].Groups[1].Value, file, source, assemblies)
+                               : null)
+                           ?? TypeHint(NameAt(source, error), file, source, assemblies);
+
+                default:
+                    return null;
+            }
+        }
+
+        private static string NamespaceHint(string ns, string file, string source, Lazy<UnityEditor.Compilation.Assembly[]> assemblies)
+        {
+            var owners = ReflectionFunctions.AssembliesWithNamespace(ns);
+            return owners.Count == 0 ? null : Reach(ns, null, owners, file, source, assemblies);
+        }
+
+        private static string TypeHint(string name, string file, string source, Lazy<UnityEditor.Compilation.Assembly[]> assemblies)
+        {
+            if (name == null)
+                return null;
+
+            // Where its file is now comes first: the loaded assemblies are those of the last compile that worked.
+            var (ns, owner) = DeclaredIn(name.Split('`')[0], assemblies.Value);
+            var owners = new List<string> { owner };
+            if (owner == null)
+            {
+                var type = TypeCalled(name, out var candidates);
+                if (type == null)
+                    return candidates.Count == 0
+                        ? null
+                        : $"{Written(name)} is {string.Join(" or ", candidates.Select(t => Written(t.FullName)))}; write the one you mean in full.";
+
+                ns = type.Namespace;
+                owners = ReflectionFunctions.TypesNamed(name).Where(t => t.FullName == type.FullName).Select(t => t.Assembly.GetName().Name).ToList();
+            }
+
+            return Reach(string.IsNullOrEmpty(ns) ? Written(name) : ns + "." + Written(name), ns, owners, file, source, assemblies);
+        }
+
+        private static (string Namespace, string Assembly) DeclaredIn(string name, UnityEditor.Compilation.Assembly[] assemblies)
+        {
+            foreach (var assembly in assemblies)
+            {
+                foreach (var path in assembly.sourceFiles.Where(path => Path.GetFileNameWithoutExtension(path) == name))
+                {
+                    var text = File.ReadAllText(Path.GetFullPath(path));
+                    if (Regex.IsMatch(text, @"\b(class|struct|interface|enum|record)\s+" + name + @"\b"))
+                        return (Regex.Match(text, @"^\s*namespace\s+([\w.]+)", RegexOptions.Multiline).Groups[1].Value, assembly.name);
+                }
+            }
+
+            return default;
+        }
+
+        private static string Reach(
+            string what, string ns, List<string> owners, string file, string source, Lazy<UnityEditor.Compilation.Assembly[]> assemblies)
+        {
+            var script = FileUtil.GetLogicalPath(file.Replace('\\', '/'));
+            var from = Path.GetFileNameWithoutExtension(CompilationPipeline.GetAssemblyNameFromScriptPath(script));
+            var own = assemblies.Value.FirstOrDefault(assembly => assembly.name == from);
+            // The base library is loaded as mscorlib and System.*, whatever the compiler reads it as.
+            if (own == null || owners.Any(owner => owner == from || Regex.IsMatch(owner, @"^(mscorlib|netstandard|System(\..+)?)$") ||
+                                                   own.allReferences.Any(path => Path.GetFileNameWithoutExtension(path) == owner)))
+                return string.IsNullOrEmpty(ns) || Imports(source, ns) ? null : $"{what} needs `using {ns};`.";
+
+            return $"{what} is in {string.Join(" and in ", owners.Take(MaxHints))}, " + HowToReference(
+                owners[0], CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(owners[0]),
+                from, CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(script));
+        }
+
+        internal static string HowToReference(string owner, string ownerAsmdef, string from, string fromAsmdef)
+        {
+            if (owner.StartsWith("Assembly-CSharp", StringComparison.Ordinal))
+                return string.IsNullOrEmpty(fromAsmdef)
+                    ? $"which Unity compiles after {from}, so {from} cannot use it."
+                    : $"which no assembly definition can reference: move it under one, or this script out of {fromAsmdef}.";
+            if (string.IsNullOrEmpty(ownerAsmdef))
+                return $"a dll that {from} does not reference.";
+            return string.IsNullOrEmpty(fromAsmdef)
+                ? $"which {from} does not reference: see Auto Referenced and the platforms in {ownerAsmdef}."
+                : $"which {from} does not reference: add \"{owner}\" to the references in {fromAsmdef}.";
         }
 
         // Reflection throws on an assembly whose own references are missing. The compile error is the answer, this only adds to it.
