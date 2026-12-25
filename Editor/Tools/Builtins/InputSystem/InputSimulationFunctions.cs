@@ -46,8 +46,8 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly SemaphoreSlim MouseDragGate = new SemaphoreSlim(1, 1);
         private static readonly Dictionary<int, SemaphoreSlim> TouchDragGates = new Dictionary<int, SemaphoreSlim>();
 
-        [Description("Send a key to the Input System in Play Mode. Does not type into UI text fields: use " +
-                     "simulate_editor_window_key with window=Game and text.")]
+        [Description("Send a key to the Input System in Play Mode. Does not type into UI text fields: set their " +
+                     "text with execute_code.")]
         [SimulatesInput]
         public static string SimulateKeyPress(
             [ToolParam("Key name, e.g. W, Space, LeftShift, Escape, 1")] string key,

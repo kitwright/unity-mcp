@@ -434,6 +434,18 @@ namespace KitWright.Editor.Tests
             }
         }
 
+#if KITWRIGHT_INPUTSYSTEM
+        [Test]
+        public void SimulateKeyPress_SendsTextEntryToAToolTheDefaultProfileHas()
+        {
+            var description = (string)Tool("simulate_key_press")["description"];
+
+            StringAssert.Contains("execute_code", description);
+            Assert.IsNotNull(Tool("execute_code"));
+            StringAssert.DoesNotContain("simulate_editor_window_key", description);
+        }
+#endif
+
         // The default profile has to be able to build and persist, not only inspect: with only
         // find_game_objects out of the fourteen GameObject tools and no save_scene, an agent on the
         // default could read a scene and set properties on what already existed, but had to route
