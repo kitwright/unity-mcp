@@ -278,7 +278,7 @@ namespace KitWright.Editor.Tools.Builtins
                 : ToolResultFormatter.Error("FOLDER_CREATE_FAILED", new { path });
         }
 
-        private static readonly char[] InvalidNameChars =
+        internal static readonly char[] InvalidNameChars =
             Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\' }).Distinct().ToArray();
 
         // Unity renames or hides an asset whose name has a leading or trailing dot or space or a

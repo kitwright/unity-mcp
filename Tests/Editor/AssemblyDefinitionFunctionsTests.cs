@@ -163,5 +163,27 @@ namespace KitWright.Editor.Tests
                 UnityEditor.AssetDatabase.DeleteAsset(folder);
             }
         }
+
+        [TestCase(" ")]
+        [TestCase("a/b")]
+        [TestCase("a*b")]
+        public void AssemblyDefTools_RefuseANameNoFileCanHave(string name)
+        {
+            const string folder = "Temp/__KitWrightAsmdefNameTests";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/Named.asmdef", "{ \"name\": \"Named\" }");
+
+            try
+            {
+                Assert.AreEqual("INVALID_PARAM", Code("update_assembly_def_settings", "path", folder + "/Named.asmdef", "name", name));
+                Assert.AreEqual("INVALID_PARAM", Code("create_assembly_def", "path", "Assets/__KitWrightNeverMade/X", "name", name));
+                Assert.IsFalse(Directory.Exists("Assets/__KitWrightNeverMade"));
+                StringAssert.Contains("\"Named\"", File.ReadAllText(folder + "/Named.asmdef"));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
     }
 }

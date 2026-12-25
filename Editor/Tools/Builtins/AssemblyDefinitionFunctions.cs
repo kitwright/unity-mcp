@@ -58,6 +58,9 @@ namespace KitWright.Editor.Tools.Builtins
             var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms);
             if (bothLists != null) return bothLists;
 
+            var badName = BadNameRefusal(asmName);
+            if (badName != null) return badName;
+
             var nameTaken = NameTakenRefusal(asmName, null);
             if (nameTaken != null) return nameTaken;
 
@@ -241,6 +244,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (!string.IsNullOrEmpty(name))
             {
+                var badName = BadNameRefusal(name);
+                if (badName != null) return badName;
+
                 var nameTaken = NameTakenRefusal(name, PathSafety.ResolveProjectPath(path));
                 if (nameTaken != null) return nameTaken;
             }
@@ -328,6 +334,13 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
+        // The name becomes the dll's file name, so a bad one only shows as CS2021 at the next compile.
+        private static object BadNameRefusal(string name) =>
+            string.IsNullOrWhiteSpace(name) || name.IndexOfAny(AssetFunctions.InvalidNameChars) >= 0
+                ? Response.Error("INVALID_PARAM", new { param = "name", provided = name },
+                    "The assembly name is also a file name: not blank, and no characters a file name cannot hold.")
+                : null;
+
         internal static object NameTakenRefusal(string asmName, string ownFullPath)
         {
             var existing = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(asmName);
