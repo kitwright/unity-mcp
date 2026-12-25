@@ -682,6 +682,46 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class TextValueFixture : ScriptableObject
+        {
+            public Color Tint;
+            public Vector3 Offset;
+            public LayerMask Mask;
+        }
+
+        [Test]
+        public void WriteProperties_TakesColorVectorAndLayerNamesAsText()
+        {
+            var asset = ScriptableObject.CreateInstance<TextValueFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Tint"": ""#FF0000"", ""Offset"": ""0,1,0"", ""Mask"": [""Default"", ""Water""]}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(Color.red, asset.Tint);
+                Assert.AreEqual(Vector3.up, asset.Offset);
+                Assert.AreEqual(LayerMask.GetMask("Default", "Water"), asset.Mask.value);
+
+                results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Tint"": """", ""Mask"": ""NoSuchLayer""}"));
+                Assert.IsTrue(results.All(r => !r.Success));
+                StringAssert.Contains("Water", results[1].Error);
+                Assert.AreEqual(Color.red, asset.Tint);
+
+                foreach (var blank in new[] { @"""""", @"[""Default"", """"]", "[null]" })
+                {
+                    var result = ComponentSerializer.WriteProperties(asset, JObject.Parse($@"{{""Mask"": {blank}}}"))[0];
+                    Assert.IsFalse(result.Success, blank);
+                }
+                Assert.AreEqual(LayerMask.GetMask("Default", "Water"), asset.Mask.value);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         // WriteProperties has two callers, so the guard above only half-closed the hole: a typo on
         // an .asset still came back as success, with "asset saved" attached to a write that landed
         // nothing.

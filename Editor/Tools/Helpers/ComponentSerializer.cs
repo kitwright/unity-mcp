@@ -360,7 +360,7 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.String:
                         p.stringValue = value.ToObject<string>() ?? string.Empty; return true;
                     case SerializedPropertyType.LayerMask:
-                        p.intValue = Whole(value).ToObject<int>(); return true;
+                        p.intValue = ToLayerMask(value); return true;
                     case SerializedPropertyType.Vector2:
                         if (TryParseVector(value, 2, out var v2arr))
                         { p.vector2Value = new Vector2(v2arr[0], v2arr[1]); return true; }
@@ -378,6 +378,13 @@ namespace KitWright.Editor.Tools.Helpers
                         break;
                     case SerializedPropertyType.Color:
                         if (value is JObject co) { p.colorValue = ToColor(co); return true; }
+                        // TryParseColor answers the fallback for blank text, which would write it.
+                        if (value.Type == JTokenType.String && !string.IsNullOrWhiteSpace(value.ToString()))
+                        {
+                            if (!ValueConverter.TryParseColor(value.ToString(), default, out var parsed, out error)) return false;
+                            p.colorValue = parsed;
+                            return true;
+                        }
                         break;
                     case SerializedPropertyType.Rect:
                         if (value is JObject ro) { p.rectValue = ToRect(ro); return true; }
@@ -634,6 +641,26 @@ namespace KitWright.Editor.Tools.Helpers
             return true;
         }
 
+        private static int ToLayerMask(JToken value)
+        {
+            if (value.Type != JTokenType.Array &&
+                (value.Type != JTokenType.String || ValueConverter.TryParseInt(value.ToString(), out _)))
+                return Whole(value).ToObject<int>();
+
+            var mask = 0;
+            foreach (var name in value is JArray names ? names : new JArray(value))
+            {
+                var text = name.ToString();
+                // NameToLayer("") answers the first unnamed layer.
+                var layer = string.IsNullOrWhiteSpace(text) ? -1 : LayerMask.NameToLayer(text);
+                if (layer < 0)
+                    throw new ArgumentException(
+                        $"No layer named '{name}'. Layers: {string.Join(", ", UnityEditorInternal.InternalEditorUtility.layers)}.");
+                mask |= 1 << layer;
+            }
+            return mask;
+        }
+
         private static bool TryWriteMembers(SerializedProperty p, JObject members, out string error)
         {
             foreach (var member in members.Properties())
@@ -670,6 +697,8 @@ namespace KitWright.Editor.Tools.Helpers
         private static bool TryParseVector(JToken value, int dims, out float[] components)
         {
             components = null;
+            if (value.Type == JTokenType.String)
+                value = new JArray(ValueConverter.VectorText(value.ToString()).Split(','));
             // Extra members were dropped and the write still reported success.
             if (value is JArray arr && arr.Count == dims)
             {
@@ -703,7 +732,7 @@ namespace KitWright.Editor.Tools.Helpers
                 case SerializedPropertyType.Vector3Int: return "{x,y,z} or [x,y,z]";
                 case SerializedPropertyType.Vector4: return "{x,y,z,w} or [x,y,z,w]";
                 case SerializedPropertyType.Quaternion: return "{x,y,z} Euler angles or {x,y,z,w}";
-                case SerializedPropertyType.Color: return "{r,g,b,a}";
+                case SerializedPropertyType.Color: return "{r,g,b,a}, '#RRGGBB' or a color name";
                 case SerializedPropertyType.Rect:
                 case SerializedPropertyType.RectInt: return "{x,y,width,height}";
                 case SerializedPropertyType.Bounds: return "{center,extents}";
