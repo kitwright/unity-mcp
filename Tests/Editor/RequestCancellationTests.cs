@@ -1,10 +1,15 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Scripting;
+using Newtonsoft.Json;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace KitWright.Editor.Tests
 {
@@ -67,6 +72,54 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(RequestCancellation.TryStart(CancellationToken.None));
                 Assert.IsTrue(RequestCancellation.TryStart(CancellationToken.None),
                     "a token nothing registered is never claimed, or the second direct caller could not run");
+            }
+        }
+
+        [Test]
+        public void ACallThatStartedOrWasAnsweredIsNotLeftForTheNextDomainToRun()
+        {
+            using (var queued = new CancellationTokenSource())
+            using (var started = new CancellationTokenSource())
+            using (var givenUp = new CancellationTokenSource())
+            using (var cancelled = new CancellationTokenSource())
+            using (RequestCancellation.Register("kw-reload", 1L, queued, queued.Token, queued.Token))
+            using (RequestCancellation.Register("kw-reload", 2L, started, started.Token, started.Token))
+            using (RequestCancellation.Register("kw-reload", 3L, givenUp, givenUp.Token, givenUp.Token))
+            using (RequestCancellation.Register("kw-reload", 4L, cancelled, cancelled.Token, cancelled.Token))
+            {
+                RequestCancellation.TryStart(started.Token);
+                RequestCancellation.TryAbandon(givenUp.Token);
+                RequestCancellation.Cancel("kw-reload", 4L);
+
+                CollectionAssert.AreEqual(new[] { RequestCancellation.CallKey("kw-reload", 1L) },
+                    RequestCancellation.KeysNotStarted().Where(key => key.StartsWith("kw-reload|")));
+            }
+        }
+
+        [Test]
+        public void EntryCallKey_IsTheCallsOwnAndNotSetForACommandInsideABatch()
+        {
+            using (RequestCancellation.Enter(CancellationToken.None, "session|1"))
+            {
+                Assert.AreEqual("session|1", RequestCancellation.EntryCallKey);
+                using (RequestCancellation.Enter(CancellationToken.None))
+                    Assert.IsNull(RequestCancellation.EntryCallKey);
+                Assert.AreEqual("session|1", RequestCancellation.EntryCallKey);
+            }
+        }
+
+        [Test]
+        public async Task ExecuteCode_CancelledWhileItWaited_DoesNotRun()
+        {
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                Task<object> call;
+                using (RequestCancellation.Enter(cancelled.Token))
+                    call = ScriptExecutionFunctions.ExecuteCode("new GameObject(\"KwCancelledSnippet\");", skip_refresh: true);
+
+                StringAssert.Contains("\"CANCELLED\"", JsonConvert.SerializeObject(await call));
+                Assert.IsNull(GameObject.Find("KwCancelledSnippet"));
             }
         }
 

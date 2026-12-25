@@ -141,18 +141,7 @@ namespace KitWright.Editor.MCP.Server
             // A call the ceiling already answered gives the gate up, as broker mode used to move on to
             // the next request then, so a tool that never returns cannot lock every mutation out
             // until the next domain reload.
-            if (MutatingToolGate.CurrentCount == 0)
-                DomainReloadHandler.SetWaiting(callKey, true);
-            try
-            {
-                await MutatingToolGate.WaitAsync(ct);
-            }
-            catch (OperationCanceledException)
-            {
-                // Answered now, so a redelivery must not run what its client gave up on.
-                DomainReloadHandler.SetWaiting(callKey, false);
-                throw;
-            }
+            await MutatingToolGate.WaitAsync(ct);
 
             var released = 0;
             void Release()
@@ -331,12 +320,11 @@ namespace KitWright.Editor.MCP.Server
                     }
 
                     PluginDebugLogger.Log($"[KitWright MCP Server] Executing tool: {toolName}");
-                    DomainReloadHandler.SetWaiting(callKey, false);
                     var logs = Logs ??
                                KitWright.Editor.DI.RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
                     logs?.WatchErrors();
                     Task<string> invocation;
-                    using (RequestCancellation.Enter(ct))
+                    using (RequestCancellation.Enter(ct, callKey))
                         invocation = InvokeTool(_invoker, functionCall);
                     var result = await invocation;
                     if (marksPending)

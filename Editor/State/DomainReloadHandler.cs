@@ -102,8 +102,8 @@ namespace KitWright.Editor.State
             stateController?.ReturnToPreviousState();
         }
 
-        // A call queued behind the mutation gate. Only "not started" is recorded: a mark left behind costs
-        // nothing, while a missed "started" one would let a redelivery run the call twice.
+        // A call that has changed nothing yet. Only that is recorded: a mark left behind costs nothing, while a
+        // missed "started" one would let a redelivery run the call twice.
         public static void SetWaiting(string callKey, bool waiting)
         {
             if (callKey == null)

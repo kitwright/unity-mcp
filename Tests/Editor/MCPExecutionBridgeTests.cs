@@ -555,15 +555,22 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A reload finds the mark of a call that never started, and only of that one.
+        // What a reload leaves for the next domain to run: the call that still waits for its turn, and only that one.
         [UnityTest]
-        public IEnumerator AMutatingCallIsMarkedAsWaitingOnlyUntilItStarts()
+        public IEnumerator AMutatingCallCountsAsNotStartedOnlyUntilItStarts()
         {
             const string writeProbe = "tool_gate_write_probe";
             const string runningKey = "kw-test|1", waitingKey = "kw-test|2";
             var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
             var threadHelper = new EditorThreadHelper();
             ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            var runningCall = new CancellationTokenSource();
+            var waitingCall = new CancellationTokenSource();
+            var registrations = new[]
+            {
+                MCP.Server.RequestCancellation.Register("kw-test", 1L, runningCall, runningCall.Token, runningCall.Token),
+                MCP.Server.RequestCancellation.Register("kw-test", 2L, waitingCall, waitingCall.Token, waitingCall.Token)
+            };
 
             try
             {
@@ -572,11 +579,11 @@ namespace KitWright.Editor.Tests
                     threadHelper, new SettingsController(tempRoot), new StateController(), new FunctionInvoker(), null);
                 var noArgs = new Dictionary<string, object>();
 
-                var first = bridge.ExecuteToolAsync(writeProbe, noArgs, CancellationToken.None, runningKey);
-                var second = bridge.ExecuteToolAsync(writeProbe, noArgs, CancellationToken.None, waitingKey);
+                var first = bridge.ExecuteToolAsync(writeProbe, noArgs, runningCall.Token, runningKey);
+                var second = bridge.ExecuteToolAsync(writeProbe, noArgs, waitingCall.Token, waitingKey);
 
-                Assert.IsFalse(DomainReloadHandler.IsWaiting(runningKey));
-                Assert.IsTrue(DomainReloadHandler.IsWaiting(waitingKey));
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(runningKey));
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Contain(waitingKey));
 
                 ToolGateProbeProvider.Finish.SetResult(true);
                 var all = Task.WhenAll(first, second);
@@ -585,12 +592,14 @@ namespace KitWright.Editor.Tests
                     yield return null;
 
                 Assert.IsTrue(all.IsCompleted);
-                Assert.IsFalse(DomainReloadHandler.IsWaiting(waitingKey), "it has run, so a redelivery must not run it again");
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(waitingKey),
+                    "it has run, so a redelivery must not run it again");
             }
             finally
             {
                 ToolGateProbeProvider.Finish.TrySetResult(true);
-                DomainReloadHandler.SetWaiting(waitingKey, false);
+                foreach (var registration in registrations)
+                    registration.Dispose();
                 threadHelper.Dispose();
                 ToolRegistry.ScanAssemblies();
                 if (Directory.Exists(tempRoot))

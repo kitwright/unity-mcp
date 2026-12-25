@@ -58,6 +58,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var cancellation = MCP.Server.RequestCancellation.EntryToken;
+            var callKey = MCP.Server.RequestCancellation.EntryCallKey;
             var effectiveSafetyChecks = safety_checks ?? ResolveSafetyChecksDefault();
             if (effectiveSafetyChecks)
             {
@@ -76,7 +77,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            // The awaits below are the only places a reload can cut this call short: the run itself is synchronous.
+            // The awaits below are the only places a reload can cut this call short: the run itself is synchronous. The
+            // broker's redelivery then runs it from the start; a client connected without the broker reads the progress.
+            State.DomainReloadHandler.SetWaiting(callKey, true);
             RecordProgress("The snippet had not run: the reload came first, so call it again.");
 
             // The refresh can trigger an import and a domain reload, which tears down Play Mode
@@ -114,6 +117,11 @@ namespace KitWright.Editor.Tools.Builtins
                 ResolveProjectNamespaceInjection(),
                 out var actualClassName);
 
+            // The client was told at the cancel that a call still waiting did not run.
+            if (cancellation.IsCancellationRequested)
+                return Response.Error("CANCELLED", hint: "The call was given up on while it waited for the compile, so the snippet did not run.");
+
+            State.DomainReloadHandler.SetWaiting(callKey, false);
             RecordProgress("The snippet had been started: check what it changed before calling it again.");
 
             try
