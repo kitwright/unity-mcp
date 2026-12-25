@@ -18,7 +18,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "A GameObject that is already a prefab instance is saved as a Variant of its source, and the reply says so.")]
         public static object CreatePrefab(
             [ToolParam("GameObject name, hierarchy path, or instance ID. Finds inactive objects too.")] string game_object_name,
-            [ToolParam("Folder to save into (e.g. 'Assets/Prefabs/'), or a full path ending in .prefab", Required = false)] string save_path = "Assets/Prefabs/",
+            [ToolParam("Folder to save into, or a full path ending in .prefab. Default: the authoring root if set, else 'Assets/Prefabs/'", Required = false)] string save_path = null,
             [ToolParam("Replace a prefab that already exists at that path", Required = false)] bool overwrite = false)
         {
             var go = ObjectsHelper.FindTarget(game_object_name);
@@ -28,10 +28,13 @@ namespace KitWright.Editor.Tools.Builtins
             // Path.Combine, not concatenation: save_path without a trailing slash used to give
             // 'Assets/PrefabsCube.prefab'. And the path is resolved before anything is created, so
             // a save_path of '../..' cannot make directories outside the project.
-            var givenPath = save_path ?? string.Empty;
+            var givenPath = save_path ?? AuthoringRoot.Explicit ?? "Assets/Prefabs/";
             var fullPath = (givenPath.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase)
                     ? givenPath
                     : Path.Combine(givenPath, go.name + ".prefab")).Replace('\\', '/');
+            var refusal = AuthoringRoot.Refuse(ref fullPath, "save_path");
+            if (refusal != null) return refusal;
+
             string absolutePath;
             try
             {
@@ -68,6 +71,9 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Name for the instance", Required = false)] string name = null,
             [ToolParam("Position as 'x,y,z'", Required = false)] string position = "0,0,0")
         {
+            var refusal = AuthoringRoot.Refuse(ref prefab_path, "prefab_path");
+            if (refusal != null) return refusal;
+
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefab_path);
             if (prefab == null)
                 return Response.Error("PREFAB_NOT_FOUND", new { prefab_path });
@@ -131,6 +137,9 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (string.IsNullOrEmpty(prefab_path))
                 return Response.Error("INVALID_ARGUMENT", new { prefab_path });
+
+            var refusal = AuthoringRoot.Refuse(ref prefab_path, "prefab_path");
+            if (refusal != null) return refusal;
 
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefab_path);
             if (prefab == null)
@@ -258,6 +267,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(base_prefab_path) || string.IsNullOrEmpty(variant_path))
                 return Response.Error("INVALID_ARGUMENT", new { base_prefab_path, variant_path });
 
+            var refusal = AuthoringRoot.Refuse(ref base_prefab_path, "base_prefab_path")
+                ?? AuthoringRoot.Refuse(ref variant_path, "variant_path");
+            if (refusal != null) return refusal;
+
             string variantAbsolutePath;
             try { variantAbsolutePath = PathSafety.ResolveAssetPath(variant_path); }
             catch (PathOutsideProjectException ex)
@@ -366,6 +379,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (target.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase))
             {
+                var refusal = AuthoringRoot.Refuse(ref target, "target");
+                if (refusal != null) return refusal;
+
                 asset = AssetDatabase.LoadAssetAtPath<GameObject>(target);
                 if (asset == null)
                     return Response.Error("PREFAB_NOT_FOUND", new { target });

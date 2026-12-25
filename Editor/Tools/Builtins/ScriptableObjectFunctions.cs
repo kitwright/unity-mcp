@@ -23,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetScriptableObject(
             [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path)
         {
-            var resolved = LoadScriptableObject(asset_path);
+            var resolved = LoadScriptableObject(ref asset_path);
             if (resolved.Error != null) return resolved.Error;
 
             var props = ComponentSerializer.ReadProperties(resolved.Asset, out _);
@@ -47,7 +47,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrWhiteSpace(properties))
                 return Response.Error("PROPERTIES_REQUIRED");
 
-            var resolved = LoadScriptableObject(asset_path);
+            var resolved = LoadScriptableObject(ref asset_path);
             if (resolved.Error != null) return resolved.Error;
 
             JObject jobj;
@@ -84,10 +84,14 @@ namespace KitWright.Editor.Tools.Builtins
             public object Error;
         }
 
-        private static ResolvedScriptableObject LoadScriptableObject(string assetPath)
+        private static ResolvedScriptableObject LoadScriptableObject(ref string assetPath)
         {
             if (string.IsNullOrEmpty(assetPath))
                 return new ResolvedScriptableObject { Error = Response.Error("ASSET_PATH_REQUIRED") };
+
+            var refusal = AuthoringRoot.Refuse(ref assetPath, "asset_path");
+            if (refusal != null)
+                return new ResolvedScriptableObject { Error = refusal };
 
             var obj = AssetDatabase.LoadMainAssetAtPath(assetPath);
             if (obj == null)

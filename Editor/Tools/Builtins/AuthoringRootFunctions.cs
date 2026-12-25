@@ -80,6 +80,23 @@ namespace KitWright.Editor.Tools.Builtins
                 : root + "/" + text;
         }
 
+        /// <summary>
+        /// For tools that hand a path straight to Unity. Without an explicit root it changes nothing; with one it answers
+        /// the refusal for a path outside it, or null after rewriting a bare path to the one under the root.
+        /// </summary>
+        internal static object Refuse(ref string path, string param)
+        {
+            if (Explicit == null || string.IsNullOrWhiteSpace(path))
+                return null;
+
+            if (!AssetFunctions.TryNormalizeAssetPath(path, out var normalized))
+                return Response.Error("INVALID_PATH", new { param, path, authoringRoot = Explicit },
+                    "The path is outside the authoring root. Use one under it, or change it with set_authoring_root.");
+
+            path = normalized;
+            return null;
+        }
+
         internal static bool Contains(string normalizedPath)
         {
             var root = Explicit;

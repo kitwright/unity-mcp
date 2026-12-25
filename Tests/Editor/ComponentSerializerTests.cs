@@ -615,6 +615,49 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void AuthoringRoot_ConfinesTheScriptableObjectAndPrefabTools()
+        {
+            const string folderName = "__KitWrightRootProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            var previous = AuthoringRoot.Explicit;
+            var go = new GameObject("__KitWrightRootProbe");
+            try
+            {
+                AssetDatabase.CreateFolder(folder, "Root");
+                var outside = folder + "/Probe.asset";
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<ScriptableObjectReadProbe>(), outside);
+                var prefab = folder + "/Base.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, prefab);
+                AuthoringRoot.Explicit = folder + "/Root";
+
+                foreach (var reply in new[]
+                         {
+                             ScriptableObjectFunctions.GetScriptableObject(outside),
+                             ScriptableObjectFunctions.SetScriptableObjectProperties(outside, @"{""number"": 7}"),
+                             PrefabFunctions.CreatePrefabVariant(prefab, folder + "/Variant.prefab"),
+                             PrefabFunctions.CreatePrefab(go.name, folder + "/")
+                         })
+                    Assert.AreEqual("INVALID_PATH", JObject.FromObject(reply).Value<string>("code"));
+
+                Assert.AreEqual(0, AssetDatabase.LoadAssetAtPath<ScriptableObjectReadProbe>(outside).number);
+                Assert.IsFalse(System.IO.File.Exists(folder + "/Variant.prefab"));
+
+                var created = JObject.FromObject(PrefabFunctions.CreatePrefab(go.name));
+                Assert.IsTrue(created.Value<bool>("success"), created.ToString());
+                Assert.IsTrue(System.IO.File.Exists(folder + "/Root/" + go.name + ".prefab"));
+            }
+            finally
+            {
+                AuthoringRoot.Explicit = previous;
+                UnityEngine.Object.DestroyImmediate(go);
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         // WriteProperties has two callers, so the guard above only half-closed the hole: a typo on
         // an .asset still came back as success, with "asset saved" attached to a write that landed
         // nothing.
