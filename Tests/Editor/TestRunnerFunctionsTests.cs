@@ -164,6 +164,16 @@ namespace KitWright.Editor.Tests
                 "another fixture with the same message is still its own failure");
         }
 
+        // This test runs inside a run, so the runner has to say so wherever it can be asked.
+        [Test]
+        public void TheRunnerIsSeenAsActiveDuringARun()
+        {
+            var canAsk = typeof(UnityEditor.TestTools.TestRunner.Api.TestRunnerApi).GetMethod("IsRunActive",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) != null;
+
+            Assert.AreEqual(canAsk, TestRunnerFunctions.IsRunnerActive());
+        }
+
         [Test]
         public void APlayModeRunIsNotOverUntilPlayModeIsLeft()
         {

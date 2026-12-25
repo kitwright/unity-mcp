@@ -161,7 +161,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var waited = System.Diagnostics.Stopwatch.StartNew();
             job = await WaitWhileRunningAsync(job, Mathf.Clamp(wait_seconds, 0, 25), LoadJob);
-            while (IsLeavingPlayMode(job, EditorApplication.isPlayingOrWillChangePlaymode))
+            while (IsLeavingPlayMode(job, EditorApplication.isPlayingOrWillChangePlaymode || IsRunnerActive()))
             {
                 if (waited.Elapsed.TotalSeconds >= Mathf.Clamp(wait_seconds, 0, 25))
                 {
@@ -373,9 +373,16 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // RunFinished fires before the runner has left Play Mode, and a finished job invites the next call.
-        internal static bool IsLeavingPlayMode(JObject job, bool playingOrWillChange) =>
-            playingOrWillChange && job.Value<bool?>("leavingPlayMode") == true;
+        // RunFinished fires before the runner has left Play Mode and restored the open scenes. A run started
+        // in between takes the runner's temporary scene for the user's and leaves the Editor in it.
+        internal static bool IsLeavingPlayMode(JObject job, bool busy) =>
+            busy && job.Value<bool?>("leavingPlayMode") == true;
+
+        // Missing before com.unity.test-framework 1.3 or so, where only Play Mode itself is waited for.
+        private static readonly System.Reflection.MethodInfo IsRunActive = typeof(TestRunnerApi).GetMethod(
+            "IsRunActive", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        internal static bool IsRunnerActive() => IsRunActive != null && (bool)IsRunActive.Invoke(null, null);
 
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
@@ -488,7 +495,14 @@ namespace KitWright.Editor.Tools.Builtins
         // Cleared once out, so a Play Mode entered later does not turn the finished job back into a running one.
         private static void ForgetLeavingPlayMode(PlayModeStateChange change)
         {
-            if (change != PlayModeStateChange.EnteredEditMode) return;
+            if (change == PlayModeStateChange.EnteredEditMode)
+                EditorApplication.update += ForgetWhenRunnerIsDone;
+        }
+
+        private static void ForgetWhenRunnerIsDone()
+        {
+            if (TestRunnerFunctions.IsRunnerActive()) return;
+            EditorApplication.update -= ForgetWhenRunnerIsDone;
             var job = TestRunnerFunctions.LoadJob();
             if (job != null && job.Remove("leavingPlayMode"))
                 TestRunnerFunctions.SaveJob(job);
