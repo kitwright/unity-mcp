@@ -121,6 +121,23 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [TestCase("create_playable_prototype", "idea")]
+        [TestCase("auto_wire_references", "target")]
+        public void Prompt_DeclaresItsInputAndPutsItInTheText(string prompt, string argument)
+        {
+            var provider = new MCPPromptProvider("Test", _tempRoot);
+
+            var declared = (List<object>)provider.ListPrompts().Find(p => (string)p["name"] == prompt)["arguments"];
+            Assert.AreEqual(argument, ((Dictionary<string, object>)declared[0])["name"]);
+
+            var result = provider.GetPrompt(prompt, new Dictionary<string, object> { [argument] = "snake" });
+            Assert.That((string)result["description"], Does.Contain(argument + ": snake"));
+            Assert.That((string)result["description"], Does.Contain("first space"));
+
+            var whole = provider.GetPrompt(prompt, new Dictionary<string, object> { [argument] = "snake game" });
+            Assert.That((string)whole["description"], Does.Contain(argument + ": snake game").And.Not.Contain("first space"));
+        }
+
         [Test]
         public async Task Ping_IsAnsweredWithAnEmptyResult()
         {
