@@ -29,6 +29,8 @@ namespace KitWright.Editor.Tools.Builtins
             typeof(InputDevice).GetProperty("disabledInFrontend", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly PropertyInfo DisabledInRuntime =
             typeof(InputDevice).GetProperty("disabledInRuntime", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly PropertyInfo DisabledInBackground =
+            typeof(InputDevice).GetProperty("disabledWhileInBackground", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // What this tool last wrote, by control. An event is seeded from whichever state buffer the editor tick
         // is on, which does not hold what the game was sent, so every event restates these.
@@ -530,8 +532,9 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             // Losing Game view focus, or having no display, leaves keyboard and pointers off, and lifting the rules does
-            // not bring them back. What someone turned off with DisableDevice stays off.
-            if (!device.enabled && DisabledInFrontend?.GetValue(device) is false)
+            // not bring them back. What someone turned off with DisableDevice stays off. The flag is asked as well because
+            // `enabled` answers true in an Editor update, where this runs, for a device that is off for want of focus.
+            if ((!device.enabled || DisabledInBackground?.GetValue(device) is true) && DisabledInFrontend?.GetValue(device) is false)
                 InputSystem.EnableDevice(device);
 
             return true;

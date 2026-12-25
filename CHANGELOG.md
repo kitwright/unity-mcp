@@ -151,7 +151,7 @@ Screens and input
 - `simulate_mouse_click` refuses a point off the screen; it clicked the edge of the screen and reported success.
 - In a game that reads input in FixedUpdate, a short simulated tap after a slow frame is no longer released before the game saw it, and the `simulate_*` tools answer `INPUT_NOT_READ` while `Time.timeScale` is 0, when such a game reads no input at all.
 - `simulate_mouse_drag` presses uGUI and input actions at the start point, not where the pointer was before.
-- The `simulate_*` tools no longer report input that never reaches the game. They turn on a keyboard or mouse that Unity reports as off on a machine without a display, and answer `INPUT_DEVICE_DISABLED` for a device the game, or an open Device Simulator, turned off.
+- The `simulate_*` tools no longer report input that never reaches the game. They turn on a keyboard or mouse that is off because the Game view has no focus, or because the machine has no display, and answer `INPUT_DEVICE_DISABLED` for a device the game, or an open Device Simulator, turned off.
 - Simulated input no longer turns off the `TouchSimulation` a game enabled.
 - `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name.
 - `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.

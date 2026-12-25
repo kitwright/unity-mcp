@@ -229,9 +229,11 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // A machine without a display reports no keyboard and mouse, or reports them off.
+        // A machine without a display reports no keyboard and mouse, or reports them off, and a Game view that is not
+        // focused turns them off until it is.
         [UnityTest]
-        public IEnumerator KeysAndDragsReachTheGameWithoutAWorkingKeyboardAndMouse([Values] bool reportedOff)
+        public IEnumerator KeysAndDragsReachTheGameWithoutAWorkingKeyboardAndMouse(
+            [Values(null, "disabledInRuntime", "disabledWhileInBackground")] string flag)
         {
             RequireInputSystemActive();
             yield return new EnterPlayMode();
@@ -239,21 +241,26 @@ namespace KitWright.Editor.Tests
             foreach (var device in real)
                 InputSystem.RemoveDevice(device);
 
-            var off = !reportedOff
+            var off = flag == null
                 ? Array.Empty<InputDevice>()
                 : new InputDevice[] { InputSystem.AddDevice<Keyboard>(), InputSystem.AddDevice<Mouse>() };
             foreach (var device in off)
             {
-                // The Input System asks the backend once, on the first read, and then keeps the answer in this flag.
+                // The Input System asks the backend once, on the first read, and then keeps the answer in a flag.
                 InputSystem.EnableDevice(device);
                 Assert.IsTrue(device.enabled, Describe(device));
-                typeof(InputDevice).GetProperty("disabledInRuntime", Internal).SetValue(device, true);
-                Assert.IsFalse(device.enabled, Describe(device));
+                typeof(InputDevice).GetProperty(flag, Internal).SetValue(device, true);
             }
 
             try
             {
                 var sampler = Sampler();
+                // The tools run on the editor tick. In an Editor update `enabled` is true for a device without focus.
+                typeof(InputSystem).GetMethod("Update", BindingFlags.Static | BindingFlags.NonPublic, null,
+                    new[] { typeof(InputUpdateType) }, null).Invoke(null, new object[] { InputUpdateType.Editor });
+                foreach (var device in off)
+                    Assert.AreEqual(flag == "disabledWhileInBackground", device.enabled, Describe(device));
+
                 InputSimulationFunctions.SimulateKeyPress("space");
                 var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 0.2f);
                 while (!drag.IsCompleted)
