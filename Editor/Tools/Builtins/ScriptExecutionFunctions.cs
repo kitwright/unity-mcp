@@ -441,7 +441,13 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var token = ToToken(value, 0);
-                return token.Type == JTokenType.Object || token.Type == JTokenType.Array ? token : (object)value.ToString();
+                if (token.Type == JTokenType.Object || token.Type == JTokenType.Array)
+                    return token;
+
+                // A returned number is read by a program, where "1,5" is two numbers.
+                return value is IFormattable number
+                    ? number.ToString(null, System.Globalization.CultureInfo.InvariantCulture)
+                    : value.ToString();
             }
             catch (Exception)
             {

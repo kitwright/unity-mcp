@@ -90,7 +90,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 target.Repaint();
 
-                return $"{ButtonNames[mouseButton]} click x{click_count} at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'";
+                return FormattableString.Invariant($"{ButtonNames[mouseButton]} click x{click_count} at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'");
             }
             catch (Exception ex)
             {

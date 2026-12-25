@@ -213,7 +213,7 @@ namespace KitWright.Editor.Tools.Builtins
                         DescribeProgress(i, names, succeeded, rollback_on_error), ToolRegistry.BatchToolName);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(cancellation))
-                        invocation = invoker.InvokeAsync(fc);
+                        invocation = MCPExecutionBridge.InvokeTool(invoker, fc);
                     var raw = await invocation;
                     // The bridge adds the Play Mode note to a direct call; this loop never goes through it.
                     raw = MCPExecutionBridge.AppendPlayModeNote(raw, name, IsPlaying());

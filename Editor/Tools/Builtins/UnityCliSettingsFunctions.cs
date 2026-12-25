@@ -50,9 +50,9 @@ namespace KitWright.Editor.Tools.Builtins
                     "The two timesteps must be above 0 and timeScale 0 or more.");
 
             var changes = new List<string>();
-            if (fixedStep != null) changes.Add($"fixedDeltaTime {Time.fixedDeltaTime} -> {fixedStep}");
-            if (maxStep != null) changes.Add($"maximumDeltaTime {Time.maximumDeltaTime} -> {maxStep}");
-            if (scale != null) changes.Add($"timeScale {Time.timeScale} -> {scale}");
+            if (fixedStep != null) changes.Add(FormattableString.Invariant($"fixedDeltaTime {Time.fixedDeltaTime} -> {fixedStep}"));
+            if (maxStep != null) changes.Add(FormattableString.Invariant($"maximumDeltaTime {Time.maximumDeltaTime} -> {maxStep}"));
+            if (scale != null) changes.Add(FormattableString.Invariant($"timeScale {Time.timeScale} -> {scale}"));
 
             var gate = Gate(confirm, dry_run, changes);
             if (gate != null) return gate;
@@ -225,7 +225,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 var value = Float(json, name);
                 if (value != null)
-                    changes.Add($"{axisName}.{name} {matches[0].FindPropertyRelative(name).floatValue} -> {value}");
+                    changes.Add(FormattableString.Invariant($"{axisName}.{name} {matches[0].FindPropertyRelative(name).floatValue} -> {value}"));
             }
 
             var gate = Gate(confirm, dry_run, changes);

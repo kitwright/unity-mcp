@@ -687,6 +687,26 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void NumbersInResultsDoNotFollowACommaDecimalCulture()
+        {
+            var thread = System.Threading.Thread.CurrentThread;
+            var previous = thread.CurrentCulture;
+            try
+            {
+                thread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+
+                Assert.AreEqual("1.5 12,345", MCP.Server.MCPExecutionBridge.InInvariantCulture(
+                    () => $"{1.5f:F1} {12345:N0}"));
+                Assert.AreEqual("de-DE", thread.CurrentCulture.Name, "the user's culture comes back");
+                Assert.AreEqual("1.5", KitWright.Editor.Tools.Builtins.ScriptExecutionFunctions.DescribeReturnValue(1.5f));
+            }
+            finally
+            {
+                thread.CurrentCulture = previous;
+            }
+        }
+
         // The default numeric format keeps 15 significant digits, so a double the client sent in full
         // came back rounded - a silent edit of the caller's own value.
         [Test]

@@ -177,6 +177,26 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        // Results are read by a program: under a comma-decimal culture "F1" turns two coordinates into four
+        // numbers and "N0" reads a thousand times too small. Read-only tools alone: game code that another tool
+        // runs, a click handler saving a file say, must see the user's culture.
+        internal static Task<string> InvokeTool(FunctionInvoker invoker, FunctionCall call)
+        {
+            var method = ToolRegistry.GetMethod(call.FunctionName);
+            return method != null && ToolRegistry.IsReadOnly(method)
+                ? InInvariantCulture(() => invoker.InvokeAsync(call))
+                : invoker.InvokeAsync(call);
+        }
+
+        // An async method keeps the culture it was started under, so the start is all that needs it.
+        internal static T InInvariantCulture<T>(Func<T> start)
+        {
+            var culture = Thread.CurrentThread.CurrentCulture;
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            try { return start(); }
+            finally { Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
         // Read-only calls run beside a mutating one, which owns the single pending marker: a read
         // that finished would clear it, and a reload would then find nothing interrupted.
         internal static bool MarksPendingFunction(MethodInfo method) =>
@@ -229,7 +249,7 @@ namespace KitWright.Editor.MCP.Server
                     DomainReloadHandler.SetWaiting(callKey, false);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(ct))
-                        invocation = _invoker.InvokeAsync(functionCall);
+                        invocation = InvokeTool(_invoker, functionCall);
                     var result = await invocation;
                     if (marksPending)
                         DomainReloadHandler.CompletePendingFunction(_stateController);
@@ -270,7 +290,7 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                return await _invoker.InvokeAsync(functionCall) ?? "Completed successfully";
+                return await InvokeTool(_invoker, functionCall) ?? "Completed successfully";
             }
             catch (Exception ex)
             {

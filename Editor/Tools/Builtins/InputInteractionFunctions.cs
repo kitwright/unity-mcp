@@ -45,7 +45,7 @@ namespace KitWright.Editor.Tools.Builtins
                 AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
                 AppendPhysicsClickResult(results, viewportPosition);
 
-                return $"Mouse {button} click at ({x}, {y}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}";
+                return FormattableString.Invariant($"Mouse {button} click at ({x}, {y}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
             }
             catch (Exception ex)
             {
@@ -65,7 +65,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var uiX = Mathf.Clamp(x, 0f, renderSize.x);
             var uiY = Mathf.Clamp(y, 0f, renderSize.y);
-            message = $"  UI mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> ({uiX:F1}, {uiY:F1})";
+            message = FormattableString.Invariant($"  UI mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> ({uiX:F1}, {uiY:F1})");
             return new Vector2(uiX, uiY);
         }
 
@@ -79,7 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
             var viewport = new Vector2(
                 Mathf.Clamp01(x / Mathf.Max(1f, renderSize.x)),
                 Mathf.Clamp01(y / Mathf.Max(1f, renderSize.y)));
-            message = $"  Physics mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> viewport ({viewport.x:F3}, {viewport.y:F3})";
+            message = FormattableString.Invariant($"  Physics mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> viewport ({viewport.x:F3}, {viewport.y:F3})");
             return viewport;
         }
 
