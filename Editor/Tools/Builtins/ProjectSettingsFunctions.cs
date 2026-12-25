@@ -26,8 +26,8 @@ namespace KitWright.Editor.Tools.Builtins
                      "Pass `singleton` instead to dump every serialized property of one Project Settings page, which is how you " +
                      "discover the real field names (the Physics window's \"Layer Collision Matrix\" is 'm_LayerCollisionMatrix', " +
                      "a 32-element array). Nested pages are descended, and each 'Name' is then the full property path you can " +
-                     "hand straight to FindProperty (e.g. 'm_QualitySettings.Array.data[0].shadowResolution'); at most 400 are " +
-                     "returned and 'propertyCount' reports the real total. Pages by window: Physics 'PhysicsManager' (m_Gravity, " +
+                     "hand straight to FindProperty (e.g. 'm_QualitySettings.Array.data[0].shadowResolution'); 400 per call, " +
+                     "name_filter and cursor reach the rest. Pages by window: Physics 'PhysicsManager' (m_Gravity, " +
                      "m_DefaultSolverIterations, m_BounceThreshold), Audio 'AudioManager' (m_Volume, 'Rolloff Scale', 'Doppler Factor'), " +
                      "Time 'TimeManager' ('Fixed Timestep', 'Maximum Allowed Timestep', m_TimeScale), Quality 'QualitySettings' " +
                      "(m_CurrentQuality, m_QualitySettings per level), Graphics 'GraphicsSettings' (m_CustomRenderPipeline), legacy " +
@@ -41,10 +41,12 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Optional settings singleton to dump in full: 'PhysicsManager', 'Physics2DSettings', 'QualitySettings', " +
                        "'GraphicsSettings', 'TimeManager', 'AudioManager', 'InputManager', 'TagManager', 'PlayerSettings', " +
                        "'MonoManager' (script execution order), 'NavMeshProjectSettings', 'EditorSettings', 'VFXManager', " +
-                       "'MemorySettings'. Omit for the flat summary.", Required = false)] string singleton = null)
+                       "'MemorySettings'. Omit for the flat summary.", Required = false)] string singleton = null,
+            [ToolParam("With singleton: comma-separated name substrings to keep", Required = false)] string name_filter = null,
+            [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
             if (!string.IsNullOrWhiteSpace(singleton))
-                return DumpSettingsSingleton(singleton);
+                return DumpSettingsSingleton(singleton, name_filter, cursor);
 
             var result = new Dictionary<string, object>();
             var failures = new List<string>();
@@ -174,7 +176,7 @@ namespace KitWright.Editor.Tools.Builtins
             return null;
         }
 
-        private static object DumpSettingsSingleton(string singleton)
+        private static object DumpSettingsSingleton(string singleton, string nameFilter, int cursor)
         {
             var target = ResolveSettingsSingleton(singleton, out var error);
             if (target == null) return error;
@@ -182,15 +184,21 @@ namespace KitWright.Editor.Tools.Builtins
             // Nested pages (QualitySettings, TimeManager) hide every real field inside a container,
             // and settings singletons keep writable fields off the inspector entirely — without
             // includeHidden this dump omits m_LayerCollisionMatrix, which set_project_settings can write.
-            var all = ComponentSerializer.ReadProperties(target, out _, descend: true, includeHidden: true);
-            var shown = Math.Min(all.Count, MaxDumpedProperties);
+            cursor = Mathf.Clamp(cursor, 0, 1000000);
+            var terms = ComponentPropertyFunctions.SplitFilterTerms(nameFilter);
+            Func<string, bool> keep = null;
+            if (terms.Length > 0)
+                keep = name => ComponentPropertyFunctions.MatchesAnyTerm(name, terms);
+            var window = ComponentSerializer.ReadProperties(target, out var total, out var kept, keep,
+                descend: true, maxProperties: cursor + MaxDumpedProperties, includeHidden: true);
+            var page = window.Skip(cursor).ToList();
 
-            return Response.Success($"{singleton} read ({shown} of {all.Count} properties).", new
+            return Response.Success($"{singleton} read ({page.Count} of {total} properties).{Paging.Suffix(cursor, page.Count, kept)}", new
             {
                 singleton,
                 type = target.GetType().FullName,
-                propertyCount = all.Count,
-                properties = all.GetRange(0, shown)
+                propertyCount = total,
+                properties = page
             });
         }
 
