@@ -1094,20 +1094,33 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        [Test]
-        public void WriteProperties_TakesAColorStringForAPropertyName()
+        // "color" goes through the property, "m_Color" through the serialized field.
+        [TestCase("color")]
+        [TestCase("m_Color")]
+        public void WriteProperties_TakesAColorAsTextOrArray(string property)
         {
             var go = new GameObject("KwColorText");
             try
             {
                 var light = go.AddComponent<Light>();
+                ComponentSerializer.FieldResult Write(JToken value) =>
+                    ComponentSerializer.WriteProperties(light, new JObject { [property] = value })[0];
 
-                var results = ComponentSerializer.WriteProperties(light, new JObject { ["color"] = "#00FFFF" });
+                foreach (var (value, expected) in new (JToken, Color)[]
+                {
+                    ("#00FFFF", Color.cyan), ("red", Color.red), ("0,0,1", Color.blue),
+                    (new JArray(0, 1, 0), Color.green), (new JArray(1, 0, 0, 0.5f), new Color(1, 0, 0, 0.5f))
+                })
+                {
+                    var result = Write(value);
+                    Assert.IsTrue(result.Success, $"{value}: {result.Error}");
+                    Assert.AreEqual(expected, light.color, value.ToString());
+                }
 
-                Assert.IsTrue(results[0].Success, results[0].Error);
-                Assert.AreEqual(Color.cyan, light.color);
-                results = ComponentSerializer.WriteProperties(light, new JObject { ["color"] = "nope" });
-                StringAssert.Contains("color name", results[0].Error);
+                foreach (var bad in new JToken[] { "nope", "", new JArray(), new JArray(1, 0), new JArray(1, 0, 0, 1, 1), new JArray("a", 0, 0) })
+                    Assert.IsFalse(Write(bad).Success, bad.ToString());
+                StringAssert.Contains("color name", Write("nope").Error);
+                Assert.AreEqual(new Color(1, 0, 0, 0.5f), light.color, "a refused color must not be written");
             }
             finally
             {

@@ -378,10 +378,9 @@ namespace KitWright.Editor.Tools.Helpers
                         break;
                     case SerializedPropertyType.Color:
                         if (value is JObject co) { p.colorValue = ToColor(co); return true; }
-                        // TryParseColor answers the fallback for blank text, which would write it.
-                        if (value.Type == JTokenType.String && !string.IsNullOrWhiteSpace(value.ToString()))
+                        if (ColorText(value) is string colorText)
                         {
-                            if (!ValueConverter.TryParseColor(value.ToString(), default, out var parsed, out error)) return false;
+                            if (!ValueConverter.TryParseColor(colorText, default, out var parsed, out error)) return false;
                             p.colorValue = parsed;
                             return true;
                         }
@@ -725,6 +724,14 @@ namespace KitWright.Editor.Tools.Helpers
             return false;
         }
 
+        // Null for blank text too: TryParseColor answers its fallback for that, which would be written.
+        private static string ColorText(JToken value)
+        {
+            var text = value is JArray ? value.ToString(Newtonsoft.Json.Formatting.None).Trim('[', ']')
+                : value.Type == JTokenType.String ? value.ToString() : null;
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+
         private static string Expected(SerializedPropertyType type)
         {
             switch (type)
@@ -735,7 +742,7 @@ namespace KitWright.Editor.Tools.Helpers
                 case SerializedPropertyType.Vector3Int: return "{x,y,z} or [x,y,z]";
                 case SerializedPropertyType.Vector4: return "{x,y,z,w} or [x,y,z,w]";
                 case SerializedPropertyType.Quaternion: return "{x,y,z} Euler angles or {x,y,z,w}";
-                case SerializedPropertyType.Color: return "{r,g,b,a}, '#RRGGBB' or a color name";
+                case SerializedPropertyType.Color: return "{r,g,b,a}, [r,g,b,a], '#RRGGBB' or a color name";
                 case SerializedPropertyType.Rect:
                 case SerializedPropertyType.RectInt: return "{x,y,width,height}";
                 case SerializedPropertyType.Bounds: return "{center,extents}";
@@ -890,10 +897,9 @@ namespace KitWright.Editor.Tools.Helpers
                         "for a scene object pass {\"fileID\": instanceId}.");
                 }
             }
-            if ((targetType == typeof(Color) || targetType == typeof(Color32)) && token.Type == JTokenType.String &&
-                !string.IsNullOrWhiteSpace(token.ToString()))
+            if ((targetType == typeof(Color) || targetType == typeof(Color32)) && ColorText(token) is string colorText)
             {
-                if (!ValueConverter.TryParseColor(token.ToString(), default, out var color, out var colorError))
+                if (!ValueConverter.TryParseColor(colorText, default, out var color, out var colorError))
                     throw new ArgumentException(colorError);
                 return targetType == typeof(Color32) ? (object)(Color32)color : color;
             }
