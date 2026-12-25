@@ -43,6 +43,8 @@ namespace KitWright.Editor
                 Assert.IsFalse(MCPBrokerProcessManager.TryProbeBroker(port, "wrong-token", out _));
                 Assert.IsTrue(MCPBrokerProcessManager.TryProbeBroker(port, connection.Token, out var health));
                 Assert.AreEqual(connection.Pid, health.Pid);
+                Assert.IsFalse(File.Exists(Path.Combine(paths.CacheDirectory, "keepalive-broker.exe")),
+                    "an older package would reuse it, and cannot start this broker");
 
                 MCPBrokerProcessManager.Stop(paths);
                 yield return null;
@@ -487,7 +489,7 @@ namespace KitWright.Editor
                 MCPBrokerProcessManager.Stop(paths);
                 Assert.IsFalse(MCPBrokerProcessManager.HoldsPort(paths, port));
 
-                var exe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
+                var exe = Path.Combine(paths.CacheDirectory, "keepalive-broker-env.exe");
                 var oldInfo = new ProcessStartInfo
                 {
                     FileName = mono,

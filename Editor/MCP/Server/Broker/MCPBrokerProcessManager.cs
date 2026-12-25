@@ -452,7 +452,9 @@ namespace KitWright.Editor.MCP.Server
 
                 Directory.CreateDirectory(paths.CacheDirectory);
                 var cacheSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.cs");
-                var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
+                // Not keepalive-broker.exe: 1.1.0 reuses that name by date and passes a token argument this
+                // broker does not read, so after a downgrade it would never start.
+                var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker-env.exe");
                 // The source the exe was built from, written only after a good build. Not the file dates: a package
                 // unpacked before this exe was built carries an older date than the exe of the version it replaces.
                 var builtSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.built.txt");
