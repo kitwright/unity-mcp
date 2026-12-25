@@ -72,6 +72,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void HistoryWrittenPieceByPiece_IsWhatTheWholeBoxSerializesTo()
+        {
+            var box = new ScriptExecutionFunctions.HistoryBox { lastId = 7 };
+            ScriptExecutionFunctions.AddHistoryEntry(box, "return \"a\";", true, "OK");
+            ScriptExecutionFunctions.SerializeHistory(box);
+            ScriptExecutionFunctions.AddHistoryEntry(box, "b\n", false, "no");
+
+            Assert.AreEqual(Newtonsoft.Json.JsonConvert.SerializeObject(box), ScriptExecutionFunctions.SerializeHistory(box));
+        }
+
+        [Test]
         public void RuntimeStack_NamesTheSnippetsOwnLine()
         {
             var placement = ScriptExecutionFunctions.SnippetPlacement.Of("a();\nb();", "class W\n{\n    a();\nb();\n}");

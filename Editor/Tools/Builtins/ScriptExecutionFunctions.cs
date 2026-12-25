@@ -293,6 +293,7 @@ namespace KitWright.Editor.Tools.Builtins
             public string code;
             public bool success;
             public string summary;
+            [NonSerialized] internal string json;
         }
 
         [Serializable]
@@ -348,13 +349,28 @@ namespace KitWright.Editor.Tools.Builtins
             return entry;
         }
 
+        // Only a cache of SessionState, checked against it before use, so it needs no reset.
+        private static string _writtenHistory;
+        private static HistoryBox _writtenBox;
+
+        // An entry never changes once it is in the list, so each is serialized once.
+        internal static string SerializeHistory(HistoryBox box) =>
+            "{\"entries\":[" +
+            string.Join(",", box.entries.Select(entry => entry.json ?? (entry.json = JsonConvert.SerializeObject(entry)))) +
+            "],\"lastId\":" + box.lastId.ToString(CultureInfo.InvariantCulture) + "}";
+
         private static void AppendHistory(string code, bool success, string summary)
         {
             try
             {
-                var box = LoadHistory();
+                // Parsing and rewriting all 50 entries cost each call milliseconds, so what was written last is reused.
+                var box = SessionState.GetString(HistorySessionKey, null) == _writtenHistory && _writtenBox != null
+                    ? _writtenBox
+                    : LoadHistory();
                 AddHistoryEntry(box, code, success, summary);
-                SessionState.SetString(HistorySessionKey, JsonConvert.SerializeObject(box));
+                _writtenHistory = SerializeHistory(box);
+                _writtenBox = box;
+                SessionState.SetString(HistorySessionKey, _writtenHistory);
             }
             catch (Exception ex)
             {
