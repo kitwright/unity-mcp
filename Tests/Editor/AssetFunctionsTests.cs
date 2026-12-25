@@ -215,5 +215,21 @@ namespace KitWright.Editor.Tests
                 .Where(line => line.TrimStart().StartsWith("- "))
                 .Select(line => line.Trim().Substring(2))
                 .ToList();
+
+        [Test]
+        public void FolderTools_StopAtAFileInTheWay_WithoutLeavingAJunkFolder()
+        {
+            var file = _folder + "/notes.txt";
+            System.IO.File.WriteAllText(file, "x");
+            System.IO.File.WriteAllText(_folder + "/other.txt", "x");
+            AssetDatabase.ImportAsset(file);
+            AssetDatabase.ImportAsset(_folder + "/other.txt");
+
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.CreateFolder(file));
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.CreateFolder(file + "/Sub"));
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.MoveAsset(_folder + "/other.txt", file + "/other.txt"));
+            StringAssert.Contains("FILE_IN_THE_WAY", SceneFunctions.CreateNewScene("S", file + "/", additive: true));
+            Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
+        }
     }
 }

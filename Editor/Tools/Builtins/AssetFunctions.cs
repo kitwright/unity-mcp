@@ -241,6 +241,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { source_path });
 
             var dir = destination.Substring(0, destination.LastIndexOf('/'));
+            var blocked = FileInTheWayError(dir);
+            if (blocked != null)
+                return blocked;
             if (!AssetDatabase.IsValidFolder(dir))
                 CreateFolderRecursive(dir);
 
@@ -271,6 +274,10 @@ namespace KitWright.Editor.Tools.Builtins
             var folder = string.Join("/", segments);
             if (AssetDatabase.IsValidFolder(folder))
                 return $"Folder already exists: {path}";
+
+            var blocked = FileInTheWayError(folder);
+            if (blocked != null)
+                return blocked;
 
             CreateFolderRecursive(folder);
             return AssetDatabase.IsValidFolder(folder)
@@ -343,6 +350,19 @@ namespace KitWright.Editor.Tools.Builtins
             var root = ApplicationPaths.ProjectRoot;
             return PathSafety.IsInsideDirectory(absolutePath, Path.Combine(root, "Assets"))
                 || PathSafety.IsInsideDirectory(absolutePath, Path.Combine(root, "Packages"));
+        }
+
+        // CreateFolder over a file makes a renamed 'name 1' folder instead of failing.
+        internal static string FileInTheWayError(string folder)
+        {
+            var parts = folder.Replace('\\', '/').Split('/');
+            for (int i = 2; i <= parts.Length; i++)
+            {
+                var file = string.Join("/", parts, 0, i);
+                if (File.Exists(file))
+                    return ToolResultFormatter.Error("FILE_IN_THE_WAY", new { file }, "A file is where a folder is needed.");
+            }
+            return null;
         }
 
         internal static void CreateFolderRecursive(string folder)

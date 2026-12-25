@@ -245,11 +245,13 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("SCENE_EXISTS", new { path = fullPath },
                     "create_new_scene never overwrites. Open it with open_scene, or pick another name.");
 
-            var blocked = additive ? null : UnsavedChangesError(discard_unsaved, save_first);
+            var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
+            // Before the unsaved check, which may already have dropped changes.
+            var blocked = AssetFunctions.FileInTheWayError(folder)
+                ?? (additive ? null : UnsavedChangesError(discard_unsaved, save_first));
             if (blocked != null)
                 return blocked;
 
-            var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
             if (!string.IsNullOrEmpty(folder) && !AssetDatabase.IsValidFolder(folder))
                 AssetFunctions.CreateFolderRecursive(folder);
 
