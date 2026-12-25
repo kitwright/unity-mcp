@@ -215,7 +215,15 @@ namespace KitWright.Editor.Tools.Builtins
                 return frames.Any(frame => at.Length > frame.Length && at.StartsWith(frame, StringComparison.Ordinal) &&
                                            ".+[".IndexOf(at[frame.Length]) >= 0);
             });
-            return last < 0 ? stack : string.Join("\n", lines.Take(last + 1)).TrimEnd();
+            if (last >= 0)
+                return string.Join("\n", lines.Take(last + 1)).TrimEnd();
+
+            // A returned task can fault without one snippet frame; what is left then is how its result was read.
+            var own = Array.FindIndex(lines, line => line.Contains("System.Reflection.RuntimeMethodInfo.InternalInvoke") ||
+                                                     line.Contains("KitWright.Editor.Tools.Builtins.ScriptExecutionFunctions"));
+            if (own < 0)
+                return stack;
+            return own == 0 ? null : string.Join("\n", lines.Take(own)).TrimEnd();
         }
 
         private static string SnippetStack(Exception exception, Assembly snippet) =>

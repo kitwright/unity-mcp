@@ -90,7 +90,8 @@ namespace KitWright.Editor.Tests
                                  "\n  at Wrapper.Execute ()";
 
             Assert.AreEqual(own, ScriptExecutionFunctions.CutBelowSnippet(own + below, new[] { "W" }));
-            Assert.AreEqual(below, ScriptExecutionFunctions.CutBelowSnippet(below, new[] { "W" }));
+            Assert.AreEqual("  at Other.Call ()", ScriptExecutionFunctions.CutBelowSnippet("  at Other.Call () " + below, new[] { "W" }).TrimEnd());
+            Assert.IsNull(ScriptExecutionFunctions.CutBelowSnippet(below.TrimStart('\n'), new[] { "W" }));
         }
 
         [Test]
