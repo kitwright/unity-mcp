@@ -282,12 +282,16 @@ namespace KitWright.Editor.Tools.Builtins
             if (existing.Length > 0)
                 return existing.Any(e => e.gameObject.activeInHierarchy) ? string.Empty : InactiveEventSystemNote;
 
+            // The current stage is the prefab itself, and every instance of it would bring a second EventSystem.
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                return " No EventSystem added inside a prefab; the scene that shows it needs one.";
+
             var esGo = new GameObject("EventSystem");
             StageUtility.PlaceGameObjectInCurrentStage(esGo);
             esGo.AddComponent<EventSystem>();
             ObjectFactory.AddComponent(esGo, ChooseInputModuleType(ActiveInputHandler(), TypeResolver.Resolve(InputSystemModuleTypeName)));
             Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
-            return string.Empty;
+            return " Added an EventSystem.";
         }
 
         private const string InactiveEventSystemNote = " An EventSystem exists but is inactive: activate it for the UI to respond.";

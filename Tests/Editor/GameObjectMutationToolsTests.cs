@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using KitWright.Editor.Tools;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -176,6 +177,34 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void CreateButtonAddsNoEventSystemToTheOpenPrefab()
+        {
+            if (ToolRegistry.GetMethod("create_button") == null)
+                Assert.Ignore("uGUI is not installed.");
+
+            const string path = "Assets/KwMutationUiPrefab.prefab";
+            var root = new GameObject("KwMutationUiRoot", typeof(RectTransform));
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+                Object.DestroyImmediate(root);
+                var stage = PrefabStageUtility.OpenPrefab(path);
+
+                Ok("create_button", "name", "KwButton", "text", "x", "parent_name", stage.prefabContentsRoot.name);
+
+                foreach (var component in stage.prefabContentsRoot.GetComponentsInChildren<Component>(true))
+                    Assert.AreNotEqual("EventSystem", component.GetType().Name);
+                stage.ClearDirtiness();
+            }
+            finally
+            {
+                if (root != null) Object.DestroyImmediate(root);
+                StageUtility.GoToMainStage();
                 AssetDatabase.DeleteAsset(path);
             }
         }
