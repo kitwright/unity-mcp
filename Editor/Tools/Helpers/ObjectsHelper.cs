@@ -89,12 +89,12 @@ namespace KitWright.Editor.Tools.Helpers
         /// one object matches, so a destructive tool never picks an arbitrary one.
         /// </summary>
         public static GameObject FindObject(string target, string searchMethod = null,
-            bool searchInactive = false, bool searchInChildren = false, GameObject root = null)
+            bool searchInactive = false, GameObject root = null)
         {
-            var list = FindObjects(target, searchMethod, findAll: false, searchInactive, searchInChildren, root);
+            var list = FindObjects(target, searchMethod, findAll: false, searchInactive, root);
             // Otherwise set_active(true) could never name a switched-off child. An active match still wins.
             if (list.Count == 0 && !searchInactive)
-                list = FindObjects(target, searchMethod, findAll: false, searchInactive: true, searchInChildren, root);
+                list = FindObjects(target, searchMethod, findAll: false, searchInactive: true, root);
             return list.Count > 0 ? list[0] : null;
         }
 
@@ -104,9 +104,9 @@ namespace KitWright.Editor.Tools.Helpers
         /// and finds inactive objects across every loaded scene (and the open prefab stage) --
         /// all things <c>GameObject.Find</c> cannot do.
         /// </summary>
-        public static GameObject FindTarget(string target, bool searchInChildren = false, GameObject root = null)
+        public static GameObject FindTarget(string target)
         {
-            return FindObject(target, MethodByIdOrNameOrPath, searchInactive: true, searchInChildren, root);
+            return FindObject(target, MethodByIdOrNameOrPath, searchInactive: true);
         }
 
         /// <summary>
@@ -115,8 +115,7 @@ namespace KitWright.Editor.Tools.Helpers
         /// When the active prefab stage is open it is searched in addition to the active scene.
         /// </summary>
         public static List<GameObject> FindObjects(string target, string searchMethod = null,
-            bool findAll = true, bool searchInactive = false, bool searchInChildren = false,
-            GameObject root = null)
+            bool findAll = true, bool searchInactive = false, GameObject root = null)
         {
             ValidateFindMethod(searchMethod);
 
@@ -135,15 +134,6 @@ namespace KitWright.Editor.Tools.Helpers
                     searchMethod = MethodByName;
             }
 
-            // Resolve a child-search root first, if requested
-            GameObject rootObj = root;
-            if (searchInChildren && rootObj == null)
-            {
-                rootObj = FindObject(target, MethodByIdOrNameOrPath, searchInactive: true);
-                if (rootObj == null)
-                    return results;
-            }
-
             switch (searchMethod)
             {
                 case MethodById:
@@ -155,7 +145,7 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByName:
                 {
-                    foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                    foreach (var go in EnumerateSearchPool(root, searchInactive))
                     {
                         if (go.name == target)
                             results.Add(go);
@@ -164,9 +154,9 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByPath:
                 {
-                    if (rootObj != null)
+                    if (root != null)
                     {
-                        AddPathMatches(rootObj.transform, target, results);
+                        AddPathMatches(root.transform, target, results);
                     }
                     else
                     {
@@ -190,7 +180,7 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByTag:
                 {
-                    foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                    foreach (var go in EnumerateSearchPool(root, searchInactive))
                     {
                         try
                         {
@@ -211,7 +201,7 @@ namespace KitWright.Editor.Tools.Helpers
                         layerIndex = LayerMask.NameToLayer(target);
                     if (layerIndex >= 0)
                     {
-                        foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                        foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
                             if (go.layer == layerIndex)
                                 results.Add(go);
@@ -230,7 +220,7 @@ namespace KitWright.Editor.Tools.Helpers
                     }
                     else
                     {
-                        foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                        foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
                             if (go.GetComponent(compType) != null)
                                 results.Add(go);
@@ -245,9 +235,9 @@ namespace KitWright.Editor.Tools.Helpers
                     if (target.Contains('/'))
                     {
                         // Re-enter as path
-                        return FindObjects(target, MethodByPath, findAll, searchInactive, searchInChildren, root);
+                        return FindObjects(target, MethodByPath, findAll, searchInactive, root);
                     }
-                    return FindObjects(target, MethodByName, findAll, searchInactive, searchInChildren, root);
+                    return FindObjects(target, MethodByName, findAll, searchInactive, root);
                 }
             }
 

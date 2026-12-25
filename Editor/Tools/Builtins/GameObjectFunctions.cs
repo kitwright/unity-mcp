@@ -451,7 +451,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var matches = ObjectsHelper.FindObjects(query, find_method, findAll: true,
-                searchInactive: inactive, searchInChildren: root != null, root: root);
+                searchInactive: inactive, root: root);
 
             var cap = max > 0 ? max.Value : 50;
             var total = matches.Count;
@@ -463,7 +463,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 // "Found 0" read as "no such object" while 39 inactive ones matched.
                 var hidden = ObjectsHelper.FindObjects(query, find_method, findAll: true,
-                    searchInactive: true, searchInChildren: root != null, root: root).Count;
+                    searchInactive: true, root: root).Count;
                 if (hidden > 0)
                     message += $" {hidden} inactive match(es) hidden; include_inactive=true shows them.";
             }
