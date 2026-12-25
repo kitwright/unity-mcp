@@ -153,7 +153,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void EveryToolThatBlocksTheMainThreadForMinutes_DeclaresABudget()
         {
-            foreach (var tool in new[] { "switch_build_target", "bake_nav_mesh" })
+            foreach (var tool in new[] { "switch_build_target", "bake_nav_mesh", "memory_take_full_snapshot" })
             {
                 var budget = ToolRegistry.TimeoutSecondsForRequest(
                     "tools/call", new Dictionary<string, object> { { "name", tool } });
