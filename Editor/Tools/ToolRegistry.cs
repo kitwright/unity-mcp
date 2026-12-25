@@ -90,7 +90,8 @@ namespace KitWright.Editor.Tools
 
         public static void ScanAssemblies()
         {
-            ScanAssemblies(AppDomain.CurrentDomain.GetAssemblies().Where(a => !IsTestAssembly(a)));
+            // This runs on every domain reload, and opening each type of every assembly was most of its cost.
+            ScanAssemblies(AppDomain.CurrentDomain.GetAssemblies().Where(a => CanDeclareTools(a) && !IsTestAssembly(a)));
         }
 
         // A [ToolProvider] inside a test assembly is a fixture, not a product tool, and scanning it
