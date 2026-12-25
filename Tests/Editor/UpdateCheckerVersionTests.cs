@@ -75,6 +75,14 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [TestCase("com.kitwright.unity.mcp@git@github.com:me/unity-mcp.git#main", "git@github.com:me/unity-mcp.git#v1.2.0")]
+        [TestCase("com.kitwright.unity.mcp@https://host/me/repo.git?path=/pkg", "https://host/me/repo.git?path=/pkg#v1.2.0")]
+        [TestCase(null, "https://github.com/kitwright/unity-mcp.git#v1.2.0")]
+        public void BuildGitReference_UpdatesFromTheInstalledRemote(string packageId, string expected)
+        {
+            Assert.AreEqual(expected, UpdateChecker.BuildGitReference(packageId, "v1.2.0"));
+        }
+
         [Test]
         public void ParseComparableVersion_ReadsTagsWithAndWithoutTheVPrefix()
         {

@@ -230,7 +230,7 @@ namespace KitWright.Editor.MCP.Server
             switch (installContext.Mode)
             {
                 case InstallMode.GitPackage:
-                    StartGitPackageUpdate(latestVersion);
+                    await StartGitPackageUpdateAsync(latestVersion);
                     return;
                 case InstallMode.UnsupportedPackage:
                     throw new InvalidOperationException(
@@ -252,18 +252,30 @@ namespace KitWright.Editor.MCP.Server
                 EditorApplication.ExecuteMenuItem("Window/Package Manager");
         }
 
-        private static void StartGitPackageUpdate(string latestVersion)
+        private static async Task StartGitPackageUpdateAsync(string latestVersion)
         {
-            var gitReference = $"{GitRepositoryUrl}#v{NormalizeVersion(latestVersion)}";
+            var gitReference = BuildGitReference(UnityPackageInfo.FindForAssetPath(PackageRoot)?.packageId, latestVersion);
             SetUpdateProgress("Starting Unity Package Manager update...", 0.8f);
-            UnityEditor.PackageManager.Client.Add(gitReference);
+            var request = UnityEditor.PackageManager.Client.Add(gitReference);
+            while (!request.IsCompleted)
+                await Task.Delay(50);
+
+            if (request.Status == StatusCode.Failure)
+                throw new InvalidOperationException($"Unity Package Manager could not add {gitReference}: {request.Error?.message}");
 
             EditorUtility.ClearProgressBar();
-            SetUpdateProgress("Unity Package Manager update started. Unity may recompile and reload.", 1f);
             EditorUtility.DisplayDialog(
                 "KitWright MCP",
-                $"Git update started.\n\nSource: {gitReference}\n\nUnity Package Manager will re-fetch the package. The editor may recompile and reload during the update.",
+                $"Git package updated.\n\nSource: {gitReference}\n\nThe editor may recompile and reload.",
                 "OK");
+        }
+
+        // packageId is "name@url[#revision]". Reusing the url keeps a fork or an SSH remote.
+        internal static string BuildGitReference(string packageId, string version)
+        {
+            var at = packageId?.IndexOf('@') ?? -1;
+            var url = at < 0 ? GitRepositoryUrl : packageId.Substring(at + 1).Split('#')[0];
+            return $"{url}#v{NormalizeVersion(version)}";
         }
 
         private static async Task DownloadAndImportUnityPackageAsync(
