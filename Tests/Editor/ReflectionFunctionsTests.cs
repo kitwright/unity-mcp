@@ -195,6 +195,9 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Resolve_UnknownNameReturnsNoCandidates()
         {
+            ReflectionFunctions.Resolve("Rigibody", out var unasked, out _, suggest: false);
+            Assert.IsEmpty(unasked);
+
             var type = ReflectionFunctions.Resolve("Zzz_NoSuchType_9", out var candidates, out _);
 
             Assert.IsNull(type);

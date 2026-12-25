@@ -230,7 +230,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else if (spec.FindType != null)
             {
-                var type = ReflectionFunctions.Resolve(spec.FindType, out _, out _);
+                var type = ReflectionFunctions.Resolve(spec.FindType, out _, out _, suggest: false);
                 if (type == null || !typeof(UnityEngine.Object).IsAssignableFrom(type))
                 {
                     error = $"'{spec.FindType}' is not a loaded UnityEngine.Object type";
@@ -254,7 +254,7 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     var split = segments.Length - 1;
                     for (; split >= 1 && spec.StaticType == null; split--)
-                        spec.StaticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _);
+                        spec.StaticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _, suggest: false);
                     spec.MemberStart = split + 1;
                 }
 

@@ -327,7 +327,7 @@ namespace KitWright.Editor.Tools.Builtins
         /// Resolve a type name across every loaded assembly. Returns null with <paramref name="ambiguous"/>
         /// set when a short name hits more than one type, so callers never silently pick the wrong one.
         /// </summary>
-        internal static Type Resolve(string name, out string[] matches, out bool ambiguous)
+        internal static Type Resolve(string name, out string[] matches, out bool ambiguous, bool suggest = true)
         {
             matches = Array.Empty<string>();
             ambiguous = false;
@@ -367,7 +367,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
             }
 
-            matches = SimilarTypes(query);
+            // A scan of every loaded type: wait_for asks again on each poll and drops the list.
+            if (suggest) matches = SimilarTypes(query);
             return null;
         }
 
