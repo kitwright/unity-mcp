@@ -132,6 +132,29 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Claude Code already lists every .claude/skills description, so the block would repeat each one.
+        [Test]
+        public void ApplyConfiguration_ClaudeBlockDoesNotRepeatSkillDescriptions()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+
+                var content = File.ReadAllText(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot));
+                foreach (var skill in ProjectSkillsManager.GetInstalledSkills())
+                {
+                    StringAssert.Contains($"- `{skill.Id}` v{skill.Version}", content);
+                    StringAssert.DoesNotContain(skill.Description, content);
+                }
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
         // Skill and instruction files are meant to be committed, and the access token is what keeps
         // other processes out of the editor.
         [Test]

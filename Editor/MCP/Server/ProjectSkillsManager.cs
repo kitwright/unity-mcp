@@ -1179,7 +1179,7 @@ $@"{ManagedMarker}
 
 ## Installed skills
 
-{string.Join("\n", installed.Select(skill => $"- `{skill.Id}` v{skill.Version} - {skill.Description}"))}
+{string.Join("\n", installed.Select(skill => $"- `{skill.Id}` v{skill.Version}"))}
 
 ## Preferred workflow
 
