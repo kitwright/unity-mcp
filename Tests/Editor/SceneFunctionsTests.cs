@@ -65,5 +65,46 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("INVALID_PARAM", result);
             Assert.IsFalse(File.Exists(TestFolder + "/KwNeverMade.unity"));
         }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator StepFrames_TakesOneStepPerEditorUpdate()
+        {
+            var steps = 0;
+            var task = SceneFunctions.StepFrames(3, () => true, () => steps++, default);
+            Assert.AreEqual(1, steps, "one step at once, the rest on later updates");
+
+            for (var i = 0; i < 1000 && !task.IsCompleted; i++)
+                yield return null;
+
+            Assert.AreEqual(3, steps);
+            Assert.AreEqual(3, task.Result);
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator StepFrames_StopsWhenPlayModeEndsOrTheCallIsCancelled()
+        {
+            var steps = 0;
+            var ended = SceneFunctions.StepFrames(5, () => steps < 2, () => steps++, default);
+            for (var i = 0; i < 1000 && !ended.IsCompleted; i++)
+                yield return null;
+            Assert.AreEqual(2, ended.Result);
+
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                var cancelled = SceneFunctions.StepFrames(5, () => true, () => { }, cancel.Token);
+                cancel.Cancel();
+                for (var i = 0; i < 1000 && !cancelled.IsCompleted; i++)
+                    yield return null;
+                Assert.AreEqual(1, cancelled.Result);
+            }
+        }
+
+        [Test]
+        public void StepFrame_RefusesAFrameCountOutOfRange()
+        {
+            StringAssert.Contains("INVALID_PARAM", SceneFunctions.StepFrame(0).Result);
+            StringAssert.Contains("INVALID_PARAM", SceneFunctions.StepFrame(101).Result);
+            StringAssert.Contains("PLAY_MODE_REQUIRED", SceneFunctions.StepFrame(100).Result);
+        }
     }
 }

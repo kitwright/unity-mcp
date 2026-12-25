@@ -424,16 +424,53 @@ namespace KitWright.Editor.Tools.Builtins
             return paused ? "Paused play mode" : "Resumed play mode";
         }
 
-        [Description("Advance play mode by exactly one frame. Auto-pauses if running. Requires being in play mode. Useful for frame-by-frame debugging.")]
+        private const int MaxStepFrames = 100;
+
+        [Description("Advance play mode frame by frame (one by default). Auto-pauses if running. Requires being in play mode. Useful for frame-by-frame debugging.")]
         [ToolProvider("PlayMode")]
-        public static string StepFrame()
+        public static async Task<string> StepFrame(
+            [ToolParam("1 (default) to 100, one per editor update.", Required = false)] int frames = 1)
         {
+            if (frames < 1 || frames > MaxStepFrames)
+                return ToolResultFormatter.Error("INVALID_PARAM",
+                    new { param = "frames", provided = frames, expected = $"1 to {MaxStepFrames}" });
+
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.Error("PLAY_MODE_REQUIRED", new { hint = "Enter play mode first." });
 
+            var cancellation = RequestCancellation.EntryToken;
             EditorApplication.isPaused = true;
-            EditorApplication.Step();
-            return "Stepped one frame";
+            var stepped = await StepFrames(frames,
+                () => EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode,
+                EditorApplication.Step, cancellation);
+            if (stepped < frames)
+                return ToolResultFormatter.Error("STEP_INTERRUPTED", new { stepped, frames },
+                    "Play Mode ended or the call was cancelled.");
+            return frames == 1 ? "Stepped one frame" : $"Stepped {frames} frames";
+        }
+
+        // The first step is taken at once; each further one waits for an editor update, or they would merge into one.
+        internal static Task<int> StepFrames(int frames, Func<bool> playing, Action step,
+            System.Threading.CancellationToken cancellation)
+        {
+            var done = new TaskCompletionSource<int>();
+            var stepped = 0;
+
+            void Tick()
+            {
+                if (stepped < frames && playing() && !cancellation.IsCancellationRequested)
+                {
+                    step();
+                    if (++stepped < frames) return;
+                }
+
+                EditorApplication.update -= Tick;
+                done.TrySetResult(stepped);
+            }
+
+            EditorApplication.update += Tick;
+            Tick();
+            return done.Task;
         }
 
         [Description("Set the game time scale. Use 0 to pause, 1 for normal speed, " +
