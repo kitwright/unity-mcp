@@ -16,7 +16,7 @@
 
 ### Changed
 - Each change a tool makes is its own undo step. One Ctrl+Z reverted everything the agent had done since your last click.
-- A script reload is about 0.3 s shorter: the package no longer opens every type of every assembly to find its tools.
+- A script reload is shorter: the package no longer opens every type of every assembly to find its tools, and saves and restores its console log history much faster. The first type lookup after a reload takes about half as long.
 - On Windows an idle Editor no longer spends most of a CPU core on hot reload's file watcher: 56% of a core before, 1% now, with nothing changing. Mono's watcher listed every file of `Assets` and of each local package over and over, `.git` and `node_modules` included.
 - The descriptions of the `core` tools are about half as long, so connecting an agent costs that much less of its context. Several said things the tools no longer do.
 - `execute_code` answers a plain compile error (a wrong name, member, overload or conversion) from the in-process compiler, without starting csc for the same answer.
@@ -98,22 +98,25 @@ Connection and recovery
 - `execute_code` no longer blocks `"...\n"` in a string as a path traversal, finds `Run()` in any class of the snippet, and keeps a variable declared in a loop condition assigned.
 - A `using` that `execute_code` adds no longer makes your own `Debug` or `Random` ambiguous, a returned dictionary keeps the entries whose keys print alike, and a comment that mentions a word such as `record` no longer sends the snippet to the slower compiler.
 - `execute_code` compiles a snippet with the project's defines: what stood inside `#if UNITY_EDITOR` was left out and the call still answered success.
-- `execute_code` takes a bare `return;`, a plain `Task`, and a function that returns from inside `while (true)`. For a type declared among statements or a positional record it says what to write instead.
+- `execute_code` takes a bare `return;` and a plain `Task`. For a type declared among statements or a positional record it says what to write instead.
 - A runtime error in `execute_code` names the exception, its inner causes and the line of the snippet, in about half the text. Compiler messages come in English on every system.
 - `execute_code` says when scripts have compile errors, so that the code running is the last build that compiled.
 - `patch_script` and `edit_script_members` say that a file of a registry package is read only, instead of not found.
 - A runaway loop in an `execute_code_file` entry point is stopped instead of freezing the Editor, and its compile errors come with code and line.
 - `edit_script_members` finds methods with generic or tuple return types, no longer takes a call for a declaration (it could overwrite the wrong method), keeps code that shares a line with a method, and does not cut inside a lambda or a constructor initializer.
 - `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project. The file tools open `Packages/` paths of registry packages.
-- `fetch_docs` finds the pages of properties, fields and constructors, keeps the line breaks of code examples, and says when the network failed. `reflect_api` finds static members of a base class.
+- `fetch_docs` finds the pages of properties, fields and constructors, keeps the line breaks of code examples, and says when the network failed. `reflect_api` finds static members of a base class and takes `List<int>` and `int` as C# writes them.
+- `execute_code` gives the instance id of a Unity object it returns, and no longer prints the whole text of a returned TextAsset.
 
 Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
 - Anchors and positions set on a UI element that just left a layout group are kept when the prefab is saved; they were saved as zero.
 - The UI tools create elements in an open prefab that has no Canvas of its own, and a missing parent is no longer answered with "create a Canvas first".
 - An inactive GameObject is found by name when no active one has it, and a path returned while a UI prefab is open in Prefab Mode resolves when it is passed back.
+- `set_active` says when a parent keeps the object inactive, and `find_game_objects` no longer lists a switched-off scene root or `in_parent` object unless `include_inactive` is true.
+- `remove_component` removes missing scripts with `component_type="MissingScript"`, and `set_animation_curve` warns about a property Unity cannot find and shows the key shape.
 - `get_hierarchy` shows the prefab open in Prefab Mode instead of the scene behind it. `close_prefab_stage` keeps edits a script made without marking the stage dirty.
-- `undo` and `redo` say which step they applied, and fail when there is none. Undo brings back the terrain painting that `paint_terrain_layer` replaced.
+- A read-only `execute_code` or `batch_execute` no longer wipes the redo steps. `undo` and `redo` say which step they applied, and fail when there is none. Undo brings back the terrain painting that `paint_terrain_layer` replaced.
 - `create_asset`, the timeline and the Addressables tools save only the asset they changed, not the user's other unsaved ones.
 - `find_references` and `find_broken_references` no longer call a partial scan clean, and check sub-assets and assets with a missing script.
 - The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`).
