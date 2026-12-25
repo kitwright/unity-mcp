@@ -172,7 +172,8 @@ namespace KitWright.Editor.MCP.Server
                     ["resources"] = new Dictionary<string, object>(),
                     ["prompts"] = new Dictionary<string, object>(),
                     ["logging"] = new Dictionary<string, object>()
-                }
+                },
+                ["instructions"] = _toolExporter.BuildInstructions()
             };
 
             PluginDebugLogger.Log("[KitWright MCP Server] Initialized successfully");

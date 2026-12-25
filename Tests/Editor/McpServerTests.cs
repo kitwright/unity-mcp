@@ -199,6 +199,49 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(textOnly.ContainsKey("structuredContent"));
         }
 
+        // A client that defers tool schemas shows the model little else at the start, so a tool named
+        // here that the profile does not list would send it after a tool it was never offered.
+        [TestCase("minimal")]
+        [TestCase("core")]
+        [TestCase("extended")]
+        [TestCase("full")]
+        public async Task Initialize_SendsShortInstructionsNamingOnlyListedTools(string profile)
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = profile;
+            var exporter = new MCPToolExporter(settings);
+            var listed = exporter.ExportTools().Select(t => (string)t["name"]).ToList();
+
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    exporter,
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                var response = await handler.HandleRequestAsync(
+                    new MCPRequest { JsonRpc = "2.0", Id = 1, Method = "initialize" }, CancellationToken.None);
+                var instructions = (string)((Dictionary<string, object>)response.Result)["instructions"];
+
+                Assert.LessOrEqual(instructions.Length, 1500);
+                StringAssert.Contains("execute_code", instructions);
+                StringAssert.Contains("wait=true", instructions);
+                foreach (System.Text.RegularExpressions.Match named in
+                         System.Text.RegularExpressions.Regex.Matches(instructions, "[a-z]+(_[a-z]+)+"))
+                    CollectionAssert.Contains(listed, named.Value);
+
+                if (profile == "full")
+                    StringAssert.DoesNotContain("hides", instructions);
+                else
+                    StringAssert.Contains($"'{profile}' tool profile hides", instructions);
+            }
+        }
+
         private static List<Dictionary<string, object>> TextContent(string text) =>
             new List<Dictionary<string, object>> { new Dictionary<string, object> { ["type"] = "text", ["text"] = text } };
 
