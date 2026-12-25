@@ -480,6 +480,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FormatStackTrace_DropsLogCallFramesAndAssemblyHashes()
+        {
+            var formatted = UnityLogsRepository.FormatStackTrace(
+                "UnityEngine.Debug:LogError (object)\r\n" +
+                "System.Foo.Bar () (at <0123456789abcdef0123456789abcdef>:0)\r\n" +
+                "Game.Run () (at Assets/Game.cs:7)\n");
+
+            Assert.AreEqual("\n    System.Foo.Bar ()\n    Game.Run () (at Assets/Game.cs:7)", formatted);
+            Assert.IsEmpty(UnityLogsRepository.FormatStackTrace("UnityEngine.Debug:Log (object)\n"));
+        }
+
+        [Test]
         public void MissingConsoleLevelBits_ReportsTheLevelsTheConsoleWindowIsHiding()
         {
             // 7682 = a reported consoleFlags value: LogLevelError (1<<9) on, Log (1<<7) and Warning (1<<8) off.

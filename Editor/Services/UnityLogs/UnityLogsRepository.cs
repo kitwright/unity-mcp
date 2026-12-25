@@ -441,19 +441,26 @@ namespace KitWright.Editor.Services.UnityLogs
             return frame == null ? string.Empty : "\n    " + TruncateLine(frame.Trim());
         }
 
+        // The log call's own frames and a precompiled assembly's hash name no file.
+        private static readonly Regex StackNoise = new Regex(
+            @"^UnityEngine\.(?:Debug|Logger|DebugLogHandler):.*\n?| \(at <[0-9a-f]{32}>:0\)",
+            RegexOptions.Multiline | RegexOptions.Compiled);
+
         internal static string FormatStackTrace(string stackTrace)
         {
-            if (string.IsNullOrWhiteSpace(stackTrace))
+            if (string.IsNullOrEmpty(stackTrace))
                 return string.Empty;
 
-            var trimmed = stackTrace.TrimEnd();
+            var trimmed = StackNoise.Replace(stackTrace.Replace("\r\n", "\n").Replace('\r', '\n'), string.Empty).TrimEnd();
+            if (trimmed.Length == 0)
+                return string.Empty;
+
             var truncated = trimmed.Length > MaxStackTraceLength
                 ? trimmed.Substring(0, MaxStackTraceLength) + $"... (+{trimmed.Length - MaxStackTraceLength} chars)"
                 : trimmed;
 
             var sb = new StringBuilder();
-            var normalized = truncated.Replace("\r\n", "\n").Replace('\r', '\n');
-            foreach (var line in normalized.Split('\n'))
+            foreach (var line in truncated.Split('\n'))
             {
                 sb.Append('\n');
                 sb.Append("    ");
