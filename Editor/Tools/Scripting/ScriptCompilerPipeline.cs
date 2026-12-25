@@ -533,6 +533,10 @@ namespace KitWright.Editor.Tools.Scripting
             "Microsoft.CSharp"
         };
 
+        // In-process Roslyn loads the implementations beside it, which define Span<T> and IValueTaskSource a second time
+        // next to mscorlib's (CS0433). The profile's facades of the same names forward to mscorlib.
+        private static readonly string[] FacadeAssemblies = { "System.Memory.dll", "System.Threading.Tasks.Extensions.dll" };
+
         internal static string ResolveMonoLibRoot() => FindFirstExisting(GetMonoLibRootCandidates());
 
         // The CodeDom fallback takes this list too, so a snippet resolves the same BCL types with either compiler.
@@ -546,6 +550,13 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 foreach (var name in ProfileAssemblies)
                     AddProfileReferenceIfMissing(references, monoLibRoot, name + ".dll");
+
+                foreach (var name in FacadeAssemblies)
+                {
+                    var facade = Path.Combine(monoLibRoot, "Facades", name);
+                    if (references.ContainsKey(name) && File.Exists(facade))
+                        references[name] = facade;
+                }
             }
 
             return references.Values

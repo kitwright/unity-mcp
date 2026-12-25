@@ -727,6 +727,27 @@ public class CommandSyntax : IKitWrightCommand
         }
 
         [Test]
+        public void ReferencePaths_TakeTheFacade_OverASecondDefinitionOfSpan()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwFacadeRefs" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "Facades"));
+            try
+            {
+                var facade = System.IO.Path.Combine(root, "Facades", "System.Memory.dll");
+                System.IO.File.WriteAllText(facade, string.Empty);
+                var loaded = new[] { System.IO.Path.Combine(root, "Roslyn", "System.Memory.dll") };
+
+                var references = RoslynCscScriptCompiler.GetReferencePaths(loaded, root);
+
+                CollectionAssert.AreEqual(new[] { facade }, references);
+            }
+            finally
+            {
+                System.IO.Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void ReferencePaths_AddTheProfileAssembliesNothingHasLoadedYet()
         {
             var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwProfileRefs" + Guid.NewGuid().ToString("N"));
