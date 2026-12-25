@@ -654,7 +654,9 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Qwen Code",
                     ProjectConfigPath = Path.Combine(project, ".qwen", "settings.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".qwen", "settings.json"),
-                    IncludeTypeField = true
+                    IncludeTypeField = true,
+                    // "url" is legacy SSE to Qwen Code.
+                    HttpUrlProperty = "httpUrl"
                 },
                 new MCPConfigTarget
                 {

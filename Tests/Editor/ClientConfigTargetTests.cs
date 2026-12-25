@@ -784,6 +784,21 @@ namespace KitWright.Editor.Tests
             => ClientConfigPanel.GetAllTargets().Single(t => t.Name == name);
 
         [Test]
+        public void QwenCode_IsWrittenAsStreamableHttpNotSse()
+        {
+            var qwen = Target("Qwen Code");
+            Assert.AreEqual("httpUrl", qwen.HttpUrlProperty);
+
+            var merged = ClientConfigPanel.MergeJsonConfig(
+                "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://old/\",\"type\":\"http\"}}}", qwen.EffectiveRootKey,
+                "kitwright", new Dictionary<string, object> { [qwen.HttpUrlProperty] = "http://new/" }, null, "cfg.json");
+
+            var server = JObject.Parse(merged)["mcpServers"]["kitwright"];
+            Assert.IsNull(server["url"]);
+            Assert.AreEqual("http://new/", (string)server["httpUrl"]);
+        }
+
+        [Test]
         public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
         {
             Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);
