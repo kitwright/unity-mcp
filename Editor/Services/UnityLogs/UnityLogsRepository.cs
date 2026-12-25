@@ -34,6 +34,9 @@ namespace KitWright.Editor.Services.UnityLogs
         private int _errorCount;
         private int _warningCount;
         private int _logCount;
+        // What tool results still owe the agent: errors after _errorMark that no result has shown. 0 = no call yet.
+        private long _errorMark;
+        private int _unreportedErrors;
 
         public UnityLogsRepository()
         {
@@ -79,6 +82,8 @@ namespace KitWright.Editor.Services.UnityLogs
                     Errors = _errorCount,
                     Warnings = _warningCount,
                     Logs = _logCount,
+                    ErrorMark = _errorMark,
+                    UnreportedErrors = _unreportedErrors,
                     Entries = PersistedEntries()
                 });
             }
@@ -95,7 +100,7 @@ namespace KitWright.Editor.Services.UnityLogs
                 var entry = _logs[i];
                 entries.Add(i >= keepStacksFrom || string.IsNullOrEmpty(entry.StackTrace)
                     ? entry
-                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Timestamp = entry.Timestamp });
+                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Timestamp = entry.Timestamp, Shown = entry.Shown });
             }
 
             return entries;
@@ -113,6 +118,8 @@ namespace KitWright.Editor.Services.UnityLogs
                 _errorCount = state.Errors;
                 _warningCount = state.Warnings;
                 _logCount = state.Logs;
+                _errorMark = state.ErrorMark;
+                _unreportedErrors = state.UnreportedErrors;
                 _logs.Clear();
                 if (state.Entries != null)
                     _logs.AddRange(state.Entries);
@@ -126,6 +133,73 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
                 return $", this session: {_errorCount} error(s), {_warningCount} warning(s), {_logCount} log(s)";
+        }
+
+        // The first tool call of a session only sets the baseline: there is no previous call to report against.
+        internal void WatchErrors()
+        {
+            lock (_lock)
+            {
+                if (_errorMark == 0)
+                    AbsorbErrors();
+            }
+        }
+
+        internal void AbsorbErrors()
+        {
+            lock (_lock)
+            {
+                _errorMark = _nextSeq - 1;
+                _unreportedErrors = 0;
+            }
+        }
+
+        internal bool HasNewErrors
+        {
+            get { lock (_lock) return _errorMark != 0 && _unreportedErrors > 0; }
+        }
+
+        // One line for the errors no result has shown yet, each of them once; null when there is none.
+        internal string TakeNewErrors()
+        {
+            lock (_lock)
+            {
+                if (_errorMark == 0 || _unreportedErrors <= 0)
+                    return null;
+
+                var first = _logs.Find(IsUnreported);
+                var note = _unreportedErrors == 1 ? "1 new Console error" : $"{_unreportedErrors} new Console errors";
+                note += " since your previous call";
+                if (first != null)
+                {
+                    var line = StripRichText(first.Message).Split('\n')[0].TrimEnd();
+                    // Half a surrogate pair would make the image note's URI escaping throw.
+                    if (line.Length > 200)
+                        line = line.Substring(0, char.IsHighSurrogate(line[199]) ? 199 : 200) + "...";
+                    note += ", first: " + line;
+                }
+
+                note += $" (get_console_logs log_type=error since_seq={_errorMark})";
+                AbsorbErrors();
+                return note;
+            }
+        }
+
+        private bool IsUnreported(LogEntry entry) =>
+            entry.Seq > _errorMark && !entry.Shown && MatchesFilter(entry.Type, "error");
+
+        private void MarkShown(List<(LogEntry entry, string body)> page)
+        {
+            lock (_lock)
+            {
+                foreach (var (entry, _) in page)
+                {
+                    if (!IsUnreported(entry))
+                        continue;
+                    entry.Shown = true;
+                    _unreportedErrors--;
+                }
+            }
         }
 
         public string GetRecentLogs(string logType = "all", int count = 30, int sinceSeconds = 0,
@@ -219,6 +293,8 @@ namespace KitWright.Editor.Services.UnityLogs
                     return $"Console logs (filter: {filter}, source: cache):{Paging.Suffix(cursor, 0, total)}";
                 pageSuffix = Paging.Suffix(cursor, page.Count, total);
             }
+
+            MarkShown(page);
 
             var pagedLines = new List<string>(page.Count);
             var pagedStamps = includeTimestamps ? new List<string>(page.Count) : null;
@@ -396,6 +472,7 @@ namespace KitWright.Editor.Services.UnityLogs
             lock (_lock)
             {
                 _logs.Clear();
+                AbsorbErrors();
             }
         }
 
@@ -412,8 +489,11 @@ namespace KitWright.Editor.Services.UnityLogs
 
             lock (_lock)
             {
+                // log_message's "[MCP] " errors are ones the agent wrote itself.
+                var ownMessage = message.StartsWith("[MCP] ", StringComparison.Ordinal);
                 _logs.Add(new LogEntry
                 {
+                    Shown = ownMessage,
                     Seq = _nextSeq++,
                     Message = Cap(message, MaxStoredMessageChars),
                     StackTrace = Cap(stackTrace, MaxStoredStackChars),
@@ -423,7 +503,11 @@ namespace KitWright.Editor.Services.UnityLogs
 
                 if (type == LogType.Warning) _warningCount++;
                 else if (type == LogType.Log) _logCount++;
-                else _errorCount++;
+                else
+                {
+                    _errorCount++;
+                    if (!ownMessage) _unreportedErrors++;
+                }
 
                 if (_logs.Count > MaxLogs)
                     _logs.RemoveRange(0, _logs.Count - MaxLogs);
@@ -480,6 +564,8 @@ namespace KitWright.Editor.Services.UnityLogs
             public int Errors { get; set; }
             public int Warnings { get; set; }
             public int Logs { get; set; }
+            public long ErrorMark { get; set; }
+            public int UnreportedErrors { get; set; }
             public List<LogEntry> Entries { get; set; }
         }
 
@@ -490,6 +576,8 @@ namespace KitWright.Editor.Services.UnityLogs
             public string StackTrace { get; set; }
             public LogType Type { get; set; }
             public DateTime Timestamp { get; set; }
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool Shown { get; set; }
         }
     }
 }

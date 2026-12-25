@@ -1,9 +1,12 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System.Collections.Generic;
 using System.Linq;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services.UnityLogs;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -57,6 +60,60 @@ namespace KitWright.Editor.Tests
 
                 StringAssert.Contains("reset: true", repository.GetRecentLogs(count: 1, sinceSeq: 1));
             }
+        }
+
+        [Test]
+        public void NewErrors_AreReportedOnce_AndSurviveAReloadWithoutReplaying()
+        {
+            using (var first = new UnityLogsRepository())
+            using (var second = new UnityLogsRepository())
+            {
+                first.StartListening();
+                LogAssert.Expect(LogType.Error, "KitWrightErrorBeforeTheFirstCall");
+                Debug.LogError("KitWrightErrorBeforeTheFirstCall");
+                first.WatchErrors();
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "[MCP] KitWrightAgentWrote");
+                Debug.LogError("[MCP] KitWrightAgentWrote");
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightShownByRead");
+                Debug.LogError("KitWrightShownByRead");
+                first.GetRecentLogs(logType: "error", filterText: "KitWrightShownByRead");
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightNewOne\nsecond line");
+                Debug.LogError("KitWrightNewOne\nsecond line");
+                var envelope = MCPExecutionBridge.AppendConsoleErrors("{\"success\":true,\"message\":\"ok\"}", first);
+                StringAssert.StartsWith("{\"success\":true,\"console_errors\":\"1 new Console error since", envelope);
+                StringAssert.Contains("first: KitWrightNewOne (get_console_logs", envelope);
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightAcrossReload");
+                Debug.LogError("KitWrightAcrossReload");
+                first.StopListening();
+                second.Restore(first.Snapshot());
+                second.WatchErrors();
+                var image = MCPExecutionBridge.AppendConsoleErrors("data:image/png;note=a;base64,AAAA", second);
+                StringAssert.StartsWith("data:image/png;note=a%201%20new%20Console%20error", image);
+                StringAssert.EndsWith(";base64,AAAA", image);
+                Assert.IsNull(second.TakeNewErrors());
+            }
+        }
+
+        [Test]
+        public void ConsoleRead_CountsAsShowingErrors_OnlyWhenItListsThem()
+        {
+            var console = new Dictionary<string, string> { ["source"] = "console" };
+            bool Showed(Dictionary<string, string> parameters, string result) =>
+                MCPExecutionBridge.ConsoleReadShowedErrors("get_console_logs", parameters, result);
+
+            Assert.IsTrue(Showed(console, "[ERROR] boom"));
+            Assert.IsFalse(Showed(console, "[WARN] careful"));
+            Assert.IsFalse(Showed(new Dictionary<string, string>(), "[ERROR] boom"));
+            console["filter_text"] = "boom";
+            Assert.IsFalse(Showed(console, "[ERROR] boom"));
         }
 
         // A domain reload hands the cache over through Snapshot/Restore; seqs must keep rising after

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using KitWright.Editor.Services.UnityLogs;
 using KitWright.Editor.Settings;
 using KitWright.Editor.State;
 using KitWright.Editor.Threading;
@@ -91,6 +92,9 @@ namespace KitWright.Editor.MCP.Server
                 .Take(2).ToArray();
             return holding.Length == 1 ? holding[0] : FunctionInvoker.SuggestParameter(typed, all);
         }
+
+        // Null in batch mode, where the root services are not built; tests set their own.
+        internal UnityLogsRepository Logs { get; set; }
 
         public MCPExecutionBridge(
             EditorThreadHelper threadHelper,
@@ -199,6 +203,54 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        // The Editor console keeps no seqs, so a read of it that lists errors counts as having shown them all. A read
+        // of other levels, a text search or a refused call did not.
+        internal static bool ConsoleReadShowedErrors(string toolName, Dictionary<string, string> parameters, string resultText) =>
+            toolName == "get_console_logs" &&
+            parameters.TryGetValue("source", out var source) &&
+            string.Equals(source, "console", StringComparison.OrdinalIgnoreCase) &&
+            !parameters.ContainsKey("filter_text") &&
+            resultText.Contains("[ERROR] ");
+
+        // A new field rather than text in "message": error envelopes have none, and it survives in structuredContent.
+        // The errors are taken only once the result is known to have room for them.
+        internal static string AppendConsoleErrors(string resultText, UnityLogsRepository logs)
+        {
+            if (logs == null || string.IsNullOrEmpty(resultText))
+                return resultText;
+
+            try
+            {
+                if (resultText.StartsWith("data:image/", StringComparison.Ordinal))
+                {
+                    var end = resultText.IndexOf(";base64,", StringComparison.Ordinal);
+                    var errors = end < 0 ? null : logs.TakeNewErrors();
+                    if (errors == null)
+                        return resultText;
+                    var header = resultText.Substring(0, end);
+                    var joint = header.Contains(";note=") ? "%20" : ";note=";
+                    return header + joint + Uri.EscapeDataString(errors) + resultText.Substring(end);
+                }
+
+                if (resultText[0] != '{' || !logs.HasNewErrors)
+                    return resultText;
+
+                var envelope = JsonParse.Object(resultText);
+                var success = envelope.Property("success");
+                var note = success == null ? null : logs.TakeNewErrors();
+                if (note == null)
+                    return resultText;
+
+                // After "success", not at the end: an oversized result is cut to its head.
+                success.AddAfterSelf(new JProperty("console_errors", note));
+                return envelope.ToString(Newtonsoft.Json.Formatting.None);
+            }
+            catch (Exception)
+            {
+                return resultText;
+            }
+        }
+
         // Results are read by a program: under a comma-decimal culture "F1" turns two coordinates into four
         // numbers and "N0" reads a thousand times too small. Read-only tools alone: game code that another tool
         // runs, a click handler saving a file say, must see the user's culture.
@@ -276,6 +328,9 @@ namespace KitWright.Editor.MCP.Server
 
                     PluginDebugLogger.Log($"[KitWright MCP Server] Executing tool: {toolName}");
                     DomainReloadHandler.SetWaiting(callKey, false);
+                    var logs = Logs ??
+                               KitWright.Editor.DI.RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
+                    logs?.WatchErrors();
                     Task<string> invocation;
                     using (RequestCancellation.Enter(ct))
                         invocation = InvokeTool(_invoker, functionCall);
@@ -285,6 +340,13 @@ namespace KitWright.Editor.MCP.Server
 
                     var resultText = AppendPlayModeNote(
                         result ?? "Completed successfully", toolName, UnityEditor.EditorApplication.isPlaying);
+                    // A call answered as cancelled or timed out drops this result, and the errors with it.
+                    if (!ct.IsCancellationRequested)
+                    {
+                        if (ConsoleReadShowedErrors(toolName, functionCall.Parameters, resultText))
+                            logs?.AbsorbErrors();
+                        resultText = AppendConsoleErrors(resultText, logs);
+                    }
                     _interactionLog?.Add(toolName,
                         ToolResultFormatter.IsError(resultText) ? MCPToolCallStatus.Error : MCPToolCallStatus.Success,
                         resultText);
