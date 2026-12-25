@@ -139,7 +139,8 @@ namespace KitWright.Editor.Tools.Builtins
             return ToolResultFormatter.Error(saveFirst ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
             {
                 scenes = failed.ToArray(),
-                hint = stageFileGone ? "The open prefab's file is gone, so it cannot be saved. Pass discard_unsaved=true to drop its edits."
+                // Only when it is the one failure: discard_unsaved drops the scenes' changes as well.
+                hint = stageFileGone && failed.Count == 1 ? "The open prefab's file is gone, so it cannot be saved. Pass discard_unsaved=true to drop its edits."
                     : saveFirst ? SaveFailedHint(writeFailed) : DirtySceneHint
             });
         }

@@ -142,6 +142,8 @@ namespace KitWright.Editor.Tests
             var source = new GameObject("Gone");
             PrefabUtility.SaveAsPrefabAsset(source, path);
             Object.DestroyImmediate(source);
+            // Before the stage: opening a scene over a modified stage raises a dialog.
+            var other = OpenFromDisk(DiskFolder + "/Other.unity");
             var stage = PrefabStageUtility.OpenPrefab(path);
             try
             {
@@ -152,6 +154,11 @@ namespace KitWright.Editor.Tests
 
                 StringAssert.Contains("file is gone", refusal);
                 StringAssert.Contains("discard_unsaved", refusal);
+
+                // discard_unsaved would drop the other scene's changes too, so it must not be the advice then.
+                EditorSceneManager.MarkSceneDirty(other);
+                refusal = SceneFunctions.UnsavedChangesError(discardUnsaved: false, saveFirst: false);
+                StringAssert.DoesNotContain("file is gone", refusal);
             }
             finally
             {
@@ -159,6 +166,7 @@ namespace KitWright.Editor.Tests
                 UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
                 stage.ClearDirtiness();
                 StageUtility.GoToMainStage();
+                EditorSceneManager.CloseScene(other, true);
                 AssetDatabase.DeleteAsset(DiskFolder);
                 UnityEngine.TestTools.LogAssert.ignoreFailingMessages = false;
             }
