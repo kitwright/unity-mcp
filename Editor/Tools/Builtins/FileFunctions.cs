@@ -165,13 +165,17 @@ namespace KitWright.Editor.Tools.Builtins
 
             var fullPath = PathSafety.ResolveProjectPath(searched);
             if (!Directory.Exists(fullPath))
-                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory = searched });
+                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory = searched },
+                    slash >= 0 ? "pattern is a file name pattern such as '*.cs'; text inside files is not searched." : null);
 
             var files = Directory.GetFiles(fullPath, name, SearchOption.AllDirectories);
             if (!name.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase))
                 files = System.Array.FindAll(files, f => !f.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase));
             if (files.Length == 0)
-                return $"No files matching '{pattern}' in {directory}";
+                return $"No files matching '{pattern}' in {directory}" +
+                       (name.IndexOfAny(new[] { '*', '?' }) < 0
+                           ? $". Only file names are matched, whole: try '*{name}*'. Text inside files is not searched."
+                           : string.Empty);
 
             System.Array.Sort(files, System.StringComparer.Ordinal);
             var page = Paging.Page(files, cursor, UnityEngine.Mathf.Clamp(max, 1, 1000));

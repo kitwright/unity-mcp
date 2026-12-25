@@ -84,6 +84,12 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SearchFiles_WithoutAWildcard_SaysThatOnlyWholeNamesAreMatched()
+        {
+            StringAssert.Contains("'*paged*'", FileFunctions.SearchFiles("paged", _folder));
+        }
+
+        [Test]
         public void SearchFiles_TakesAFolderInThePatternOnlyThroughThePathCheck()
         {
             Assert.AreEqual(3, Entries(FileFunctions.SearchFiles("**/paged_*.txt", _folder)).Count);
