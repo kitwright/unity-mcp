@@ -1,5 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
+using System;
 using System.Reflection;
+using System.Threading;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
@@ -22,17 +24,19 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static bool enabled;
         private static int intervalMs = 16;
-        private static double lastTickSeconds;
+        private static Timer timer;
+        internal static int Signalled;
 
         static EditorTickFunctions()
         {
+            AssemblyReloadEvents.beforeAssemblyReload += () => timer?.Dispose();
             if (int.TryParse(SessionState.GetString(PersistKey, string.Empty), out var saved))
                 Apply(true, saved);
         }
 
         [Description("Keep the Editor ticking while it is unfocused or in the background, by forcing EditorApplication.SignalTick " +
                      "at a throttled rate. A background Editor otherwise answers tool calls slowly or not at all. interval_ms is the " +
-                     "shortest gap between forced ticks (0 = every update, which pegs a CPU core). persist keeps the choice across " +
+                     "shortest gap between forced ticks (0 = as often as possible, which pegs a CPU core). persist keeps the choice across " +
                      "domain reloads for this editor session; with persist=false it lasts until the next reload.")]
         public static object SetAutotick(
             [ToolParam("Turn auto-tick on (default) or off", Required = false)] bool enable = true,
@@ -59,21 +63,17 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static void Apply(bool enable, int interval)
         {
-            EditorApplication.update -= Tick;
+            timer?.Dispose();
+            timer = null;
             enabled = enable && SignalTick != null;
             intervalMs = interval;
+            // Off the editor thread: a SignalTick made from inside an update waits for the next throttled one.
             if (enabled)
-                EditorApplication.update += Tick;
-        }
-
-        private static void Tick()
-        {
-            var now = EditorApplication.timeSinceStartup;
-            if ((now - lastTickSeconds) * 1000.0 < intervalMs)
-                return;
-
-            lastTickSeconds = now;
-            SignalTick.Invoke(null, null);
+                timer = new Timer(_ =>
+                {
+                    SignalTick.Invoke(null, null);
+                    Interlocked.Increment(ref Signalled);
+                }, null, 0, Math.Max(1, intervalMs));
         }
     }
 }

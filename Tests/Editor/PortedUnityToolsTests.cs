@@ -431,6 +431,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetAutotick_SignalsWhileTheEditorThreadIsBusy()
+        {
+            AssertSuccess(EditorTickFunctions.SetAutotick(true, 5, false));
+            try
+            {
+                var before = EditorTickFunctions.Signalled;
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => EditorTickFunctions.Signalled > before + 1, 5000),
+                    "ticks must not depend on the update they are there to speed up");
+            }
+            finally
+            {
+                EditorTickFunctions.SetAutotick(false, 16, false);
+            }
+
+            System.Threading.Thread.Sleep(50);
+            var stopped = EditorTickFunctions.Signalled;
+            System.Threading.Thread.Sleep(50);
+            Assert.AreEqual(stopped, EditorTickFunctions.Signalled, "off stops the signals");
+        }
+
+        [Test]
         public void SetAutotick_RefusesAnIntervalOutOfRange_AndTurnsOffAgain()
         {
             AssertError(EditorTickFunctions.SetAutotick(true, -1), "INVALID_PARAM");
