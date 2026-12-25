@@ -48,6 +48,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SecurityPolicy_PromisesTheAccessToken()
+        {
+            var policy = File.ReadAllText(Path.Combine(OptionalModuleGuardTests.PackageRoot(), "SECURITY.md"));
+
+            StringAssert.Contains("access token", policy);
+            StringAssert.DoesNotContain("authenticates no client", policy);
+        }
+
+        [Test]
         public void ShippedListenerBinds_AreLoopbackOnly()
         {
             var violations = new List<string>();
