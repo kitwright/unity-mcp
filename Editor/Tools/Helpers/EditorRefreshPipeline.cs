@@ -238,6 +238,7 @@ namespace KitWright.Editor.Tools.Helpers
                     newestOutputTime = outputTime;
 
                 var outOfDateBefore = state.OutOfDateSourceCount;
+                var newestSource = DateTime.MinValue;
                 foreach (var source in artifact.SourceFiles)
                 {
                     knownSources.Add(source);
@@ -248,16 +249,25 @@ namespace KitWright.Editor.Tools.Helpers
                     {
                         var writeTime = GetSourceWriteTimeUtc(source);
                         if (writeTime - outputTime > timestampTolerance)
+                        {
                             state.AddOutOfDateSource(source, writeTime);
+                            if (writeTime > newestSource) newestSource = writeTime;
+                        }
                     }
                     else if (File.Exists(source))
                     {
-                        state.AddOutOfDateSource(source, GetSourceWriteTimeUtc(source));
+                        var writeTime = GetSourceWriteTimeUtc(source);
+                        state.AddOutOfDateSource(source, writeTime);
+                        if (writeTime > newestSource) newestSource = writeTime;
                     }
                 }
 
                 if (state.OutOfDateSourceCount > outOfDateBefore)
-                    state.StaleAssemblies[Path.GetFileNameWithoutExtension(artifact.OutputPath)] = outputTime;
+                {
+                    var assembly = Path.GetFileNameWithoutExtension(artifact.OutputPath);
+                    state.StaleAssemblies[assembly] = outputTime;
+                    state.NewestPendingSource[assembly] = newestSource;
+                }
             }
 
             foreach (var scriptPath in projectScriptFiles ?? Enumerable.Empty<string>())
@@ -679,6 +689,11 @@ namespace KitWright.Editor.Tools.Helpers
         public DateTime? NewestChangeUtc { get; private set; }
         /// <summary>Each assembly with a pending source, and when Unity last compiled it.</summary>
         public readonly Dictionary<string, DateTime> StaleAssemblies = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public readonly Dictionary<string, DateTime> NewestPendingSource = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public IEnumerable<string> AssembliesEditedSince(DateTime utc) =>
+            NewestPendingSource.Where(a => a.Value >= utc).Select(a => a.Key);
 
         public void AddOutOfDateSource(string path, DateTime? writeTimeUtc = null)
         {

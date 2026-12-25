@@ -229,6 +229,32 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void EngineOutcomes_AnOldPendingSourceDoesNotAskForAVerdict()
+        {
+            var old = Path.GetTempFileName();
+            var recent = Path.GetTempFileName();
+            try
+            {
+                var now = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(old, now.AddHours(-1));
+                File.SetLastWriteTimeUtc(recent, now);
+
+                var state = EditorRefreshPipeline.AnalyzeScriptChangeState(new[]
+                {
+                    new ScriptCompilationArtifact("Old.dll", new[] { old }, now.AddHours(-2)),
+                    new ScriptCompilationArtifact("Recent.dll", new[] { recent }, now.AddHours(-2)),
+                }, null, TimeSpan.FromSeconds(1));
+
+                CollectionAssert.AreEqual(new[] { "Recent" }, state.AssembliesEditedSince(now.AddMinutes(-10)));
+            }
+            finally
+            {
+                File.Delete(old);
+                File.Delete(recent);
+            }
+        }
+
+        [Test]
         public void EngineOutcomes_FromBeforeUnityCompiledTheAssemblyDoNotCount()
         {
             var stale = new Dictionary<string, DateTime> { ["A"] = Edit.AddSeconds(-20) };

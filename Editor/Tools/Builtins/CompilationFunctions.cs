@@ -393,7 +393,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var (verdicts, details) = Interop.KitWrightEngine.Summarize(outcomes);
-            switch (Interop.KitWrightEngine.Classify(outcomes, state.StaleAssemblies.Keys))
+            // A file rewritten with the same text stays pending with no verdict for good, so only edits made near the newest count.
+            switch (Interop.KitWrightEngine.Classify(outcomes, state.AssembliesEditedSince(since.Value.AddMinutes(-10))))
             {
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
