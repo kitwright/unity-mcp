@@ -8,6 +8,25 @@ namespace KitWright.Editor.Tests
 {
     public sealed class BuildFunctionsTests
     {
+        private sealed class FakeProfile : UnityEngine.ScriptableObject
+        {
+            public BuildTarget m_BuildTarget = BuildTarget.Android;
+        }
+
+        [Test]
+        public void AProfileBuildIsPlannedForTheProfilesPlatform()
+        {
+            var profile = UnityEngine.ScriptableObject.CreateInstance<FakeProfile>();
+            try
+            {
+                Assert.AreEqual(BuildTarget.Android, BuildAsyncFunctions.ProfileTarget(profile, BuildTarget.StandaloneWindows64));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
         [Test]
         public void TryResolveTarget_EmptyUsesActiveTarget()
         {

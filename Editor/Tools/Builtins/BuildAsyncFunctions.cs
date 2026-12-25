@@ -73,6 +73,14 @@ namespace KitWright.Editor.Tools.Builtins
             var profile = FindProfile(profile_name, out var profileError);
             if (profileError != null) return profileError;
 
+            if (profile is UnityEngine.Object profileAsset)
+            {
+                if (!string.IsNullOrWhiteSpace(target) || !string.IsNullOrWhiteSpace(scenes))
+                    return Response.Error("INVALID_PARAM", new { profile_name, target, scenes },
+                        "A Build Profile has its own platform and scenes: pass profile_name without target and scenes.");
+                buildTarget = ProfileTarget(profileAsset, buildTarget);
+            }
+
             var sceneArray = string.IsNullOrWhiteSpace(scenes)
                 ? EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray()
                 : scenes.Split(',').Select(BuildFunctions.NormalizeScenePath).Where(s => s.Length > 0).ToArray();
@@ -254,6 +262,13 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return true;
+        }
+
+        // BuildProfile keeps its platform internal.
+        internal static BuildTarget ProfileTarget(UnityEngine.Object profile, BuildTarget fallback)
+        {
+            var property = new SerializedObject(profile).FindProperty("m_BuildTarget");
+            return property != null ? (BuildTarget)property.intValue : fallback;
         }
 
         private static object FindProfile(string name, out object error)
