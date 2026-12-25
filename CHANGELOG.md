@@ -148,7 +148,9 @@ Objects, prefabs and assets
 Screens and input
 - Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
 - `simulate_mouse_click` clicks UI Toolkit panels in scenes without an EventSystem and 2D colliders, and answers `NOTHING_AT_POINT` when it reaches nothing.
-- `simulate_mouse_click` refuses a point off the screen; it clicked the edge of the screen and reported success. In a game paused with `timeScale` 0 that reads input in FixedUpdate, simulated taps are released and a drag no longer takes 0.5 s a step.
+- `simulate_mouse_click` refuses a point off the screen; it clicked the edge of the screen and reported success.
+- In a game that reads input in FixedUpdate, a short simulated tap after a slow frame is no longer released before the game saw it, and the `simulate_*` tools answer `INPUT_NOT_READ` while `Time.timeScale` is 0, when such a game reads no input at all.
+- `simulate_mouse_drag` presses uGUI and input actions at the start point, not where the pointer was before.
 - `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name.
 - `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.
 - `execute_menu_item` no longer hangs on File/Save for a scene that was never saved. `wait_for` lets other calls run while it waits. Two drags on one mouse or finger no longer mix.
