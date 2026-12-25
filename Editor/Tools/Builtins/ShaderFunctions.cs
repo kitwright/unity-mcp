@@ -83,12 +83,29 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // get_compilation_errors reads C# only, so a shader that renders magenta is reported nowhere else.
-        internal static object[] CompileErrors(Shader shader) => ShaderUtil.GetShaderMessages(shader)
-            .Where(m => m.severity == ShaderCompilerMessageSeverity.Error)
-            .Select(m => (object)new { m.message, m.line, m.file })
-            .Distinct()
-            .Take(10)
-            .ToArray();
+        // Unity compiles a pass when something first draws it: until then only syntax errors are known.
+        internal static object[] CompileErrors(Shader shader)
+        {
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                // shortcut: a shader with many slow passes is checked for 5 s only; report the unchecked passes if that is ever hit.
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (var pass = 0; pass < material.passCount && clock.ElapsedMilliseconds < 5000; pass++)
+                    ShaderUtil.CompilePass(material, pass, true);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+
+            return ShaderUtil.GetShaderMessages(shader)
+                .Where(m => m.severity == ShaderCompilerMessageSeverity.Error)
+                .Select(m => (object)new { m.message, m.line, m.file })
+                .Distinct()
+                .Take(10)
+                .ToArray();
+        }
 
         internal static (string fullPath, string relativePath) ResolvePaths(string name, string path)
         {
