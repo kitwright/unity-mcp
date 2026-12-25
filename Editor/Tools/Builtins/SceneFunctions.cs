@@ -72,6 +72,11 @@ namespace KitWright.Editor.Tools.Builtins
             "A scene that has never been saved has no path, so Unity would raise its save file picker - " +
             "a modal that blocks the editor loop. Save it by hand in Unity, or pass discard_unsaved=true.";
 
+        // A scene with a path failed to write, so offering to discard would lose what can still be saved.
+        internal static string SaveFailedHint(bool hasPath) => hasPath
+            ? "Unity could not write the scene file (read-only or locked?); see get_console_logs. Nothing was discarded."
+            : PathlessSceneHint;
+
         private const string DirtySceneHint =
             "Pass discard_unsaved=true to drop the changes, or save_first=true to save them.";
 
@@ -80,6 +85,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string UnsavedChangesError(bool discardUnsaved, bool saveFirst)
         {
             var failed = new List<string>();
+            var writeFailed = false;
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var s = SceneManager.GetSceneAt(i);
@@ -94,7 +100,10 @@ namespace KitWright.Editor.Tools.Builtins
                     ClearSceneDirtiness.Invoke(null, new object[] { s });
                 }
                 else if (!saveFirst || string.IsNullOrEmpty(s.path) || !EditorSceneManager.SaveScene(s))
+                {
                     failed.Add(DisplayName(s));
+                    writeFailed |= !string.IsNullOrEmpty(s.path);
+                }
             }
 
             if (failed.Count == 0)
@@ -103,7 +112,7 @@ namespace KitWright.Editor.Tools.Builtins
             return ToolResultFormatter.Error(saveFirst ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
             {
                 scenes = failed.ToArray(),
-                hint = saveFirst ? PathlessSceneHint : DirtySceneHint
+                hint = saveFirst ? SaveFailedHint(writeFailed) : DirtySceneHint
             });
         }
 
@@ -204,7 +213,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error(save_first ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
                 {
                     scene = DisplayName(s),
-                    hint = save_first ? PathlessSceneHint : DirtySceneHint
+                    hint = save_first ? SaveFailedHint(!string.IsNullOrEmpty(s.path)) : DirtySceneHint
                 });
 
             EditorSceneManager.CloseScene(s, remove);

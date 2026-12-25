@@ -57,6 +57,13 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SaveFailedHint_OffersDiscardOnlyForASceneWithoutAPath()
+        {
+            StringAssert.DoesNotContain("discard_unsaved", SceneFunctions.SaveFailedHint(hasPath: true));
+            StringAssert.Contains("discard_unsaved", SceneFunctions.SaveFailedHint(hasPath: false));
+        }
+
+        [Test]
         public void HierarchyAndSceneInfo_IncludeLoadedAdditiveScenes()
         {
             var originalSetup = EditorSceneManager.GetSceneManagerSetup();
