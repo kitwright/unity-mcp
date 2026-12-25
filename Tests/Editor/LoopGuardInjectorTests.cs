@@ -108,11 +108,12 @@ namespace KitWright.Editor.Tests
             Begin(TimeSpan.Zero);
             try
             {
-                Assert.Throws<TimeoutException>(() =>
+                var stopped = Assert.Throws<TimeoutException>(() =>
                 {
                     for (var i = 0; LoopBudgetGuard.Check(true); i++)
                         if (i > 10000) Assert.Fail("guard never fired");
                 });
+                StringAssert.Contains("timeout_seconds", stopped.Message);
             }
             finally { End(); }
         }

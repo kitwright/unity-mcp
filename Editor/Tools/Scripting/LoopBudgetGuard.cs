@@ -71,9 +71,10 @@ namespace KitWright.Editor.Tools.Scripting
 
             _deadlineTimestamp = 0;
             throw new TimeoutException(
-                $"Snippet loop exceeded its {_budget.TotalSeconds:0}s budget and was stopped. " +
-                "A loop is not making progress -- check its exit condition (a counter reassigned " +
-                "inside the body, a collection mutated while iterating it).");
+                $"The snippet was stopped inside a loop {_budget.TotalSeconds:0}s after it started; that budget covers the " +
+                "whole snippet, not one loop. For work that is only long, pass timeout_seconds (up to " +
+                $"{ToolRegistry.MaxExecuteCodeTimeoutSeconds}) or split it. Otherwise check the loop's exit condition (a counter " +
+                "reassigned inside the body, a collection mutated while iterating it). Changes made before the stop are still in place.");
         }
     }
 }
