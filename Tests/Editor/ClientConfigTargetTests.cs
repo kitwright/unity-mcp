@@ -849,6 +849,13 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void RooAndCline_EachGetTheirOwnSpellingOfStreamableHttp()
+        {
+            Assert.AreEqual("streamable-http", Target("Roo Code").HttpTypeValue);
+            Assert.AreEqual("streamableHttp", Target("Cline").HttpTypeValue);
+        }
+
+        [Test]
         public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
         {
             Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);

@@ -716,7 +716,7 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Roo Code",
                     ProjectConfigPath = Path.Combine(project, ".roo", "mcp.json"),
                     IncludeTypeField = true,
-                    HttpTypeValue = "streamableHttp"
+                    HttpTypeValue = "streamable-http"
                 },
             };
 
