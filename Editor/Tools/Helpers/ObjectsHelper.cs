@@ -242,6 +242,13 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             var distinct = results.Distinct().ToList();
+
+            // Listing only. A single-target resolve keeps the stage's inactive objects, or an active
+            // namesake in the scene behind would be taken instead of reported as ambiguous.
+            if (findAll && !searchInactive && root == null && searchMethod != MethodById && searchMethod != MethodByPath
+                && PrefabStageUtility.GetCurrentPrefabStage() is { } stage)
+                distinct.RemoveAll(go => !go.activeInHierarchy && stage.IsPartOfPrefabContents(go));
+
             if (!findAll && distinct.Count > 1)
                 throw new AmbiguousTargetException(target, distinct.Count,
                     distinct.Take(MaxCandidates)

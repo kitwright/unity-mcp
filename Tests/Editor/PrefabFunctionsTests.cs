@@ -143,6 +143,50 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FindGameObjects_InAPrefabStage_HidesInactiveOnesButStillSeesThemAsNamesakes()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageInactiveTests";
+            var prefabPath = tempFolder + "/KwStageInactive.prefab";
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var name = "KwStageHidden_" + Guid.NewGuid().ToString("N");
+            var source = new GameObject("KwStageInactive");
+            GameObject namesake = null;
+            try
+            {
+                var hidden = new GameObject(name);
+                hidden.transform.SetParent(source.transform);
+                hidden.SetActive(false);
+                EnsureFolder(tempFolder);
+                PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                UnityEngine.Object.DestroyImmediate(source);
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+
+                Assert.AreEqual(0, ((JArray)ToolCall.Ok("find_game_objects", "query", name)["data"]).Count);
+                Assert.AreEqual(1, ((JArray)ToolCall.Ok("find_game_objects", "query", name, "include_inactive", "true")["data"]).Count);
+
+                namesake = new GameObject(name);
+                SceneManager.MoveGameObjectToScene(namesake, scene);
+                Assert.AreEqual("AMBIGUOUS_TARGET", ToolCall.Code("delete_game_object", "target", name));
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (source != null)
+                    UnityEngine.Object.DestroyImmediate(source);
+                if (namesake != null)
+                    UnityEngine.Object.DestroyImmediate(namesake);
+                if (!wasDirty && scene.IsValid())
+                    HierarchyFunctionsTests.ClearSceneDirtiness(scene);
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
         public void ClosePrefabStage_SavesAnEditThatNeverDirtiedTheStage()
         {
             if (PrefabStageUtility.GetCurrentPrefabStage() != null)
