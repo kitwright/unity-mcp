@@ -47,6 +47,11 @@ namespace KitWright.UnityMcp.Broker
         private const string UnityExitedNotice =
             "The Unity Editor closed or crashed while this tool was running, so what it did is unknown. " +
             "Open the project in Unity again and check before calling it again.";
+        private const string StoppedRunningNotice =
+            "The MCP server was stopped or restarted in Unity while this tool was running, so what it did is unknown. " +
+            "Check the project before calling it again.";
+        private const string StoppedQueuedNotice =
+            "The MCP server was stopped or restarted in Unity, so this tool did not run. Call it again once it is back.";
         private const string TokenHeader = "X-KitWright-Broker-Token";
         private const string SessionHeader = "X-KitWright-Broker-Session";
         private const string ReqIdHeader = "X-KitWright-Broker-ReqId";
@@ -533,6 +538,12 @@ namespace KitWright.UnityMcp.Broker
             UnityExited = true;
             AttachedSessions.Clear();
             LastAttachAtMs = 0;
+            ReleaseCalls(UnityExitedNotice, UnityNotRunningNotice);
+        }
+
+        // Every call held gets an answer: a connection that only closes says nothing about what ran.
+        private static void ReleaseCalls(string ranNotice, string notRunNotice)
+        {
             if (WaitingPull != null)
             {
                 SafeClose(WaitingPull.Client);
@@ -546,7 +557,7 @@ namespace KitWright.UnityMcp.Broker
                     // Redelivered: an earlier session had started it before its domain reloaded.
                     var ran = !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered;
                     Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
-                        BackendUnavailableBody(pending.Body, ran ? UnityExitedNotice : UnityNotRunningNotice, ran));
+                        BackendUnavailableBody(pending.Body, ran ? ranNotice : notRunNotice, ran));
                 }
                 catch
                 {
@@ -1410,6 +1421,10 @@ namespace KitWright.UnityMcp.Broker
 
         private static void BeginShutdown()
         {
+            // Before Stopping: once that is set, the accept loop can end the process.
+            lock (Gate)
+                ReleaseCalls(StoppedRunningNotice, StoppedQueuedNotice);
+
             Stopping = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
