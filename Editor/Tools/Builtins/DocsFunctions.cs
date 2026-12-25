@@ -32,12 +32,15 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static readonly Regex CodeExampleRegex =
-            new Regex(@"<pre[^>]*\bclass=""[^""]*codeExample[^""]*""[^>]*>(.*?)</pre>",
+            new Regex(@"<pre[^>]*\b(?:class=""[^""]*codeExample[^""]*""|(?<mui>data-code-block=""true""))[^>]*>(?<code>.*?)</pre>",
                 RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        private static readonly Regex InlineCodeRegex =
+            new Regex(@"<div[^>]*\bdata-inline-code=""true""[^>]*><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         private static readonly Regex ScriptOrStyleRegex =
             new Regex(@"<(script|style)\b[^>]*>.*?</\1>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         private static readonly Regex BlockBreakRegex =
             new Regex(@"</(p|div|li|tr|h[1-6]|pre|table|ul|ol)\s*>|<br\s*/?>", RegexOptions.IgnoreCase);
+        private static readonly Regex LineBreakRegex = new Regex(@"<br\s*/?>", RegexOptions.IgnoreCase);
         private static readonly Regex TagRegex = new Regex("<[^>]+>", RegexOptions.Singleline);
         private static readonly Regex HorizontalSpaceRegex = new Regex(@"[ \t]+");
         private static readonly Regex BlankLinesRegex = new Regex(@"\n{3,}");
@@ -197,16 +200,23 @@ namespace KitWright.Editor.Tools.Builtins
             return (page, null);
         }
 
-        // ScriptReference wraps every runnable snippet in <pre class="codeExampleCS">.
+        // docs.unity.com (Unity 6) renders one <span> per line of code with no newline between them.
+        private static string BreakCodeLines(string html) =>
+            html.Replace("<span class=\"MuiSkeleton-root", "\n<span class=\"MuiSkeleton-root");
+
+        // 2022.3 wraps every runnable snippet in <pre class="codeExampleCS">; Unity 6 marks every code
+        // block alike, signature declarations included, so only the ones longer than a line are examples.
         internal static string[] ExtractExamples(string html)
         {
             if (string.IsNullOrEmpty(html)) return new string[0];
 
-            return CodeExampleRegex.Matches(html)
+            return CodeExampleRegex.Matches(BreakCodeLines(html))
                 .Cast<Match>()
-                .Select(m => WebUtility.HtmlDecode(TagRegex.Replace(m.Groups[1].Value, string.Empty))
-                    .Replace("\r\n", "\n").Trim())
-                .Where(snippet => snippet.Length > 0)
+                .Select(m => (mui: m.Groups["mui"].Success,
+                    code: WebUtility.HtmlDecode(TagRegex.Replace(LineBreakRegex.Replace(m.Groups["code"].Value, "\n"), string.Empty))
+                        .Replace("\r\n", "\n").Trim()))
+                .Where(s => s.code.Length > 0 && (!s.mui || s.code.IndexOf('\n') >= 0))
+                .Select(s => s.code)
                 .ToArray();
         }
 
@@ -247,7 +257,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
 
-            var body = ScriptOrStyleRegex.Replace(html, " ");
+            var body = BreakCodeLines(InlineCodeRegex.Replace(ScriptOrStyleRegex.Replace(html, " "), "$1"));
 
             var headingIndex = body.IndexOf("<h1", StringComparison.OrdinalIgnoreCase);
             if (headingIndex > 0)
@@ -272,6 +282,11 @@ namespace KitWright.Editor.Tools.Builtins
                 var tagStart = body.LastIndexOf('<', footerIndex);
                 body = body.Substring(0, tagStart > 0 ? tagStart : footerIndex);
             }
+
+            // Unity 6 pages: the copyright, terms and "On this page" list all start at a <footer> element.
+            var muiFooterIndex = body.IndexOf("<footer", StringComparison.OrdinalIgnoreCase);
+            if (muiFooterIndex > 0)
+                body = body.Substring(0, muiFooterIndex);
 
             body = BlockBreakRegex.Replace(body, "\n");
             body = TagRegex.Replace(body, string.Empty);

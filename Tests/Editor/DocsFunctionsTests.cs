@@ -144,10 +144,36 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExtractExamples_KeepsTheLinesThatOnlyABrSeparates()
+        {
+            var examples = DocsFunctions.ExtractExamples("<pre class=\"codeExampleCS\">// note<br />public class A {}</pre>");
+
+            Assert.AreEqual("// note\npublic class A {}", examples[0]);
+        }
+
+        [Test]
         public void ExtractExamples_IgnoresMarkupWithNoCodeBlocks()
         {
             Assert.IsEmpty(DocsFunctions.ExtractExamples("<h1>Mathf</h1><p>No code here.</p>"));
             Assert.IsEmpty(DocsFunctions.ExtractExamples(null));
+        }
+
+        [Test]
+        public void Unity6Markup_KeepsCodeLinesApartAndDropsTheFooter()
+        {
+            const string line = "<span class=\"MuiSkeleton-root\"><span class=\"MuiTypography-code\">";
+            const string html =
+                "<h1>Raycast</h1><p>Call <div data-inline-code=\"true\"><pre><code>Awake</code></pre></div> first.</p>" +
+                "<pre data-code-block=\"true\">" + line + "public static bool Raycast();</span></span></pre>" +
+                "<pre data-code-block=\"true\">" + line + "using UnityEngine;</span></span>" + line + "// a comment</span></span></pre>" +
+                "<footer><span>Copyright \u00a9 Unity Technologies</span></footer>";
+
+            CollectionAssert.AreEqual(new[] { "using UnityEngine;\n// a comment" }, DocsFunctions.ExtractExamples(html));
+
+            var text = DocsFunctions.HtmlToText(html);
+            StringAssert.Contains("using UnityEngine;\n", text);
+            StringAssert.Contains("Call Awake first.", text);
+            Assert.IsFalse(text.Contains("Copyright"), text);
         }
 
         // Markup that never reaches the trimming anchors: no heading to cut to, or nothing at all.
