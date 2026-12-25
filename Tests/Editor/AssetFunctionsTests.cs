@@ -217,6 +217,20 @@ namespace KitWright.Editor.Tests
                 .ToList();
 
         [Test]
+        public void CreateFolder_OnDiskButNotImported_IsTakenIn_NotDoubled()
+        {
+            var outer = _folder + "/MadeOutside";
+            System.IO.Directory.CreateDirectory(outer + "/Inner");
+
+            var result = AssetFunctions.CreateFolder(outer + "/Inner");
+
+            StringAssert.Contains("already exists", result);
+            Assert.IsTrue(AssetDatabase.IsValidFolder(outer + "/Inner"));
+            CollectionAssert.AreEqual(new[] { outer }, AssetDatabase.GetSubFolders(_folder));
+            CollectionAssert.AreEqual(new[] { outer + "/Inner" }, AssetDatabase.GetSubFolders(outer));
+        }
+
+        [Test]
         public void FolderTools_StopAtAFileInTheWay_WithoutLeavingAJunkFolder()
         {
             var file = _folder + "/notes.txt";

@@ -294,9 +294,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (blocked != null)
                 return blocked;
 
+            var onDisk = Directory.Exists(folder);
             CreateFolderRecursive(folder);
             return AssetDatabase.IsValidFolder(folder)
-                ? $"Created folder: {path}"
+                ? onDisk ? $"Folder already exists: {path}" : $"Created folder: {path}"
                 : ToolResultFormatter.Error("FOLDER_CREATE_FAILED", new { path });
         }
 
@@ -412,8 +413,14 @@ namespace KitWright.Editor.Tools.Builtins
             for (int i = 1; i < parts.Length; i++)
             {
                 var next = $"{current}/{parts[i]}";
+                // CreateFolder beside a folder made outside Unity and not imported yet makes 'name 1'.
                 if (!AssetDatabase.IsValidFolder(next))
-                    AssetDatabase.CreateFolder(current, parts[i]);
+                {
+                    if (Directory.Exists(next))
+                        AssetDatabase.ImportAsset(next);
+                    else
+                        AssetDatabase.CreateFolder(current, parts[i]);
+                }
                 current = next;
             }
         }
