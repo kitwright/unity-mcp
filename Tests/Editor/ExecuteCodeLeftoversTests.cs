@@ -58,6 +58,28 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(JObject.FromObject(task.Result)["data"]["warnings"]);
         }
 
+        [UnityTest]
+        public IEnumerator ABareBody_MayOpenWithUsingDirectives()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "using System.Globalization;\nusing static System.Math; // Abs\nusing Map = System.Collections.Generic.Dictionary<string, int>;\n\n" +
+                "var map = new Map { [\"a\"] = Abs(-2) };\nreturn map[\"a\"].ToString(CultureInfo.InvariantCulture);", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("2", (string)answer["data"]["result"], answer.ToString());
+        }
+
+        [Test]
+        public void LeadingUsings_LeaveTheRestOfTheBodyWhereItWas()
+        {
+            const string rest = "\nusing (var x = Open()) { }\nusing var y = Open();";
+
+            Assert.AreEqual(new string(' ', "using System.Text;".Length) + rest,
+                ScriptExecutionFunctions.WithoutLeadingUsings("using System.Text;" + rest, out var directives));
+            CollectionAssert.AreEqual(new[] { "using System.Text;" }, directives);
+        }
+
         // Before, the answer was the type name of the task, sent while the work was still going on.
         [UnityTest]
         public IEnumerator AnAwaitingSnippet_AnswersWithWhatItReturnsAtTheEnd()

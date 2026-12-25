@@ -952,6 +952,8 @@ namespace KitWright.Editor.Tools.Builtins
             internal static SnippetPlacement Of(string snippet, string compiled)
             {
                 var at = string.IsNullOrEmpty(snippet) ? -1 : compiled.IndexOf(snippet, StringComparison.Ordinal);
+                if (at < 0 && !string.IsNullOrEmpty(snippet))
+                    at = compiled.IndexOf(WithoutLeadingUsings(snippet, out _), StringComparison.Ordinal);
                 if (at < 0)
                     return default;
 
@@ -983,9 +985,36 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        private static readonly Regex LeadingUsings = new Regex(
+            @"\A(?:\s+|//[^\n]*|/\*.*?\*/|(?<directive>using\s+(?:static\s+[\w.:]+|\w+\s*=\s*[^;(]+|[\w.:]+)\s*;))*", RegexOptions.Singleline);
+
+        // A bare body may open with using directives, as a script does. Inside the wrapper's method they do not compile, so
+        // they move above its class; spaces take their place, which leaves every line and column where the caller wrote it.
+        internal static string WithoutLeadingUsings(string body, out List<string> directives)
+        {
+            directives = new List<string>();
+            var rest = new StringBuilder(body);
+            foreach (Capture directive in LeadingUsings.Match(body).Groups["directive"].Captures)
+            {
+                directives.Add(Regex.Replace(directive.Value, @"\s+", " "));
+                for (var i = directive.Index; i < directive.Index + directive.Length; i++)
+                {
+                    if (rest[i] != '\n' && rest[i] != '\r')
+                        rest[i] = ' ';
+                }
+            }
+
+            return rest.ToString();
+        }
+
         private static string WrapCode(string code, string className, string projectUsings)
         {
-            var awaits = Regex.IsMatch(CommentsAndLiterals.Replace(code ?? string.Empty, " "), @"\bawait\b");
+            code = WithoutLeadingUsings(code ?? string.Empty, out var directives);
+            projectUsings += string.Join("\n", directives);
+            var objectAlias = directives.Any(directive => Regex.IsMatch(directive, @"^using Object\s*="))
+                ? string.Empty
+                : "using Object = UnityEngine.Object;";
+            var awaits = Regex.IsMatch(CommentsAndLiterals.Replace(code, " "), @"\bawait\b");
             return $@"using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -996,7 +1025,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
-using Object = UnityEngine.Object;
+{objectAlias}
 using {KitWrightScriptingNamespace};
 {projectUsings}
 public static class {className}
