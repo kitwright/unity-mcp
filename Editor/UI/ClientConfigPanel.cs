@@ -678,12 +678,13 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "Kilo Code",
-                    ProjectConfigPath = Path.Combine(project, ".kilocode", "mcp.json"),
+                    ProjectConfigPath = Path.Combine(project, ".kilo", "kilo.json"),
                     IncludeTypeField = true,
                     RootKey = "mcp",
                     HttpTypeValue = "remote",
                     SchemaUrl = "https://app.kilo.ai/config.json",
-                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true }
+                    // Kilo drops a call after 30 seconds by default.
+                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true, ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {

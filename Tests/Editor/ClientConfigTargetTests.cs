@@ -799,9 +799,14 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void KiloCode_IsWrittenToAFileItReads()
+            => StringAssert.EndsWith("/.kilo/kilo.json", Target("Kilo Code").ProjectConfigPath.Replace('\\', '/'));
+
+        [Test]
         public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
         {
             Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);
+            Assert.AreEqual(1800000, Target("Kilo Code").DefaultFields["timeout"]);
 
             const string url = "http://127.0.0.1:8975/";
             var fresh = ClientConfigPanel.MergeTomlConfig(string.Empty, url, "config.toml");
