@@ -37,6 +37,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FetchFailure_OnlyA404MeansThePageDoesNotExist()
+        {
+            Assert.IsNull(DocsFunctions.FetchFailure(404, "HTTP/1.1 404 Not Found"));
+            StringAssert.Contains("Cannot resolve destination host", DocsFunctions.FetchFailure(0, "Cannot resolve destination host"));
+            Assert.IsNotNull(DocsFunctions.FetchFailure(429, "HTTP/1.1 429 Too Many Requests"));
+            Assert.IsNotNull(DocsFunctions.FetchFailure(503, "HTTP/1.1 503 Service Unavailable"));
+        }
+
+        [Test]
         public void HtmlToText_DropsNavBeforeHeadingAndFooterAfter()
         {
             const string html =

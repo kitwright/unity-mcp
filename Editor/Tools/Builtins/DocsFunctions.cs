@@ -74,6 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
             var limit = Mathf.Clamp(max_chars, MinChars, MaxChars);
             var report = new StringBuilder();
             var found = 0;
+            var failed = 0;
 
             // All requested at once: the pages are independent, and one at a time a five-page call
             // waited out five round trips in a row.
@@ -96,7 +97,14 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
                 }
 
-                var (page, url) = await fetches[e];
+                var (page, url, failure) = await fetches[e];
+
+                if (failure != null)
+                {
+                    failed++;
+                    report.Append($"\n## {entry} — FETCH FAILED\n<{url}>\n\n{failure}\n{NotChecked}\n");
+                    continue;
+                }
 
                 if (page == null)
                 {
@@ -123,6 +131,9 @@ namespace KitWright.Editor.Tools.Builtins
                     report.Append($"\n### Example {i + 1}\n```csharp\n{page.Examples[i]}\n```\n");
             }
 
+            if (failed == requested.Count)
+                return ToolResultFormatter.Error("FETCH_FAILED", new { pages = report.ToString().Trim() }, NotChecked);
+
             var header = $"Fetched {found}/{requested.Count} page(s) for Unity {Application.unityVersion}.";
             if (dropped > 0)
                 header += $" {dropped} page(s) past the {MaxPagesPerCall}-per-call limit were dropped.";
@@ -136,26 +147,33 @@ namespace KitWright.Editor.Tools.Builtins
             return isManual ? entry.Substring("manual:".Length).Trim() : entry;
         }
 
-        private static async Task<(DocPage page, string url)> FindPageAsync(string[] urls)
+        private const string NotChecked =
+            "The page was not checked, which says nothing about whether the API exists. Check the network or proxy, or use reflect_api.";
+
+        private static async Task<(DocPage page, string url, string failure)> FindPageAsync(string[] urls)
         {
             foreach (var url in urls)
             {
-                var page = await GetPageAsync(url);
-                if (page != null) return (page, url);
+                var (page, failure) = await GetPageAsync(url);
+                if (page != null || failure != null) return (page, url, failure);
             }
 
-            return (null, urls[0]);
+            return (null, urls[0], null);
         }
 
-        private static async Task<DocPage> GetPageAsync(string url)
+        // Only a 404 says the page does not exist: offline, a proxy, a timeout or a 5xx say nothing about the API.
+        internal static string FetchFailure(long responseCode, string error) =>
+            responseCode == 404 ? null : $"{error} (HTTP {responseCode})";
+
+        private static async Task<(DocPage page, string failure)> GetPageAsync(string url)
         {
             lock (PageCache)
             {
                 if (PageCache.TryGetValue(url, out var cached))
-                    return cached;
+                    return (cached, null);
             }
 
-            string html = null;
+            string html;
             using (var request = UnityWebRequest.Get(url))
             {
                 request.timeout = 20;
@@ -165,19 +183,18 @@ namespace KitWright.Editor.Tools.Builtins
                 while (!operation.isDone)
                     await Task.Delay(50);
 
-                if (request.result == UnityWebRequest.Result.Success)
-                    html = request.downloadHandler.text;
-            }
+                if (request.result != UnityWebRequest.Result.Success)
+                    return (null, FetchFailure(request.responseCode, request.error));
 
-            if (html == null)
-                return null;
+                html = request.downloadHandler.text;
+            }
 
             var page = new DocPage { Text = HtmlToText(html), Examples = ExtractExamples(html) };
             lock (PageCache)
             {
                 PageCache[url] = page;
             }
-            return page;
+            return (page, null);
         }
 
         // ScriptReference wraps every runnable snippet in <pre class="codeExampleCS">.
