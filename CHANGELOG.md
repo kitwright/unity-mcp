@@ -8,7 +8,7 @@
 - The server tells a connecting client how to work with it: when to use `execute_code`, how to check compile errors, and how to reach tools the current profile hides.
 - A point read off a screenshot can be passed to the click, drag and touch tools as it is, with the new `image_width`; every screenshot says its own size and the screen's.
 - `get_scriptable_object` reads inside lists and structs (`descend`), filters by name and pages its results. `get_project_settings` and `get_animation_clip` filter and page too, and `execute_menu_item` filters the menu it lists.
-- Properties that are structs, lists of structs, Bounds, RectInt or BoundsInt can be set. Colors are also taken as `#RRGGBB` or names, vectors as `x,y,z`, `[x,y,z]` or `{"x":..}`, layer masks as layer names, and a mesh, clip or avatar by its model file's path.
+- Properties that are structs, lists of structs, Bounds, RectInt or BoundsInt can be set. Colors are also taken as `#RRGGBB`, names or `[r,g,b,a]`, vectors as `x,y,z`, `[x,y,z]` or `{"x":..}`, layer masks as layer names, and a mesh, clip or avatar by its model file's path.
 - An unknown tool, a wrong name, parent or child, and a wrong import setting come back with the closest names (`did_you_mean`).
 - `run_tests` runs parameterised cases by name, and takes a JSON array of names and the assembly names `list_tests` prints.
 - `create_canvas`, `create_button`, `create_text`, `create_image`, `create_ui_element` and `instantiate_prefab` return the new object's instanceId, name and path.
@@ -28,7 +28,8 @@
 - `run_tests` refuses to run while scripts have compile errors or are not compiled yet, and in Play Mode. It tested the old code and reported a pass.
 - `create_button`, `create_text` and `create_ui_element` create TextMeshPro objects when TMP Essential Resources are imported, and say when they fall back to the legacy Text.
 - `build` with `profile_name` uses the profile's platform, and refuses `target` or `scenes` beside it.
-- `add_constraint` keeps the object's pose when it activates, as the Inspector's Activate button does; it snapped the object onto the source.
+- `add_constraint` keeps the object's pose when it activates, as the Inspector's Activate button does; it snapped the object onto the source. It refuses to activate on an inactive object, whose pose Unity cannot keep.
+- `find_references` always scans the project, which takes longer on a big one. It answered from Unity's Search index, which can be out of date; the index now only adds hits, marked as possibly stale, when the scan stops at its limit.
 - The animation and timeline tools refuse a file with several clips (`AMBIGUOUS_CLIP`, with their names) until `clip_name` says which; they took the first.
 - `mark_addressable` keeps the group and address an asset has unless new ones are passed.
 - The screenshot tools do not replace a PNG under `Assets/` or `Packages/`. `apply_prefab_overrides` and `revert_prefab_overrides` refuse a child of a prefab instance; they acted on the whole instance. `create_material` and `set_camera_settings` refuse 0-255 colors.
@@ -107,6 +108,8 @@ Connection and recovery
 - An error answer over 10,000 characters is saved in full to a file, like other large results. Claude Code cut out its middle.
 - `request_recompile` lists a repeated Play Mode error once with its count, and stack traces leave out `Debug.Log`'s own frames.
 - `request_recompile` no longer reports success when the patch engine never saw one of the edits (a script of a `file:` package or a linked folder).
+- On Windows, an Editor that is busy with no dialog open is no longer reported as blocked by a dialog that needs you.
+- A resource read longer than 65,536 characters is cut and says so.
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.
@@ -125,6 +128,8 @@ Connection and recovery
 - `execute_code` gives the instance id of a Unity object it returns, and no longer prints the whole text of a returned TextAsset.
 - `execute_code` compiles snippets that use `Span<T>` again (CS0433). A runtime error names its line whichever compiler built the snippet, and its stack ends at the snippet.
 - When csc runs out of time, the compile error that follows says to retry before changing the code. csc works in the project's `Temp` folder, not in the one all users share, and so does the updater's download.
+- `execute_code` waits for a task that a body with `await` returns (`return F();`). It answered success with the task's type name, and what the task threw was lost.
+- `create_assembly_def` refuses a folder that already has an assembly definition or reference, which stops Unity from compiling. The `.asmdef` tools refuse unknown platform names, with the valid ones, and names a file cannot have.
 
 Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
@@ -145,6 +150,11 @@ Objects, prefabs and assets
 - In Prefab Mode the UI tools no longer put an element on a Canvas of the scene behind the prefab, and `find_game_objects` hides inactive objects unless `include_inactive` is true.
 - When a scene file cannot be written, the error says so instead of offering to discard the changes.
 - `bake_nav_mesh_surfaces` waits for a bake that is still running instead of starting a second one.
+- A modified prefab open in Prefab Mode no longer makes Unity raise a dialog that hangs the Editor. The scene and test tools save or discard it as asked; tools that would overwrite, move or delete it, and `build`, refuse until it is saved or closed.
+- A file or folder name over 250 characters is refused; Unity's "Moving file failed" dialog froze the Editor on it. Creating a folder where a file is in the way no longer leaves a "name 1" folder behind.
+- `create_material`, `create_animator_controller` and `create_new_scene` refuse a `save_path` that names the file itself, and show the right call.
+- `set_lighting_settings` can be undone. Undoing `create_canvas`, `create_button` or `create_ui_element` also removes the EventSystem it added, and redoing `add_volume_override` no longer leaves an empty override in the profile.
+- `AMBIGUOUS_TARGET` candidates name their scene or prefab when it differs. `search` says "Showing N of M" and warns while the asset index is not ready.
 
 Screens and input
 - Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
@@ -154,6 +164,9 @@ Screens and input
 - `simulate_mouse_drag` presses uGUI and input actions at the start point, not where the pointer was before.
 - The `simulate_*` tools no longer report input that never reaches the game. They turn on a keyboard or mouse that is off because the Game view has no focus, or because the machine has no display, and answer `INPUT_DEVICE_DISABLED` for a device the game, or an open Device Simulator, turned off.
 - Simulated input no longer turns off the `TouchSimulation` a game enabled.
+- The mouse drag and touch tools say when the scene's `StandaloneInputModule` cannot see their input. `simulate_mouse_click` sends the `OnMouse` messages only for the left button, `OnMouseUpAsButton` now included.
+- Timed key, gamepad and touch holds say they are still running when the tool answers, and `simulate_key_press` names the tool that types into UI text fields.
+- `enter_play_mode` refuses when the patch engine found a compile error, instead of running the old code; after a script was just saved it waits up to 15 s to know. `wait_for` on a scene object ends when Play Mode does, instead of polling to its timeout.
 - `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name.
 - `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.
 - `execute_menu_item` no longer hangs on File/Save for a scene that was never saved. `wait_for` lets other calls run while it waits. Two drags on one mouse or finger no longer mix.
