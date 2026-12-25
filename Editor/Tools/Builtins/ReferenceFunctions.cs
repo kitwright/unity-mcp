@@ -16,6 +16,7 @@ namespace KitWright.Editor.Tools.Builtins
     internal static class ReferenceFunctions
     {
         private const long YieldEveryMs = 50;
+        private const int MaxAssetsScanned = 200000;
 
         [Description("Find asset references in both directions. 'depends_on' = the target's direct forward " +
                      "dependencies (AssetDatabase.GetDependencies(path, recursive:false)). 'referenced_by' = assets that " +
@@ -29,8 +30,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum entries to collect per direction (default 200)", Required = false)] int max_results = 200,
             [ToolParam("Whether to scan the project for assets that reference this target. Set false for a fast forward-dependency-only query.", Required = false)] bool include_referenced_by = true,
             [ToolParam("Whether to also scan currently loaded scenes for GameObjects/components that reference the target asset (finds scene usages the asset index cannot see).", Required = false)] bool include_scene = true,
-            [ToolParam("Maximum asset files to inspect during the reverse scan (default 10000, max 50000).", Required = false)] int max_assets_scanned = 10000,
-            [ToolParam("Maximum wall-clock seconds for the reverse scan (default 10, range 1-60).", Required = false)] int max_scan_seconds = 10,
+            [ToolParam("Maximum asset files to inspect during the reverse scan (default and max 200000).", Required = false)] int max_assets_scanned = MaxAssetsScanned,
+            [ToolParam("Maximum wall-clock seconds for the reverse scan, and again for the scene scan (default 10, range 1-60).", Required = false)] int max_scan_seconds = 10,
             [ToolParam("Skip Unity's Search dependency index and always use the bounded manual scan (honors max_assets_scanned/max_scan_seconds). Default false.", Required = false)] bool prefer_manual_scan = false)
         {
             try
@@ -39,7 +40,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("PATH_REQUIRED", new { hint = "Pass a project-relative asset path under 'Assets/'." });
 
                 if (max_results < 1) max_results = 200;
-                max_assets_scanned = Mathf.Clamp(max_assets_scanned, 1, 50000);
+                max_assets_scanned = Mathf.Clamp(max_assets_scanned, 1, MaxAssetsScanned);
                 max_scan_seconds = Mathf.Clamp(max_scan_seconds, 1, 60);
 
                 var target = path.Replace('\\', '/');
@@ -69,6 +70,7 @@ namespace KitWright.Editor.Tools.Builtins
                 bool referencedByTruncated = false;
                 string reverseScanStopReason = null;
                 string reverseScanMethod = null;
+                int scanCandidates = 0;
                 var stopwatch = Stopwatch.StartNew();
                 if (include_referenced_by && !prefer_manual_scan &&
                     TrySearchIndexReferencedBy(target, max_results, referencedBy, ref referencedByTruncated))
@@ -79,10 +81,11 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     reverseScanMethod = "manual_scan";
                     long lastYieldMs = 0;
-                    var allPaths = AssetDatabase.GetAllAssetPaths();
-                    foreach (var p in allPaths)
+                    var candidates = Array.FindAll(AssetDatabase.GetAllAssetPaths(),
+                        x => !string.IsNullOrEmpty(x) && x.StartsWith("Assets/", StringComparison.Ordinal));
+                    scanCandidates = candidates.Length;
+                    foreach (var p in candidates)
                     {
-                        if (string.IsNullOrEmpty(p) || !p.StartsWith("Assets/")) continue;
                         if (p == target) continue;
                         if (AssetDatabase.IsValidFolder(p)) continue;
 
@@ -131,12 +134,26 @@ namespace KitWright.Editor.Tools.Builtins
                 // loaded (possibly unsaved) scene that references the target is otherwise invisible.
                 var referencedByScene = new List<object>();
                 bool referencedBySceneTruncated = false;
+                int sceneObjectsScanned = 0;
+                bool sceneTimedOut = false;
                 var targetAsset = include_scene ? AssetDatabase.LoadMainAssetAtPath(target) : null;
                 if (include_scene && targetAsset != null)
-                    ScanLoadedScenesForAssetRefs(targetAsset, referencedByScene, max_results, ref referencedBySceneTruncated);
+                    sceneTimedOut = !ScanLoadedScenesForAssetRefs(targetAsset, referencedByScene, max_results,
+                        max_scan_seconds, ref sceneObjectsScanned, ref referencedBySceneTruncated);
+
+                var message = $"'{target}': {dependsOn.Count} direct dependency(ies), {referencedBy.Count} referencing asset(s) (scanned {scanned}), {referencedByScene.Count} scene usage(s).";
+                if (reverseScanStopReason == "asset_limit" || reverseScanStopReason == "time_limit")
+                    message += $" INCOMPLETE: the reverse scan stopped ({reverseScanStopReason}) after {scanned} of about {scanCandidates} path(s), " +
+                               "so this does not show the asset is unused. Call again with a larger " +
+                               (reverseScanStopReason == "time_limit" ? "max_scan_seconds." : "max_assets_scanned.");
+                if (sceneTimedOut)
+                    message += $" INCOMPLETE: the scene scan ran out of time after {sceneObjectsScanned} object(s). Call again with a larger max_scan_seconds.";
+                if (dependsOnTruncated || reverseScanStopReason == "result_limit" || (referencedBySceneTruncated && !sceneTimedOut) ||
+                    (referencedByTruncated && reverseScanStopReason == null))
+                    message += " Truncated at max_results; there may be more.";
 
                 return Response.Success(
-                    $"'{target}': {dependsOn.Count} direct dependency(ies), {referencedBy.Count} referencing asset(s) (scanned {scanned}), {referencedByScene.Count} scene usage(s).",
+                    message,
                     new
                     {
                         target,
@@ -164,14 +181,15 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Scan for broken references: (a) missing MonoBehaviour scripts (a null Component entry) and " +
                      "(b) dangling Object references (a serialized ObjectReference whose instanceID is non-zero but whose " +
                      "resolved value is null). scope='scene' walks every root GameObject of all loaded scenes recursively; " +
-                     "scope='assets' requires 'path' and loads that prefab/asset (a prefab's whole hierarchy is walked, " +
-                     "any other UnityEngine.Object is scanned directly). Findings are capped at max_results " +
-                     "(truncated=true when the cap is hit).")]
+                     "scope='assets' requires 'path' to one asset file, not a scene or folder (a prefab's whole hierarchy " +
+                     "is walked, any other asset with its sub-assets). truncated=true when max_results or the " +
+                     "scene time budget cut the scan short.")]
         [ReadOnlyTool]
         public static object FindBrokenReferences(
             [ToolParam("Scan scope: 'assets' (a single prefab/asset via 'path') or 'scene' (all loaded scenes)", Required = false)] string scope = "assets",
             [ToolParam("Asset path to scan (required when scope='assets')", Required = false)] string path = null,
-            [ToolParam("Maximum findings to collect (default 200)", Required = false)] int max_results = 200)
+            [ToolParam("Maximum findings to collect (default 200)", Required = false)] int max_results = 200,
+            [ToolParam("Time budget for scope='scene' (default 10, range 1-60)", Required = false)] int max_scan_seconds = 10)
         {
             try
             {
@@ -183,7 +201,11 @@ namespace KitWright.Editor.Tools.Builtins
 
                 if (normalizedScope == "scene")
                 {
+                    max_scan_seconds = Mathf.Clamp(max_scan_seconds, 1, 60);
                     int scenesScanned = 0;
+                    int objectsScanned = 0;
+                    bool timedOut = false;
+                    var stopwatch = Stopwatch.StartNew();
                     for (int i = 0; i < SceneManager.sceneCount; i++)
                     {
                         var s = SceneManager.GetSceneAt(i);
@@ -191,15 +213,20 @@ namespace KitWright.Editor.Tools.Builtins
                         scenesScanned++;
                         foreach (var root in s.GetRootGameObjects())
                         {
-                            ScanGameObjectHierarchy(root, findings, max_results, ref truncated);
+                            timedOut = !ScanGameObjectHierarchy(root, findings, max_results, ref truncated,
+                                stopwatch, max_scan_seconds, ref objectsScanned);
                             if (truncated) break;
                         }
                         if (truncated) break;
                     }
 
-                    return Response.Success(
-                        $"Found {findings.Count} broken-reference issue(s) across {scenesScanned} loaded scene(s).",
-                        new { scope = normalizedScope, findings, count = findings.Count, scenes_scanned = scenesScanned, truncated });
+                    var message = $"Found {findings.Count} broken-reference issue(s) across {scenesScanned} loaded scene(s).";
+                    if (timedOut)
+                        message += $" INCOMPLETE: ran out of time after {objectsScanned} object(s), so the rest is unchecked. Call again with a larger max_scan_seconds.";
+                    else if (truncated)
+                        message += " Truncated at max_results; there may be more.";
+                    return Response.Success(message,
+                        new { scope = normalizedScope, findings, count = findings.Count, scenes_scanned = scenesScanned, objects_scanned = objectsScanned, truncated });
                 }
 
                 if (normalizedScope == "assets")
@@ -209,14 +236,41 @@ namespace KitWright.Editor.Tools.Builtins
                             new { hint = "For scope='assets', pass 'path' to a prefab/asset. Use scope='scene' to scan loaded scenes." });
 
                     var target = path.Replace('\\', '/');
-                    var main = AssetDatabase.LoadMainAssetAtPath(target);
-                    if (main == null)
-                        return Response.Error("ASSET_NOT_FOUND", new { path = target });
+                    // A SceneAsset or a folder holds none of the objects asked about: scanning it found nothing.
+                    var isScene = target.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
+                    if (isScene || AssetDatabase.IsValidFolder(target))
+                        return Response.Error("INVALID_PARAM", new
+                        {
+                            path = target,
+                            hint = isScene
+                                ? "Open the scene and call again with scope='scene'."
+                                : "Pass one asset file; find_assets lists a folder's assets."
+                        });
 
+                    var main = AssetDatabase.LoadMainAssetAtPath(target);
                     if (main is GameObject rootGo)
-                        ScanGameObjectHierarchy(rootGo, findings, max_results, ref truncated);
+                    {
+                        var ignored = 0;
+                        ScanGameObjectHierarchy(rootGo, findings, max_results, ref truncated, null, 0, ref ignored);
+                    }
                     else
-                        ScanSerializedObjectRefs(main, target, main.GetType().Name, findings, max_results, ref truncated);
+                    {
+                        // An asset whose script is gone has a null main object and a null entry here.
+                        var assets = AssetDatabase.LoadAllAssetsAtPath(target);
+                        if (main == null && assets.Length == 0)
+                            return Response.Error("ASSET_NOT_FOUND", new { path = target });
+
+                        foreach (var asset in assets)
+                        {
+                            if (truncated) break;
+                            if (asset == null)
+                                AddFinding(findings, max_results, ref truncated,
+                                    new { object_path = target, kind = "missing_script", component = "<missing script>" });
+                            else
+                                ScanSerializedObjectRefs(asset, asset == main ? target : $"{target}::{asset.name}",
+                                    asset.GetType().Name, findings, max_results, ref truncated);
+                        }
+                    }
 
                     return Response.Success(
                         $"Found {findings.Count} broken-reference issue(s) in '{target}'.",
@@ -276,12 +330,37 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        // Entering only what can hold a reference: Next(true) visits every number of a large array and
+        // every character of a string, which froze the Editor on large scenes.
+        internal static IEnumerable<SerializedProperty> ObjectReferences(SerializedObject serialized)
+        {
+            var sp = serialized.GetIterator();
+            var enterChildren = true;
+            while (sp.Next(enterChildren))
+            {
+                if (sp.propertyType == SerializedPropertyType.ObjectReference)
+                    yield return sp;
+                enterChildren = MayHoldReference(sp) &&
+                                !(sp.isArray && sp.arraySize > 0 && !IsReferenceOrHolder(sp.GetArrayElementAtIndex(0)));
+            }
+        }
+
+        private static bool MayHoldReference(SerializedProperty sp) =>
+            sp.propertyType == SerializedPropertyType.Generic ||
+            sp.propertyType == SerializedPropertyType.ManagedReference ||
+            sp.propertyType == SerializedPropertyType.ExposedReference;
+
+        private static bool IsReferenceOrHolder(SerializedProperty sp) =>
+            sp.propertyType == SerializedPropertyType.ObjectReference || MayHoldReference(sp);
+
         // Walk every loaded scene for components whose serialized ObjectReference resolves to the
         // target asset (or a sub-asset / sprite of it). Catches scene usages the on-disk asset
         // index cannot see, including in unsaved scenes.
-        private static void ScanLoadedScenesForAssetRefs(Object targetAsset, List<object> findings,
-            int maxResults, ref bool truncated)
+        // False when the time budget ran out.
+        private static bool ScanLoadedScenesForAssetRefs(Object targetAsset, List<object> findings,
+            int maxResults, int maxSeconds, ref int objectsScanned, ref bool truncated)
         {
+            var stopwatch = Stopwatch.StartNew();
             var targetPath = AssetDatabase.GetAssetPath(targetAsset);
             var subAssets = AssetDatabase.LoadAllAssetsAtPath(targetPath);
             var targetIds = new HashSet<string>();
@@ -293,83 +372,95 @@ namespace KitWright.Editor.Tools.Builtins
 
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
-                if (truncated) return;
+                if (truncated) return true;
                 var s = SceneManager.GetSceneAt(i);
                 if (!s.IsValid() || !s.isLoaded) continue;
 
                 foreach (var root in s.GetRootGameObjects())
                 {
-                    if (truncated) return;
+                    if (truncated) return true;
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
                     {
-                        if (truncated) return;
-                        var go = t.gameObject;
-                        var objectPath = ObjectsHelper.GetGameObjectPath(go);
-                        foreach (var comp in go.GetComponents<Component>())
+                        if (truncated) return true;
+                        if (stopwatch.Elapsed.TotalSeconds >= maxSeconds)
                         {
-                            if (truncated) return;
+                            truncated = true;
+                            return false;
+                        }
+                        objectsScanned++;
+                        foreach (var comp in t.GetComponents<Component>())
+                        {
+                            if (truncated) return true;
                             if (comp == null) continue;
-                            ScanComponentForAssetRef(comp, objectPath, s.name, targetIds, findings, maxResults, ref truncated);
+                            ScanComponentForAssetRef(comp, s.name, targetIds, findings, maxResults, ref truncated);
                         }
                     }
                 }
             }
+            return true;
         }
 
-        private static void ScanComponentForAssetRef(Component comp, string objectPath, string sceneName,
+        private static void ScanComponentForAssetRef(Component comp, string sceneName,
             HashSet<string> targetIds, List<object> findings, int maxResults, ref bool truncated)
         {
             try
             {
                 using (var so = new SerializedObject(comp))
                 {
-                    var sp = so.GetIterator();
-                    while (sp.Next(true))
+                    foreach (var sp in ObjectReferences(so))
                     {
-                        if (sp.propertyType != SerializedPropertyType.ObjectReference) continue;
                         var value = sp.objectReferenceValue;
                         if (value == null || !targetIds.Contains(ObjectIdCodec.GetSerializableId(value))) continue;
 
                         if (!AddFinding(findings, maxResults, ref truncated,
-                                new { scene = sceneName, object_path = objectPath, component = comp.GetType().Name, field = sp.propertyPath }))
+                                new { scene = sceneName, object_path = ObjectsHelper.GetGameObjectPath(comp.gameObject), component = comp.GetType().Name, field = sp.propertyPath }))
                             return;
                     }
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[KitWright.References] Failed to scan scene component '{objectPath}' ({comp.GetType().Name}): {ex.Message}");
+                Debug.LogWarning($"[KitWright.References] Failed to scan scene component '{comp.name}' ({comp.GetType().Name}): {ex.Message}");
             }
         }
 
         // Walk a GameObject subtree (inactive included). Reports missing scripts (null components)
         // and dangling object references on every component.
-        private static void ScanGameObjectHierarchy(GameObject root, List<object> findings, int maxResults, ref bool truncated)
+        // False when the time budget (a null stopwatch has none) ran out.
+        private static bool ScanGameObjectHierarchy(GameObject root, List<object> findings, int maxResults, ref bool truncated,
+            Stopwatch stopwatch, int maxSeconds, ref int objectsScanned)
         {
-            if (truncated || root == null) return;
+            if (truncated || root == null) return true;
 
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
-                if (truncated) return;
+                if (truncated) return true;
+                if (stopwatch != null && stopwatch.Elapsed.TotalSeconds >= maxSeconds)
+                {
+                    truncated = true;
+                    return false;
+                }
+                objectsScanned++;
                 var go = t.gameObject;
                 var objectPath = ObjectsHelper.GetGameObjectPath(go);
                 var comps = go.GetComponents<Component>();
                 for (int i = 0; i < comps.Length; i++)
                 {
-                    if (truncated) return;
+                    if (truncated) return true;
                     var comp = comps[i];
                     if (comp == null)
                     {
                         // Null entry = missing MonoBehaviour script.
                         if (!AddFinding(findings, maxResults, ref truncated,
                                 new { object_path = objectPath, kind = "missing_script", component = "<missing script>" }))
-                            return;
+                            return true;
                         continue;
                     }
 
                     ScanSerializedObjectRefs(comp, objectPath, comp.GetType().Name, findings, maxResults, ref truncated);
                 }
             }
+            return true;
         }
 
         // Walk one Object's serialized properties, reporting dangling object references
@@ -383,11 +474,8 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 using (var so = new SerializedObject(obj))
                 {
-                    var sp = so.GetIterator();
-                    while (sp.Next(true))
+                    foreach (var sp in ObjectReferences(so))
                     {
-                        if (sp.propertyType != SerializedPropertyType.ObjectReference)
-                            continue;
                         if (ObjectIdCodec.HasSerializedObjectReferenceId(sp) && sp.objectReferenceValue == null)
                         {
                             if (!AddFinding(findings, maxResults, ref truncated,
