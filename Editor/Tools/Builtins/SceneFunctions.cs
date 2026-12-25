@@ -235,6 +235,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (!seeded && !string.Equals(template, "empty", StringComparison.OrdinalIgnoreCase))
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "template", provided = template, expected = "default or empty" });
 
+            var asFolder = AssetFunctions.FileAsFolderError(save_path, ".unity");
+            if (asFolder != null)
+                return asFolder;
+
             var fullPath = System.IO.Path.Combine(save_path, name + ".unity").Replace('\\', '/');
             PathSafety.ResolveProjectPath(fullPath);
             var tooLong = AssetFunctions.LongNameError(fullPath);

@@ -260,5 +260,18 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void AFolderSavePathThatNamesTheAsset_IsRefused()
+        {
+            var material = AssetFunctions.CreateMaterial("Floor", "1,1,1,1", "Sprites/Default", _folder + "/Floor.mat");
+            StringAssert.Contains("INVALID_PATH", material);
+            StringAssert.Contains("name='Floor'", material);
+#if KITWRIGHT_ANIMATION
+            StringAssert.Contains("INVALID_PATH", AnimationFunctions.CreateAnimatorController("C", _folder + "/C.controller/"));
+#endif
+            StringAssert.Contains("INVALID_PATH", SceneFunctions.CreateNewScene("S", _folder + "/S.unity", additive: true));
+            Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
+        }
     }
 }

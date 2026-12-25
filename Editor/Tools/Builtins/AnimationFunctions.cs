@@ -629,7 +629,9 @@ namespace KitWright.Editor.Tools.Builtins
             out string fullPath, out string error)
         {
             fullPath = null;
-            error = null;
+            error = AssetFunctions.FileAsFolderError(savePath, extension);
+            if (error != null)
+                return false;
 
             if (!AssetFunctions.IsValidAssetName(name))
             {

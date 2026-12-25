@@ -25,6 +25,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             // Before anything is allocated, and on the path actually written: the name is part of it,
             // so validating the directory alone leaves "../../x" as a name unchecked.
+            var asFolder = FileAsFolderError(save_path, ".mat");
+            if (asFolder != null)
+                return asFolder;
+
             if (!TryNormalizeAssetPath($"{save_path}/{name}.mat", out var fullPath))
                 return ToolResultFormatter.Error("INVALID_PATH", new { save_path, name }, FolderPathHint);
 
@@ -287,6 +291,19 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static readonly char[] InvalidNameChars =
             Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\' }).Distinct().ToArray();
+
+        // save_path is a folder, so a file path there would make a folder named like the asset.
+        internal static string FileAsFolderError(string savePath, string extension)
+        {
+            var folder = (savePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            if (!folder.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var cut = folder.LastIndexOf('/') + 1;
+            return ToolResultFormatter.Error("INVALID_PATH", new { save_path = savePath },
+                $"save_path is a folder: pass save_path='{folder.Substring(0, cut)}' and " +
+                $"name='{folder.Substring(cut, folder.Length - cut - extension.Length)}'.");
+        }
 
         // A file name holds 255 and Unity adds ".meta"; past that it raises a modal dialog instead of failing.
         private const int MaxNameLength = 250;
