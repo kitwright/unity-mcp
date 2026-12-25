@@ -143,6 +143,9 @@ namespace KitWright.Editor.Tools.Scripting
                 return candidates.FirstOrDefault();
             if (name == nameof(UnityEngine.Object))
                 return typeof(UnityEngine.Object);
+            // Unity's version control has a Task too, which no snippet with an await means.
+            if (name == nameof(System.Threading.Tasks.Task))
+                return typeof(System.Threading.Tasks.Task);
 
             var common = candidates.Where(t => CommonNamespaces.Contains(t.Namespace)).ToList();
             return common.Count == 1 ? common[0] : null;

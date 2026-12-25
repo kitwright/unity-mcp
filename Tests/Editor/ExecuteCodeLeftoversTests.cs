@@ -380,6 +380,17 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual("OK", (string)answer["data"]["result"], answer.ToString());
         }
 
+        [UnityTest]
+        public IEnumerator Task_InABareBody_IsTheThreadingOne()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "await Task.Delay(1);\nreturn \"after\";", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("after", (string)answer["data"]["result"], answer.ToString());
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;
