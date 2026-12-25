@@ -121,7 +121,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Name of the target track")] string track,
             [ToolParam("Clip start time in seconds, 0 or more")] double start,
             [ToolParam("Clip duration in seconds, 0 or more. 0 keeps the default.", Required = false)] double duration = 0,
-            [ToolParam("AnimationClip or AudioClip asset path, for Animation and Audio tracks", Required = false)] string asset_path = null)
+            [ToolParam("AnimationClip or AudioClip asset path, for Animation and Audio tracks", Required = false)] string asset_path = null,
+            [ToolParam("Animation track: which clip, when the file holds several (e.g. an FBX)", Required = false)] string clip_name = null)
         {
             if (!IsFiniteFrom(start, 0) || !IsFiniteFrom(duration, 0))
                 return Response.Error("INVALID_PARAM", new { start, duration }, "start and duration must be finite numbers of 0 or more.");
@@ -136,6 +137,10 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("CLIP_NOT_SUPPORTED", new { track = target.name, track_type = target.GetType().Name },
                     "This track type holds no clips.");
 
+            if (!string.IsNullOrWhiteSpace(clip_name) && !(target is AnimationTrack))
+                return Response.Error("INVALID_PARAM", new { param = "clip_name", track_type = target.GetType().Name },
+                    "clip_name only applies to an Animation track.");
+
             UnityEngine.Object source = null;
             if (NeedsSourceAsset(target))
             {
@@ -143,7 +148,17 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("ASSET_REQUIRED", new { track = target.name, track_type = target.GetType().Name },
                         "An Animation track needs an AnimationClip and an Audio track an AudioClip in asset_path.");
 
-                source = LoadSource(target, asset_path);
+#if KITWRIGHT_ANIMATION
+                if (target is AnimationTrack)
+                {
+                    source = AnimationFunctions.ResolveClip(asset_path, clip_name, out var code, out var detail);
+                    // A path holding no clip at all stays ASSET_NOT_FOUND below.
+                    if (source == null && (code == "AMBIGUOUS_CLIP" || !string.IsNullOrWhiteSpace(clip_name)))
+                        return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
+                }
+                else
+#endif
+                    source = LoadSource(target, asset_path);
                 if (source == null)
                     return Response.Error("ASSET_NOT_FOUND", new { asset_path, track_type = target.GetType().Name });
             }
@@ -265,10 +280,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static UnityEngine.Object LoadSource(TrackAsset track, string assetPath)
         {
-#if KITWRIGHT_ANIMATION
-            if (track is AnimationTrack)
-                return AssetDatabase.LoadAssetAtPath<AnimationClip>(assetPath);
-#endif
 #if KITWRIGHT_AUDIO
             if (track is AudioTrack)
                 return AssetDatabase.LoadAssetAtPath<AudioClip>(assetPath);

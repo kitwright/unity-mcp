@@ -237,6 +237,30 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AClipFileHoldingSeveralClips_NeedsClipName()
+        {
+            const string path = Folder + "/Idle.asset";
+            var idle = new AnimationClip { name = "Idle" };
+            AssetDatabase.CreateAsset(idle, path);
+            AssetDatabase.AddObjectToAsset(new AnimationClip { name = "Run" }, idle);
+            AssetDatabase.SaveAssetIfDirty(idle);
+            AssetDatabase.ImportAsset(path);
+
+            var refused = AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path);
+            StringAssert.Contains("AMBIGUOUS_CLIP", refused);
+            StringAssert.Contains("\"Idle\"", refused);
+            StringAssert.Contains("\"Run\"", refused);
+            Assert.IsEmpty(StateMachine().states);
+            StringAssert.Contains("AMBIGUOUS_CLIP", JsonConvert.SerializeObject(AnimationInspectFunctions.GetAnimationClip(path)));
+            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND",
+                AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path, clip_name: "Jump"));
+
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path, clip_name: "Run");
+
+            Assert.AreEqual("Run", FindState(StateMachine(), "Run").motion.name);
+        }
+
+        [Test]
         public void SetAnimationCurve_MalformedKeysAreRejectedInsteadOfWritingAnEmptyCurve()
         {
             StringAssert.Contains("INVALID_KEYFRAME", JsonConvert.SerializeObject(

@@ -96,11 +96,12 @@ namespace KitWright.Editor.Tools.Builtins
         [ReadOnlyTool]
         public static object GetAnimationClip(
             [ToolParam("Path to the .anim clip asset")] string clip_path,
-            [ToolParam("Include every binding's keyframes. Default false.", Required = false)] bool include_keys = false)
+            [ToolParam("Include every binding's keyframes. Default false.", Required = false)] bool include_keys = false,
+            [ToolParam(AnimationFunctions.ClipNameDescription, Required = false)] string clip_name = null)
         {
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+            var clip = AnimationFunctions.ResolveClip(clip_path, clip_name, out var code, out var detail);
             if (clip == null)
-                return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
 
             var bindings = AnimationUtility.GetCurveBindings(clip);
             var listed = bindings.Take(MaxBindings).Select(binding =>
@@ -149,11 +150,12 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Curve property name, e.g. 'm_LocalPosition.x'")] string property,
             [ToolParam("Child path under the animated root. Empty for the root object.", Required = false)] string relative_path = "",
             [ToolParam("Must be true to actually remove the curve", Required = false)] bool confirm = false,
-            [ToolParam("Report the curve that would be removed without removing it", Required = false)] bool dry_run = false)
+            [ToolParam("Report the curve that would be removed without removing it", Required = false)] bool dry_run = false,
+            [ToolParam(AnimationFunctions.ClipNameDescription, Required = false)] string clip_name = null)
         {
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+            var clip = AnimationFunctions.ResolveClip(clip_path, clip_name, out var code, out var detail);
             if (clip == null)
-                return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
             var readOnly = UnityCliAssetFunctions.ReadOnlyClipError(clip, clip_path);
             if (readOnly != null)
                 return readOnly;

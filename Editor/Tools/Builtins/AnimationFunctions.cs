@@ -326,7 +326,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Name for the new state")] string state_name,
             [ToolParam("Path to an .anim clip to play in this state", Required = false)] string clip_path = null,
             [ToolParam("Layer index. Default 0.", Required = false)] int layer = 0,
-            [ToolParam("Make this the layer's default (entry) state", Required = false)] bool make_default = false)
+            [ToolParam("Make this the layer's default (entry) state", Required = false)] bool make_default = false,
+            [ToolParam(ClipNameDescription, Required = false)] string clip_name = null)
         {
             // Unity rewrites every '.' in a state name to '_' and renames an empty one, so the state added
             // would not be the one named in the reply, and the duplicate check and FindState compare
@@ -347,10 +348,13 @@ namespace KitWright.Editor.Tools.Builtins
             AnimationClip clip = null;
             if (!string.IsNullOrWhiteSpace(clip_path))
             {
-                clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+                clip = ResolveClip(clip_path, clip_name, out var code, out var detail);
                 if (clip == null)
-                    return ToolResultFormatter.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                    return ToolResultFormatter.Error(code, detail, ClipNameHint);
             }
+            else if (!string.IsNullOrWhiteSpace(clip_name))
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "clip_name", provided = clip_name },
+                    "clip_name picks a clip inside clip_path; pass both.");
 
             var state = stateMachine.AddState(state_name);
             if (clip != null)
@@ -361,6 +365,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             SaveController(controller);
             return $"Added state '{state_name}' to layer {layer} of '{controller_path}'" +
+                   (clip != null ? $" playing clip '{clip.name}'" : string.Empty) +
                    (make_default ? " (now the default state)." : ".");
         }
 
@@ -445,6 +450,24 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // -------- Helpers --------
+
+        internal const string ClipNameDescription = "Which clip, when the file holds several (e.g. an FBX)";
+        internal const string ClipNameHint = "data.available lists the clips in the file; pass one as clip_name.";
+
+        // LoadAssetAtPath hands back whichever clip of a model file comes first, so several need a name.
+        internal static AnimationClip ResolveClip(string clipPath, string clipName, out string code, out object detail)
+        {
+            // LoadAllAssetsAtPath logs an error when pointed at a scene.
+            var clips = string.IsNullOrWhiteSpace(clipPath) || clipPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)
+                ? new AnimationClip[0]
+                : AssetDatabase.LoadAllAssetsAtPath(clipPath).OfType<AnimationClip>()
+                    .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToArray();
+            var matches = string.IsNullOrEmpty(clipName) ? clips : clips.Where(c => c.name == clipName).ToArray();
+
+            code = matches.Length == 1 ? null : matches.Length == 0 ? "ANIMATION_CLIP_NOT_FOUND" : "AMBIGUOUS_CLIP";
+            detail = code == null ? null : new { clip_path = clipPath, clip_name = clipName, available = clips.Select(c => c.name).ToArray() };
+            return code == null ? matches[0] : null;
+        }
 
         private static AnimatorController LoadController(string controllerPath, out string error)
         {
