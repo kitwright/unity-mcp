@@ -475,7 +475,13 @@ namespace KitWright.Editor.Tools.Builtins
                 var token = json[name];
                 if (token == null || token.Type == JTokenType.Null || accepts(token)) continue;
 
-                error = Response.Error("INVALID_PARAM", new { param = name, provided = token.ToString() }, "The value has the wrong type for this setting.");
+                var kind = accepts.Method.Name == nameof(Flag) ? "a JSON boolean (true or false, not a string)"
+                    : accepts.Method.Name == nameof(Number) ? "a number"
+                    : accepts.Method.Name == nameof(Whole) ? "a whole number"
+                    : accepts.Method.Name == nameof(Scalar) ? "a single value, not an array or object"
+                    : "the array or object shape in the tool description";
+                error = Response.Error("INVALID_PARAM", new { param = name, provided = token.ToString(Newtonsoft.Json.Formatting.None) },
+                    $"'{name}' needs {kind}.");
                 return false;
             }
 
