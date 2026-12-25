@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -258,6 +259,45 @@ namespace KitWright.Editor.Tests
             AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path, clip_name: "Run");
 
             Assert.AreEqual("Run", FindState(StateMachine(), "Run").motion.name);
+        }
+
+        [Test]
+        public void GetAnimationClip_CapsTheKeysItReturns()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            var keys = Enumerable.Range(0, 1500).Select(i => new Keyframe(i, i)).ToArray();
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Transform), "m_LocalPosition.x"), new AnimationCurve(keys));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Arm", typeof(Transform), "m_LocalPosition.x"), AnimationCurve.Linear(0, 0, 1, 1));
+
+            var data = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"];
+
+            Assert.AreEqual(1000, data["bindings"].Sum(b => b["keys"].Count()));
+            Assert.AreEqual(502, (int)data["omittedKeys"]);
+            Assert.IsTrue((bool)data["truncated"]);
+
+            var arm = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true, filter: "arm"))["data"];
+            Assert.AreEqual(2, arm["bindings"].Single()["keys"].Count());
+            Assert.IsFalse((bool)arm["truncated"]);
+        }
+
+        [Test]
+        public void GetAnimationClip_ListsTheSpritesOfAFlipbook()
+        {
+            var texture = new Texture2D(4, 4);
+            AssetDatabase.CreateAsset(texture, Folder + "/Sheet.asset");
+            var sprite = Sprite.Create(texture, new Rect(0, 0, 4, 4), Vector2.zero);
+            sprite.name = "Frame0";
+            AssetDatabase.AddObjectToAsset(sprite, texture);
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            AnimationUtility.SetObjectReferenceCurve(clip,
+                EditorCurveBinding.PPtrCurve(string.Empty, typeof(SpriteRenderer), "m_Sprite"),
+                new[] { new ObjectReferenceKeyframe { time = 0.5f, value = sprite } });
+
+            var data = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"];
+
+            var key = data["objectReferenceBindings"].Single()["keys"].Single();
+            Assert.AreEqual("Frame0", (string)key["asset"]);
+            Assert.AreEqual(0.5f, (float)key["time"], 0.0001f);
         }
 
         [Test]
