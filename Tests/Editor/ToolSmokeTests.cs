@@ -58,6 +58,8 @@ namespace KitWright.Editor.Tests
                 AssertError(invalid, "INVALID_SETTINGS");
                 StringAssert.Contains("textureCompression", Newtonsoft.Json.JsonConvert.SerializeObject(invalid),
                     "an unknown field answers with the writable ones");
+                StringAssert.Contains("set_texture_as_sprite", Newtonsoft.Json.JsonConvert.SerializeObject(
+                    AssetImportFunctions.SetAssetImportSettings(assetPath, "{\"textureType\":\"Sprite\"}")));
                 StringAssert.Contains("Uncompressed", Newtonsoft.Json.JsonConvert.SerializeObject(
                     AssetImportFunctions.SetAssetImportSettings(assetPath, "{\"textureCompression\":\"bogus\"}")));
                 Assert.AreEqual(originalSize, ((TextureImporter)AssetImporter.GetAtPath(assetPath)).maxTextureSize);

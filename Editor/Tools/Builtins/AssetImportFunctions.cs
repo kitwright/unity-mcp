@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -276,9 +277,11 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 if (!valid)
-                    errors.Add(expected == null
-                        ? $"{name}: unknown field. Fields for {importer.GetType().Name}: {fields}"
-                        : $"{name}: invalid value '{token}'. Expected {expected}");
+                    errors.Add(expected != null ? $"{name}: invalid value '{token}'. Expected {expected}"
+                        : importer is TextureImporter && (name == "textureType" || name.StartsWith("sprite"))
+                            ? $"{name}: not writable here; set_texture_as_sprite sets sprite type, mode and pixels_per_unit" +
+                                (MCPToolExportPolicy.IsToolExposed("set_texture_as_sprite") ? "" : " (not in this profile: set_tool_profile extended)")
+                            : $"{name}: unknown field. Fields for {importer.GetType().Name}: {fields}");
             }
 
             return errors;
