@@ -422,9 +422,9 @@ namespace KitWright.Editor.Tools.Builtins
         /// For a snippet about to run while the KitWright patch engine is on: waits for the patch of an edit just saved,
         /// and returns what the snippet will not see. Null when the running code matches the files.
         /// </summary>
-        internal static async Task<string> WaitForPatchBeforeSnippetAsync()
+        internal static async Task<string> WaitForPatchBeforeSnippetAsync(bool scanForNewScripts = false)
         {
-            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForNewScripts);
             if (state.NewestChangeUtc == null)
                 return null;
 
@@ -467,6 +467,8 @@ namespace KitWright.Editor.Tools.Builtins
         internal static bool LacksVerdict(TimeSpan sinceEdit, bool serverRuns) =>
             !serverRuns || sinceEdit < TimeSpan.FromMinutes(10);
 
+        internal const string DoesNotCompile = "A script on disk does not compile";
+
         internal static string DescribeStaleCode(JArray outcomes)
         {
             var details = string.Join(" | ", Interop.KitWrightEngine.Summarize(outcomes).Details.Take(3));
@@ -475,7 +477,7 @@ namespace KitWright.Editor.Tools.Builtins
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return null;
                 case Interop.KitWrightEngine.PatchResult.CompileError:
-                    return "A script on disk does not compile, so this ran on the code from before that edit: " + details;
+                    return DoesNotCompile + ", so this ran on the code from before that edit: " + details;
                 default:
                     return "The last script edits are not all in the running code, so this ran on the older version of them; " +
                            "call request_recompile first to run it on the new one. " + details;

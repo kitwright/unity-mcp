@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services;
@@ -332,8 +333,13 @@ namespace KitWright.Editor.Tools.Builtins
                      "get_editor_state (isPlaying) before relying on it. Refused while the scripts have compile errors, " +
                      "and while an exit from play mode is still in flight.")]
         [ToolProvider("PlayMode")]
-        public static string EnterPlayMode()
+        public static async Task<string> EnterPlayMode()
         {
+            // The patch engine compiles edits itself, so Unity's flag never learns that one is broken.
+            var stale = !EditorApplication.isPlayingOrWillChangePlaymode && Interop.KitWrightEngine.IsEnabled
+                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync(scanForNewScripts: true)
+                : null;
+
             // The flag describes the last finished compile, so it means nothing while a newer one runs.
             var compileFailed = EditorUtility.scriptCompilationFailed && !CompilationService.IsActuallyCompiling;
             var reply = EnterPlayModeReply(
@@ -341,8 +347,13 @@ namespace KitWright.Editor.Tools.Builtins
             if (reply != null)
                 return reply;
 
+            var refusal = EngineRefusal(stale);
+            if (refusal != null)
+                return refusal;
+
             EditorApplication.isPlaying = true;
-            return "Entering play mode (requested, not yet playing: poll get_editor_state until isPlaying is true).";
+            return "Entering play mode (requested, not yet playing: poll get_editor_state until isPlaying is true)." +
+                   (stale == null ? "" : " The last script edits may not be in the running code; request_recompile with exit_play_mode=true compiles them.");
         }
 
         [Description("Exit play mode in the editor. Refused while an entry into play mode is still in flight.")]
@@ -370,6 +381,12 @@ namespace KitWright.Editor.Tools.Builtins
                 return "Already entering play mode";
             return scriptCompilationFailed ? CompileErrorsBlockPlayMode() : null;
         }
+
+        internal static string EngineRefusal(string stale) =>
+            stale == null || !stale.StartsWith(CompilationFunctions.DoesNotCompile, StringComparison.Ordinal)
+                ? null
+                : ToolResultFormatter.Error("COMPILATION_FAILED", new { issues = stale.Substring(stale.IndexOf(": ", StringComparison.Ordinal) + 2) },
+                    "Fix them, then call enter_play_mode again.");
 
         internal static string ExitPlayModeReply(bool isPlaying, bool isPlayingOrWillChange)
         {

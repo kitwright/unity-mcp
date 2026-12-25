@@ -48,6 +48,19 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, SceneFunctions.EnterPlayModeReply(isPlaying, willChange, scriptCompilationFailed: false));
         }
 
+        // With the patch engine on, Unity never compiles the broken file, so its own flag stays false.
+        [Test]
+        public void EngineRefusal_RefusesOnlyAScriptThatDoesNotCompile()
+        {
+            var broken = CompilationFunctions.DescribeStaleCode(Newtonsoft.Json.Linq.JArray.Parse(
+                "[{\"verdict\":\"compile_error\",\"details\":[\"Bad.cs(1,1): error CS1525\"]}]"));
+
+            StringAssert.Contains("COMPILATION_FAILED", SceneFunctions.EngineRefusal(broken));
+            StringAssert.Contains("CS1525", SceneFunctions.EngineRefusal(broken));
+            Assert.IsNull(SceneFunctions.EngineRefusal(null));
+            Assert.IsNull(SceneFunctions.EngineRefusal("The last script edits are not all in the running code"));
+        }
+
         [Test]
         public void EnterPlayModeReply_RefusesWhileAnExitIsStillInFlight()
         {
