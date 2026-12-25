@@ -617,7 +617,8 @@ namespace KitWright.Editor.MCP.Server
                     ProjectConfigPath = Path.Combine(project, ".kiro", "settings", "mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".kiro", "settings", "mcp.json"),
                     IncludeTypeField = true,
-                    RootKey = "mcpServers"
+                    RootKey = "mcpServers",
+                    DefaultFields = new Dictionary<string, object> { ["requestTimeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
@@ -638,7 +639,9 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Cline",
                     GlobalConfigPath = GetClineConfigPath(homePath),
                     IncludeTypeField = true,
-                    HttpTypeValue = "streamableHttp"
+                    HttpTypeValue = "streamableHttp",
+                    // Seconds, unlike the others.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
                 new MCPConfigTarget
                 {
@@ -662,14 +665,15 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Rider (Junie)",
                     ProjectConfigPath = Path.Combine(project, ".junie", "mcp", "mcp.json"),
                     IncludeTypeField = true,
-                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true }
+                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true, ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
                     Name = "Kimi Code",
                     ProjectConfigPath = Path.Combine(project, ".kimi-code", "mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".kimi-code", "mcp.json"),
-                    IncludeTypeField = true
+                    IncludeTypeField = true,
+                    DefaultFields = new Dictionary<string, object> { ["toolTimeoutMs"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
