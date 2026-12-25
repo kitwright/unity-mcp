@@ -177,17 +177,37 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Prefab stage saved: {stage.assetPath}");
         }
 
+        // Null when the save failed. Saved even when the stage is not dirty: a script that assigns a field
+        // without SetDirty does not dirty it, and that edit was silently lost.
+        private static string SaveStage(UnityEditor.SceneManagement.PrefabStage stage)
+        {
+            var wasDirty = stage.scene.isDirty;
+            // Unity throws on a write to an immutable (package) prefab.
+            if (PrefabUtility.IsPartOfImmutablePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(stage.assetPath)))
+                return wasDirty ? null : "read-only prefab, nothing written";
+
+            var before = AssetDatabase.GetAssetDependencyHash(stage.assetPath);
+            PrefabUtility.SaveAsPrefabAsset(stage.prefabContentsRoot, stage.assetPath, out var success);
+            if (!success)
+                return null;
+
+            if (before == AssetDatabase.GetAssetDependencyHash(stage.assetPath))
+                return "no pending edits";
+            // Unity may re-serialize a prefab nobody edited, so a change alone does not prove there were edits.
+            return wasDirty ? "edits saved" : "asset rewritten";
+        }
+
         // Internal in 2022.3 and 6000.3. Auto Save writes edits to the asset between calls, out of a discard's reach.
         private static readonly System.Reflection.PropertyInfo StageAutoSave =
             typeof(UnityEditor.SceneManagement.PrefabStage).GetProperty("autoSave",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
-        [Description("Close the currently open prefab stage and return to the main stage. By default pending edits are " +
-                     "saved first; pass save=false to DISCARD unsaved edits (with Prefab Mode's Auto Save on, earlier edits are " +
-                     "already in the asset and stay; the answer says so). Never shows a blocking save dialog: " +
-                     "discarding clears the stage's dirty flag before closing.")]
+        [Description("Close the currently open prefab stage and return to the main stage. By default the stage is saved " +
+                     "back to the asset first; if you only read it, pass save=false. save=false DISCARDS unsaved edits " +
+                     "(with Prefab Mode's Auto Save on, earlier edits are already in the asset and stay; the answer says so). " +
+                     "Never shows a save dialog.")]
         public static object ClosePrefabStage(
-            [ToolParam("Save pending edits before closing (false discards them)", Required = false)] bool save = true)
+            [ToolParam("Save the stage to its asset before closing (false discards unsaved edits)", Required = false)] bool save = true)
         {
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
             if (stage == null)
@@ -197,19 +217,18 @@ namespace KitWright.Editor.Tools.Builtins
             var wasDirty = stage.scene.isDirty;
             var autoSave = !save && StageAutoSave?.GetValue(stage) is true;
 
-            if (save && wasDirty)
-            {
-                PrefabUtility.SaveAsPrefabAsset(stage.prefabContentsRoot, assetPath, out var success);
-                if (!success)
-                    return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { assetPath });
-            }
+            var saved = save ? SaveStage(stage) : null;
+            if (save && saved == null)
+                return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { assetPath },
+                    "The stage is still open; get_console_logs has the reason (a package prefab cannot be written at all), " +
+                    "and save=false closes it without saving.");
 
             // Clear the dirty flag before leaving the stage so Unity never pops a modal
             // "save changes?" dialog (a modal would block the MCP request indefinitely).
             stage.ClearDirtiness();
             UnityEditor.SceneManagement.StageUtility.GoToMainStage();
 
-            var action = !wasDirty ? "no pending edits" : (save ? "edits saved" : "unsaved edits discarded");
+            var action = saved ?? (wasDirty ? "unsaved edits discarded" : "no pending edits");
             if (autoSave)
                 action += "; Auto Save is on, so edits made before this call may already be saved in the asset and were NOT discarded";
             return Response.Success($"Prefab stage closed: {assetPath} ({action})");

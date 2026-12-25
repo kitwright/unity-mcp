@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
@@ -103,6 +104,60 @@ namespace KitWright.Editor.Tests
                 CloseAnyPrefabStageDiscardingChanges();
                 if (AssetDatabase.IsValidFolder(tempFolder))
                     AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ClosePrefabStage_SavesAnEditThatNeverDirtiedTheStage()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageUndirtiedTests";
+            var prefabPath = tempFolder + "/KwUndirtied.prefab";
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(prefabPath, "KwUndirtied");
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                CurrentStageRoot().transform.localScale = new Vector3(2f, 2f, 2f);
+
+                Assert.That(Json(PrefabFunctions.ClosePrefabStage()), Does.Contain("asset rewritten"));
+                Assert.AreEqual(new Vector3(2f, 2f, 2f),
+                    AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.localScale);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ClosePrefabStage_OnAnUntouchedPackagePrefab_ClosesWithoutWritingIt()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var path = AssetDatabase.FindAssets("t:Prefab", new[] { "Packages" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .FirstOrDefault(p => AssetDatabase.LoadAssetAtPath<GameObject>(p) is { } asset
+                                     && PrefabUtility.IsPartOfImmutablePrefab(asset));
+            if (path == null)
+                Assert.Ignore("No package in this project ships a read-only prefab.");
+
+            try
+            {
+                PrefabFunctions.OpenPrefabStage(path);
+                PrefabStageUtility.GetCurrentPrefabStage().ClearDirtiness();
+
+                Assert.That(Json(PrefabFunctions.ClosePrefabStage()), Does.Contain("read-only prefab, nothing written"));
+                Assert.IsNull(PrefabStageUtility.GetCurrentPrefabStage());
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
             }
         }
 
