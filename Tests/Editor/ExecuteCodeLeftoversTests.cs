@@ -21,6 +21,9 @@ namespace KitWright.Editor.Tests
         private int secret = 7;
         private static string Label { get; } = "label";
         private void Reset() => secret++;
+
+        private int total = 1;
+        public int Total => total;
     }
 
     public sealed class KwHiddenMembersChild : KwHiddenMembers { }
@@ -144,6 +147,12 @@ namespace KitWright.Editor.Tests
                 var result = JObject.FromObject(read.Result);
                 Assert.AreEqual(value, (string)result["data"]["result"], line + "\n" + result);
             }
+
+            // A public member in another casing is what was meant, not the private one behind it.
+            var miscased = ScriptExecutionFunctions.ExecuteCode($"return new {type}().total;", skip_refresh: true);
+            yield return WaitForTask(miscased);
+
+            StringAssert.Contains("It has: Total", JObject.FromObject(miscased.Result).ToString());
 
             var call = ScriptExecutionFunctions.ExecuteCode($"new {type}().Reset();", skip_refresh: true);
             yield return WaitForTask(call);

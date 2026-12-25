@@ -189,7 +189,9 @@ namespace KitWright.Editor.Tools.Scripting
         {
             const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static |
                                         BindingFlags.DeclaredOnly;
-            if (type.ContainsGenericParameters)
+            // `health` for a public Health over a private field: the public one is what was meant.
+            const BindingFlags miscased = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase;
+            if (type.ContainsGenericParameters || type.GetMember(member, miscased).Length > 0)
                 return null;
 
             for (var owner = type; owner != null; owner = owner.BaseType)
