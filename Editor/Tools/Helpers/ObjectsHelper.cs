@@ -391,11 +391,12 @@ namespace KitWright.Editor.Tools.Helpers
         /// do exist. <paramref name="paramName"/> is the tool's own parameter name so the echoed
         /// value tells the agent which argument to change.
         /// </summary>
-        public static object NotFound(string paramName, string value, string findMethod = null)
+        public static object NotFound(string paramName, string value, string findMethod = null,
+            string code = NotFoundCode)
         {
             var candidates = SuggestTargets(value);
             var idOccupant = DescribeIdOccupant(value);
-            return Response.Error(NotFoundCode,
+            return Response.Error(code,
                 NotFoundData(paramName, value, findMethod, candidates, idOccupant),
                 NotFoundHint(value, candidates.Count, idOccupant));
         }

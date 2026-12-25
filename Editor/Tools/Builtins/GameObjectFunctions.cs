@@ -62,7 +62,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 parentGo = ObjectsHelper.FindObject(parent, find_method);
                 if (parentGo == null)
-                    return Response.Error("PARENT_NOT_FOUND", new { parent, find_method });
+                    return ObjectsHelper.NotFound("parent", parent, find_method, "PARENT_NOT_FOUND");
             }
 
             GameObject go;
@@ -196,7 +196,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var childGo = ObjectsHelper.FindObject(child, find_method);
             if (childGo == null)
-                return Response.Error("CHILD_NOT_FOUND", new { target = child, find_method });
+                return ObjectsHelper.NotFound("target", child, find_method, "CHILD_NOT_FOUND");
 
             if (IsLockedPrefabInstanceChild(childGo))
                 return Response.Error("PREFAB_INSTANCE_CHILD",
@@ -218,7 +218,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var parentGo = ObjectsHelper.FindObject(parent, find_method);
             if (parentGo == null)
-                return Response.Error("PARENT_NOT_FOUND", new { target = parent, find_method });
+                return ObjectsHelper.NotFound("target", parent, find_method, "PARENT_NOT_FOUND");
 
             // Cycle protection: prevent setting parent to self or own descendant
             var t = parentGo.transform;
@@ -423,7 +423,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 root = ObjectsHelper.FindObject(in_parent, null, searchInactive: inactive);
                 if (root == null)
-                    return Response.Error("PARENT_NOT_FOUND", new { in_parent });
+                    return ObjectsHelper.NotFound("in_parent", in_parent, null, "PARENT_NOT_FOUND");
             }
 
             var matches = ObjectsHelper.FindObjects(query, find_method, findAll: true,

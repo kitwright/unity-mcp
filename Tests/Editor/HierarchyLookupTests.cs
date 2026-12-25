@@ -48,6 +48,19 @@ namespace KitWright.Editor.Tests
 
         private static string Unique(string stem) => stem + "_" + Guid.NewGuid().ToString("N");
 
+        [Test]
+        public void AParentThatIsNotFound_ComesWithCandidatesAndAHint()
+        {
+            var parent = Make(Unique("KwParent"));
+            var child = Make(Unique("KwChild"));
+
+            var answer = Refused("set_parent", "child", child.name, "parent", parent.name.ToLowerInvariant());
+
+            Assert.AreEqual("PARENT_NOT_FOUND", (string)answer["code"]);
+            StringAssert.Contains(parent.name, answer["data"]["candidates"].ToString());
+            Assert.IsNotEmpty((string)answer["hint"]);
+        }
+
 #if KITWRIGHT_PHYSICS
         [Test]
         public void WriteProperties_ReflectionWriteSurvivesALaterSerializedWriteInTheSameCall()
