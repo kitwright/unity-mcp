@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools;
 using NUnit.Framework;
 using UnityEngine;
@@ -118,6 +119,23 @@ namespace KitWright.Editor.Tests
             AssertNone(violations,
                 "tool(s) generated from a property accessor or an operator. Every public static member " +
                 "of a [ToolProvider] becomes a tool, so a helper property ships as one");
+        }
+
+        // Some OpenAI-compatible backends refuse the whole request over one longer description, and these are always sent.
+        [Test]
+        public void NoCoreToolDescriptionIsOver1024Characters()
+        {
+            var core = MCPToolExportPolicy.DefaultToolsFor(MCPToolExportProfile.Core, ToolRegistry.MethodCache.Keys).ToList();
+            CollectionAssert.Contains(core, "execute_code");
+
+            var violations = RegisteredTools()
+                .Where(entry => core.Contains(entry.Key))
+                .Select(entry => (entry.Key, Length: entry.Value.GetCustomAttribute<DescriptionAttribute>()?.Description.Length ?? 0))
+                .Where(tool => tool.Length > 1024)
+                .Select(tool => $"'{tool.Key}': {tool.Length}")
+                .ToList();
+
+            AssertNone(violations, "core tool description(s) over 1024 characters");
         }
 
         [Test]

@@ -297,6 +297,27 @@ public class Snippet : IKitWrightCommand
             }));
         }
 
+        public enum KwFifteenMembers { Kv00, Kv01, Kv02, Kv03, Kv04, Kv05, Kv06, Kv07, Kv08, Kv09, Kv10, Kv11, Kv12, Kv13, Kv14 }
+
+        public enum KwSixteenMembers { Kv00, Kv01, Kv02, Kv03, Kv04, Kv05, Kv06, Kv07, Kv08, Kv09, Kv10, Kv11, Kv12, Kv13, Kv14, Kv15 }
+
+        [Test]
+        public void CompileErrorHint_ListsFifteenMembersAndCountsTheRest()
+        {
+            string Hint(string type) => CompileErrorHelp.Hint(string.Empty, new[]
+            {
+                new ScriptCompilationError { code = "CS0117", text = $"'{type}' does not contain a definition for 'Zz'" }
+            });
+
+            var all = Hint(nameof(KwFifteenMembers));
+            StringAssert.Contains("Kv14.", all);
+            StringAssert.DoesNotContain("more, see reflect_api", all);
+
+            var cut = Hint(nameof(KwSixteenMembers));
+            StringAssert.Contains("Kv14 (+1 more, see reflect_api).", cut);
+            StringAssert.DoesNotContain("Kv15", cut);
+        }
+
         [UnityTest]
         public IEnumerator ACleanCommandsAnswer_HoldsNothingEmptyButWhatItReturned()
         {
