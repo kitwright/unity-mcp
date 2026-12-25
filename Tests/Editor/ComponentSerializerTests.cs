@@ -750,6 +750,62 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(asset);
             }
         }
+
+        [Serializable]
+        private struct Wave
+        {
+            public int count;
+            public float delay;
+        }
+
+        private sealed class NestedFixture : ScriptableObject
+        {
+            public Wave Single;
+            public System.Collections.Generic.List<Wave> Waves = new System.Collections.Generic.List<Wave> { new Wave { count = 1 } };
+            public Bounds Area;
+            public RectInt Cells;
+            public BoundsInt Volume;
+        }
+
+        [Test]
+        public void WriteProperties_StructsListsAndBoundsTakeTheShapesTheyReadAs()
+        {
+            var asset = ScriptableObject.CreateInstance<NestedFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Single"": {""count"": 3, ""delay"": 1.5}, ""Waves"": [{""count"": 4}, {""count"": 5}],
+                       ""Area"": {""center"": {""x"":1,""y"":2,""z"":3}, ""extents"": {""x"":4,""y"":5,""z"":6}},
+                       ""Cells"": {""x"":1,""y"":2,""width"":3,""height"":4},
+                       ""Volume"": {""position"": {""x"":1,""y"":2,""z"":3}, ""size"": {""x"":4,""y"":5,""z"":6}}}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(3, asset.Single.count);
+                Assert.AreEqual(1.5f, asset.Single.delay);
+                Assert.AreEqual(new[] { 4, 5 }, asset.Waves.Select(w => w.count).ToArray());
+                Assert.AreEqual(new Vector3(4, 5, 6), asset.Area.extents);
+                Assert.AreEqual(new RectInt(1, 2, 3, 4), asset.Cells);
+                Assert.AreEqual(new BoundsInt(1, 2, 3, 4, 5, 6), asset.Volume);
+
+                var read = ComponentSerializer.ReadProperties(asset, out _);
+                var back = new JObject();
+                foreach (var name in new[] { "Area", "Cells", "Volume" })
+                    back[name] = JToken.FromObject(read.Single(p => p.Name == name).Value);
+                results = ComponentSerializer.WriteProperties(asset, back);
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+
+                var bad = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Waves"": [{""count"": 9}, {""cuont"": 9}]}"))[0];
+                Assert.IsFalse(bad.Success);
+                StringAssert.Contains("cuont", bad.Error);
+                StringAssert.Contains("count, delay", bad.Error);
+                Assert.AreEqual(new[] { 4, 5 }, asset.Waves.Select(w => w.count).ToArray());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
     }
 
     internal sealed class ScriptableObjectReadProbe : ScriptableObject

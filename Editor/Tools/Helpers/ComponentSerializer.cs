@@ -133,6 +133,13 @@ namespace KitWright.Editor.Tools.Helpers
                     var b = p.boundsValue;
                     return new { center = new { x = b.center.x, y = b.center.y, z = b.center.z },
                                  extents = new { x = b.extents.x, y = b.extents.y, z = b.extents.z } };
+                case SerializedPropertyType.RectInt:
+                    var ri = p.rectIntValue; return new { x = ri.x, y = ri.y, width = ri.width, height = ri.height };
+                case SerializedPropertyType.BoundsInt:
+                    var bi = p.boundsIntValue;
+                    return new { position = new { x = bi.x, y = bi.y, z = bi.z },
+                                 size = new { x = bi.size.x, y = bi.size.y, z = bi.size.z } };
+                case SerializedPropertyType.ArraySize: return p.intValue;
                 case SerializedPropertyType.Vector2Int:
                     var v2i = p.vector2IntValue; return new { x = v2i.x, y = v2i.y };
                 case SerializedPropertyType.Vector3Int:
@@ -334,6 +341,31 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.Rect:
                         if (value is JObject ro) { p.rectValue = ToRect(ro); return true; }
                         break;
+                    case SerializedPropertyType.RectInt:
+                        if (value is JObject rio)
+                        {
+                            var rect = ToRect(rio);
+                            p.rectIntValue = new RectInt(ToWhole(rect.x), ToWhole(rect.y), ToWhole(rect.width), ToWhole(rect.height));
+                            return true;
+                        }
+                        break;
+                    case SerializedPropertyType.Bounds:
+                        if (value is JObject bo)
+                        {
+                            p.boundsValue = new Bounds { center = MemberVector(bo, "center"), extents = MemberVector(bo, "extents") };
+                            return true;
+                        }
+                        break;
+                    case SerializedPropertyType.BoundsInt:
+                        if (value is JObject bio)
+                        {
+                            var position = MemberVector(bio, "position");
+                            var size = MemberVector(bio, "size");
+                            p.boundsIntValue = new BoundsInt(ToWhole(position.x), ToWhole(position.y), ToWhole(position.z),
+                                ToWhole(size.x), ToWhole(size.y), ToWhole(size.z));
+                            return true;
+                        }
+                        break;
                     case SerializedPropertyType.Vector2Int:
                         if (TryParseVector(value, 2, out var v2int))
                         { p.vector2IntValue = new Vector2Int(ToWhole(v2int[0]), ToWhole(v2int[1])); return true; }
@@ -380,6 +412,13 @@ namespace KitWright.Editor.Tools.Helpers
                     default:
                         if (p.isArray && value is JArray arr)
                             return TryWriteArray(p, arr, out error);
+                        if (p.propertyType == SerializedPropertyType.Generic)
+                        {
+                            if (!p.isArray && value is JObject members)
+                                return TryWriteMembers(p, members, out error);
+                            error = p.isArray ? "Expected a JSON array." : $"'{p.type}' takes a JSON object of its fields.";
+                            return false;
+                        }
                         error = $"Unsupported property type {p.propertyType}";
                         return false;
                 }
@@ -538,6 +577,39 @@ namespace KitWright.Editor.Tools.Helpers
             return true;
         }
 
+        private static bool TryWriteMembers(SerializedProperty p, JObject members, out string error)
+        {
+            foreach (var member in members.Properties())
+            {
+                var child = p.FindPropertyRelative(member.Name);
+                if (child == null)
+                {
+                    error = $"'{p.type}' has no field '{member.Name}'. Fields: {string.Join(", ", ChildNames(p))}.";
+                    return false;
+                }
+                if (!TryWriteSerializedProperty(child, member.Value, out var memberError))
+                {
+                    error = $"{member.Name}: {memberError}";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
+        }
+
+        private static IEnumerable<string> ChildNames(SerializedProperty p)
+        {
+            var child = p.Copy();
+            var end = p.GetEndProperty();
+            for (var enter = true; child.Next(enter) && !SerializedProperty.EqualContents(child, end); enter = false)
+                yield return child.name;
+        }
+
+        private static Vector3 MemberVector(JObject obj, string key) =>
+            obj.TryGetValue(key, out var member) && TryParseVector(member, 3, out var v)
+                ? new Vector3(v[0], v[1], v[2])
+                : throw new ArgumentException($"'{key}' must be {Expected(SerializedPropertyType.Vector3)}.");
+
         private static bool TryParseVector(JToken value, int dims, out float[] components)
         {
             components = null;
@@ -575,7 +647,10 @@ namespace KitWright.Editor.Tools.Helpers
                 case SerializedPropertyType.Vector4: return "{x,y,z,w} or [x,y,z,w]";
                 case SerializedPropertyType.Quaternion: return "{x,y,z} Euler angles or {x,y,z,w}";
                 case SerializedPropertyType.Color: return "{r,g,b,a}";
-                case SerializedPropertyType.Rect: return "{x,y,width,height}";
+                case SerializedPropertyType.Rect:
+                case SerializedPropertyType.RectInt: return "{x,y,width,height}";
+                case SerializedPropertyType.Bounds: return "{center,extents}";
+                case SerializedPropertyType.BoundsInt: return "{position,size}";
                 case SerializedPropertyType.Enum: return "a name or a number";
                 default: return "another JSON type";
             }

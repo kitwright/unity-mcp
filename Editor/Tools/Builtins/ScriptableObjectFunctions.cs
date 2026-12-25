@@ -38,7 +38,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Set one or more serialized properties on a ScriptableObject asset and save it. " +
                      "Pass `properties` as a JSON object: {\"maxHealth\": 100, \"displayName\": \"Boss\", \"icon\": {\"assetPath\": \"Assets/...\"}}. " +
-                     "Returns per-field success so partial failures are diagnosable. Changes are Undo-able and persisted to disk.")]
+                     "A struct takes an object of its fields (omitted ones keep their value; a new array element starts as a copy of the last); " +
+                     "'waves.Array.data[0].count' writes one element. Returns per-field success. Changes are Undo-able and persisted to disk.")]
         public static object SetScriptableObjectProperties(
             [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path,
             [ToolParam("JSON object of property→value pairs")] string properties)

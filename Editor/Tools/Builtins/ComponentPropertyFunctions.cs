@@ -115,6 +115,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Set multiple properties on a component in one call. " +
                      "Pass `properties` as a JSON object: {\"mass\": 5, \"isKinematic\": true, \"material\": {\"fileID\": 12345}}. " +
+                     "A struct takes an object of its fields; 'waves.Array.data[0].count' writes one element. " +
                      "{\"enabled\": false} toggles a Behaviour, Renderer or Collider. With several components of one type, pass " +
                      "component_instance_id (get_game_object_info lists them). Returns per-field success so partial failures are diagnosable.")]
         public static object SetComponentProperties(
