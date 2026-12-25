@@ -1602,7 +1602,11 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrEmpty(data))
             {
                 var cline = Environment.GetEnvironmentVariable("CLINE_DIR")?.Trim();
-                data = Path.Combine(string.IsNullOrEmpty(cline) ? Path.Combine(homePath, ".cline") : cline, "data");
+                // Cline takes HOME before the profile folder, and on Windows the two can differ.
+                var home = Environment.GetEnvironmentVariable("HOME")?.Trim();
+                if (string.IsNullOrEmpty(home) || home == "~")
+                    home = homePath;
+                data = Path.Combine(string.IsNullOrEmpty(cline) ? Path.Combine(home, ".cline") : cline, "data");
             }
 
             return Path.Combine(data, "settings", "cline_mcp_settings.json");

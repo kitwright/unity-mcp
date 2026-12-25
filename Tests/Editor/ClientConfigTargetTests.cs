@@ -884,13 +884,17 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Cline_IsWrittenToItsSharedSettingsFile()
         {
-            var names = new[] { "CLINE_MCP_SETTINGS_PATH", "CLINE_DATA_DIR", "CLINE_DIR" };
+            var names = new[] { "CLINE_MCP_SETTINGS_PATH", "CLINE_DATA_DIR", "CLINE_DIR", "HOME" };
             var saved = names.Select(System.Environment.GetEnvironmentVariable).ToArray();
             try
             {
                 foreach (var name in names)
                     System.Environment.SetEnvironmentVariable(name, null);
                 StringAssert.EndsWith("/.cline/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("HOME", "home");
+                Assert.AreEqual("home/.cline/data/settings/cline_mcp_settings.json",
                     Target("Cline").GlobalConfigPath.Replace('\\', '/'));
 
                 System.Environment.SetEnvironmentVariable("CLINE_DIR", "base");
