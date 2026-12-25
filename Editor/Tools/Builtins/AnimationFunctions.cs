@@ -46,7 +46,18 @@ namespace KitWright.Editor.Tools.Builtins
 
             var animator = go.GetComponent<Animator>();
             if (animator == null)
+            {
+                // An imported model keeps its Animator on the model object; a second one above it would not drive the rig.
+                var below = go.GetComponentsInChildren<Animator>(true);
+                if (below.Length > 0)
+                    return ToolResultFormatter.Error("CHILD_HAS_ANIMATOR", new
+                    {
+                        game_object_name,
+                        children = System.Array.ConvertAll(below, a => new { name = a.name, instanceId = ObjectIdCodec.GetSerializableId(a.gameObject) })
+                    }, "Call again with the child. For a second Animator on this object, add_component it first.");
+
                 animator = Undo.AddComponent<Animator>(go);
+            }
 
             Undo.RecordObject(animator, $"Assign animator to {go.name}");
             animator.runtimeAnimatorController = controller;

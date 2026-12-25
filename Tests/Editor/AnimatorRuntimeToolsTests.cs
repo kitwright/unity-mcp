@@ -53,6 +53,22 @@ namespace KitWright.Editor.Tests
             AssetDatabase.DeleteAsset(Folder);
         }
 
+        [Test]
+        public void AssignAnimator_AChildHoldsTheAnimator_IsRefusedByName_AndTheChildTakesIt()
+        {
+            var child = new GameObject("KwModel", typeof(Animator));
+            child.transform.SetParent(subject.transform);
+
+            var refusal = AnimationFunctions.AssignAnimator(Subject, ControllerPath);
+
+            StringAssert.Contains("CHILD_HAS_ANIMATOR", refusal);
+            StringAssert.Contains("KwModel", refusal);
+            Assert.IsNull(subject.GetComponent<Animator>());
+
+            AnimationFunctions.AssignAnimator(Subject + "/KwModel", ControllerPath);
+            Assert.IsNotNull(child.GetComponent<Animator>().runtimeAnimatorController);
+        }
+
         private Animator Assigned()
         {
             Ok("assign_animator", "game_object_name", Subject, "controller_path", ControllerPath);
