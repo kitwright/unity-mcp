@@ -139,15 +139,12 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object PreviewWrite(UnityEngine.Object target, string singleton, JObject parsed)
         {
-            var paths = new HashSet<string>(parsed.Properties().Select(p => p.Name));
-            var current = ComponentSerializer.ReadProperties(target, out _, out _, paths.Contains, descend: true, includeHidden: true)
-                .GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.First());
-
             var fields = new List<object>();
             var notFound = new List<string>();
             foreach (var property in parsed.Properties())
             {
-                if (current.TryGetValue(property.Name, out var snapshot))
+                var snapshot = ComponentSerializer.ReadProperty(target, property.Name);
+                if (snapshot != null)
                     fields.Add(new { field = property.Name, type = snapshot.Type, current = snapshot.Value, requested = property.Value });
                 else
                     notFound.Add(property.Name);

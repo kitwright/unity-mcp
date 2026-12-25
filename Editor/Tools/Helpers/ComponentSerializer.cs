@@ -80,9 +80,44 @@ namespace KitWright.Editor.Tools.Helpers
                         Value = ReadPropertyValue(prop, descend)
                     });
                 }
-                while (Advance(prop, descend, includeHidden));
+                while (Advance(prop, descend && !ReadsWhole(prop.propertyType), includeHidden));
             }
             return list;
+        }
+
+        /// <summary>One property by its path, or null. Reaches the members a listing returns inside their parent.</summary>
+        internal static PropertySnapshot ReadProperty(UnityEngine.Object target, string path)
+        {
+            var property = new SerializedObject(target).FindProperty(path);
+            return property == null
+                ? null
+                : new PropertySnapshot { Name = path, Type = property.propertyType.ToString(), Value = ReadPropertyValue(property, false) };
+        }
+
+        // Types whose value already carries their members, which descending would list a second time.
+        private static bool ReadsWhole(SerializedPropertyType type)
+        {
+            switch (type)
+            {
+                case SerializedPropertyType.String:
+                case SerializedPropertyType.Color:
+                case SerializedPropertyType.Vector2:
+                case SerializedPropertyType.Vector3:
+                case SerializedPropertyType.Vector4:
+                case SerializedPropertyType.Vector2Int:
+                case SerializedPropertyType.Vector3Int:
+                case SerializedPropertyType.Quaternion:
+                case SerializedPropertyType.Rect:
+                case SerializedPropertyType.RectInt:
+                case SerializedPropertyType.Bounds:
+                case SerializedPropertyType.BoundsInt:
+                case SerializedPropertyType.Enum:
+                case SerializedPropertyType.LayerMask:
+                case SerializedPropertyType.ObjectReference:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         // NextVisible skips whatever Unity hides from the inspector, which on a settings singleton

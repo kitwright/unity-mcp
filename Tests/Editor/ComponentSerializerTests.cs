@@ -868,6 +868,25 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ReadProperties_DescendDoesNotRepeatTheMembersOfAWholeValue()
+        {
+            var go = new GameObject("__KitWrightDescendProbe");
+            try
+            {
+                var names = ComponentSerializer.ReadProperties(go.transform, out _, descend: true)
+                    .Select(p => p.Name).ToList();
+                CollectionAssert.Contains(names, "m_LocalPosition");
+                CollectionAssert.DoesNotContain(names, "m_LocalPosition.x");
+                Assert.IsNotNull(ComponentSerializer.ReadProperty(go.transform, "m_LocalPosition.x"),
+                    "a dry_run of a member path still has to find it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void GetScriptableObject_DescendReadsInsideListsAndStructs()
         {
             const string folderName = "__KitWrightSoDescendProbe";
