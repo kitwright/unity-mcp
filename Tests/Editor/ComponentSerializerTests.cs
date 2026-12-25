@@ -868,6 +868,35 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetScriptableObject_DescendReadsInsideListsAndStructs()
+        {
+            const string folderName = "__KitWrightSoDescendProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            try
+            {
+                var path = folder + "/Probe.asset";
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<NestedFixture>(), path);
+
+                var flat = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path));
+                var single = flat["data"]["properties"].First(p => p.Value<string>("Name") == "Single");
+                StringAssert.Contains("descend=true", single.Value<string>("Value"));
+
+                var deep = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(
+                    path, name_filter: "Waves", descend: true));
+                var count = deep["data"]["properties"]
+                    .First(p => p.Value<string>("Name") == "Waves.Array.data[0].count");
+                Assert.AreEqual(1, count.Value<int>("Value"));
+            }
+            finally
+            {
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void WriteProperties_StructsListsAndBoundsTakeTheShapesTheyReadAs()
         {
             var asset = ScriptableObject.CreateInstance<NestedFixture>();

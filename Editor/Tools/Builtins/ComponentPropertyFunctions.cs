@@ -40,24 +40,8 @@ namespace KitWright.Editor.Tools.Builtins
             var resolved = ResolveComponent(target, component, component_instance_id, find_method);
             if (resolved.Error != null) return resolved.Error;
 
-            max_properties = Mathf.Clamp(max_properties, 1, 5000);
-            cursor = Mathf.Clamp(cursor, 0, 1000000);
-            var terms = SplitFilterTerms(name_filter);
-            Func<string, bool> keep = null;
-            if (terms.Length > 0)
-                keep = name => MatchesAnyTerm(name, terms);
-            var window = ComponentSerializer.ReadProperties(resolved.Component, out var total, out var kept, keep,
-                descend: descend, maxProperties: cursor + max_properties);
-            // The window already stops at cursor + max_properties, so skipping is the whole page.
-            var props = window.Skip(cursor).ToList();
-
             var typeName = resolved.Component.GetType().Name;
-            var pageSuffix = Paging.Suffix(cursor, props.Count, kept);
-            var message = terms.Length > 0
-                ? $"{props.Count} of {total} properties on {typeName} (filter: {name_filter}).{pageSuffix}"
-                : total > props.Count
-                    ? $"{props.Count} of {total} properties on {typeName}.{pageSuffix}"
-                    : $"{props.Count} properties on {typeName}.";
+            var (props, message) = ReadPage(resolved.Component, name_filter, descend, max_properties, cursor);
 
             return Response.Success(message,
                 new
@@ -67,6 +51,30 @@ namespace KitWright.Editor.Tools.Builtins
                     gameObject = new { instanceId = ObjectIdCodec.GetSerializableId(resolved.Component.gameObject), name = resolved.Component.gameObject.name },
                     properties = props.Select(Lean).ToList()
                 });
+        }
+
+        internal static (List<ComponentSerializer.PropertySnapshot> Properties, string Message) ReadPage(
+            UnityEngine.Object target, string nameFilter, bool descend, int maxProperties, int cursor)
+        {
+            maxProperties = Mathf.Clamp(maxProperties, 1, 5000);
+            cursor = Mathf.Clamp(cursor, 0, 1000000);
+            var terms = SplitFilterTerms(nameFilter);
+            Func<string, bool> keep = null;
+            if (terms.Length > 0)
+                keep = name => MatchesAnyTerm(name, terms);
+            var window = ComponentSerializer.ReadProperties(target, out var total, out var kept, keep,
+                descend: descend, maxProperties: cursor + maxProperties);
+            // The window already stops at cursor + maxProperties, so skipping is the whole page.
+            var props = window.Skip(cursor).ToList();
+
+            var typeName = target.GetType().Name;
+            var pageSuffix = Paging.Suffix(cursor, props.Count, kept);
+            var message = terms.Length > 0
+                ? $"{props.Count} of {total} properties on {typeName} (filter: {nameFilter}).{pageSuffix}"
+                : total > props.Count
+                    ? $"{props.Count} of {total} properties on {typeName}.{pageSuffix}"
+                    : $"{props.Count} properties on {typeName}.";
+            return (props, message);
         }
 
         // The value's own shape already says number, bool, text, vector or colour, so Type is kept only

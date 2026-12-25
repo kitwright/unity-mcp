@@ -77,7 +77,7 @@ namespace KitWright.Editor.Tools.Helpers
                     {
                         Name = name,
                         Type = prop.propertyType.ToString(),
-                        Value = ReadPropertyValue(prop)
+                        Value = ReadPropertyValue(prop, descend)
                     });
                 }
                 while (Advance(prop, descend, includeHidden));
@@ -103,7 +103,7 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        private static object ReadPropertyValue(SerializedProperty p)
+        private static object ReadPropertyValue(SerializedProperty p, bool descend)
         {
             switch (p.propertyType)
             {
@@ -174,7 +174,10 @@ namespace KitWright.Editor.Tools.Helpers
                 default:
                     if (p.isArray)
                         return $"<Array length={p.arraySize}>";
-                    return $"<unreadable {p.propertyType}>";
+                    if (!p.hasVisibleChildren)
+                        return $"<unreadable {p.propertyType}>";
+                    // Under descend the members follow as rows of their own.
+                    return descend ? "<nested>" : $"<unreadable {p.propertyType}; descend=true reads inside>";
             }
         }
 

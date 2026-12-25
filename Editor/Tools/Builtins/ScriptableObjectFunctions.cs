@@ -21,13 +21,17 @@ namespace KitWright.Editor.Tools.Builtins
                      "Works on any .asset file whose main object derives from ScriptableObject.")]
         [ReadOnlyTool]
         public static object GetScriptableObject(
-            [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path)
+            [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path,
+            [ToolParam("Comma-separated name substrings to keep (case-insensitive). Empty = every property.", Required = false)] string name_filter = null,
+            [ToolParam("Also return nested and array/list element properties, named by full path (e.g. 'waves.Array.data[0].count').", Required = false)] bool descend = false,
+            [ToolParam("Stop after this many properties (1-5000).", Required = false)] int max_properties = 400,
+            [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
             var resolved = LoadScriptableObject(ref asset_path);
             if (resolved.Error != null) return resolved.Error;
 
-            var props = ComponentSerializer.ReadProperties(resolved.Asset, out _);
-            return Response.Success($"{props.Count} properties on {resolved.Asset.GetType().Name}.", new
+            var (props, message) = ComponentPropertyFunctions.ReadPage(resolved.Asset, name_filter, descend, max_properties, cursor);
+            return Response.Success(message, new
             {
                 assetPath = asset_path,
                 type = resolved.Asset.GetType().FullName,
