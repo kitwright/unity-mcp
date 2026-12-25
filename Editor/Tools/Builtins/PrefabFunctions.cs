@@ -127,8 +127,8 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Open a prefab in Prefab Mode; hierarchy, component and execute_code calls then act on its contents. " +
-                     "Then save_prefab_stage and close_prefab_stage. Another open stage is saved first, but refused if it " +
-                     "has unsaved changes.")]
+                     "Then save_prefab_stage and close_prefab_stage. Another open stage is saved first; one marked as " +
+                     "having unsaved changes is refused instead.")]
         public static object OpenPrefabStage(
             [ToolParam("e.g. 'Assets/Prefabs/Item.prefab'")] string prefab_path)
         {
@@ -224,7 +224,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Close the prefab stage, without any save dialog.")]
         public static object ClosePrefabStage(
-            [ToolParam("Default true. false discards unsaved edits (those Prefab Mode's Auto Save already wrote stay).",
+            [ToolParam("Default true: saves to the asset; pass false if you only read. false discards unsaved edits (those " +
+                       "Prefab Mode's Auto Save already wrote stay).",
                 Required = false)] bool save = true)
         {
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
