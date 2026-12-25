@@ -403,6 +403,17 @@ public class Snippet : IKitWrightCommand
             StringAssert.DoesNotContain("System.Reflection.", (string)answer["data"]["stack"]);
         }
 
+        [UnityTest]
+        public IEnumerator ARecordInABareBody_SaysHowToDeclareOne()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "record P(int A);\nreturn new P(1);", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            StringAssert.Contains("full script", answer.ToString());
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;

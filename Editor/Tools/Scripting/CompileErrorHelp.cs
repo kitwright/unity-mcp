@@ -99,6 +99,11 @@ namespace KitWright.Editor.Tools.Scripting
                 case "CS0117":
                     return quoted.Count < 2 ? null : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value);
 
+                case "CS8803":
+                case "CS8112": // a record in a bare body reads as a local function
+                    return "A bare body cannot declare a type. Send a full script: the types, then " +
+                           "`public static class S { public static object Run() { ...your code... } }`.";
+
                 default:
                     return null;
             }
