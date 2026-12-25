@@ -123,14 +123,13 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Assigned material '{mat.name}' to '{go.name}'";
         }
 
-        [Description("Search for assets by type and name (e.g. 't:Shader', 't:SpriteAtlas', 't:Scene'), optionally in one folder. " +
-                     "Paths come back sorted, and a page cut short by max reports a next_cursor to pass back as cursor for the rest.")]
+        [Description("Search assets by type and name; returns sorted paths. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static string FindAssets(
-            [ToolParam("Search filter (e.g. 't:Material red', 't:Prefab Player', 't:Texture')")] string filter,
-            [ToolParam("Maximum paths to return (1-500). Default 50.", Required = false)] int max = 50,
+            [ToolParam("e.g. 't:Material red', 't:SpriteAtlas'")] string filter,
+            [ToolParam("Page size 1-500, default 50.", Required = false)] int max = 50,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0,
-            [ToolParam("Folder to search in (e.g. 'Assets/Atlases'). Omit for the whole project.", Required = false)] string folder = null)
+            [ToolParam("e.g. 'Assets/Atlases'. Default: whole project.", Required = false)] string folder = null)
         {
             string[] searchFolders = null;
             if (!string.IsNullOrWhiteSpace(folder))

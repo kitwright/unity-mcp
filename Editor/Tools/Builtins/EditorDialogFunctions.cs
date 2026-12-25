@@ -14,11 +14,8 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Editor")]
     internal static class EditorDialogFunctions
     {
-        [Description("Report the modal dialog currently blocking the Unity editor: its title, message and button " +
-                     "captions. Windows only; open=false means none was detected. Answers while a modal owns the editor loop, " +
-                     "unlike every other tool, because it reads window state instead of asking the editor. It cannot " +
-                     "answer during a recompile or domain reload: the MCP backend is torn down there, so this call " +
-                     "gets the same 'Unity is recompiling scripts' notice as any other tool.")]
+        [Description("Report the modal dialog blocking the editor: title, message, buttons; open=false if none. Windows only. " +
+                     "Answers while the dialog blocks other tools, but not during a recompile or domain reload.")]
         [ReadOnlyTool]
         [OffEditorThread]
         public static object GetEditorDialog()
@@ -44,15 +41,12 @@ namespace KitWright.Editor.Tools.Builtins
 #endif
         }
 
-        [Description("Click a button on the modal dialog blocking the editor, to unstick it without leaving the chair. " +
-                     "Both expected_title and button must match what is actually on screen, so a dialog the caller did " +
-                     "not anticipate is refused rather than answered blindly. Call get_editor_dialog first. " +
-                     "This answers a question on the user's behalf - 'Don't Save' discards their work - so pick the " +
-                     "button deliberately.")]
+        [Description("Click a button on the dialog blocking the editor. Call get_editor_dialog first; title and button must " +
+                     "match it. You answer for the user: 'Don't Save' discards their work.")]
         [OffEditorThread]
         public static object DismissEditorDialog(
-            [ToolParam("Exact title of the dialog you expect, as reported by get_editor_dialog")] string expected_title,
-            [ToolParam("Exact button caption to click, e.g. 'Cancel'")] string button)
+            [ToolParam("Exact dialog title")] string expected_title,
+            [ToolParam("Exact button caption, e.g. 'Cancel'")] string button)
         {
             if (string.IsNullOrWhiteSpace(expected_title) || string.IsNullOrWhiteSpace(button))
                 return Response.Error("DIALOG_ARGS_REQUIRED",

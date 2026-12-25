@@ -40,13 +40,12 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly SemaphoreSlim MouseDragGate = new SemaphoreSlim(1, 1);
         private static readonly Dictionary<int, SemaphoreSlim> TouchDragGates = new Dictionary<int, SemaphoreSlim>();
 
-        [Description("Simulate keyboard input in Play Mode. Queues key events that the Unity Input System will process. Supports key names like W, A, S, D, Space, LeftShift, E, Q, and number keys. " +
-                     "action=press with a duration holds the key that long and then releases it; without one it stays down until action=release.")]
+        [Description("Send a key to the Input System in Play Mode.")]
         [ReadOnlyTool]
         public static string SimulateKeyPress(
-            [ToolParam("Key name, for example W, Space, LeftShift, E, or 1")] string key,
-            [ToolParam("Duration in seconds to hold the key (up to 5). Use 0 for a tap, or, with action=press, to keep it down until released.", Required = false)] float duration = 0f,
-            [ToolParam("Action type: press, release, or tap", Required = false)] string action = "tap")
+            [ToolParam("Key name, e.g. W, Space, LeftShift, Escape, 1")] string key,
+            [ToolParam("Seconds held, up to 5. Default 0: a quick tap, or for press held until release.", Required = false)] float duration = 0f,
+            [ToolParam("tap (default), press or release", Required = false)] string action = "tap")
         {
             if (!EditorApplication.isPlaying)
                 return ToolResultFormatter.ErrorMessage("PLAY_MODE_REQUIRED", "SimulateKeyPress only works in Play Mode.");
@@ -135,15 +134,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Simulate a mouse drag from one screen position to another in Play Mode using the Unity Input System. Takes 'duration' seconds to run, one step per frame, and returns once the button is back up.")]
+        [Description("Drag the Input System mouse in Play Mode; returns once the button is up. Screen pixels, origin bottom-left.")]
         [ReadOnlyTool]
         public static async Task<string> SimulateMouseDrag(
-            [ToolParam("Start X coordinate in pixels")] int start_x,
-            [ToolParam("Start Y coordinate in pixels")] int start_y,
-            [ToolParam("End X coordinate in pixels")] int end_x,
-            [ToolParam("End Y coordinate in pixels")] int end_y,
-            [ToolParam("Duration of the drag in seconds. The steps are spread over it, one per frame.", Required = false)] float duration = 0.5f,
-            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
+            [ToolParam("Start X")] int start_x,
+            [ToolParam("Start Y")] int start_y,
+            [ToolParam("End X")] int end_x,
+            [ToolParam("End Y")] int end_y,
+            [ToolParam("Seconds, 0.1-3. Default 0.5.", Required = false)] float duration = 0.5f,
+            [ToolParam("left (default), right or middle", Required = false)] string button = "left",
             [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
@@ -202,14 +201,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Simulate a touch on the screen in Play Mode: tap, press and hold, or release. Drives the Input System's Touchscreen device, which is what a mobile build reads — simulate_mouse_click drives uGUI directly and produces no touch input, so code reading Touch.activeTouches or a touch-bound InputAction never sees it.")]
+        [Description("Touch the Input System Touchscreen in Play Mode. Use it for code reading Touch.activeTouches or touch " +
+                     "InputActions; simulate_mouse_click produces no touch.")]
         [ReadOnlyTool]
         public static string SimulateTouch(
-            [ToolParam("Screen X coordinate in pixels from the left edge")] int x,
-            [ToolParam("Screen Y coordinate in pixels from the bottom edge")] int y,
-            [ToolParam("Action type: tap, press, or release", Required = false)] string action = "tap",
-            [ToolParam("Seconds to hold a tap down. 0 uses a 50 ms tap, short but long enough to be observed.", Required = false)] float duration = 0f,
-            [ToolParam("Touch id. Pass a second id to hold two fingers at once, for a pinch.", Required = false)] int touch_id = 1,
+            [ToolParam("Screen pixels from the left")] int x,
+            [ToolParam("Screen pixels from the bottom")] int y,
+            [ToolParam("tap (default), press or release", Required = false)] string action = "tap",
+            [ToolParam("Seconds a tap is held, 0.05-5. Default 0.05.", Required = false)] float duration = 0f,
+            [ToolParam("Default 1; a second id is a second finger (pinch).", Required = false)] int touch_id = 1,
             [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
@@ -253,15 +253,16 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Simulate a swipe or drag on the screen in Play Mode, as one finger moving from a start point to an end point. Drives the Input System's Touchscreen device — use this rather than simulate_mouse_drag when the code under test reads touch. Takes 'duration' seconds to run, one step per frame.")]
+        [Description("Swipe one finger on the Input System Touchscreen in Play Mode, for code reading touch. " +
+                     "Screen pixels, origin bottom-left.")]
         [ReadOnlyTool]
         public static async Task<string> SimulateTouchDrag(
-            [ToolParam("Start X coordinate in pixels")] int start_x,
-            [ToolParam("Start Y coordinate in pixels")] int start_y,
-            [ToolParam("End X coordinate in pixels")] int end_x,
-            [ToolParam("End Y coordinate in pixels")] int end_y,
-            [ToolParam("Duration of the swipe in seconds. The steps are spread over it, one per frame.", Required = false)] float duration = 0.5f,
-            [ToolParam("Touch id", Required = false)] int touch_id = 1,
+            [ToolParam("Start X")] int start_x,
+            [ToolParam("Start Y")] int start_y,
+            [ToolParam("End X")] int end_x,
+            [ToolParam("End Y")] int end_y,
+            [ToolParam("Seconds, 0.1-3. Default 0.5.", Required = false)] float duration = 0.5f,
+            [ToolParam("Default 1.", Required = false)] int touch_id = 1,
             [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)

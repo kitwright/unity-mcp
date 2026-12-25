@@ -13,15 +13,13 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const int MaxReadChars = 10000;
 
-        [Description("Read the contents of a file. Returns the content plus the sha256 of the file as it was read; " +
-                     "pass that sha256 back to write_file so a rewrite is rejected if someone changed " +
-                     "the file in between. A file longer than the read cap comes back truncated AND WITHOUT a sha256 (pass offset to read on), " +
-                     "because rewriting a whole file from a truncated copy would delete the tail — patch it with " +
-                     "patch_script or edit_script_members instead.")]
+        [Description("Read a text file, with its sha256 to pass to write_file (extended profile) so a file changed since is not " +
+                     "overwritten. Over 10000 characters it comes in parts with no sha256: change it with patch_script or " +
+                     "edit_script_members (extended profile).")]
         [ReadOnlyTool]
         public static object ReadFile(
-            [ToolParam("Path to the file, inside the project (relative to project root, or absolute); a path outside it is refused")] string path,
-            [ToolParam("UTF-16 code unit (what .NET and JavaScript call a character) to start reading at, for a file longer than the read cap. Pass the next_offset a previous call reported (null means the end of the file). 0 starts at the beginning.", Required = false)] int offset = 0)
+            [ToolParam("Path inside the project, relative or absolute")] string path,
+            [ToolParam("UTF-16 character to start at: a previous next_offset (null = end). Default 0.", Required = false)] int offset = 0)
         {
             var fullPath = PathSafety.ResolveReadPath(path);
             if (Directory.Exists(fullPath))

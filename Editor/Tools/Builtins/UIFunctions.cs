@@ -151,15 +151,16 @@ namespace KitWright.Editor.Tools.Builtins
             return Created(textGo, $"Created UI Text '{name}'{labelNote}");
         }
 
-        [Description("Create a UI Image element")]
+        [Description("Create a UI Image.")]
         public static string CreateImage(
-            [ToolParam("Name for the image element")] string name,
-            [ToolParam("Parent Canvas/UI element name, hierarchy path, or instance ID (finds inactive too)", Required = false)] string parent_name = "Canvas",
-            [ToolParam("Color as 'r,g,b,a' or hex", Required = false)] string color = "1,1,1,1",
-            [ToolParam("Size as 'width,height'", Required = false)] string size = "100,100",
-            [ToolParam("Anchored position as 'x,y'", Required = false)] string position = "0,0",
-            [ToolParam("Anchor preset: 'top-left','top-center','top-right','middle-left','center','middle-right','bottom-left','bottom-center','bottom-right','stretch-horizontal','stretch-vertical','stretch-full'", Required = false)] string anchor = null,
-            [ToolParam("Pivot as 'x,y' (0-1)", Required = false)] string pivot = null)
+            [ToolParam("Name of the image")] string name,
+            [ToolParam("Parent UI element: name, path or instance id, inactive included. Default 'Canvas'.", Required = false)] string parent_name = "Canvas",
+            [ToolParam("0-1 'r,g,b,a', #hex or color name. Default white.", Required = false)] string color = "1,1,1,1",
+            [ToolParam("'w,h'. Default 100,100.", Required = false)] string size = "100,100",
+            [ToolParam("Anchored 'x,y'. Default 0,0.", Required = false)] string position = "0,0",
+            [ToolParam("top-/bottom- + left/center/right, middle-left, center, middle-right, stretch-horizontal/-vertical/-full",
+                Required = false)] string anchor = null,
+            [ToolParam("'x,y' (0-1)", Required = false)] string pivot = null)
         {
             var parent = ResolveParent(parent_name, out var parentError);
             if (parent == null)
@@ -386,17 +387,16 @@ namespace KitWright.Editor.Tools.Builtins
             return imageGo;
         }
 
-        [Description("Set RectTransform layout on a UI element: anchor preset, anchored position, size, and pivot. " +
-                     "anchor presets: top-left/top-center/top-right/middle-left/center/middle-right/bottom-left/bottom-center/bottom-right/stretch-horizontal/stretch-vertical/stretch-full. " +
-                     "Any omitted value is kept, with two exceptions: an anchor preset also sets the pivot to the preset's own " +
-                     "(pass pivot to override it), and the stretch-* presets reset the offsets of the stretched axis, " +
-                     "so its width or height is lost. At least one of anchor, anchored_position, size, pivot is required.")]
+        [Description("Set a UI element's RectTransform; give at least one value, omitted ones are kept. " +
+                     "But an anchor preset also sets the pivot (pivot overrides), and stretch-* resets the stretched axis's " +
+                     "offsets, losing that width or height.")]
         public static string SetRectTransform(
-            [ToolParam("UI GameObject name, hierarchy path, or instance ID")] string target,
-            [ToolParam("Anchor preset (see description)", Required = false)] string anchor = null,
-            [ToolParam("Anchored position as 'x,y'", Required = false)] string anchored_position = null,
-            [ToolParam("Size delta (width,height) as 'w,h'", Required = false)] string size = null,
-            [ToolParam("Pivot as 'x,y' (0-1)", Required = false)] string pivot = null)
+            [ToolParam("UI element: name, path or instance id")] string target,
+            [ToolParam("top-/bottom- + left/center/right, middle-left, center, middle-right, stretch-horizontal/-vertical/-full",
+                Required = false)] string anchor = null,
+            [ToolParam("'x,y'", Required = false)] string anchored_position = null,
+            [ToolParam("Size delta 'w,h'", Required = false)] string size = null,
+            [ToolParam("'x,y' (0-1)", Required = false)] string pivot = null)
         {
             var go = ObjectsHelper.FindTarget(target);
             if (go == null)

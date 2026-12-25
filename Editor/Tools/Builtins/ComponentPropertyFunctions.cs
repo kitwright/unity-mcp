@@ -116,17 +116,15 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        [Description("Set multiple properties on a component in one call. " +
-                     "Pass `properties` as a JSON object: {\"mass\": 5, \"isKinematic\": true, \"material\": {\"fileID\": 12345}}. " +
-                     "A struct takes an object of its fields; 'waves.Array.data[0].count' writes one element. " +
-                     "{\"enabled\": false} toggles a Behaviour, Renderer or Collider. With several components of one type, pass " +
-                     "component_instance_id (get_game_object_info lists them). Returns per-field success so partial failures are diagnosable.")]
+        [Description("Set several properties on a component. Returns per-field success.")]
         public static object SetComponentProperties(
-            [ToolParam("JSON object of property→value pairs")] string properties,
-            [ToolParam("GameObject identifier (omit if using component_instance_id)", Required = false)] string target = null,
-            [ToolParam("Component type name (omit if using component_instance_id)", Required = false)] string component = null,
-            [ToolParam("Component instanceId (alternative to target+component)", Required = false)] string component_instance_id = null,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("JSON object, e.g. {\"mass\": 5, \"material\": {\"fileID\": 12345}}. A struct takes an object of its fields; " +
+                       "'waves.Array.data[0].count' writes one element; \"enabled\" toggles a Behaviour, Renderer or Collider.")] string properties,
+            [ToolParam("GameObject, with component", Required = false)] string target = null,
+            [ToolParam("Component type name", Required = false)] string component = null,
+            [ToolParam("Instead of target+component; needed when several share a type (get_game_object_info lists ids).",
+                Required = false)] string component_instance_id = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             if (string.IsNullOrWhiteSpace(properties))
                 return Response.Error("PROPERTIES_REQUIRED");

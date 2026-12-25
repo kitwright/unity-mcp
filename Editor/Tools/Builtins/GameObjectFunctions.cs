@@ -13,18 +13,16 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("GameObject")]
     internal static class GameObjectFunctions
     {
-        [Description("Create a GameObject in the scene: empty, or a primitive (Cube, Sphere, Capsule, Cylinder, Plane, Quad) with its mesh and collider. " +
-                     "Position and rotation are world space, scale is local; an omitted one is left as Unity creates it, except that a primitive " +
-                     "under a parent defaults to local scale 1. " +
-                     "Returns the new instanceId so it can be targeted by_id in follow-up calls, plus the components of a primitive.")]
+        [Description("Create an empty GameObject or a primitive (with mesh and collider) in the scene. " +
+                     "Returns its instanceId, plus a primitive's components.")]
         public static object CreateGameObject(
             [ToolParam("Name of the new GameObject")] string name,
-            [ToolParam("Parent GameObject identifier (instance id, name, or path)", Required = false)] string parent = null,
-            [ToolParam("How to resolve parent: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Primitive type: Cube, Sphere, Capsule, Cylinder, Plane, Quad. Empty = an empty GameObject.", Required = false)] string primitive = null,
-            [ToolParam("Position as 'x,y,z'", Required = false)] string position = null,
-            [ToolParam("Euler rotation as 'x,y,z'", Required = false)] string rotation = null,
-            [ToolParam("Scale as 'x,y,z'", Required = false)] string scale = null)
+            [ToolParam("Parent: instance id, name or path", Required = false)] string parent = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("Cube, Sphere, Capsule, Cylinder, Plane or Quad. Default: empty GameObject.", Required = false)] string primitive = null,
+            [ToolParam("World 'x,y,z'", Required = false)] string position = null,
+            [ToolParam("World Euler 'x,y,z'", Required = false)] string rotation = null,
+            [ToolParam("Local 'x,y,z'. A primitive under a parent defaults to 1,1,1.", Required = false)] string scale = null)
         {
             ObjectsHelper.ValidateFindMethod(find_method);
 
@@ -90,10 +88,10 @@ namespace KitWright.Editor.Tools.Builtins
                 : Response.Success($"Created GameObject '{name}'.", GameObjectSerializer.DescribeCreated(go));
         }
 
-        [Description("Delete a GameObject. Targets resolved through ObjectsHelper (instance id, name, path, tag, layer, component).")]
+        [Description("Delete a GameObject.")]
         public static object DeleteGameObject(
-            [ToolParam("Identifier of the GameObject to delete")] string target,
-            [ToolParam("How to resolve the target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject to delete")] string target,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -148,13 +146,13 @@ namespace KitWright.Editor.Tools.Builtins
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), name = go.name });
         }
 
-        [Description("Set position, rotation, and/or scale on a GameObject's transform.")]
+        [Description("Set a GameObject's position, rotation and/or scale.")]
         public static object SetTransform(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("Position as 'x,y,z'", Required = false)] string position = null,
-            [ToolParam("Euler rotation as 'x,y,z'", Required = false)] string rotation = null,
-            [ToolParam("Scale as 'x,y,z'", Required = false)] string scale = null,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam("World 'x,y,z'", Required = false)] string position = null,
+            [ToolParam("World Euler 'x,y,z'", Required = false)] string rotation = null,
+            [ToolParam("Local 'x,y,z'", Required = false)] string scale = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -247,13 +245,11 @@ namespace KitWright.Editor.Tools.Builtins
                 new { child = child.name, requestedParent = parent != null ? parent.name : null, currentParent = child.transform.parent != null ? child.transform.parent.name : null },
                 "Unity refused the change and left the hierarchy as it was; see the console for the reason.");
 
-        [Description("Add a component to a GameObject. Returns the new component's instanceId. component_type is a type name, or a " +
-                     "MonoBehaviour's script asset path ('Assets/Scripts/Player.cs'), whose class is read from the MonoScript so it may " +
-                     "be named differently from the file. A script that has not compiled yet answers SCRIPT_NOT_COMPILED: request_recompile, then retry.")]
+        [Description("Add a component to a GameObject. Returns its instanceId. SCRIPT_NOT_COMPILED: request_recompile, then retry.")]
         public static object AddComponent(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("Component type name (e.g. 'Rigidbody', 'BoxCollider', 'AudioSource') or script asset path ending in .cs")] string component_type,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam("Type name ('Rigidbody') or a MonoBehaviour's .cs asset path; the class may differ from the file name.")] string component_type,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -406,15 +402,14 @@ namespace KitWright.Editor.Tools.Builtins
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf });
         }
 
-        [Description("Find GameObjects by id/name/path/tag/layer/component. Returns full structured results so the agent can chain by_id calls. " +
-                     "A page cut short by max reports a next_cursor; pass it back as cursor for the rest instead of raising max and re-reading page one.")]
+        [Description("Find GameObjects by id, name, path, tag, layer or component. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static object FindGameObjects(
-            [ToolParam("Search query (id, name, path, tag name, layer name/index, or component type)")] string query,
-            [ToolParam("Search method: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include inactive objects", Required = false)] bool? include_inactive = null,
-            [ToolParam("Limit results to children of this GameObject identifier (used with find_method=by_*)", Required = false)] string in_parent = null,
-            [ToolParam("Maximum results to return (default 50)", Required = false)] int? max = null,
+            [ToolParam("Id, name, path, tag, layer name/index or component type")] string query,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("Default false.", Required = false)] bool? include_inactive = null,
+            [ToolParam("Search only under this GameObject", Required = false)] string in_parent = null,
+            [ToolParam("Page size. Default 50.", Required = false)] int? max = null,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
             var inactive = include_inactive == true;
@@ -451,9 +446,9 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Get full info on a GameObject: transform, components (with instance ids), active state, tag, layer.")]
         [ReadOnlyTool]
         public static object GetGameObjectInfo(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include immediate children list", Required = false)] bool? include_children = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("List immediate children. Default false.", Required = false)] bool? include_children = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method, searchInactive: true);
             if (go == null)

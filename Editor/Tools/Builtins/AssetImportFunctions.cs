@@ -15,15 +15,10 @@ namespace KitWright.Editor.Tools.Builtins
         // The default (non-platform-specific) texture platform key.
         private const string DefaultTexturePlatform = "DefaultTexturePlatform";
 
-        [Description("Read the import settings of an asset via its AssetImporter. " +
-                     "Understands TextureImporter (textureType, maxTextureSize, textureCompression, filterMode, wrapMode, " +
-                     "sRGBTexture, mipmapEnabled, isReadable, alphaSource + the DefaultTexturePlatform override format/maxTextureSize/overridden), " +
-                     "AudioImporter (defaultSampleSettings loadType/compressionFormat/quality/sampleRateSetting, forceToMono, preloadAudioData, loadInBackground), " +
-                     "and ModelImporter (globalScale, importBlendShapes, importCameras, importLights, meshCompression, isReadable, animationType, materialImportMode). " +
-                     "Any other importer type is reported by type name with a 'no typed reader' note.")]
+        [Description("Read an asset's main import settings: texture, audio or model. Other importers report only their type.")]
         [ReadOnlyTool]
         public static object GetAssetImportSettings(
-            [ToolParam("Project-relative asset path, e.g. 'Assets/Art/icon.png'")] string path)
+            [ToolParam("Asset path, e.g. 'Assets/Art/icon.png'")] string path)
         {
             try
             {

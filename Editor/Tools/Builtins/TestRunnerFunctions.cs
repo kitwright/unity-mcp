@@ -143,17 +143,13 @@ namespace KitWright.Editor.Tools.Builtins
             string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(
                 FileUtil.GetProjectRelativePath(fullPath), AssetPathToGUIDOptions.OnlyExistingAssets));
 
-        [Description("Get the status and results of a test run started by run_tests. While the run is still going, the call " +
-                     "waits up to wait_seconds for it to finish, then reports progress if it has not; " +
-                     "when finished, reports pass/fail/skip counts and details for failed tests. If no test-runner " +
-                     "callback has fired for a while, the response includes possiblyStuck=true with the current phase, " +
-                     "current test (when known), and a diagnostic hint. Runner start/transition uses a 30-second threshold; " +
-                     "a known in-progress test uses 120 seconds to avoid flagging ordinary long-running tests too early.")]
+        [Description("Get a run_tests run: progress, or pass/fail/skip counts and failed-test details. " +
+                     "possiblyStuck=true means the runner has been silent too long.")]
         [ReadOnlyTool]
         [ReplaySafeTool]
         public static async Task<object> GetTestJob(
-            [ToolParam("Job id returned by run_tests. Omit to query the most recent run.", Required = false)] string job_id = null,
-            [ToolParam("Seconds to wait for a running job to finish before answering (0-25, default 20). 0 answers at once.", Required = false)] int wait_seconds = 20)
+            [ToolParam("From run_tests. Default: the latest run.", Required = false)] string job_id = null,
+            [ToolParam("Wait for a running job: 0-25 seconds, default 20.", Required = false)] int wait_seconds = 20)
         {
             var job = LoadJob();
             if (job == null)

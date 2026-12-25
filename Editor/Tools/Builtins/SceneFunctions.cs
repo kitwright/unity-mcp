@@ -109,13 +109,13 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static string DisplayName(Scene s) => string.IsNullOrEmpty(s.path) ? s.name : s.path;
 
-        [Description("Open an existing scene by path. Modified scenes are saved first by default; pass discard_unsaved to drop them instead, or save_first=false to fail rather than write. " +
-                     "additive keeps the open scenes loaded (multi-scene editing) and replaces nothing, so it skips the unsaved-changes check; use set_active_scene to make it active.")]
+        [Description("Open a scene in Edit Mode. Modified scenes are saved first by default.")]
         public static string OpenScene(
-            [ToolParam("Path to the scene asset (e.g. 'Assets/Scenes/Main.unity')")] string path,
-            [ToolParam("Drop unsaved changes in the currently open scenes. Takes precedence over save_first.", Required = false)] bool discard_unsaved = false,
-            [ToolParam("Save modified open scenes before switching (default). A scene never saved to disk still fails, because saving it needs a modal file picker.", Required = false)] bool save_first = true,
-            [ToolParam("Open it next to the open scenes instead of replacing them. Default false.", Required = false)] bool additive = false)
+            [ToolParam("Scene asset path, e.g. 'Assets/Scenes/Main.unity'")] string path,
+            [ToolParam("Drop unsaved changes instead; overrides save_first. Default false.", Required = false)] bool discard_unsaved = false,
+            [ToolParam("Default true; false fails on unsaved changes. A never-saved scene fails either way.", Required = false)] bool save_first = true,
+            [ToolParam("Keep the open scenes loaded; skips the unsaved check. set_active_scene (extended profile) activates it. " +
+                       "Default false.", Required = false)] bool additive = false)
         {
             if (!System.IO.File.Exists(path))
                 return ToolResultFormatter.Error("SCENE_FILE_NOT_FOUND", new { path });

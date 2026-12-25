@@ -29,13 +29,12 @@ namespace KitWright.Editor.Tools.Builtins
             "Unity started compiling the script changes while playing (Script Changes While Playing recompiles them). " +
             "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
 
-        [Description("Force Unity to refresh and wait until script compilation is complete without blocking the editor thread. " +
-                     "Use this after editing scripts to ensure the latest code is active before entering Play Mode. " +
-                     "Returns compilation errors if any, or a success message.")]
+        [Description("Refresh and wait for script compilation; returns its errors or success. Use after editing scripts, " +
+                     "before Play Mode.")]
         [ReplaySafeTool]
         public static async Task<string> WaitForCompilation(
-            [ToolParam("Force a reimport/refresh before waiting", Required = false)] bool force_refresh = true,
-            [ToolParam("Maximum seconds to wait for compilation (5-120; a value outside that range is clamped)", Required = false)] int timeout_seconds = 30)
+            [ToolParam("Refresh assets first. Default true.", Required = false)] bool force_refresh = true,
+            [ToolParam("5-120, default 30.", Required = false)] int timeout_seconds = 30)
         {
             try
             {
@@ -257,17 +256,15 @@ namespace KitWright.Editor.Tools.Builtins
             return ("External changes were imported and script compilation finished successfully after domain reload.", MCPToolCallStatus.Success);
         }
 
-        [Description("Get the latest Unity script compilation errors from the most recent compilation cycle. " +
-                     "While Unity is compiling, the call waits up to wait_seconds for the compile to finish instead of answering 'try again'. " +
-                     "If a domain reload interrupts the call, the compile finished and the new code loaded: call it once more for the result. " +
-                     "A page cut short by max_entries reports a next_cursor to pass back as cursor for the rest.")]
+        [Description("Get the errors of the latest script compilation. If a domain reload interrupts the call, the compile " +
+                     "finished: call again. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         [ReplaySafeTool]
         public static async Task<string> GetCompilationErrors(
-            [ToolParam("Maximum number of issues to return", Required = false)] int max_entries = 50,
-            [ToolParam("Include warnings in addition to errors", Required = false)] bool include_warnings = false,
+            [ToolParam("Page size. Default 50.", Required = false)] int max_entries = 50,
+            [ToolParam("Default false.", Required = false)] bool include_warnings = false,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0,
-            [ToolParam("Seconds to wait for a running compile to finish before answering (0-30, default 20). 0 answers at once.", Required = false)] int wait_seconds = 20)
+            [ToolParam("Wait for a running compile: 0-30 seconds, default 20.", Required = false)] int wait_seconds = 20)
         {
             var compilationService = GetCompilationService();
             if (compilationService == null)

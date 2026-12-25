@@ -17,32 +17,16 @@ namespace KitWright.Editor.Tools.Builtins
         // PlayerSettings descends to ~1200 properties.
         private const int MaxDumpedProperties = 400;
 
-        [Description("Read project settings. Called with no argument, report a flat snapshot: QualitySettings (level names + " +
-                     "current level index/name), PlayerSettings (applicationIdentifier, productName, companyName, " +
-                     "Android/Standalone scripting backend, Android target/min SDK versions), and the active build target. " +
-                     "Each PlayerSettings read is guarded individually so one unavailable field (e.g. Android module not " +
-                     "installed) does not fail the whole call — unreadable fields are omitted from the data and listed in the " +
-                     "'failures' array.\n" +
-                     "Pass `singleton` instead to dump every serialized property of one Project Settings page, which is how you " +
-                     "discover the real field names (the Physics window's \"Layer Collision Matrix\" is 'm_LayerCollisionMatrix', " +
-                     "a 32-element array). Nested pages are descended, and each 'Name' is then the full property path you can " +
-                     "hand straight to FindProperty (e.g. 'm_QualitySettings.Array.data[0].shadowResolution'); 400 per call, " +
-                     "name_filter and cursor reach the rest. Pages by window: Physics 'PhysicsManager' (m_Gravity, " +
-                     "m_DefaultSolverIterations, m_BounceThreshold), Audio 'AudioManager' (m_Volume, 'Rolloff Scale', 'Doppler Factor'), " +
-                     "Time 'TimeManager' ('Fixed Timestep', 'Maximum Allowed Timestep', m_TimeScale), Quality 'QualitySettings' " +
-                     "(m_CurrentQuality, m_QualitySettings per level), Graphics 'GraphicsSettings' (m_CustomRenderPipeline), legacy " +
-                     "Input 'InputManager' (m_Axes), Tags and Layers 'TagManager'. This tool is read-only — hand the paths it " +
-                     "reports straight to set_project_settings to write them back.\n" +
-                     "Patching ProjectSettings/*.asset as text while the editor is open is picked up only if an " +
-                     "AssetDatabase.Refresh follows. Skip that and the file and the editor's in-memory copy of the page " +
-                     "disagree, and the in-memory one wins the next time Unity writes settings.")]
+        [Description("Read project settings. No argument: quality levels, app id, product and company names, scripting " +
+                     "backends, Android SDK versions and build target (unreadable ones in 'failures'). With singleton: that " +
+                     "page's serialized properties, 400 per call; each 'Name' is a path set_project_settings takes.")]
         [ReadOnlyTool]
         public static object GetProjectSettings(
-            [ToolParam("Optional settings singleton to dump in full: 'PhysicsManager', 'Physics2DSettings', 'QualitySettings', " +
-                       "'GraphicsSettings', 'TimeManager', 'AudioManager', 'InputManager', 'TagManager', 'PlayerSettings', " +
-                       "'MonoManager' (script execution order), 'NavMeshProjectSettings', 'EditorSettings', 'VFXManager', " +
-                       "'MemorySettings'. Omit for the flat summary.", Required = false)] string singleton = null,
-            [ToolParam("With singleton: comma-separated name substrings to keep", Required = false)] string name_filter = null,
+            [ToolParam("'PhysicsManager', 'Physics2DSettings', 'QualitySettings', 'GraphicsSettings', 'TimeManager', " +
+                       "'AudioManager', 'InputManager' (legacy), 'TagManager' (tags, layers), 'PlayerSettings', " +
+                       "'MonoManager' (script order), 'NavMeshProjectSettings', 'EditorSettings', 'VFXManager', " +
+                       "'MemorySettings'. Default: the summary.", Required = false)] string singleton = null,
+            [ToolParam("With singleton: comma-separated name substrings", Required = false)] string name_filter = null,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
             if (!string.IsNullOrWhiteSpace(singleton))
@@ -83,25 +67,15 @@ namespace KitWright.Editor.Tools.Builtins
                 result);
         }
 
-        [Description("Write project settings: apply a propertyPath→value map to one Project Settings page. " +
-                     "Call get_project_settings with the same `singleton` first — every 'Name' it reports is a path you " +
-                     "can pass here verbatim ('m_Gravity', 'm_LayerCollisionMatrix.Array.data[8]'). Fields are applied " +
-                     "independently and reported one by one, so a bad path does not sink the rest of the call.\n" +
-                     "The Physics page's layer collision matrix is 'm_LayerCollisionMatrix', 32 masks where bit b of " +
-                     "entry a means 'layer a collides with layer b' — Unity keeps it symmetric, so clear or set both " +
-                     "entry a bit b and entry b bit a.\n" +
-                     "Writes go through SerializedObject and are flushed with AssetDatabase.SaveAssets, so the editor's " +
-                     "copy of the page and the file on disk move together. That save also writes any other asset with unsaved " +
-                     "changes, and does not run when no field was applied. Patching ProjectSettings/*.asset as text " +
-                     "instead is picked up only if an AssetDatabase.Refresh follows; without one the editor keeps its " +
-                     "own copy and overwrites the edit the next time Unity writes settings.\n" +
-                     "dry_run=true writes nothing: it reports each path's current and requested value, and lists the paths " +
-                     "the page does not have (a value of the wrong type is caught only by the real write).")]
+        [Description("Write properties of one Project Settings page, each applied and reported on its own. Get the paths from " +
+                     "get_project_settings. In 'm_LayerCollisionMatrix' (32 masks, bit b of entry a = layers a and b collide) " +
+                     "change both a/b and b/a. Saving also writes every other unsaved asset. A text edit of " +
+                     "ProjectSettings/*.asset is overwritten unless AssetDatabase.Refresh follows.")]
         public static object SetProjectSettings(
-            [ToolParam("Settings singleton to write — the same names get_project_settings accepts ('PhysicsManager', " +
-                       "'TimeManager', 'QualitySettings', 'GraphicsSettings', ...).")] string singleton,
-            [ToolParam("JSON object of propertyPath→value pairs, e.g. {\"m_Gravity\": {\"x\": 0, \"y\": -20, \"z\": 0}}")] string properties,
-            [ToolParam("Report what would change without writing anything", Required = false)] bool dry_run = false)
+            [ToolParam("Page name, as in get_project_settings")] string singleton,
+            [ToolParam("JSON object of path→value, e.g. {\"m_Gravity\": {\"x\": 0, \"y\": -20, \"z\": 0}}")] string properties,
+            [ToolParam("Default false. true writes nothing: shows current and requested values and missing paths (not " +
+                       "wrong value types).", Required = false)] bool dry_run = false)
         {
             if (string.IsNullOrWhiteSpace(properties))
                 return Response.Error("PROPERTIES_REQUIRED");

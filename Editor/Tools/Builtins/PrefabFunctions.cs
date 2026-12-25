@@ -14,12 +14,11 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const string FailedHint = "Unity logs the reason in the Console: call get_console_logs.";
 
-        [Description("Create a prefab from a GameObject in the scene. Refuses to replace an existing prefab unless overwrite=true. " +
-                     "A GameObject that is already a prefab instance is saved as a Variant of its source, and the reply says so.")]
+        [Description("Save a scene GameObject as a prefab. A prefab instance is saved as a Variant of its source.")]
         public static object CreatePrefab(
-            [ToolParam("GameObject name, hierarchy path, or instance ID. Finds inactive objects too.")] string game_object_name,
-            [ToolParam("Folder to save into, or a full path ending in .prefab. Default: the authoring root if set, else 'Assets/Prefabs/'", Required = false)] string save_path = null,
-            [ToolParam("Replace a prefab that already exists at that path", Required = false)] bool overwrite = false)
+            [ToolParam("Name, path or instance id; inactive included")] string game_object_name,
+            [ToolParam("Folder or full .prefab path. Default: the authoring root if set, else 'Assets/Prefabs/'.", Required = false)] string save_path = null,
+            [ToolParam("Replace an existing prefab. Default false.", Required = false)] bool overwrite = false)
         {
             var go = ObjectsHelper.FindTarget(game_object_name);
             if (go == null)
@@ -127,13 +126,11 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Unpacked prefab '{go.name}' ({requested})");
         }
 
-        [Description("Open a prefab asset in Prefab Mode (an isolated prefab stage) for editing its contents directly, " +
-                     "without instantiating it into a scene. While the stage is open, hierarchy/component tools and " +
-                     "execute_code operate on the prefab contents. Persist edits with save_prefab_stage, then " +
-                     "close_prefab_stage when done. Another open stage is saved first; one marked as having unsaved " +
-                     "changes is refused.")]
+        [Description("Open a prefab in Prefab Mode; hierarchy, component and execute_code calls then act on its contents. " +
+                     "Then save_prefab_stage and close_prefab_stage. Another open stage is saved first, but refused if it " +
+                     "has unsaved changes.")]
         public static object OpenPrefabStage(
-            [ToolParam("Path to the prefab asset (e.g. 'Assets/Prefabs/Item.prefab')")] string prefab_path)
+            [ToolParam("e.g. 'Assets/Prefabs/Item.prefab'")] string prefab_path)
         {
             if (string.IsNullOrEmpty(prefab_path))
                 return Response.Error("INVALID_ARGUMENT", new { prefab_path });
@@ -225,12 +222,10 @@ namespace KitWright.Editor.Tools.Builtins
             typeof(UnityEditor.SceneManagement.PrefabStage).GetProperty("autoSave",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
-        [Description("Close the currently open prefab stage and return to the main stage. By default the stage is saved " +
-                     "back to the asset first; if you only read it, pass save=false. save=false DISCARDS unsaved edits " +
-                     "(with Prefab Mode's Auto Save on, earlier edits are already in the asset and stay; the answer says so). " +
-                     "Never shows a save dialog.")]
+        [Description("Close the prefab stage, without any save dialog.")]
         public static object ClosePrefabStage(
-            [ToolParam("Save the stage to its asset before closing (false discards unsaved edits)", Required = false)] bool save = true)
+            [ToolParam("Default true. false discards unsaved edits (those Prefab Mode's Auto Save already wrote stay).",
+                Required = false)] bool save = true)
         {
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
             if (stage == null)

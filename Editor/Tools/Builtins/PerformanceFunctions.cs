@@ -15,14 +15,11 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Profiling")]
     internal static class PerformanceFunctions
     {
-        [Description("Get a lightweight performance snapshot of the current Unity session. " +
-                     "Returns frame timing, memory usage, scene scale, and a few high-signal rendering counts. " +
-                     "Frame timing comes from FrameTimingManager (no profiler_start needed), averaged over sample_frames recent frames. " +
-                     "Useful as a first pass before deeper profiling.")]
+        [Description("Snapshot frame timing, memory, rendering counts and scene scale. No profiler needed.")]
         [ReadOnlyTool]
         public static string GetPerformanceSnapshot(
-            [ToolParam("Include scene object and renderer counts", Required = false)] bool include_scene_counts = true,
-            [ToolParam("Number of recent frames to sample and average for the frame timing (1-30)", Required = false)] int sample_frames = 30)
+            [ToolParam("Scene object and renderer counts. Default true.", Required = false)] bool include_scene_counts = true,
+            [ToolParam("Recent frames averaged for timing, 1-30, default 30.", Required = false)] int sample_frames = 30)
         {
             try
             {
@@ -70,12 +67,11 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Analyze the current scene for common performance hotspots. " +
-                     "Summarizes scene complexity and lists the heaviest objects by triangle count, material count, and component count.")]
+        [Description("Summarize scene complexity, warnings and the heaviest objects (triangles, materials, components).")]
         [ReadOnlyTool]
         public static string AnalyzeSceneComplexity(
-            [ToolParam("Number of heaviest objects to return", Required = false)] int top_n = 10,
-            [ToolParam("Include inactive objects in the analysis", Required = false)] bool include_inactive = true)
+            [ToolParam("Heaviest objects listed, 1-25, default 10.", Required = false)] int top_n = 10,
+            [ToolParam("Default true.", Required = false)] bool include_inactive = true)
         {
             try
             {

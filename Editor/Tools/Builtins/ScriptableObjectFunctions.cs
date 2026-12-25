@@ -17,14 +17,13 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Asset")]
     internal static class ScriptableObjectFunctions
     {
-        [Description("Get all serialized properties of a ScriptableObject asset, including [SerializeField] private fields. " +
-                     "Works on any .asset file whose main object derives from ScriptableObject.")]
+        [Description("Get a ScriptableObject asset's serialized properties, private [SerializeField] ones included.")]
         [ReadOnlyTool]
         public static object GetScriptableObject(
-            [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path,
-            [ToolParam("Comma-separated name substrings to keep (case-insensitive). Empty = every property.", Required = false)] string name_filter = null,
-            [ToolParam("Also return nested and array/list element properties, named by full path (e.g. 'waves.Array.data[0].count').", Required = false)] bool descend = false,
-            [ToolParam("Stop after this many properties (1-5000).", Required = false)] int max_properties = 400,
+            [ToolParam("e.g. 'Assets/Configs/GameConfig.asset'")] string asset_path,
+            [ToolParam("Comma-separated name substrings, any case. Default: all.", Required = false)] string name_filter = null,
+            [ToolParam("Also nested and array elements, by full path. Default false.", Required = false)] bool descend = false,
+            [ToolParam("1-5000, default 400.", Required = false)] int max_properties = 400,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
             var resolved = LoadScriptableObject(ref asset_path);
@@ -40,13 +39,12 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        [Description("Set one or more serialized properties on a ScriptableObject asset and save it. " +
-                     "Pass `properties` as a JSON object: {\"maxHealth\": 100, \"displayName\": \"Boss\", \"icon\": {\"assetPath\": \"Assets/...\"}}. " +
-                     "A struct takes an object of its fields (omitted ones keep their value; a new array element starts as a copy of the last); " +
-                     "'waves.Array.data[0].count' writes one element. Returns per-field success. Changes are Undo-able and persisted to disk.")]
+        [Description("Set properties on a ScriptableObject asset and save it (Undo-able). Returns per-field success.")]
         public static object SetScriptableObjectProperties(
-            [ToolParam("Asset path (e.g. 'Assets/Configs/GameConfig.asset')")] string asset_path,
-            [ToolParam("JSON object of property→value pairs")] string properties)
+            [ToolParam("e.g. 'Assets/Configs/GameConfig.asset'")] string asset_path,
+            [ToolParam("JSON object, e.g. {\"maxHealth\": 100, \"icon\": {\"assetPath\": \"Assets/...\"}}. A struct takes an object " +
+                       "of its fields (omitted ones keep their value; a new array element copies the last); " +
+                       "'waves.Array.data[0].count' writes one element.")] string properties)
         {
             if (string.IsNullOrWhiteSpace(properties))
                 return Response.Error("PROPERTIES_REQUIRED");

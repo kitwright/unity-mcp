@@ -13,12 +13,11 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("MCP")]
     internal static class ToolExposureFunctions
     {
-        [Description("Switch the listed tool set to reach a hidden tool: minimal, core (default), extended (most tools) " +
-                     "or full (also terrain, profiler, addressables, asmdef, navmesh, lighting, timeline). Clients are " +
-                     "notified, nothing restarts. The choice persists for later sessions, so switch back to the result's " +
-                     "'previous' when done. Not an access control: restrict a tool through the client's tool-approval prompt.")]
+        [Description("Change the listed tool set to reach a hidden tool. It persists across sessions, so switch back to the " +
+                     "result's 'previous'. Not an access control.")]
         public static object SetToolProfile(
-            [ToolParam("Profile to expose: minimal, core, extended or full")] string profile)
+            [ToolParam("minimal, core (default), extended (most tools) or full (also terrain, profiler, addressables, asmdef, " +
+                       "navmesh, lighting, timeline)")] string profile)
         {
             if (string.IsNullOrWhiteSpace(profile))
                 return Response.Error("EMPTY_PROFILE", new { valid = MCPToolExportPolicy.AllProfiles });

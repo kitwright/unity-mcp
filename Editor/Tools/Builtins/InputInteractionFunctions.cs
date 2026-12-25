@@ -18,12 +18,13 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("InputSimulation")]
     internal static class InputInteractionFunctions
     {
-        [Description("Simulate a mouse click at a screen position in Play Mode. Coordinates are in screen pixels with 0,0 at the bottom-left, not capture_game_view image pixels (pass image_width for those). Works without the Input System by dispatching UI and physics events.")]
+        [Description("Click in Play Mode by dispatching UI and physics events (no Input System needed). Screen pixels, origin " +
+                     "bottom-left; for capture_game_view image pixels pass image_width.")]
         [ReadOnlyTool]
         public static string SimulateMouseClick(
-            [ToolParam("Screen X coordinate in pixels")] int x,
-            [ToolParam("Screen Y coordinate in pixels")] int y,
-            [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
+            [ToolParam("Screen X")] int x,
+            [ToolParam("Screen Y")] int y,
+            [ToolParam("left (default), right or middle", Required = false)] string button = "left",
             [ToolParam(ImageWidthText, Required = false)] int image_width = 0)
         {
             if (!EditorApplication.isPlaying)
