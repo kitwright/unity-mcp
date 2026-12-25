@@ -581,7 +581,10 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
             }
 
-            if (parent.GetComponentInParent<Canvas>(true) == null)
+            // A UI prefab is usually edited without a Canvas of its own; it gets one where it is used.
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (parent.GetComponentInParent<Canvas>(true) == null &&
+                (stage == null || !stage.IsPartOfPrefabContents(parent.gameObject)))
             {
                 error = ToolResultFormatter.Error("NOT_UNDER_CANVAS", new { parent_name = name },
                     "A UI element only renders under a Canvas: pass a Canvas or a UI element inside one as parent_name" +
