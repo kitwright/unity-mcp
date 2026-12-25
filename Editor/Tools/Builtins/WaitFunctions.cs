@@ -31,6 +31,10 @@ namespace KitWright.Editor.Tools.Builtins
             public int IntervalMs;
             public bool TolerateMissing;
             public bool PauseOnMet;
+            // What an earlier poll found, so that later ones do not search for it again.
+            public GameObject Found;
+            public Type StaticType;
+            public int MemberStart;
         }
 
         private sealed class WaitJob
@@ -216,7 +220,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (spec.Target != null)
             {
-                current = ObjectsHelper.FindTarget(spec.Target);
+                current = spec.Found = Retarget(spec.Found, spec.Target);
                 if (current == null)
                 {
                     missing = true;
@@ -245,10 +249,16 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
             {
-                var split = segments.Length - 1;
-                for (; split >= 1 && staticType == null; split--)
-                    staticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _);
+                // A prefix that names no type costs a scan of every type name, so a found type is kept.
+                if (spec.StaticType == null)
+                {
+                    var split = segments.Length - 1;
+                    for (; split >= 1 && spec.StaticType == null; split--)
+                        spec.StaticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _);
+                    spec.MemberStart = split + 1;
+                }
 
+                staticType = spec.StaticType;
                 if (staticType == null)
                 {
                     missing = true;
@@ -256,7 +266,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return false;
                 }
 
-                segments = segments.Skip(split + 1).ToArray();
+                segments = segments.Skip(spec.MemberStart).ToArray();
                 current = null;
             }
 
@@ -302,6 +312,11 @@ namespace KitWright.Editor.Tools.Builtins
             value = current is UnityEngine.Object destroyed && destroyed == null ? null : current;
             return true;
         }
+
+        // Finding by name walks every GameObject in memory, too much for ten polls a second. An object that was
+        // destroyed, switched off or renamed (pooling does all three) is searched for again.
+        internal static GameObject Retarget(GameObject found, string target) =>
+            found != null && found.activeInHierarchy && found.name == target ? found : ObjectsHelper.FindTarget(target);
 
         private static Component FindComponent(GameObject go, string name) =>
             go.GetComponents<Component>().FirstOrDefault(c => c != null &&

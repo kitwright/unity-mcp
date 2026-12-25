@@ -130,6 +130,30 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void WaitFor_KeepsTheTargetItFoundUntilItStopsBeingThatObject()
+        {
+            var first = new GameObject("KwWaitTarget");
+            GameObject second = null;
+            try
+            {
+                Assert.AreSame(first, WaitFunctions.Retarget(null, "KwWaitTarget"));
+                // A search by name would now find two; the object already found needs none.
+                second = new GameObject("KwWaitTarget");
+                Assert.AreSame(first, WaitFunctions.Retarget(first, "KwWaitTarget"));
+
+                Object.DestroyImmediate(first);
+                Assert.AreSame(second, WaitFunctions.Retarget(first, "KwWaitTarget"));
+            }
+            finally
+            {
+                if (first != null)
+                    Object.DestroyImmediate(first);
+                if (second != null)
+                    Object.DestroyImmediate(second);
+            }
+        }
+
+        [Test]
         public void Build_ValidatesBeforeQueueing_AndNeedsConfirm()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
