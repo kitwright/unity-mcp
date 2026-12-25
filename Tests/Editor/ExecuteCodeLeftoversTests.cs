@@ -358,6 +358,17 @@ public class Snippet : IKitWrightCommand
             Assert.IsInstanceOf<TimeoutException>(spinning.Result);
         }
 
+        [UnityTest]
+        public IEnumerator AnEditorOnlyBlock_IsCompiled()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "#if UNITY_EDITOR\nreturn \"editor\";\n#endif", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("editor", (string)answer["data"]["result"], answer.ToString());
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;

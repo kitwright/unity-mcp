@@ -460,6 +460,8 @@ namespace KitWright.Editor.Tools.Scripting
             sb.AppendLine("-optimize-");
             sb.AppendLine("-debug-");
             sb.AppendLine("-unsafe-");
+            // Without these a snippet's #if UNITY_EDITOR block is silently left out.
+            sb.AppendLine("-define:" + string.Join(";", UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines));
             // Assembly-unification notes from ~450 mixed netstandard/Mono references; Unity's own rsp mutes them too.
             sb.AppendLine("-nowarn:1701,1702");
             sb.AppendLine("-out:" + QuoteResponseFileValue(outputPath));

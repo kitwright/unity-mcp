@@ -42,6 +42,7 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static RoslynApi _api;
         private static string _disabledReason;
+        private static string[] _defines;
         private const int MainThreadTimeoutSeconds = 15;
 
         private static volatile bool _warm;
@@ -106,6 +107,7 @@ namespace KitWright.Editor.Tools.Scripting
 
             var directory = DefaultRoslynDirectory();
             var paths = ReferencePaths();
+            _defines = UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines;
             Task.Run(() =>
             {
                 lock (Gate)
@@ -266,7 +268,8 @@ namespace KitWright.Editor.Tools.Scripting
                                  m.GetParameters()[1].ParameterType == parseOptionsType);
                 // Preview matches csc's -langversion:preview, so the C# 9 that Roslyn 3.7 knows compiles here.
                 api._parseOptions = Invoke(parseOptionsType.GetConstructors().Single(c => c.GetParameters().Length == 4), null,
-                    ("languageVersion", Enum.Parse(csharp.GetType("Microsoft.CodeAnalysis.CSharp.LanguageVersion", true), "Preview")));
+                    ("languageVersion", Enum.Parse(csharp.GetType("Microsoft.CodeAnalysis.CSharp.LanguageVersion", true), "Preview")),
+                    ("preprocessorSymbols", _defines));
 
                 var referenceType = core.GetType("Microsoft.CodeAnalysis.MetadataReference", true);
                 api._createReference = referenceType.GetMethods().Single(m => m.Name == "CreateFromFile");
