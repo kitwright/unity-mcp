@@ -218,6 +218,16 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(repaired), "the last patch of an assembly holds all its edits");
         }
 
+        // The server never sees a file: package: its pending script must not ride on another assembly's patch.
+        [Test]
+        public void EngineOutcomes_APendingAssemblyWithNoVerdictIsNotPatched()
+        {
+            var patched = Outcomes(("A", "applied", 1));
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(patched, new[] { "a" }));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(patched, new[] { "A", "Unseen" }));
+        }
+
         [Test]
         public void EngineOutcomes_FromBeforeUnityCompiledTheAssemblyDoNotCount()
         {

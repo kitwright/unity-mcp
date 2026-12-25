@@ -62,11 +62,15 @@ namespace KitWright.Editor.Interop
         }
 
         // Anything the engine could not put into the running code means the code and the file differ until Unity compiles.
-        internal static PatchResult Classify(JArray outcomes)
+        internal static PatchResult Classify(JArray outcomes, IEnumerable<string> staleAssemblies = null)
         {
             if (outcomes.Any(o => (string)o["verdict"] == "compile_error"))
                 return PatchResult.CompileError;
-            return outcomes.Any(NeedsRecompile) ? PatchResult.NeedsRecompile : PatchResult.Patched;
+            // The server does not see every folder (a file: package, a linked one): an assembly with a pending script
+            // and no verdict is not patched, whatever the verdicts of the others say.
+            var unseen = staleAssemblies != null && staleAssemblies.Any(assembly =>
+                !outcomes.Any(o => string.Equals((string)o["assembly"], assembly, StringComparison.OrdinalIgnoreCase)));
+            return unseen || outcomes.Any(NeedsRecompile) ? PatchResult.NeedsRecompile : PatchResult.Patched;
         }
 
         // The engine knows which partial patches only miss async calls and coroutines already running.

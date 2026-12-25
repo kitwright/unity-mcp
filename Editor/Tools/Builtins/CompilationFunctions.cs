@@ -393,7 +393,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var (verdicts, details) = Interop.KitWrightEngine.Summarize(outcomes);
-            switch (Interop.KitWrightEngine.Classify(outcomes))
+            switch (Interop.KitWrightEngine.Classify(outcomes, state.StaleAssemblies.Keys))
             {
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
