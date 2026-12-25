@@ -5,10 +5,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
@@ -54,9 +54,9 @@ namespace KitWright.Editor.MCP.Server
         {
             return new List<Dictionary<string, object>>
             {
-                CreateResourceTemplate("unity://scene/object/{name}", "Scene Object", "Inspect a scene object by name."),
+                CreateResourceTemplate("unity://scene/object/{name}", "Scene Object", "Inspect a scene object by name, path or instance id."),
                 CreateResourceTemplate("unity://asset/path/{asset_path}", "Asset By Path", "Read a script or text asset by project path."),
-                CreateResourceTemplate("unity://component/gameobject/{name}/component/{type}", "Component Details", "Inspect a component on a GameObject.")
+                CreateResourceTemplate("unity://component/gameobject/{name}/component/{type}", "Component Details", "Inspect a component on a GameObject, given by name, path or instance id.")
             };
         }
 
@@ -126,10 +126,7 @@ namespace KitWright.Editor.MCP.Server
             }
 
             if (uri.StartsWith("unity://scene/object/", StringComparison.OrdinalIgnoreCase))
-            {
-                var name = Uri.UnescapeDataString(uri.Substring("unity://scene/object/".Length));
-                return BuildSceneObjectSummary(name) ?? "Scene object not found: " + name;
-            }
+                return BuildSceneObjectSummary(Uri.UnescapeDataString(uri.Substring("unity://scene/object/".Length)));
 
             if (uri.StartsWith("unity://asset/path/", StringComparison.OrdinalIgnoreCase))
             {
@@ -144,10 +141,7 @@ namespace KitWright.Editor.MCP.Server
                 if (split.Length != 2)
                     return "Invalid component resource URI.";
 
-                var gameObjectName = Uri.UnescapeDataString(split[0]);
-                var componentType = Uri.UnescapeDataString(split[1]);
-                return BuildComponentSummary(gameObjectName, componentType) ??
-                       "Component not found: " + gameObjectName + " / " + componentType;
+                return BuildComponentSummary(Uri.UnescapeDataString(split[0]), Uri.UnescapeDataString(split[1]));
             }
 
             return "Resource not found: " + uri;
@@ -292,22 +286,23 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString().Trim();
         }
 
-        private static string BuildSceneObjectSummary(string objectName)
+        private static string BuildSceneObjectSummary(string target)
         {
-            var scene = EditorSceneManager.GetActiveScene();
-            if (!scene.IsValid())
-                return null;
-
-            var roots = scene.GetRootGameObjects();
-            for (int i = 0; i < roots.Length; i++)
+            try
             {
-                var match = FindTransformByName(roots[i].transform, objectName);
-                if (match != null)
-                    return BuildSceneObjectSummary(match);
+                var gameObject = ObjectsHelper.FindObject(target, searchInactive: true);
+                return gameObject != null
+                    ? BuildSceneObjectSummary(gameObject.transform)
+                    : $"Scene object not found: {target}\n{ObjectsHelper.NotFoundText("name", target)}";
             }
-
-            return null;
+            catch (AmbiguousTargetException ex)
+            {
+                return DescribeNamesakes(ex);
+            }
         }
+
+        private static string DescribeNamesakes(AmbiguousTargetException ex) =>
+            $"{ex.Message} Read it by path or id: {JsonConvert.SerializeObject(ex.Candidates)}";
 
         private static string BuildSceneObjectSummary(Transform node)
         {
@@ -323,32 +318,19 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString().Trim();
         }
 
-        private static string BuildComponentSummary(string gameObjectName, string componentType)
+        private static string BuildComponentSummary(string target, string componentType)
         {
-            var scene = EditorSceneManager.GetActiveScene();
-            if (!scene.IsValid())
-                return null;
-
-            var roots = scene.GetRootGameObjects();
-            for (int i = 0; i < roots.Length; i++)
+            try
             {
-                var match = FindTransformByName(roots[i].transform, gameObjectName);
-                if (match == null)
-                    continue;
-
-                var components = match.GetComponents<Component>();
-                for (int j = 0; j < components.Length; j++)
-                {
-                    var component = components[j];
-                    if (component == null)
-                        continue;
-
-                    if (string.Equals(component.GetType().Name, componentType, StringComparison.OrdinalIgnoreCase))
-                        return BuildComponentSummary(match.gameObject, component);
-                }
+                var resolved = ComponentPropertyFunctions.ResolveComponent(target, componentType, null, null);
+                return resolved.Component != null
+                    ? BuildComponentSummary(resolved.Component.gameObject, resolved.Component)
+                    : $"Component not found: {target} / {componentType}\n{JsonConvert.SerializeObject(resolved.Error)}";
             }
-
-            return null;
+            catch (AmbiguousTargetException ex)
+            {
+                return DescribeNamesakes(ex);
+            }
         }
 
         private static string BuildComponentSummary(GameObject gameObject, Component component)
@@ -389,24 +371,6 @@ namespace KitWright.Editor.MCP.Server
             }
 
             return names.Count > 0 ? string.Join(", ", names) : "(none)";
-        }
-
-        private static Transform FindTransformByName(Transform current, string objectName)
-        {
-            if (current == null)
-                return null;
-
-            if (string.Equals(current.name, objectName, StringComparison.OrdinalIgnoreCase))
-                return current;
-
-            for (int i = 0; i < current.childCount; i++)
-            {
-                var match = FindTransformByName(current.GetChild(i), objectName);
-                if (match != null)
-                    return match;
-            }
-
-            return null;
         }
 
         private static Dictionary<string, object> CreateResource(string uri, string name, string description)

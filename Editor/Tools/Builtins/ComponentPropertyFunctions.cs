@@ -157,13 +157,13 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
-        private struct ResolvedComponent
+        internal struct ResolvedComponent
         {
             public Component Component;
             public object Error;
         }
 
-        private static ResolvedComponent ResolveComponent(string target, string componentName, string componentInstanceId, string findMethod)
+        internal static ResolvedComponent ResolveComponent(string target, string componentName, string componentInstanceId, string findMethod)
         {
             // Direct component instanceId path (preferred when GameObject has multiple of same type)
             if (!string.IsNullOrEmpty(componentInstanceId))

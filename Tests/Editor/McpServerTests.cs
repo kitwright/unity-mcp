@@ -13,6 +13,7 @@ using KitWright.Editor.Threading;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
+using UnityEditor.SceneManagement;
 
 namespace KitWright.Editor.Tests
 {
@@ -101,6 +102,105 @@ namespace KitWright.Editor.Tests
         {
             var contents = (List<object>)provider.ReadResource(uri)["contents"];
             return (string)((Dictionary<string, object>)contents[0])["text"];
+        }
+
+        [Test]
+        public void SceneObjectResource_TakesNameIdAndPathAndListsNamesakes()
+        {
+            var leaf = "kw-res-leaf-" + Guid.NewGuid().ToString("N");
+            var first = new UnityEngine.GameObject("kw-res-first");
+            var second = new UnityEngine.GameObject("kw-res-second");
+            var one = new UnityEngine.GameObject(leaf);
+            var two = new UnityEngine.GameObject(leaf);
+            one.transform.SetParent(first.transform);
+            two.transform.SetParent(second.transform);
+            two.SetActive(false);
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    string Object(string target) => ReadText(provider, "unity://scene/object/" + target);
+
+                    Assert.That(Object("kw-res-second"), Does.Contain("Path: kw-res-second"));
+                    Assert.That(Object("kw-res-second/" + leaf), Does.Contain("Path: kw-res-second/" + leaf).And.Contain("Active: False"));
+                    Assert.That(Object("kw-res-second%2F" + leaf), Does.Contain("Path: kw-res-second/" + leaf));
+                    Assert.That(Object(Tools.Helpers.ObjectIdCodec.GetSerializableId(two)), Does.Contain("Path: kw-res-second/" + leaf));
+
+                    var shared = Object(leaf);
+                    Assert.That(shared, Does.Contain("kw-res-first/" + leaf).And.Contain("kw-res-second/" + leaf));
+                    Assert.That(shared, Does.Not.Contain("Position:"), "one of two namesakes must not be passed off as the one asked for");
+
+                    Assert.That(Object(leaf.ToUpperInvariant()), Does.Contain("not found").And.Contain("kw-res-first/" + leaf));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(first);
+                UnityEngine.Object.DestroyImmediate(second);
+            }
+        }
+
+        [Test]
+        public void ComponentResource_TakesTheFullTypeNameAndSaysWhatTheObjectHas()
+        {
+            var name = "kw-res-comp-" + Guid.NewGuid().ToString("N");
+            var parent = new UnityEngine.GameObject(name + "-parent");
+            var bare = new UnityEngine.GameObject(name);
+            var lit = new UnityEngine.GameObject(name, typeof(UnityEngine.Light));
+            bare.transform.SetParent(parent.transform);
+            lit.transform.SetParent(parent.transform);
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    string Component(string target, string type) =>
+                        ReadText(provider, "unity://component/gameobject/" + target + "/component/" + type);
+
+                    Assert.That(Component(parent.name, "UnityEngine.Transform"), Does.Contain("m_LocalPosition = "));
+                    Assert.That(Component(parent.name, "transform"), Does.Contain("m_LocalPosition = "));
+                    Assert.That(Component(parent.name, "Light"), Does.Contain("Component not found").And.Contain("Transform"));
+                    Assert.That(Component(name, "Light"), Does.Contain("matched 2 GameObjects"));
+
+                    lit.name = name + "-lit";
+                    Assert.That(Component(parent.name + "/" + lit.name, "Light"), Does.Contain("m_Intensity = "));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
+        public void SceneObjectResource_SeesEveryLoadedScene()
+        {
+            if (!UnityEngine.Application.isBatchMode)
+                Assert.Ignore("Replaces the open scenes, so it runs in batch mode only.");
+
+            var folder = "Assets/__KitWrightResourceScenes_" + Guid.NewGuid().ToString("N");
+            UnityEditor.AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var primary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Assert.IsTrue(EditorSceneManager.SaveScene(primary, folder + "/Primary.unity"));
+                var extra = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                UnityEngine.SceneManagement.SceneManager.SetActiveScene(primary);
+                var elsewhere = new UnityEngine.GameObject("kw-res-elsewhere");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(elsewhere, extra);
+
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    Assert.That(ReadText(provider, "unity://scene/object/kw-res-elsewhere"), Does.Contain("Path: kw-res-elsewhere"));
+                    Assert.That(ReadText(provider, "unity://component/gameobject/kw-res-elsewhere/component/Transform"),
+                        Does.Contain("m_LocalPosition = "));
+                }
+            }
+            finally
+            {
+                HierarchyFunctionsTests.SettleDirtyScenes(folder);
+                EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
+            }
         }
 
         // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
