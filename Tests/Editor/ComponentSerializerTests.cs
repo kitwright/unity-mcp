@@ -1093,12 +1093,6 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(asset);
             }
         }
-    }
-
-    internal sealed class ScriptableObjectReadProbe : ScriptableObject
-    {
-        public int number;
-        public string label;
 
         [Test]
         public void WriteProperties_TakesAColorStringForAPropertyName()
@@ -1120,5 +1114,11 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+    }
+
+    internal sealed class ScriptableObjectReadProbe : ScriptableObject
+    {
+        public int number;
+        public string label;
     }
 }
