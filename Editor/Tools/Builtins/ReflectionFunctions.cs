@@ -19,8 +19,9 @@ namespace KitWright.Editor.Tools.Builtins
         internal const BindingFlags DeclaredMembers =
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
+        // FlattenHierarchy, or a base class's statics (GameObject.Instantiate) are never returned.
         internal const BindingFlags InheritedMembers =
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy;
 
         private const int MaxCandidates = 10;
         private const int MaxSearchResults = 25;

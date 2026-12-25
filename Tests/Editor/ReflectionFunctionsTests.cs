@@ -219,6 +219,8 @@ namespace KitWright.Editor.Tests
 
             Assert.IsNotEmpty(ReflectionFunctions.Signatures(
                 typeof(Rigidbody), "GetComponent", ReflectionFunctions.InheritedMembers));
+            Assert.IsNotEmpty(ReflectionFunctions.Signatures(
+                typeof(GameObject), "Instantiate", ReflectionFunctions.InheritedMembers), "a base class's static");
         }
 
         [Test]
