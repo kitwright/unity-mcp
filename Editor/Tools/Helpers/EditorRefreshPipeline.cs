@@ -218,7 +218,8 @@ namespace KitWright.Editor.Tools.Helpers
             IEnumerable<ScriptCompilationArtifact> artifacts,
             IEnumerable<string> projectScriptFiles,
             TimeSpan timestampTolerance,
-            Dictionary<string, DateTime> beeOutputTimes = null)
+            Dictionary<string, DateTime> beeOutputTimes = null,
+            Func<string, bool> isPending = null)
         {
             var state = new ScriptChangeState();
             var knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -266,7 +267,8 @@ namespace KitWright.Editor.Tools.Helpers
                     continue;
 
                 var writeTime = File.GetLastWriteTimeUtc(normalizedScript);
-                if (newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance)
+                if ((newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance) &&
+                    (isPending == null || isPending(normalizedScript)))
                     state.AddUnknownProjectScript(normalizedScript, writeTime);
             }
 
@@ -330,7 +332,8 @@ namespace KitWright.Editor.Tools.Helpers
                    "predates them. Call request_recompile first.\n" + report;
         }
 
-        internal static ScriptChangeState CaptureScriptChangeState(bool scanForUnknownProjectScripts)
+        internal static ScriptChangeState CaptureScriptChangeState(
+            bool scanForUnknownProjectScripts, Func<string, bool> isPending = null)
         {
             try
             {
@@ -341,7 +344,7 @@ namespace KitWright.Editor.Tools.Helpers
                     : Enumerable.Empty<string>();
 
                 return AnalyzeScriptChangeState(
-                    CaptureAssemblyProjection(), projectScripts, TimestampTolerance, CaptureBeeOutputTimes());
+                    CaptureAssemblyProjection(), projectScripts, TimestampTolerance, CaptureBeeOutputTimes(), isPending);
             }
             catch (Exception ex)
             {

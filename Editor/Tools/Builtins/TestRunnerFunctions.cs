@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -31,7 +32,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "them. Optional filters narrow the run to specific tests, categories, or assemblies. " +
                      "Modified scenes are saved before the run by default, because the Test Framework raises Unity's " +
                      "save prompt when a run starts and that modal blocks the editor.")]
-        public static object RunTests(
+        public static async Task<object> RunTests(
             [ToolParam("Test mode: 'EditMode' or 'PlayMode'", Required = false)] string mode = "EditMode",
             [ToolParam("Comma-separated fully qualified test names to run (e.g. 'MyTests.LoginTest.CanLogin')", Required = false)] string test_names = null,
             [ToolParam("Comma-separated NUnit category names to run", Required = false)] string category_names = null,
@@ -48,6 +49,11 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("INVALID_MODE", new { mode, accepted = new[] { "EditMode", "PlayMode" } });
             }
 
+            // Awaited before the job check, so nothing else can start a run between that check and Execute.
+            var staleCode = Interop.KitWrightEngine.IsEnabled
+                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
+                : null;
+
             var active = LoadJob();
             if (active != null && active.Value<string>("status") == "running")
             {
@@ -57,6 +63,14 @@ namespace KitWright.Editor.Tools.Builtins
                     hint = "Call get_test_job to wait for it, or cancel_test_run if the run is stuck."
                 });
             }
+
+            // A patched script stays newer than its dll until Unity compiles, so only the compile errors count then.
+            var patching = Interop.KitWrightEngine.IsEnabled || Interop.HotReload.IsPatching;
+            var refused = CompileRefusal(
+                EditorUtility.scriptCompilationFailed && !CompilationService.IsActuallyCompiling,
+                patching ? null : EditorRefreshPipeline.CaptureScriptChangeState(true, IsUnimported));
+            if (refused != null)
+                return refused;
 
             var blocked = SceneFunctions.UnsavedChangesError(discard_unsaved, save_first);
             if (blocked != null)
@@ -100,13 +114,34 @@ namespace KitWright.Editor.Tools.Builtins
                     ["categoryNames"] = JArrayOrNull(filter.categoryNames),
                     ["assemblyNames"] = JArrayOrNull(filter.assemblyNames)
                 };
+            if (staleCode != null)
+                job["stale_code"] = staleCode;
             SaveJob(job);
 
-            return Response.Success(
+            object started = Response.Success(
                 $"Test run started ({testMode}). Call get_test_job with this job_id: it waits up to 20s for the run to finish, " +
                 "so call it again only while it still reports running. PlayMode runs may take a while and reload the domain.",
                 new { job_id = guid, mode = testMode.ToString() });
+            return staleCode == null ? started : ScriptExecutionFunctions.WithStaleCode(started, staleCode);
         }
+
+        // The Test Framework runs whatever was compiled last and reports it as the result of the files on disk.
+        // A null state means a patch engine owns the newer files.
+        internal static object CompileRefusal(bool compileFailed, ScriptChangeState state)
+        {
+            if (compileFailed)
+                return Response.Error("COMPILATION_FAILED", hint:
+                    "The scripts do not compile, so the tests would run on the last good assemblies. Read " +
+                    "get_compilation_errors, fix them, call request_recompile, then run_tests.");
+
+            return state == null ? null : CompilationFunctions.ScriptsNewerThanCompilationError(state);
+        }
+
+        // An imported script no assembly claims (excluded by platform or define) stays newer than every dll
+        // and no compile clears it, so only a file Unity has not seen yet counts as pending.
+        private static bool IsUnimported(string fullPath) =>
+            string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(
+                FileUtil.GetProjectRelativePath(fullPath), AssetPathToGUIDOptions.OnlyExistingAssets));
 
         [Description("Get the status and results of a test run started by run_tests. While the run is still going, the call " +
                      "waits up to wait_seconds for it to finish, then reports progress if it has not; " +

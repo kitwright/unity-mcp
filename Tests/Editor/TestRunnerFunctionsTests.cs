@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -46,6 +47,39 @@ namespace KitWright.Editor.Tests
         public void StuckAssessment_IgnoresFutureActivity()
         {
             Assert.IsNull(TestRunnerFunctions.AssessStuckState(Now.AddSeconds(60), null, Now));
+        }
+
+        private static string Code(object refused) => (string)Newtonsoft.Json.Linq.JObject.Parse(
+            refused as string ?? Newtonsoft.Json.JsonConvert.SerializeObject(refused))["code"];
+
+        [Test]
+        public void RunTestsIsRefusedWhileTheAssembliesAreNotTheFilesOnDisk()
+        {
+            var stale = new ScriptChangeState();
+            stale.AddOutOfDateSource("Assets/Health.cs");
+
+            Assert.AreEqual("COMPILATION_FAILED", Code(TestRunnerFunctions.CompileRefusal(true, null)));
+            Assert.AreEqual("SCRIPT_CHANGES_NOT_COMPILED", Code(TestRunnerFunctions.CompileRefusal(false, stale)));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, new ScriptChangeState()));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, null), "a patch engine owns the newer files");
+        }
+
+        [Test]
+        public void AScriptThatIsNotPendingIsNotCountedAsUnknown()
+        {
+            var path = System.IO.Path.GetTempFileName();
+            try
+            {
+                var none = new ScriptCompilationArtifact[0];
+                Assert.AreEqual(1, EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    none, new[] { path }, TimeSpan.Zero, null, _ => true).UnknownProjectScriptCount);
+                Assert.AreEqual(0, EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    none, new[] { path }, TimeSpan.Zero, null, _ => false).UnknownProjectScriptCount);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
         }
 
         private static Newtonsoft.Json.Linq.JObject Job(string status, bool hasFilters, int totalTests) =>
