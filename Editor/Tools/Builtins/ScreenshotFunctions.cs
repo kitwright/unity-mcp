@@ -193,6 +193,9 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
+        internal static string AddCompileNote(string note, bool compiling) =>
+            compiling ? (note + " Shaders are still compiling, so cyan surfaces are placeholders: capture again.").TrimStart() : note;
+
         // A view draws only while its tab is selected, so a hidden one still holds an old frame.
         // Selects it for one synchronous repaint and gives the tab back.
         internal static bool TryRepaintNow(EditorWindow window)
@@ -239,7 +242,7 @@ namespace KitWright.Editor.Tools.Builtins
                     DrawSafeAreaOverlay(screenshot, safeAreaOverlay.Value, sourceWidth, sourceHeight);
 
                 return FinishCapture(screenshot.EncodeToPNG(), saveToFile, outputPath, defaultBaseName,
-                    noteScreen ? ScreenNote(width, height) : null);
+                    noteScreen ? AddCompileNote(ScreenNote(width, height), ShaderUtil.anythingCompiling) : null);
             }
             catch (Exception ex)
             {

@@ -14,6 +14,15 @@ namespace KitWright.Editor.Tests
     public sealed class ScreenshotFunctionsTests
     {
         [Test]
+        public void AddCompileNote_WarnsOfPlaceholdersOnlyWhileShadersCompile()
+        {
+            Assert.AreEqual("Image.", ScreenshotFunctions.AddCompileNote("Image.", false));
+            Assert.IsNull(ScreenshotFunctions.AddCompileNote(null, false));
+            StringAssert.StartsWith("Image. Shaders are still compiling", ScreenshotFunctions.AddCompileNote("Image.", true));
+            StringAssert.StartsWith("Shaders are still compiling", ScreenshotFunctions.AddCompileNote(null, true));
+        }
+
+        [Test]
         public void DrawSafeAreaOverlay_DrawsScaledOutline()
         {
             var texture = new Texture2D(50, 100, TextureFormat.RGB24, false);

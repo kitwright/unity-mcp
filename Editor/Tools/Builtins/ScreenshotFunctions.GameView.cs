@@ -42,7 +42,9 @@ namespace KitWright.Editor.Tools.Builtins
                 var note = ScreenNote(width, height);
                 if (!repainted)
                     note += " The Game view could not be repainted, so this frame may be old.";
-                return FinishCapture(playModePng, save_to_file, output_path, "game-view", note);
+                // Only a view's own drawing uses placeholders; the camera render below compiles before it draws.
+                return FinishCapture(playModePng, save_to_file, output_path, "game-view",
+                    AddCompileNote(note, UnityEditor.ShaderUtil.anythingCompiling));
             }
 
             var camera = Camera.main;
