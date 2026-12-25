@@ -83,7 +83,14 @@ namespace KitWright.Editor.Tests
                 if (probeButton == null || picked == null || (picked != probeButton && !probeButton.Contains(picked)))
                     Assert.Ignore("This editor session has no rendered view, so the panel cannot hit-test the probe.");
 
+                StringAssert.Contains("No element had keyboard focus",
+                    EditorWindowInteractionFunctions.SimulateEditorWindowKey(ProbeTitle, text: "a"));
+                StringAssert.DoesNotContain("focus",
+                    EditorWindowInteractionFunctions.SimulateEditorWindowKey(ProbeTitle, key: "Escape"));
+
                 var clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 20);
+                StringAssert.DoesNotContain("No element had keyboard focus",
+                    EditorWindowInteractionFunctions.SimulateEditorWindowKey(ProbeTitle, text: "a"), "the click focused the button");
                 Assert.AreEqual(1, window.Clicks, clicked);
 
                 // The same button read off a capture half as wide as the window.

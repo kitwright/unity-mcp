@@ -134,7 +134,8 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 // Keys go to whatever holds focus, and only fall back to the tree when nothing does.
-                var keyTarget = root.panel.focusController?.focusedElement as VisualElement ?? root.panel.visualTree;
+                var focused = root.panel.focusController?.focusedElement as VisualElement;
+                var keyTarget = focused ?? root.panel.visualTree;
 
                 var sent = 0;
                 if (!string.IsNullOrEmpty(text))
@@ -154,7 +155,10 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 target.Repaint();
-                return $"Sent {sent} key event(s) to '{target.titleContent.text}'";
+                var nowhere = focused == null && !string.IsNullOrEmpty(text)
+                    ? ". No element had keyboard focus, so no field received the text: click one first"
+                    : string.Empty;
+                return $"Sent {sent} key event(s) to '{target.titleContent.text}'{nowhere}";
             }
             catch (Exception ex)
             {
