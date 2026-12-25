@@ -102,6 +102,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CreatorsAnswerTheInstanceIdTheNextCallCanUse()
+        {
+            var canvas = Ok("create_canvas", "name", Canvas);
+            Assert.IsNotNull(canvas["data"]?["instanceId"]);
+
+            var image = Ok("create_image", "name", Image, "parent_name", Canvas);
+            Ok("set_rect_transform", "target", image["data"]["instanceId"].ToString(), "size", "12,34");
+
+            Assert.AreEqual(new Vector2(12f, 34f), ((RectTransform)Find(Image).transform).sizeDelta);
+        }
+
+        [Test]
         public void SetRectTransformAppliesTheAnchorPositionAndSizeItWasGiven()
         {
             Ok("create_canvas", "name", Canvas);

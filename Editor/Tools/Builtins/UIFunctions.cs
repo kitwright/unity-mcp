@@ -51,8 +51,11 @@ namespace KitWright.Editor.Tools.Builtins
             var eventSystemNote = EnsureEventSystem();
 
             Selection.activeGameObject = canvasGo;
-            return $"Created Canvas '{name}' with {mode} render mode.{note}{eventSystemNote}";
+            return Created(canvasGo, $"Created Canvas '{name}' with {mode} render mode.{note}{eventSystemNote}");
         }
+
+        private static string Created(GameObject go, string message) => ToolResultFormatter.Success(message,
+            new { instanceId = ObjectIdCodec.GetSerializableId(go), name = go.name, path = ObjectsHelper.GetGameObjectPath(go) });
 
         internal static bool TryParseRenderMode(string value, out RenderMode mode)
         {
@@ -111,7 +114,7 @@ namespace KitWright.Editor.Tools.Builtins
             var eventSystemNote = EnsureEventSystem();
 
             Selection.activeGameObject = buttonGo;
-            return $"Created UI Button '{name}' with text '{text}'{eventSystemNote}";
+            return Created(buttonGo, $"Created UI Button '{name}' with text '{text}'{eventSystemNote}");
         }
 
         [Description("Create a UI Text element")]
@@ -155,7 +158,7 @@ namespace KitWright.Editor.Tools.Builtins
             textComp.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
             Selection.activeGameObject = textGo;
-            return $"Created UI Text '{name}'";
+            return Created(textGo, $"Created UI Text '{name}'");
         }
 
         [Description("Create a UI Image element")]
@@ -186,7 +189,7 @@ namespace KitWright.Editor.Tools.Builtins
             image.color = imageColor;
 
             Selection.activeGameObject = imageGo;
-            return $"Created UI Image '{name}'";
+            return Created(imageGo, $"Created UI Image '{name}'");
         }
 
         [Description("Create a compound uGUI control — the same object Unity's GameObject > UI menu creates, with its " +
@@ -253,7 +256,7 @@ namespace KitWright.Editor.Tools.Builtins
             ApplyAnchorPreset(rect, anchor, pivot);
 
             Selection.activeGameObject = go;
-            return $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{eventSystemNote}";
+            return Created(go, $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{eventSystemNote}");
         }
 
         // The sprites Unity's own GameObject > UI menu hands DefaultControls. Missing ones stay null,

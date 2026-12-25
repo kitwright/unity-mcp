@@ -88,7 +88,8 @@ namespace KitWright.Editor.Tools.Builtins
             instance.transform.position = pos;
             Selection.activeGameObject = instance;
 
-            return Response.Success($"Instantiated prefab '{prefab.name}' as '{instance.name}' at {instance.transform.position}");
+            return Response.Success($"Instantiated prefab '{prefab.name}' as '{instance.name}' at {instance.transform.position}",
+                new { instanceId = ObjectIdCodec.GetSerializableId(instance), name = instance.name, path = ObjectsHelper.GetGameObjectPath(instance) });
         }
 
         [Description("Unpack a prefab instance in the scene")]

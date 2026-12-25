@@ -48,7 +48,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void InstantiatePlacesAConnectedInstanceWhereItWasAsked()
         {
-            Ok("instantiate_prefab", "prefab_path", PrefabPath, "position", "1,2,3");
+            var answer = Ok("instantiate_prefab", "prefab_path", PrefabPath, "position", "1,2,3");
+            Assert.IsNotNull(answer["data"]?["instanceId"], "The next call needs a way to name this instance.");
 
             var instance = GameObject.Find(Root);
             Assert.IsNotNull(instance, "The instance should be in the scene under the prefab's root name.");
