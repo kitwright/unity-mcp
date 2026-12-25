@@ -44,6 +44,13 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (File.Exists(fullPath)) return Response.Error("ASMDEF_EXISTS", new { path });
 
+            var folder = Path.GetDirectoryName(fullPath);
+            var occupant = !Directory.Exists(folder) ? null : Directory.EnumerateFiles(folder).FirstOrDefault(f =>
+                f.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".asmref", StringComparison.OrdinalIgnoreCase));
+            if (occupant != null)
+                return Response.Error("FOLDER_HAS_ASSEMBLY", new { path, existing = Path.GetFileName(occupant) },
+                    "Unity allows one .asmdef or .asmref per folder.");
+
             var asmName = string.IsNullOrEmpty(name) ? Path.GetFileNameWithoutExtension(path) : name;
 
             var includes = SplitCsv(include_platforms);

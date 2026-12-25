@@ -144,5 +144,24 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(absolute, true);
             }
         }
+
+        [Test]
+        public void CreateAssemblyDef_RefusesASecondAssemblyInTheFolder()
+        {
+            const string folder = "Assets/__KitWrightAsmdefFolderTests";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/First.asmref", "{ \"reference\": \"Kw.NoSuchAssembly\" }");
+
+            try
+            {
+                var answer = Code("create_assembly_def", "path", folder + "/Second");
+                Assert.AreEqual("FOLDER_HAS_ASSEMBLY", answer);
+                Assert.IsFalse(File.Exists(folder + "/Second.asmdef"));
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
+            }
+        }
     }
 }
