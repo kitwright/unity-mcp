@@ -336,7 +336,7 @@
 | Tool | Description |
 |------|-------------|
 | `clear_execute_code_history` | Erase the entire execute_code history for the current Editor session. |
-| `execute_code` *(core)* | Run a C# snippet in the Editor (compiled in memory, on the main thread); use it for whatever no dedicated tool does. |
+| `execute_code` *(core)* | Run a C# snippet in the Editor (compiled in memory, on the main thread); use it when no dedicated tool does it. |
 | `execute_code_file` | Run the C# in a .cs file inside the project exactly as execute_code would run it (same templates, safety checks and Undo grouping). |
 | `get_execute_code_history` | Return the most recent execute_code invocations (success or failure) from the current Editor session. |
 | `replay_execute_code` | Re-run a past execute_code invocation by its history id (use get_execute_code_history to discover ids). |
