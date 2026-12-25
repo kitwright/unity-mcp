@@ -74,6 +74,35 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(HasReadOnlyHint(Tool("set_component_properties")));
         }
 
+        private static bool Flag(Dictionary<string, object> tool, string group, string key) =>
+            tool != null && tool.TryGetValue(group, out var raw) &&
+            raw is Dictionary<string, object> values && values.TryGetValue(key, out var flag) && true.Equals(flag);
+
+        // A client repeats an idempotent call after a dropped connection, so a tool that acts twice
+        // when run twice must never say it is one.
+        [Test]
+        public void OnlyRepeatSafeToolsCarryIdempotentHint()
+        {
+            Assert.IsTrue(Flag(Tool("set_transform"), "annotations", "idempotentHint"));
+            Assert.IsTrue(Flag(Tool("request_recompile"), "annotations", "idempotentHint"));
+
+            foreach (var name in new[] { "execute_code", "create_game_object", "delete_game_object", "add_component", "batch_execute" })
+                Assert.IsFalse(Flag(Tool(name), "annotations", "idempotentHint"), name);
+        }
+
+        [Test]
+        public void OnlyTheTwoMostCalledToolsAskToBeLoadedUpFront()
+        {
+            var loaded = ExportCoreTools().Where(t => Flag(t, "_meta", "anthropic/alwaysLoad")).ToList();
+
+            CollectionAssert.AreEquivalent(new[] { "execute_code", "get_editor_state" },
+                loaded.Select(t => (string)t["name"]).ToArray());
+
+            // A client cuts a description it loads up front at 4096 characters.
+            foreach (var tool in loaded)
+                Assert.LessOrEqual(((string)tool["description"]).Length, 4096, (string)tool["name"]);
+        }
+
         // Conformant clients run readOnlyHint tools unattended, so a wrong [ReadOnlyTool] makes a
         // mutating tool auto-approvable with nothing failing. Pin the built-in set instead of
         // spot-checking it. Idea from CoplayDev/unity-mcp Server/tests/test_tool_annotations.py.

@@ -15,6 +15,33 @@ namespace KitWright.Editor.MCP.Server
     {
         private readonly SettingsController _settings;
 
+        // Most calls by far are these two, so a client that defers schemas is asked to load them
+        // without a search. Each one added here costs its schema in every session.
+        private static readonly HashSet<string> AlwaysLoadTools = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "execute_code",
+            "get_editor_state"
+        };
+
+        // A client may send these again after a dropped connection: a second run with the same
+        // arguments leaves the same state and still succeeds. set_parent is not one, since a child
+        // addressed by path is no longer there.
+        private static readonly HashSet<string> RepeatSafeTools = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "enter_play_mode",
+            "exit_play_mode",
+            "request_recompile",
+            "save_scene",
+            "set_asset_import_settings",
+            "set_component_properties",
+            "set_rect_transform",
+            "set_scriptable_object_properties",
+            "set_selection",
+            "set_tool_profile",
+            "set_transform",
+            "wait_for_compilation"
+        };
+
         public MCPToolExporter(SettingsController settings)
         {
             _settings = settings;
@@ -65,6 +92,11 @@ namespace KitWright.Editor.MCP.Server
                 // "not read-only", which is already the safe answer for everything else.
                 if (tool.readOnly)
                     mcpTool["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = true };
+                else if (RepeatSafeTools.Contains(tool.name))
+                    mcpTool["annotations"] = new Dictionary<string, object> { ["idempotentHint"] = true };
+
+                if (AlwaysLoadTools.Contains(tool.name))
+                    mcpTool["_meta"] = new Dictionary<string, object> { ["anthropic/alwaysLoad"] = true };
 
                 mcpTools.Add(mcpTool);
             }
