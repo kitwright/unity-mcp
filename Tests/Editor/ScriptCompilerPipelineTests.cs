@@ -194,6 +194,7 @@ namespace KitWright.Editor.Tests
             var arguments = RoslynCscScriptCompiler.BuildCompilerArguments("/unity/DotNetSdkRoslyn/csc.dll", "/tmp/csc.rsp");
 
             StringAssert.DoesNotContain("shared", arguments);
+            StringAssert.Contains("-preferreduilang:en-US", arguments);
         }
 
         // Each reference is lengthened with "./" segments, which resolve to the same file, so the list

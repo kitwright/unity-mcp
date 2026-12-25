@@ -475,9 +475,11 @@ namespace KitWright.Editor.Tools.Scripting
         // editor on this code shared one VBCSCompiler: a sub-second snippet queued behind it past the
         // timeout, and killing the client left the server holding the output file. In-process costs
         // about the same (~0.75s against ~0.6s measured with 448 references).
+        // English, whatever the OS speaks: the error texts are matched on (an added using's CS0104), and a redirected
+        // console garbles other scripts.
         internal static string BuildCompilerArguments(string cscPath, string responsePath)
         {
-            return $"{QuoteArgument(cscPath)} -noconfig @{QuoteArgument(responsePath)}";
+            return $"{QuoteArgument(cscPath)} -noconfig -preferreduilang:en-US @{QuoteArgument(responsePath)}";
         }
 
         private static bool TryResolvePreferredCompilerHost(out string compilerHostPath, out string cscPath)
