@@ -4,9 +4,7 @@ using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -79,6 +77,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             // Apply only after every provided value has passed validation, so an invalid later
             // parameter cannot leave RenderSettings partially modified.
+            Undo.RecordObjects(Resources.FindObjectsOfTypeAll<RenderSettings>(), "Set Lighting Settings");
             if (parsedAmbientMode.HasValue)
             {
                 RenderSettings.ambientMode = parsedAmbientMode.Value;
@@ -104,12 +103,6 @@ namespace KitWright.Editor.Tools.Builtins
                 RenderSettings.fogDensity = fog_density;
                 applied.Add($"fogDensity={fog_density}");
             }
-
-            // RenderSettings has no discrete Undo target (it is scene-global state); mark the scene dirty so
-            // the change persists on save.
-            var scene = SceneManager.GetActiveScene();
-            if (scene.IsValid() && !EditorApplication.isPlaying)
-                EditorSceneManager.MarkSceneDirty(scene);
 
             var notes = EffectNotes(parsedAmbientLight.HasValue, RenderSettings.ambientMode, fog_density >= 0f, RenderSettings.fogMode,
                 parsedFogColor.HasValue, RenderSettings.fog);
