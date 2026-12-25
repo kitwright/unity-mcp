@@ -571,6 +571,16 @@ namespace KitWright.Editor
         // Regression: the post-reload port used to be written back into settings, so every reload
         // that fell forward raised the configured base permanently (8765 -> 8767 -> ...).
         [Test]
+        public void PickStartupPort_StaysOnOurOwnBrokerAfterAFallForward()
+        {
+            // 8765 is another program's, and our broker serves 8766 from before.
+            Assert.AreEqual(8766, MCPServerService.PickStartupPort(8765, 8765, p => p == 8766, p => p >= 8767));
+            // The port last served is gone: the configured one comes before the ports after it.
+            Assert.AreEqual(8765, MCPServerService.PickStartupPort(8767, 8765, p => false, p => p != 8767));
+            Assert.AreEqual(8767, MCPServerService.PickStartupPort(8767, 8765, p => false, p => true));
+        }
+
+        [Test]
         public void SelectStartupBasePort_HintIsConsumedOnceAndLeavesConfiguredPortIntact()
         {
             MCPServerService.PreferredStartupPort = 8770;

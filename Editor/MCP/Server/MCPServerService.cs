@@ -623,24 +623,33 @@ namespace KitWright.Editor.MCP.Server
         // domain), fall forward to the next free port instead of failing to start.
         private int ResolveStartupPort(int basePort)
         {
-            if (_settings.MCPBrokerModeEnabled && MCPBrokerProcessManager.HoldsPort(basePort))
+            var port = PickStartupPort(basePort, NormalizePort(_settings.MCPServerPort),
+                candidate => _settings.MCPBrokerModeEnabled && MCPBrokerProcessManager.HoldsPort(candidate),
+                IsPortBindable);
+
+            if (port != basePort)
             {
-                return basePort;
+                Debug.LogWarning(
+                    $"[KitWright MCP Server] Port {basePort} is in use by another process; " +
+                    $"using port {port} instead. Update your MCP client configuration if needed.");
             }
+
+            return port;
+        }
+
+        // basePort is the port last served, or the configured one. Our own broker holds a port as much as a free
+        // one does, also after a fall-forward; once basePort is lost, the configured port gets the first try again.
+        internal static int PickStartupPort(int basePort, int configuredPort,
+            Func<int, bool> holdsOurBroker, Func<int, bool> bindable)
+        {
+            if (holdsOurBroker(basePort) || bindable(basePort))
+                return basePort;
 
             for (var offset = 0; offset < PortFallbackRange; offset++)
             {
-                var candidate = basePort + offset;
-                if (!IsPortBindable(candidate))
-                    continue;
-
-                if (offset > 0)
-                {
-                    Debug.LogWarning(
-                        $"[KitWright MCP Server] Port {basePort} is in use by another process; " +
-                        $"using port {candidate} instead. Update your MCP client configuration if needed.");
-                }
-                return candidate;
+                var candidate = configuredPort + offset;
+                if (holdsOurBroker(candidate) || bindable(candidate))
+                    return candidate;
             }
 
             return basePort;
