@@ -154,6 +154,22 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("Play Mode ended", Json(wait.Result).ToString());
         }
 
+        [UnityTest]
+        public IEnumerator WaitFor_AskedForAfterTheExitWasRequestedStillWaits()
+        {
+            yield return new EnterPlayMode();
+            EditorApplication.isPlaying = false;
+            var wait = WaitFunctions.WaitFor("name", "equals", "never", target: "KwWaitNowhere",
+                timeout_seconds: 1, tolerate_missing: true);
+
+            var giveUp = EditorApplication.timeSinceStartup + 10;
+            while (!wait.IsCompleted && EditorApplication.timeSinceStartup < giveUp)
+                yield return null;
+
+            Assert.IsFalse(EditorApplication.isPlaying);
+            AssertError(wait.Result, "WAIT_TIMEOUT");
+        }
+
         [Test]
         public void WaitFor_KeepsTheTargetItFoundUntilItStopsBeingThatObject()
         {

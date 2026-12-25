@@ -151,7 +151,8 @@ namespace KitWright.Editor.Tools.Builtins
             var deadline = DateTime.UtcNow.AddSeconds(spec.TimeoutSeconds);
             object initial = null;
             var hasInitial = false;
-            var startedPlaying = EditorApplication.isPlaying;
+            // isPlaying stays true for a tick after an exit is asked for, as for a wait batched behind exit_play_mode.
+            var startedPlaying = EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode;
             spec.ReadsSceneObject = spec.Target != null;
 
             try
