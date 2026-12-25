@@ -601,10 +601,12 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var tcs = new TaskCompletionSource<bool>();
             var read = inputUpdates + 1;
+            var frame = Time.frameCount;
             // A paused or stalled player loop must not keep the call from ever returning.
             var giveUp = EditorApplication.timeSinceStartup + seconds + 0.5;
             Schedule(seconds,
                 () => inputUpdates >= read || EditorApplication.isPaused ||
+                      (PlayerLoopSkipsInput() && Time.frameCount > frame) ||
                       EditorApplication.timeSinceStartup >= giveUp || !EditorApplication.isPlaying,
                 () => tcs.TrySetResult(true));
             return tcs.Task;

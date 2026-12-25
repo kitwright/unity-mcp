@@ -268,6 +268,40 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
+        [UnityTest]
+        public IEnumerator SimulateMouseDrag_WithFixedUpdateInputAtTimeScaleZeroDoesNotWaitOutEachStep()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var mode = InputSystem.settings.updateMode;
+            var timeScale = Time.timeScale;
+            try
+            {
+                InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInFixedUpdate;
+                Time.timeScale = 0f;
+                foreach (var step in Frames(2))
+                    yield return step;
+
+                var startedAt = EditorApplication.timeSinceStartup;
+                var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 1f);
+                while (!drag.IsCompleted)
+                {
+                    EditorApplication.QueuePlayerLoopUpdate();
+                    yield return null;
+                }
+
+                // Waiting out the give-up on each of the 30 steps takes over 15 s.
+                Assert.Less(EditorApplication.timeSinceStartup - startedAt, 8d, drag.Result);
+            }
+            finally
+            {
+                InputSystem.settings.updateMode = mode;
+                Time.timeScale = timeScale;
+            }
+
+            yield return new ExitPlayMode();
+        }
+
         // No player frame reads anything while paused, so a step that waits for one only runs into its give-up.
         [UnityTest]
         public IEnumerator SimulateMouseDrag_WhilePausedTakesItsDurationAndNoLonger()
