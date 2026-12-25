@@ -2,6 +2,7 @@
 using System;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
@@ -53,12 +54,14 @@ namespace KitWright.Editor.Tools.Builtins
                 ["startedUtc"] = DateTime.UtcNow.ToString("o")
             });
 
+            // The Code module finishes on its own analysis thread, where SessionState throws.
+            var editorThread = SynchronizationContext.Current;
             try
             {
                 new ProjectAuditor().AuditAsync(new AnalysisParams
                 {
                     Categories = parsed,
-                    OnCompleted = report => Finish(scanId, outputPath, report)
+                    OnCompleted = report => editorThread.Post(_ => Finish(scanId, outputPath, report), null)
                 });
             }
             catch (Exception ex)
