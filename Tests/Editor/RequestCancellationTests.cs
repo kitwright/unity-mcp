@@ -75,6 +75,33 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // "not run" invites the client to send the call again, so only a call that certainly did not run may get it.
+        [Test]
+        public void ATimedOutCall_IsReportedAsNotRunOnlyWhenItWasStillQueuedAndNeverRedelivered()
+        {
+            using (var queued = new CancellationTokenSource())
+            using (var running = new CancellationTokenSource())
+            using (var redelivered = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            using (RequestCancellation.Register("kw-timeout", 1L, queued, queued.Token, ceiling.Token))
+            using (RequestCancellation.Register("kw-timeout", 2L, running, running.Token, ceiling.Token))
+            using (RequestCancellation.Register("kw-timeout", 3L, redelivered, redelivered.Token, ceiling.Token))
+            {
+                var call = new MCPRequest { Method = "tools/call" };
+                Assert.IsFalse(MCPServerService.MayHaveStarted(call, queued.Token));
+                Assert.IsFalse(RequestCancellation.TryStart(queued.Token), "reported as not run, so it must never run");
+
+                Assert.IsTrue(RequestCancellation.TryStart(running.Token));
+                Assert.IsTrue(MCPServerService.MayHaveStarted(call, running.Token));
+
+                var again = new MCPRequest { Method = "tools/call", IsBrokerRedelivery = true };
+                Assert.IsTrue(MCPServerService.MayHaveStarted(again, redelivered.Token));
+                Assert.IsTrue(RequestCancellation.TryStart(redelivered.Token), "asking about it must not abandon it");
+
+                Assert.IsTrue(MCPServerService.MayHaveStarted(new MCPRequest { Method = "resources/read" }, CancellationToken.None));
+            }
+        }
+
         [Test]
         public void ACallThatStartedOrWasAnsweredIsNotLeftForTheNextDomainToRun()
         {

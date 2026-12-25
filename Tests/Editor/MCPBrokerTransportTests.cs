@@ -1531,6 +1531,8 @@ namespace KitWright.Editor
             Assert.NotNull(result);
             Assert.AreEqual(false, result["isError"]);
             Assert.That(JsonCodec.Serialize(result), Does.Contain("Compilation finished after reload."));
+            Assert.That(JsonCodec.Serialize(result), Does.Not.Contain("not re-run"),
+                "in front of a success it reads as a request to call the tool again");
         }
 
         [Test]

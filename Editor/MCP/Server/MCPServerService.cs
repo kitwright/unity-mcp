@@ -469,9 +469,7 @@ namespace KitWright.Editor.MCP.Server
                         // keeps running (a sync method.Invoke can't be aborted), but the client stops
                         // hanging on a request that will never return in time.
                         // Claimed before the cancel, which frees the gate and would let a waiting call start.
-                        // A redelivered call may have run before the reload, so it is never reported as not run.
-                        var started = request?.Method != "tools/call" || request.IsBrokerRedelivery ||
-                                      !RequestCancellation.TryAbandon(callCts.Token);
+                        var started = MayHaveStarted(request, callCts.Token);
                         ceilingCts.Cancel();
                         sendResponse(new MCPResponse
                         {
@@ -537,6 +535,10 @@ namespace KitWright.Editor.MCP.Server
         internal const string CancelledMessage =
             "Request cancelled. A call still waiting did not run; one already running stops at its next loop check or batch " +
             "step, and what it did before that stays.";
+
+        // A redelivered call may have run before the reload, so it is never reported as not run.
+        internal static bool MayHaveStarted(MCPRequest request, CancellationToken token) =>
+            request?.Method != "tools/call" || request.IsBrokerRedelivery || !RequestCancellation.TryAbandon(token);
 
         // A bare "timed out" read as "nothing happened", so agents ran the same work a second time
         // behind the first.
