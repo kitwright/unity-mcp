@@ -317,6 +317,7 @@ namespace KitWright.Editor.Tools.Helpers
         {
             if (root != null)
             {
+                if (!includeInactive && !root.activeInHierarchy) yield break;
                 foreach (var t in root.GetComponentsInChildren<Transform>(includeInactive))
                     yield return t.gameObject;
                 yield break;

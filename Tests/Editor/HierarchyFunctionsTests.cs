@@ -737,10 +737,32 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FindGameObjects_AnInactiveSceneRoot_IsHiddenAlsoAsInParent()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var root = new GameObject("__KitWrightInactiveRoot_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                root.SetActive(false);
+                foreach (var parent in new[] { null, root.name })
+                {
+                    var result = JObject.FromObject(GameObjectFunctions.FindGameObjects(root.name, in_parent: parent));
+                    StringAssert.Contains("Found 0 object(s). 1 inactive match(es) hidden", result.Value<string>("message"));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                if (!wasDirty)
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
         public void FindGameObjects_OnlyInactiveMatches_SaysHowManyItHid()
         {
             var wasDirty = SceneManager.GetActiveScene().isDirty;
-            // A child: an inactive scene root is still found without include_inactive.
             var parent = new GameObject("__KitWrightInactiveOnlyParent_" + Guid.NewGuid().ToString("N"));
             var hidden = new GameObject("__KitWrightInactiveOnly_" + Guid.NewGuid().ToString("N"));
             hidden.transform.SetParent(parent.transform);
