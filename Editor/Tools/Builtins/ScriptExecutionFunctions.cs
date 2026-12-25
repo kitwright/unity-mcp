@@ -648,8 +648,13 @@ namespace KitWright.Editor.Tools.Builtins
             LoopBudgetGuard.Begin(loopBudget ?? LoopBudgetGuard.DefaultBudget, cancellation);
             try
             {
-                var warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList();
-                return ExecuteCompiledAssembly(compilation.Assembly, className, compilation.CompilerName, compilation.Attempts, warnings);
+                return ExecuteCompiledAssembly(className, new CompiledSnippet
+                {
+                    Assembly = compilation.Assembly,
+                    Compiler = compilation.CompilerName,
+                    Attempts = compilation.Attempts,
+                    Warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList()
+                });
             }
             finally
             {
@@ -657,18 +662,40 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        private static object ExecuteCompiledAssembly(
-            Assembly compiledAssembly,
-            string className,
-            string compilerName,
-            List<ScriptCompilerAttempt> compilerAttempts,
-            List<ScriptCompilationError> warnings)
+        private sealed class CompiledSnippet
+        {
+            public Assembly Assembly;
+            public string Compiler;
+            public List<ScriptCompilerAttempt> Attempts;
+            public List<ScriptCompilationError> Warnings;
+
+            // Only what has something to say: a clean command's answer carried seven empty fields on every call.
+            // A JToken is what the snippet returned, where an empty list is an answer.
+            public Dictionary<string, object> Data(params (string, object)[] fields)
+            {
+                var data = new Dictionary<string, object>();
+                foreach (var (name, value) in fields.Concat(new (string, object)[]
+                {
+                    ("compiler", Compiler),
+                    ("warnings", Capped(Warnings)),
+                    ("warning_count", Warnings.Count > MaxWarnings ? (object)Warnings.Count : null)
+                }))
+                {
+                    if (value is JToken || (value != null && !(value is ICollection items && items.Count == 0)))
+                        data[name] = value;
+                }
+
+                return data;
+            }
+        }
+
+        private static object ExecuteCompiledAssembly(string className, CompiledSnippet snippet)
         {
             // Prefer IKitWrightCommand path: any class in the compiled assembly that implements it
             Type commandType = null;
             try
             {
-                commandType = compiledAssembly.GetTypes()
+                commandType = snippet.Assembly.GetTypes()
                     .FirstOrDefault(t => typeof(IKitWrightCommand).IsAssignableFrom(t)
                                          && !t.IsInterface && !t.IsAbstract);
             }
@@ -677,31 +704,25 @@ namespace KitWright.Editor.Tools.Builtins
                 // Fall through to legacy Run() path
             }
             if (commandType != null)
-                return ExecuteAsCommand(commandType, compilerName, warnings);
+                return ExecuteAsCommand(commandType, snippet);
 
             // Legacy path: class with `static Run()`
-            var type = compiledAssembly.GetType(className);
+            var type = snippet.Assembly.GetType(className);
             if (type == null)
                 return Response.Error("CLASS_NOT_FOUND",
-                    new { className, available = GetTypeNames(compiledAssembly), compiler = compilerName, compiler_attempts = compilerAttempts });
+                    snippet.Data(("className", className), ("available", GetTypeNames(snippet.Assembly)), ("compiler_attempts", snippet.Attempts)));
 
             var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
             if (method == null)
-                return Response.Error("RUN_METHOD_NOT_FOUND", new { className, compiler = compilerName });
+                return Response.Error("RUN_METHOD_NOT_FOUND", snippet.Data(("className", className)));
 
-            object Answer(object returned)
-            {
-                var result = DescribeReturnValue(returned);
-                return Response.Success("Executed (legacy Run()).", warnings.Count == 0
-                    ? (object)new { result, compiler = compilerName }
-                    : new { result, compiler = compilerName, warnings = Capped(warnings), warning_count = warnings.Count });
-            }
+            object Answer(object returned) =>
+                Response.Success("Executed (legacy Run()).", snippet.Data(("result", DescribeReturnValue(returned))));
 
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("RUNTIME_ERROR",
-                    new { message = inner.Message, stack = inner.StackTrace, compiler = compilerName });
+                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("stack", inner.StackTrace)));
             }
 
             // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
@@ -797,63 +818,36 @@ namespace KitWright.Editor.Tools.Builtins
             return TimeSpan.FromSeconds(Math.Max(1, Math.Max(left, ToolRegistry.ClampExecuteCodeTimeout(timeoutSeconds))));
         }
 
-        private static object ExecuteAsCommand(Type commandType, string compilerName, List<ScriptCompilationError> warnings)
+        private static object ExecuteAsCommand(Type commandType, CompiledSnippet snippet)
         {
             IKitWrightCommand instance;
             try { instance = (IKitWrightCommand)Activator.CreateInstance(commandType); }
             catch (Exception ex)
             {
                 return Response.Error("COMMAND_INSTANTIATION_FAILED",
-                    new { type = commandType.FullName, error = ex.Message, compiler = compilerName });
+                    snippet.Data(("type", commandType.FullName), ("error", UnwrapTargetInvocationException(ex).Message)));
             }
 
             var ctx = new ExecutionContext();
 
+            Dictionary<string, object> Data(params (string, object)[] fields) => snippet.Data(fields.Concat(new (string, object)[]
+            {
+                ("logs", ctx.Logs),
+                ("created", ctx.CreatedInstanceIds),
+                ("modified", ctx.ModifiedInstanceIds),
+                ("destroyed", ctx.DestroyedInstanceIds)
+            }).ToArray());
+
             object Answer(object returned)
             {
-                var returnValue = DescribeCommandValue(returned);
-                var message = DescribeCommandOutcome(ctx.Logs, out var loggedErrors, out var firstError);
-                // Two shapes so a clean snippet's answer does not grow a warnings field on every call.
-                return Response.Success(message, warnings.Count == 0
-                    ? (object)new
-                    {
-                        compiler = compilerName,
-                        logged_error_count = loggedErrors,
-                        first_logged_error = firstError,
-                        logs = ctx.Logs,
-                        created = ctx.CreatedInstanceIds,
-                        modified = ctx.ModifiedInstanceIds,
-                        destroyed = ctx.DestroyedInstanceIds,
-                        returnValue
-                    }
-                    : new
-                    {
-                        compiler = compilerName,
-                        logged_error_count = loggedErrors,
-                        first_logged_error = firstError,
-                        logs = ctx.Logs,
-                        created = ctx.CreatedInstanceIds,
-                        modified = ctx.ModifiedInstanceIds,
-                        destroyed = ctx.DestroyedInstanceIds,
-                        returnValue,
-                        warnings = Capped(warnings),
-                        warning_count = warnings.Count
-                    });
+                var data = Data(("returnValue", DescribeCommandValue(returned)));
+                return Response.Success(DescribeCommandOutcome(ctx.Logs, out _, out _), data);
             }
 
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("COMMAND_RUNTIME_ERROR", new
-                {
-                    message = inner.Message,
-                    stack = inner.StackTrace,
-                    compiler = compilerName,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds
-                });
+                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("stack", inner.StackTrace)));
             }
 
             try

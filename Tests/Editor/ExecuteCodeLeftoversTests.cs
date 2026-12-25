@@ -130,7 +130,19 @@ public class Snippet : IKitWrightCommand
 
             var data = JObject.FromObject(task.Result)["data"];
             Assert.AreEqual("after the await", (string)data["logs"].Single()["Message"]);
-            Assert.AreEqual(JTokenType.Null, data["returnValue"].Type);
+        }
+
+        [UnityTest]
+        public IEnumerator ACleanCommandsAnswer_HoldsNothingEmptyButWhatItReturned()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "public class Snippet : IKitWrightCommand { public void Execute(ExecutionContext ctx) => ctx.ReturnValue = new int[0]; }",
+                skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var data = (JObject)JObject.FromObject(task.Result)["data"];
+            CollectionAssert.AreEquivalent(new[] { "returnValue", "compiler" }, data.Properties().Select(p => p.Name), data.ToString());
+            Assert.AreEqual(0, data["returnValue"].Count());
         }
 
         private static Task<object> Finish(Task<object> work, double limitSeconds, double loopBudgetSeconds) =>

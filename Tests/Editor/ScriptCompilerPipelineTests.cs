@@ -657,6 +657,12 @@ public class CommandSyntax : IKitWrightCommand
 
         private static T GetProperty<T>(object obj, string name)
         {
+            if (obj is IDictionary data)
+            {
+                Assert.IsTrue(data.Contains(name), $"Missing {name} in {string.Join(", ", data.Keys.Cast<object>())}");
+                return (T)data[name];
+            }
+
             var prop = obj.GetType().GetProperty(name);
             Assert.NotNull(prop, $"Missing property {name} on {obj.GetType().FullName}");
             return (T)prop.GetValue(obj);
