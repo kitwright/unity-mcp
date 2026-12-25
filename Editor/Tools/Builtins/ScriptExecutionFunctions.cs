@@ -414,7 +414,7 @@ namespace KitWright.Editor.Tools.Builtins
             return "execute_code: " + Preview(firstLine, 60);
         }
 
-        private static readonly Regex CommentsAndLiterals = new Regex(
+        internal static readonly Regex CommentsAndLiterals = new Regex(
             @"//[^\n]*|/\*.*?\*/|(?:@\$?|\$@)""(?:[^""]|"""")*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])+'",
             RegexOptions.Singleline);
 

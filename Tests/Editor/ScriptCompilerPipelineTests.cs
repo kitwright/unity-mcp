@@ -180,6 +180,7 @@ namespace KitWright.Editor.Tests
         [TestCase("public record P(int X);", true)]
         [TestCase("static string Name([CallerArgumentExpression(\"x\")] string e = null) => e;", true)]
         [TestCase("foreach (var record in records) Use(record);", false)]
+        [TestCase("// record Undo first\nDebug.Log(\"record Position\");", false)]
         public void InProcessRoslyn_LeavesWhatItBuildsDifferentlyToCsc(string code, bool handedOff)
         {
             var result = WarmInProcessCompiler().Compile(code);
