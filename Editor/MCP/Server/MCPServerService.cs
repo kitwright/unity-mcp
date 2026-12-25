@@ -471,7 +471,9 @@ namespace KitWright.Editor.MCP.Server
                         // keeps running (a sync method.Invoke can't be aborted), but the client stops
                         // hanging on a request that will never return in time.
                         // Claimed before the cancel, which frees the gate and would let a waiting call start.
-                        var started = request?.Method != "tools/call" || !RequestCancellation.TryAbandon(callCts.Token);
+                        // A redelivered call may have run before the reload, so it is never reported as not run.
+                        var started = request?.Method != "tools/call" || request.IsBrokerRedelivery ||
+                                      !RequestCancellation.TryAbandon(callCts.Token);
                         ceilingCts.Cancel();
                         sendResponse(new MCPResponse
                         {
