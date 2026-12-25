@@ -900,6 +900,36 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void Cline_IsWrittenToItsSharedSettingsFile()
+        {
+            var names = new[] { "CLINE_MCP_SETTINGS_PATH", "CLINE_DATA_DIR", "CLINE_DIR" };
+            var saved = names.Select(System.Environment.GetEnvironmentVariable).ToArray();
+            try
+            {
+                foreach (var name in names)
+                    System.Environment.SetEnvironmentVariable(name, null);
+                StringAssert.EndsWith("/.cline/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_DIR", "base");
+                Assert.AreEqual("base/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_DATA_DIR", "data-dir");
+                Assert.AreEqual("data-dir/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_MCP_SETTINGS_PATH", "own.json");
+                Assert.AreEqual("own.json", Target("Cline").GlobalConfigPath);
+            }
+            finally
+            {
+                for (var i = 0; i < names.Length; i++)
+                    System.Environment.SetEnvironmentVariable(names[i], saved[i]);
+            }
+        }
+
+        [Test]
         public void CodeBuddy_IsWrittenToItsProjectMcpFile()
             => Assert.AreEqual(
                 Path.Combine(ProjectRoot, ".mcp.json").Replace('\\', '/'),

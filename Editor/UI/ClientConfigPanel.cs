@@ -1606,11 +1606,22 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(AppConfigRoot(homePath, localAppData: true), "github-copilot", "intellij", "mcp.json");
         }
 
-        // Cline reads only its VS Code extension globalStorage file; it has no workspace config.
+        // One file shared by Cline's extensions and CLI, resolved with Cline's own overrides; it has no
+        // workspace config.
         private static string GetClineConfigPath(string homePath)
         {
-            return Path.Combine(AppConfigRoot(homePath), "Code", "User", "globalStorage",
-                "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
+            var file = Environment.GetEnvironmentVariable("CLINE_MCP_SETTINGS_PATH")?.Trim();
+            if (!string.IsNullOrEmpty(file))
+                return file;
+
+            var data = Environment.GetEnvironmentVariable("CLINE_DATA_DIR")?.Trim();
+            if (string.IsNullOrEmpty(data))
+            {
+                var cline = Environment.GetEnvironmentVariable("CLINE_DIR")?.Trim();
+                data = Path.Combine(string.IsNullOrEmpty(cline) ? Path.Combine(homePath, ".cline") : cline, "data");
+            }
+
+            return Path.Combine(data, "settings", "cline_mcp_settings.json");
         }
 
         internal struct MCPConfigTarget
