@@ -282,13 +282,14 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     obj = AssetDatabase.LoadMainAssetAtPath(target);
                     if (obj == null)
-                        return $"No asset found at path: {target}";
+                        return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { target },
+                            $"No asset found at path: {target}. find_assets lists real paths.");
                 }
                 else
                 {
                     var go = ObjectsHelper.FindTarget(target);
                     if (go == null)
-                        return $"No GameObject found for target: {target}";
+                        return ObjectsHelper.NotFoundText("target", target);
                     obj = go;
                 }
 
@@ -358,8 +359,9 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var type = ResolveUnityObjectType(type_name.Trim());
                 if (type == null)
-                    return $"Type not found (or not a UnityEngine.Object): {type_name}. " +
-                           "Try one of: " + string.Join(", ", GetKnownTypeNames()) + ", or 'All'.";
+                    return ToolResultFormatter.Error("TYPE_NOT_FOUND", new { type_name },
+                        $"Type not found (or not a UnityEngine.Object): {type_name}. " +
+                        "Try one of: " + string.Join(", ", GetKnownTypeNames()) + ", or 'All'.");
 
                 var objects = UnityEngine.Resources.FindObjectsOfTypeAll(type);
                 var entries = new List<(UnityEngine.Object Obj, long Size)>(objects.Length);
@@ -562,8 +564,12 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = System.IO.Path.Combine(Application.dataPath, "..", SnapshotDirRelative);
                 var a = LoadSnapshot(dir, path_a);
                 var b = LoadSnapshot(dir, path_b);
-                if (a == null) return $"Snapshot not found: {path_a}";
-                if (b == null) return $"Snapshot not found: {path_b}";
+                if (a == null || b == null)
+                {
+                    var missing = a == null ? path_a : path_b;
+                    return ToolResultFormatter.Error("SNAPSHOT_NOT_FOUND", new { path = missing },
+                        $"Snapshot not found: {missing}. memory_list_snapshots lists the file names.");
+                }
 
                 var sb = new StringBuilder();
                 sb.AppendLine($"Comparing {a.name} -> {b.name}");

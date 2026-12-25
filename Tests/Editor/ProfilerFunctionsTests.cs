@@ -54,6 +54,9 @@ namespace KitWright.Editor.Tests
 
                 var badType = ProfilerFunctions.GetTopMemoryObjects(type_name: "DefinitelyNotAUnityObjectType", top_n: 1);
                 Assert.That(badType, Does.Contain("Type not found"));
+                Assert.That(badType, Does.Contain("\"success\":false").And.Contain("TYPE_NOT_FOUND"));
+                Assert.That(ProfilerFunctions.GetObjectMemory("Assets/" + objectName), Does.Contain("ASSET_NOT_FOUND"));
+                Assert.That(ProfilerFunctions.GetObjectMemory(objectName + "_missing"), Does.Contain("\"success\":false"));
 
                 // Neither is in the known list, so both resolve through the type search.
                 Assert.That(ProfilerFunctions.GetTopMemoryObjects(type_name: "gameobject", top_n: 1),
@@ -102,6 +105,7 @@ namespace KitWright.Editor.Tests
 
                 var missing = ProfilerFunctions.MemoryCompareSnapshots(prefix + "_missing", files[1]);
                 Assert.That(missing, Does.Contain("Snapshot not found"));
+                Assert.That(missing, Does.Contain("\"success\":false").And.Contain("SNAPSHOT_NOT_FOUND"));
             }
             finally
             {
