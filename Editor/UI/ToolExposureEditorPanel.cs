@@ -17,7 +17,6 @@ namespace KitWright.Editor.MCP.Server
         private static readonly List<string> ProfileChoices = new List<string>(MCPToolExportPolicy.AllProfiles);
 
         private readonly SettingsController _settingsController;
-        private readonly MCPServerService _mcpServer;
         private readonly Dictionary<string, Button> _segmentButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         private VisualElement _root;
         private Label _statusLabel;
@@ -49,10 +48,9 @@ namespace KitWright.Editor.MCP.Server
         private static readonly Color RowDescriptionText = new Color(0.55f, 0.55f, 0.58f);
         private static readonly Color SwitchLockedTrack = new Color(0.28f, 0.28f, 0.30f);
 
-        public ToolExposureEditorPanel(SettingsController settingsController, MCPServerService mcpServer)
+        public ToolExposureEditorPanel(SettingsController settingsController)
         {
             _settingsController = settingsController;
-            _mcpServer = mcpServer;
         }
 
         public void Build(VisualElement container)

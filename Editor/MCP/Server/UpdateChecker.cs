@@ -119,7 +119,7 @@ namespace KitWright.Editor.MCP.Server
                 }
                 else
                 {
-                    ClearCachedUpdate(false);
+                    ClearCachedUpdate();
                     _statusMessage = string.Empty;
                 }
 
@@ -183,7 +183,7 @@ namespace KitWright.Editor.MCP.Server
 
             if (ParseComparableVersion(latestVersion).CompareTo(ParseComparableVersion(PackageVersion.Current)) <= 0)
             {
-                ClearCachedUpdate(false);
+                ClearCachedUpdate();
                 _statusMessage = "You are up to date.";
                 _progress = 0f;
                 NotifyStateChanged();
@@ -609,7 +609,7 @@ namespace KitWright.Editor.MCP.Server
             _installDescription = EditorPrefs.GetString(BuildPrefsKey("InstallDescription"), string.Empty);
 
             if (!HasNewerCachedVersion(PackageVersion.Current))
-                ClearCachedUpdate(false);
+                ClearCachedUpdate();
         }
 
         private static bool IsAutoCheckDue()
@@ -645,7 +645,7 @@ namespace KitWright.Editor.MCP.Server
             EditorPrefs.SetString(BuildPrefsKey("InstallDescription"), _installDescription);
         }
 
-        private static void ClearCachedUpdate(bool notify = true)
+        private static void ClearCachedUpdate()
         {
             _latestVersion = string.Empty;
             _latestReleaseUrl = string.Empty;
@@ -657,9 +657,6 @@ namespace KitWright.Editor.MCP.Server
             EditorPrefs.DeleteKey(BuildPrefsKey("LatestVersion"));
             EditorPrefs.DeleteKey(BuildPrefsKey("LatestReleaseUrl"));
             EditorPrefs.DeleteKey(BuildPrefsKey("InstallDescription"));
-
-            if (notify)
-                NotifyStateChanged();
         }
 
         private static bool HasNewerCachedVersion(string currentVersion)
@@ -759,17 +756,6 @@ namespace KitWright.Editor.MCP.Server
                 return "0.0.0";
 
             return version.Trim().TrimStart('v', 'V');
-        }
-
-        private static string BuildUpdateActionMessage(InstallContext installContext)
-        {
-            switch (installContext.Mode)
-            {
-                case InstallMode.GitPackage:
-                    return "A newer version is available.\nChoosing Update Now will re-pull the package from Git through Unity Package Manager.";
-                default:
-                    return "A newer version is available.\nChoosing Update Now will download the latest unitypackage and open Unity's import window.";
-            }
         }
 
         internal static Version ParseComparableVersion(string version)

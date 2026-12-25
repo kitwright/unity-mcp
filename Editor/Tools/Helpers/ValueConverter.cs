@@ -28,10 +28,6 @@ namespace KitWright.Editor.Tools.Helpers
         public static bool TryParseInt(string value, out int result) =>
             int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
 
-        // Lenient form, kept because unity-mcp-pro calls it; the built-in tools use TryParseColor.
-        public static Color ParseColor(string value, Color fallback) =>
-            TryParseColor(value, fallback, out var color, out _) ? color : fallback;
-
         // Reports what it could not read: this used to answer the fallback for "red" and throw a bare
         // FormatException for "a,b,c", so a material came out white under a reply that said it had the color.
         public static bool TryParseColor(string value, Color fallback, out Color color, out string error)

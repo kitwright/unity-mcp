@@ -87,11 +87,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static Request lastRequest;
         private static string lastRequestWhat;
-        internal static void Track(Request request, string what)
-        {
-            lastRequest = request;
-            lastRequestWhat = what;
-        }
 
         private static DateTime? resolveRequestedUtc;
         private static DateTime? resolveCompletedUtc;

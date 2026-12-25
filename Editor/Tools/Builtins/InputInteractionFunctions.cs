@@ -440,13 +440,6 @@ namespace KitWright.Editor.Tools.Builtins
                 new { param, provided = value, expected = "one of " + string.Join(", ", allowed) });
         }
 
-        // Input is queued for the Input System, which only reads it on a Play Mode frame; an unfocused
-        // editor can be throttled to none, and the call would still have answered success.
-        internal static string FocusNote() =>
-            UnityEditorInternal.InternalEditorUtility.isApplicationActive
-                ? string.Empty
-                : ". Note: the editor window is not focused, so Unity may not be running Play Mode frames and the input can stay queued until it is.";
-
         private static PointerEventData.InputButton ParseButton(string button)
         {
             switch ((button ?? "left").Trim().ToLowerInvariant())

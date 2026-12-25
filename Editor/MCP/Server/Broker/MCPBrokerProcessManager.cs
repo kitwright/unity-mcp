@@ -74,7 +74,7 @@ namespace KitWright.Editor.MCP.Server
             // thread called in -- on the editor thread that is a frozen editor on first launch
             // after an install or upgrade. Nothing in EnsureBrokerExe touches the editor API, so
             // warm the cache off-thread here and let SpawnBroker hit it. The await returns to the
-            // editor thread, which SpawnBroker still needs; the synchronous EnsureRunning above
+            // editor thread, which SpawnBroker still needs; the synchronous EnsureRunning below
             // enters through Task.Run precisely so that return has no blocked thread to wait for.
             var mono = ResolveMono(monoPathOverride);
             if (!string.IsNullOrEmpty(mono))
@@ -109,12 +109,7 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        /// <summary>Synchronous wrapper for callers that cannot await (tests, shutdown paths).</summary>
-        public static bool EnsureRunning(int port, string monoPathOverride)
-        {
-            return EnsureRunning(port, monoPathOverride, DefaultPaths);
-        }
-
+        /// <summary>Synchronous wrapper for callers that cannot await (tests).</summary>
         internal static bool EnsureRunning(int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
             // Task.Run so the async method runs with no synchronization context: any await

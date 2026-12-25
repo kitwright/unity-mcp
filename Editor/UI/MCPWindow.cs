@@ -223,7 +223,7 @@ namespace KitWright.Editor.MCP.Server
                 case Tab.Skills:
                     return new ProjectSkillsPanel(_settingsController);
                 case Tab.ToolExposure:
-                    return new ToolExposureEditorPanel(_settingsController, _mcpServer);
+                    return new ToolExposureEditorPanel(_settingsController);
                 case Tab.Integrations:
                     return new IntegrationsPanel();
                 default:
