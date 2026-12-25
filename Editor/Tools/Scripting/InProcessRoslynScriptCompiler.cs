@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -34,8 +35,10 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly object Gate = new object();
         private static readonly Dictionary<string, object> ReferenceCache = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
-        // Roslyn 3.7 compiles these as plain attributes and drops what they do; csc honours them.
-        private static readonly string[] AttributesItIgnores = { "ModuleInitializer", "SkipLocalsInit" };
+        // Roslyn 3.7 accepts these and builds something else: it drops what the attributes do, and its preview records
+        // compare by reference and print their type name. csc builds them as the language defines them.
+        private static readonly Regex BuiltDifferently = new Regex(
+            @"\b(ModuleInitializer|SkipLocalsInit|CallerArgumentExpression|record(?=\s+(class\s+)?\p{Lu}))");
 
         private static RoslynApi _api;
         private static string _disabledReason;
@@ -71,9 +74,9 @@ namespace KitWright.Editor.Tools.Scripting
             if (_disabledReason != null)
                 return ScriptCompilationResult.Unavailable(CompilerName, _disabledReason);
 
-            var ignored = AttributesItIgnores.FirstOrDefault(a => code != null && code.Contains(a));
-            if (ignored != null)
-                return ScriptCompilationResult.HandOff(CompilerName, $"Roslyn 3.7 ignores [{ignored}]; compiling with csc.");
+            var different = BuiltDifferently.Match(code ?? "");
+            if (different.Success)
+                return ScriptCompilationResult.HandOff(CompilerName, $"Roslyn 3.7 does not fully support '{different.Value}'; compiling with csc.");
 
             if (!_warm)
             {
