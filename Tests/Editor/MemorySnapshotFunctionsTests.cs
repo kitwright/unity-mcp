@@ -11,6 +11,13 @@ namespace KitWright.Editor.Tests
     public sealed class MemorySnapshotFunctionsTests
     {
         [Test]
+        public void TheSnapshotHintNamesNoToolThatIsHidden()
+        {
+            StringAssert.DoesNotContain("memory_open_snapshot_in_profiler", MemorySnapshotFunctions.OpenHint(true));
+            StringAssert.Contains("memory_open_snapshot_in_profiler", MemorySnapshotFunctions.OpenHint(false));
+        }
+
+        [Test]
         public void TryParseCaptureFlags_DefaultsToManagedAndNativeObjects()
         {
             Assert.IsTrue(MemorySnapshotFunctions.TryParseCaptureFlags(null, out var flags, out var error));

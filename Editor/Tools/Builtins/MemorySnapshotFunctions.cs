@@ -122,9 +122,13 @@ namespace KitWright.Editor.Tools.Builtins
                     duration_seconds = Math.Round(EditorApplication.timeSinceStartup - startedAt, 1),
                     opened_in_profiler = opened,
                     open_error = openError,
-                    hint = "Open it with memory_open_snapshot_in_profiler, then use capture_editor_window('Memory Profiler') to inspect the analysis visually."
+                    hint = OpenHint(ToolPackageGate.IsUnavailable("memory_open_snapshot_in_profiler"))
                 }));
         }
+
+        internal static string OpenHint(bool profilerMissing) => profilerMissing
+            ? "The .snap file is on disk. Install com.unity.memoryprofiler to open and analyse it."
+            : "Open it with memory_open_snapshot_in_profiler, then use capture_editor_window('Memory Profiler') to inspect the analysis visually.";
 
         [Description("List the REAL .snap memory snapshots in the Memory Profiler package's snapshot folder " +
                      "(the ones memory_take_full_snapshot writes and the Memory Profiler window lists). " +
