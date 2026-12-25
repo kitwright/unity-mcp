@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using KitWright.Editor.Services;
@@ -371,23 +372,14 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + MCPBrokerProtocol.HealthPath);
-                request.Method = "GET";
-                request.Timeout = timeoutMs;
-                request.ReadWriteTimeout = timeoutMs;
-                request.KeepAlive = false;
-                request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
-                request.Headers[MCPBrokerProtocol.TokenHeader] = token;
-
-                using (var response = (HttpWebResponse)request.GetResponse())
-                using (var stream = response.GetResponseStream())
-                using (var reader = new StreamReader(stream ?? Stream.Null))
+                using (var client = new TcpClient())
                 {
-                    if (response.StatusCode != HttpStatusCode.OK)
+                    var reply = MCPBrokerHttp.Send(client, port, "GET", MCPBrokerProtocol.HealthPath, timeoutMs, null,
+                        (MCPBrokerProtocol.TokenHeader, token));
+                    if (reply.Status != (int)HttpStatusCode.OK)
                         return false;
 
-                    var json = reader.ReadToEnd();
-                    var dict = JsonCodec.Deserialize(json) as Dictionary<string, object>;
+                    var dict = JsonCodec.Deserialize(reply.Body) as Dictionary<string, object>;
                     if (dict == null)
                         return false;
 
@@ -603,23 +595,16 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        private static bool SendShutdown(int port, string token)
+        private static void SendShutdown(int port, string token)
         {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + MCPBrokerProtocol.ShutdownPath);
-                request.Method = "POST";
-                request.Timeout = 1000;
-                request.ReadWriteTimeout = 1000;
-                request.ContentLength = 0;
-                request.KeepAlive = false;
-                request.Headers[MCPBrokerProtocol.TokenHeader] = token;
-                using (var response = (HttpWebResponse)request.GetResponse())
-                    return response.StatusCode == HttpStatusCode.OK;
+                using (var client = new TcpClient())
+                    MCPBrokerHttp.Send(client, port, "POST", MCPBrokerProtocol.ShutdownPath, 1000, null,
+                        (MCPBrokerProtocol.TokenHeader, token));
             }
             catch
             {
-                return false;
             }
         }
 
@@ -695,7 +680,7 @@ namespace KitWright.Editor.MCP.Server
         {
             try
             {
-                using (var client = new System.Net.Sockets.TcpClient())
+                using (var client = new TcpClient())
                 {
                     var result = client.BeginConnect(IPAddress.Loopback, port, null, null);
                     if (!result.AsyncWaitHandle.WaitOne(250))

@@ -53,11 +53,5 @@ namespace KitWright.Editor.MCP.Server
         public const string McpSessionHeader = "X-KitWright-Broker-Mcp-Session";
         public const string StatusHeader = "X-KitWright-Broker-Status";
         public const string ClientTokenHeader = "X-KitWright-Broker-Client-Token";
-
-        // Mono's default is 2 connections per host, and the long-poll pull already holds one, so
-        // concurrent pushes and the health probe queue behind each other -- a probe queued past its
-        // 500ms timeout reads as a dead broker. Set on every request: an idle ServicePoint is
-        // recycled after MaxServicePointIdleTime and its replacement starts back at the default.
-        public const int ConnectionLimit = 16;
     }
 }
