@@ -17,7 +17,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "result's 'previous'. Not an access control.")]
         public static object SetToolProfile(
             [ToolParam("minimal, core (default), extended (most tools) or full (also terrain, profiler, addressables, asmdef, " +
-                       "navmesh, lighting, timeline)")] string profile)
+                       "navmesh, lighting, timeline). extended and full exceed some clients' 100-tool cap (Antigravity, Windsurf).")] string profile)
         {
             if (string.IsNullOrWhiteSpace(profile))
                 return Response.Error("EMPTY_PROFILE", new { valid = MCPToolExportPolicy.AllProfiles });
