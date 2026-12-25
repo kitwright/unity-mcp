@@ -259,8 +259,8 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Error("MENU_ITEM_NOT_FOUND", new { menu_path = menuPath, hint });
         }
 
-        [Description("Run an Editor menu item by full path, or list items (max 2000) when menu_path is empty. Items that open a " +
-                     "modal dialog are refused; quitting, switching project and clearing PlayerPrefs or layouts are always refused.")]
+        [Description("Run an Editor menu item by full path, or list items (max 2000) when menu_path is empty. Items known to open " +
+                     "a modal dialog are refused; quitting, switching project and clearing PlayerPrefs or layouts are always refused.")]
         public static object ExecuteMenuItem(
             [ToolParam("E.g. 'GameObject/2D Object/Sprites/Square'.", Required = false)] string menu_path = "",
             [ToolParam("Run a modal-opening item; only with a human at the Editor. Default false.", Required = false)] bool allow_modal = false,

@@ -405,7 +405,7 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Find GameObjects by id, name, path, tag, layer or component. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static object FindGameObjects(
-            [ToolParam("Id, name, path, tag, layer name/index or component type")] string query,
+            [ToolParam("Id, name, path, tag, layer name/index or component type; the last three need find_method.")] string query,
             [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
             [ToolParam("Default false.", Required = false)] bool? include_inactive = null,
             [ToolParam("Search only under this GameObject", Required = false)] string in_parent = null,
