@@ -1150,7 +1150,7 @@ namespace KitWright.Editor.MCP.Server
                 content += "\n" + TomlSection(url);
             }
 
-            return EnsureCodexRmcpFeature(content);
+            return content;
         }
 
         private static readonly Regex TomlUrlLine =
@@ -1358,9 +1358,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        private static readonly Regex FeaturesHeader =
-            new Regex(@"(?m)^[ \t]*\[features\][ \t]*(?:#.*)?\r?$", RegexOptions.Compiled);
-
         // Sub-tables too ([mcp_servers.x.env]): one left behind still defines the server, now with no
         // transport, and Codex rejects the whole file.
         internal static string RemoveTomlSection(string content, string serverName)
@@ -1379,32 +1376,6 @@ namespace KitWright.Editor.MCP.Server
 
             return content;
         }
-
-        internal static string EnsureCodexRmcpFeature(string content)
-        {
-            if (content.Contains("rmcp_client"))
-                return content;
-
-            // TOML forbids a [features] table next to "features.x = ..." or "features = {...}", and Codex
-            // then reads nothing of the file.
-            var rootFeatures = ScanToml(content).Keys
-                .FirstOrDefault(key => key.Table.Length == 0 && key.Key[0] == "features");
-            if (rootFeatures != null)
-                return rootFeatures.Key.Length > 1 ? "features.rmcp_client = true\n" + content : content;
-
-            var features = FeaturesHeader.Match(content);
-            if (features.Success)
-            {
-                var insertAt = content.IndexOf('\n', features.Index + features.Length);
-                insertAt = insertAt >= 0 ? insertAt + 1 : content.Length;
-                return content.Substring(0, insertAt) + "rmcp_client = true\n" + content.Substring(insertAt);
-            }
-
-            if (content.Length > 0 && !content.EndsWith("\n"))
-                content += "\n";
-            return content + "\n[features]\nrmcp_client = true\n";
-        }
-
 
         private Dictionary<string, object> CreateHttpEntry(MCPConfigTarget target)
         {

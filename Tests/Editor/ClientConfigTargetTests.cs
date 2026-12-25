@@ -421,24 +421,6 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void EnsureCodexRmcpFeature_IgnoresAFeaturesHeaderInAComment()
-        {
-            var appended = ClientConfigPanel.EnsureCodexRmcpFeature(
-                "# [features]\n[mcp_servers.kitwright]\nurl = \"x\"\n");
-            StringAssert.EndsWith("[features]\nrmcp_client = true\n", appended);
-            Assert.Less(appended.IndexOf("[mcp_servers.kitwright]"), appended.IndexOf("rmcp_client"),
-                "the key belongs under a real [features] table, not at the root");
-
-            Assert.AreEqual("[features]\nrmcp_client = true\nfoo = 1\n",
-                ClientConfigPanel.EnsureCodexRmcpFeature("[features]\nfoo = 1\n"));
-
-            Assert.AreEqual("features.rmcp_client = true\nfeatures.foo = 1\n[a]\nb = 1\n",
-                ClientConfigPanel.EnsureCodexRmcpFeature("features.foo = 1\n[a]\nb = 1\n"));
-            const string inline = "features = { foo = 1 }\n";
-            Assert.AreEqual(inline, ClientConfigPanel.EnsureCodexRmcpFeature(inline));
-        }
-
-        [Test]
         public void RewriteToml_UsesTheRealTableNotACommentedOrQuotedOne()
         {
             InTempDir(dir =>
@@ -651,7 +633,7 @@ namespace KitWright.Editor.Tests
                 var fresh = Path.Combine(dir, "fresh.toml");
                 ClientConfigPanel.ConfigureTomlFile(fresh, "http://127.0.0.1:8975/");
                 StringAssert.Contains("[mcp_servers.kitwright]\nurl = \"http://127.0.0.1:8975/\"", File.ReadAllText(fresh));
-                StringAssert.Contains("rmcp_client = true", File.ReadAllText(fresh));
+                StringAssert.DoesNotContain("rmcp_client", File.ReadAllText(fresh));
             });
         }
 
