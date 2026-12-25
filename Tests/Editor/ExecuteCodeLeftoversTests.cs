@@ -414,6 +414,17 @@ public class Snippet : IKitWrightCommand
             StringAssert.Contains("full script", answer.ToString());
         }
 
+        [UnityTest]
+        public IEnumerator ARecordInAFullScript_SaysWhatUnityLacks()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "record P(int A); public static class S { public static object Run() { return new P(1).A; } }", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            StringAssert.Contains("class IsExternalInit", (string)answer["hint"], answer.ToString());
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;
