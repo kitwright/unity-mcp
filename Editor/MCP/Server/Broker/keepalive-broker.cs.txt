@@ -632,7 +632,10 @@ namespace KitWright.UnityMcp.Broker
                                     NowMs() - LastAttachAtMs <= ReloadGraceMs;
                     if (!heldForReload)
                     {
-                        WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(), BackendUnavailableBody(body));
+                        if (IsNotification(body))
+                            WriteAccepted(stream);
+                        else
+                            WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(), BackendUnavailableBody(body));
                         SafeClose(client);
                         return;
                     }
@@ -1073,6 +1076,12 @@ namespace KitWright.UnityMcp.Broker
         private static void Answer(PendingRequest pending, int status, string reason, string contentType,
             string extraHeaders, string body)
         {
+            if (status == 200 && IsNotification(pending.Body))
+            {
+                WriteAccepted(pending.Stream);
+                return;
+            }
+
             if (pending.StreamBeatAt == 0)
             {
                 WriteResponse(pending.Stream, status, reason, contentType, extraHeaders, body);
@@ -1091,6 +1100,18 @@ namespace KitWright.UnityMcp.Broker
                        ",\"error\":{\"code\":-32000,\"message\":\"" + EscapeJson("HTTP " + status + " " + reason + ": " + body) + "\"}}";
             // A line break in JSON is only ever layout, and it would end the event's data line.
             WriteText(pending.Stream, "data: " + body.Replace("\r", "").Replace("\n", "") + "\n\n");
+        }
+
+        // A notification has no answer to carry: Streamable HTTP wants 202 and no body.
+        private static bool IsNotification(string body)
+        {
+            return ExtractTopLevelLiteral(body, "method").StartsWith("\"notifications", StringComparison.Ordinal) &&
+                   ExtractTopLevelLiteral(body, "id") == "null";
+        }
+
+        private static void WriteAccepted(NetworkStream stream)
+        {
+            WriteResponse(stream, 202, "Accepted", "text/plain", BrokerHeaderLine(), string.Empty);
         }
 
         private static void WriteText(NetworkStream stream, string text)

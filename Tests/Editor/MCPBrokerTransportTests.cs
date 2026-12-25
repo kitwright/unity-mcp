@@ -767,6 +767,44 @@ namespace KitWright.Editor
             }
         }
 
+        // It came back as 200 with a JSON-RPC result nobody had asked for.
+        [UnityTest]
+        public IEnumerator BrokerTransport_AcceptsANotificationWithNoBody()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            MCPBrokerClientTransport transport = null;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                transport = new MCPBrokerClientTransport(port, connection.Token);
+                transport.OnRequestReceived += (request, sendResponse) => sendResponse(null);
+                yield return WaitForTask(transport.StartAsync());
+
+                var reply = SendRawForReplyAsync(port, RawPost(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"));
+                yield return WaitForTask(reply, 15f);
+                StringAssert.StartsWith("HTTP/1.1 202", reply.Result);
+                StringAssert.EndsWith("\r\n\r\n", reply.Result);
+            }
+            finally
+            {
+                transport?.Dispose();
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        private static string RawPost(string body, string extraHeaders = "") =>
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n" + extraHeaders +
+            "Content-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\n\r\n" + body;
+
         private static Task<string> SendRawForReplyAsync(int port, string request) => Task.Run(() =>
         {
             using (var client = new TcpClient())
