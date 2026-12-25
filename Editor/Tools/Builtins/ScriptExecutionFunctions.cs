@@ -201,15 +201,25 @@ namespace KitWright.Editor.Tools.Builtins
             return chain;
         }
 
-        // The frames under the snippet's are the reflection call that started it, a kilobyte of nothing.
-        private static string SnippetStack(Exception exception)
+        // The frames under the snippet's last one are how it was started, hundreds of bytes of nothing.
+        internal static string CutBelowSnippet(string stack, IEnumerable<string> snippetTypes)
         {
-            var stack = exception.StackTrace;
-            var reflection = stack?.IndexOf("at (wrapper managed-to-native) System.Reflection.", StringComparison.Ordinal) ?? -1;
-            return reflection > 0 && stack.LastIndexOf("TempScript_", reflection, StringComparison.Ordinal) >= 0
-                ? stack.Substring(0, reflection).TrimEnd()
-                : stack;
+            if (stack == null)
+                return null;
+
+            var frames = snippetTypes.Select(type => "at " + type).ToList();
+            var lines = stack.Split('\n');
+            var last = Array.FindLastIndex(lines, line =>
+            {
+                var at = line.TrimStart();
+                return frames.Any(frame => at.Length > frame.Length && at.StartsWith(frame, StringComparison.Ordinal) &&
+                                           ".+[".IndexOf(at[frame.Length]) >= 0);
+            });
+            return last < 0 ? stack : string.Join("\n", lines.Take(last + 1)).TrimEnd();
         }
+
+        private static string SnippetStack(Exception exception, Assembly snippet) =>
+            CutBelowSnippet(exception.StackTrace, GetLoadableTypes(snippet).Where(t => !t.IsNested).Select(t => t.FullName));
 
         // The code request_recompile and wait_for_compilation already answer for the same condition.
         internal static object RefreshDidNotStartCompilationError(EditorRefreshDidNotStartCompilationException exception)
@@ -890,7 +900,7 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner)))));
+                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner, snippet.Assembly)))));
             }
 
             // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
@@ -1015,7 +1025,7 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner)))));
+                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner, snippet.Assembly)))));
             }
 
             try

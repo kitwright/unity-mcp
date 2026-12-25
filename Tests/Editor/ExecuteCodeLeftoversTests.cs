@@ -83,6 +83,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void RuntimeStack_EndsAtTheSnippetsLastFrame()
+        {
+            const string own = "  at System.Int32.Parse (System.String s) \n  at W+<>c.<Run>b__0 () in snippet:4 \n  at W.Run ()";
+            const string below = "\n  at (wrapper managed-to-native) System.Reflection.RuntimeMethodInfo.InternalInvoke()" +
+                                 "\n  at Wrapper.Execute ()";
+
+            Assert.AreEqual(own, ScriptExecutionFunctions.CutBelowSnippet(own + below, new[] { "W" }));
+            Assert.AreEqual(below, ScriptExecutionFunctions.CutBelowSnippet(below, new[] { "W" }));
+        }
+
+        [Test]
         public void RuntimeStack_NamesTheSnippetsOwnLine()
         {
             var placement = ScriptExecutionFunctions.SnippetPlacement.Of("a();\nb();", "class W\n{\n    a();\nb();\n}");
