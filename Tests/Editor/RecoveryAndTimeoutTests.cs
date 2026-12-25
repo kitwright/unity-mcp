@@ -468,15 +468,23 @@ namespace KitWright.Editor.Tests
         [Test]
         public void BrokerRedelivery_OfAProjectsReadOnlyToolAnswersTheReadOnlyStub()
         {
-            Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("custom_tool_exposure_probe")), "tool is no longer read-only");
-            DomainReloadHandler.GetLastRecoveryInfo(consume: true);
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(CustomToolExposureProbeProvider).Assembly });
+                Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("custom_tool_exposure_probe")), "tool is no longer read-only");
+                DomainReloadHandler.GetLastRecoveryInfo(consume: true);
 
-            var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("custom_tool_exposure_probe"));
+                var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("custom_tool_exposure_probe"));
 
-            Assert.NotNull(response);
-            var text = JsonConvert.SerializeObject(response.Result);
-            StringAssert.Contains("just call it again", text);
-            StringAssert.DoesNotContain("Call get_reload_recovery_status", text);
+                Assert.NotNull(response);
+                var text = JsonConvert.SerializeObject(response.Result);
+                StringAssert.Contains("just call it again", text);
+                StringAssert.DoesNotContain("Call get_reload_recovery_status", text);
+            }
+            finally
+            {
+                ToolRegistry.ScanAssemblies();
+            }
         }
 
         [Test]
