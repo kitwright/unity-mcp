@@ -628,7 +628,8 @@ namespace KitWright.Editor.Tests
             {
                 AssetDatabase.CreateFolder(folder, "Root");
                 var outside = folder + "/Probe.asset";
-                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<ScriptableObjectReadProbe>(), outside);
+                var probe = ScriptableObject.CreateInstance<ScriptableObjectReadProbe>();
+                AssetDatabase.CreateAsset(probe, outside);
                 var prefab = folder + "/Base.prefab";
                 PrefabUtility.SaveAsPrefabAsset(go, prefab);
                 AuthoringRoot.Explicit = folder + "/Root";
@@ -642,7 +643,7 @@ namespace KitWright.Editor.Tests
                          })
                     Assert.AreEqual("INVALID_PATH", JObject.FromObject(reply).Value<string>("code"));
 
-                Assert.AreEqual(0, AssetDatabase.LoadAssetAtPath<ScriptableObjectReadProbe>(outside).number);
+                Assert.AreEqual(0, probe.number);
                 Assert.IsFalse(System.IO.File.Exists(folder + "/Variant.prefab"));
 
                 var created = JObject.FromObject(PrefabFunctions.CreatePrefab(go.name));
