@@ -203,6 +203,19 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExecuteCodeFile_ReportsEntryCompileErrorsOnTheFileLine()
+        {
+            var file = Folder + "/Broken.cs";
+            File.WriteAllText(file, "public static class ParityBroken {\n  public static int Go() { return 2 }\n}");
+
+            var json = Json(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityBroken.Go", defines: "[\"KW_PARITY_A\"]").Result);
+            Assert.AreEqual("COMPILATION_FAILED", json.Value<string>("code"), json.ToString());
+            var first = (string)json["data"]["errors"][0];
+            StringAssert.StartsWith("(2,", first);
+            StringAssert.Contains("CS1002", first);
+        }
+
+        [Test]
         public void ExecuteCodeFile_ReportsEntryWarningsOnTheFileLine_PastItsDefines()
         {
             var file = Folder + "/Warn.cs";

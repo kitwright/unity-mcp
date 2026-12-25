@@ -175,7 +175,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (compilation.Status != ScriptCompilationStatus.Success || compilation.Assembly == null)
-                return Response.Error("COMPILATION_FAILED", new { compiler = compilation.CompilerName, errors = compilation.Errors.Select(e => e.ToString()).ToArray(), message = compilation.Message });
+                return Response.Error("COMPILATION_FAILED", new { compiler = compilation.CompilerName, errors = compilation.Errors?.Select(e => $"({e.line - defineList.Count},{e.column}) {e.code}: {e.text}").ToArray(), message = compilation.Message });
 
             if (CompiledCodeGuard.TryFindViolation(compilation.Assembly, true, out var reference, out var guardReason))
                 return Response.Error("SAFETY_CHECK_BLOCKED", new { reference, reason = guardReason, stage = "compiled" });
