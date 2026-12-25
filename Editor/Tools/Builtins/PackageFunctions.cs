@@ -42,7 +42,7 @@ namespace KitWright.Editor.Tools.Builtins
                 await Task.Delay(250);
 
             if (!request.IsCompleted)
-                return $"The {what} is still running after 20s. Check Package Manager for status.";
+                return $"The {what} is still running after 20s. Poll package_status.";
 
             if (request.Status == StatusCode.Failure)
                 return ToolResultFormatter.Error("PACKAGE_REQUEST_FAILED",
