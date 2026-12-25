@@ -91,6 +91,10 @@ namespace KitWright.Editor.Tests
 
                 Assert.AreSame(kid, ObjectsHelper.FindObject(ObjectsHelper.GetGameObjectPath(kid), ObjectsHelper.MethodByPath));
                 Assert.AreSame(kid, ObjectsHelper.FindObject("KwUiStageRoot/KwUiStageKid", ObjectsHelper.MethodByPath));
+
+                var hierarchy = HierarchyFunctions.GetHierarchy();
+                StringAssert.Contains("Prefab Mode: " + prefabPath, hierarchy);
+                StringAssert.Contains("KwUiStageKid", hierarchy);
             }
             finally
             {

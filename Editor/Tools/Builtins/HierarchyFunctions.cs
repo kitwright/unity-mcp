@@ -3,6 +3,7 @@ using System;
 using System.Text;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -16,7 +17,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "Each object is printed as 'Name #instanceId', and that id can be fed straight back " +
                      "into root_name or any other tool that takes a target, so browsing the tree is enough " +
                      "to address an object without a follow-up lookup. " +
-                     "Use root_name to start from a specific object, or leave empty for full scene. " +
+                     "Use root_name to start from a specific object, or leave empty for full scene (the open prefab instead while in Prefab Mode). " +
                      "A tree cut short by max_nodes reports a next_cursor; pass it back as cursor to " +
                      "read the next page instead of re-reading the part already seen.")]
         [ReadOnlyTool]
@@ -47,6 +48,13 @@ namespace KitWright.Editor.Tools.Builtins
 
                     PrintNode(sb, root.transform, 0, depth, include_components, include_inactive, include_ids, walk);
                 }
+                else if (PrefabStageUtility.GetCurrentPrefabStage() is { } stage)
+                {
+                    // The scenes are behind the stage: listing them invites edits to the wrong object.
+                    walk.PendingHeader = $"Prefab Mode: {stage.assetPath} (scenes are hidden until close_prefab_stage)";
+                    foreach (var root in stage.scene.GetRootGameObjects())
+                        PrintNode(sb, root.transform, 0, depth, include_components, include_inactive, include_ids, walk);
+                }
                 else
                 {
                     // Through the helper so play mode's DontDestroyOnLoad scene comes with it.
@@ -68,6 +76,8 @@ namespace KitWright.Editor.Tools.Builtins
                     sb.AppendLine($"... truncated at max_nodes={max_nodes}. next_cursor={cursor + walk.Printed}");
                 else if (walk.Printed == 0 && cursor > 0)
                     sb.AppendLine($"cursor={cursor} is past the end; the walk holds {walk.Visited} objects.");
+                else if (walk.Visited == 0)
+                    sb.AppendLine($"No {(include_inactive ? "" : "active ")}GameObjects to show.");
 
                 return sb.ToString();
             }
