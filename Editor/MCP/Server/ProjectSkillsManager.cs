@@ -11,6 +11,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools;
+using KitWright.Editor.Tools.Helpers;
 
 namespace KitWright.Editor.MCP.Server
 {
@@ -147,7 +148,7 @@ namespace KitWright.Editor.MCP.Server
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            File.WriteAllText(manifestPath, JsonUtility.ToJson(normalized, true));
+            AtomicFile.WriteAllText(manifestPath, JsonUtility.ToJson(normalized, true));
         }
 
         internal static string GetManifestPath(string projectRoot)
@@ -549,7 +550,7 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
-                File.WriteAllBytes(target, bytes);
+                AtomicFile.WriteAllBytes(target, bytes);
                 copied.Add(recorded);
             }
 
@@ -2083,7 +2084,7 @@ $@"
 
         internal static void Write(string path, string text, bool bom)
         {
-            File.WriteAllBytes(path, Encode(text, bom));
+            AtomicFile.WriteAllBytes(path, Encode(text, bom));
         }
 
         // A generated file takes the BOM and line ending of the file it replaces; a new one is LF without BOM.

@@ -290,13 +290,14 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void SettingsAndScreenshotWriters_RouteEveryWriteThroughAtomicFile()
+        public void UserFileWriters_RouteEveryWriteThroughAtomicFile()
         {
             foreach (var relative in new[]
                      {
                          "Editor/Settings/SettingsController.cs",
                          "Editor/Tools/Builtins/ScreenshotFunctions.cs",
                          "Editor/Tools/Builtins/ScreenshotFunctions.Compare.cs",
+                         "Editor/MCP/Server/ProjectSkillsManager.cs",
                      })
             {
                 var file = Path.Combine(OptionalModuleGuardTests.PackageRoot(), relative);
