@@ -265,6 +265,109 @@ public class Trap
             StringAssert.Contains("\r\n    public void Jump()\r\n    {\r\n        return;\r\n    }", result.Source);
         }
 
+        private static CSharpMemberEditor.EditOutcome ApplyTo(string source, string op, string method,
+            string replacement = null, string position = null, string anchor = null) =>
+            CSharpMemberEditor.Apply(source, new List<CSharpMemberEditor.MemberEdit>
+            {
+                new CSharpMemberEditor.MemberEdit
+                {
+                    Op = op, ClassName = "A", MethodName = method, Replacement = replacement,
+                    Position = position, AnchorMethod = anchor
+                }
+            });
+
+        // A comma or a parenthesis in the header must not make the declaration read as a call.
+        [TestCase("Dictionary<string, int> Build() { return null; }", "Build")]
+        [TestCase("public (int a, int b) Pair() => (1, 2);", "Pair")]
+        [TestCase("Func<int, (int, string)> Make<T>() { return null; }", "Make")]
+        [TestCase("void IMap<int, string>.Clear() { }", "Clear")]
+        [TestCase("[MenuItem(\"a\", priority = 1)]\n    static void Open() { }", "Open")]
+        [TestCase("A() : base(new[] { 1, 2 }) { Init(); }", "A")]
+        [TestCase("void All() => list.ForEach(x => { x.Go(); });", "All")]
+        [TestCase("public static\n    void Split() { }", "Split")]
+        [TestCase("[Tooltip(\n        \"x\")]\n    void Tip() { }", "Tip")]
+        [TestCase("[Foo(new[] { 1 })] void X() { }", "X")]
+        [TestCase("[ContextMenu(\"x\")]\n\n    void Gap() { }", "Gap")]
+        public void Replace_TakesExactlyTheMember(string member, string name)
+        {
+            var result = ApplyTo($"class A\n{{\n    int keep;\n\n    {member}\n\n    int last;\n}}\n",
+                CSharpMemberEditor.OpReplace, name, "void New() { }");
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.AreEqual("class A\n{\n    int keep;\n\n    void New() { }\n\n    int last;\n}\n", result.Source);
+        }
+
+        [TestCase("int First() => items[0].Count();", "Count")]
+        [TestCase("int x = Foo(1, Bar());", "Bar")]
+        [TestCase("int[] a = [Foo(), Bar()];", "Bar")]
+        [TestCase("int Y => items[Get(0)];", "Get")]
+        [TestCase("int z = Make(() => { }).Then();", "Then")]
+        [TestCase("int[] l = new List<int> { 1 }.ToArray();", "ToArray")]
+        public void Replace_DoesNotTakeACallForADeclaration(string member, string name)
+        {
+            var result = ApplyTo($"class A\n{{\n    {member}\n}}\n", CSharpMemberEditor.OpReplace, name, "void New() { }");
+
+            Assert.AreEqual("METHOD_NOT_FOUND", result.ErrorCode, result.Source);
+        }
+
+        [Test]
+        public void Replace_AnOverloadWithAGenericReturnTypeIsAmbiguous()
+        {
+            var result = ApplyTo("class A\n{\n    Dictionary<string, int> Get(int id) { return null; }\n    int Get() { return 0; }\n}\n",
+                CSharpMemberEditor.OpReplace, "Get", "void New() { }");
+
+            Assert.AreEqual("AMBIGUOUS_METHOD", result.ErrorCode, result.Source);
+        }
+
+        // Code sharing a line with the member, and comments and directives around it, stay where they are.
+        [TestCase("int hp; void M() { hp = 0; }", "int hp; void New() { }")]
+        [TestCase("void M() { } int hp;", "void New() { } int hp;")]
+        [TestCase("void P() { } // end of P\n    void M() { }", "void P() { } // end of P\n    void New() { }")]
+        [TestCase("int x; /* about\n       x */\n    void M() { }", "int x; /* about\n       x */\n    void New() { }")]
+        [TestCase("#region Init, don't (touch\n    void M() { }\n    #endregion", "#region Init, don't (touch\n    void New() { }\n    #endregion")]
+        [TestCase("[Foo]\n#if X\n    void M() { }\n#endif", "[Foo]\n#if X\n    void New() { }\n#endif")]
+        public void Replace_LeavesWhatSurroundsTheMember(string before, string after)
+        {
+            var result = ApplyTo($"class A\n{{\n    {before}\n}}\n", CSharpMemberEditor.OpReplace, "M", "void New() { }");
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.AreEqual($"class A\n{{\n    {after}\n}}\n", result.Source);
+        }
+
+        [TestCase("class A\n{\n    int hp; void M() { hp = 0; }\n}\n", "class A\n{\n    int hp;\n}\n")]
+        [TestCase("class A\n{\n    void M() { } int x;\n}\n", "class A\n{\n    int x;\n}\n")]
+        [TestCase("class A\n{\n    int a; void M() { } int b;\n}\n", "class A\n{\n    int a; int b;\n}\n")]
+        [TestCase("class A { void M() { } }\n", "class A { }\n")]
+        public void Delete_KeepsTheRestOfASharedLine(string source, string expected)
+        {
+            var result = ApplyTo(source, CSharpMemberEditor.OpDelete, "M");
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.AreEqual(expected, result.Source);
+        }
+
+        [TestCase("public class A : B { }\n", "end", null,
+            "public class A : B {\n    void N() { }\n}\n")]
+        [TestCase("namespace S\n{\n    class A { }\n}\n", "end", null,
+            "namespace S\n{\n    class A {\n        void N() { }\n    }\n}\n")]
+        [TestCase("class A { void M() { } }\n", "end", null,
+            "class A { void M() { }\n    void N() { }\n}\n")]
+        [TestCase("class A\n{\n    void M() { } }\n", "end", null,
+            "class A\n{\n    void M() { }\n    void N() { }\n}\n")]
+        [TestCase("class A\n{\n    int hp; void M() { }\n}\n", "before", "M",
+            "class A\n{\n    int hp;\n\n    void N() { }\n\n    void M() { }\n}\n")]
+        [TestCase("class A\n{\n    int x; /* about\n       x */\n    void M() { }\n}\n", "before", "M",
+            "class A\n{\n    int x; /* about\n       x */\n    void N() { }\n\n    void M() { }\n}\n")]
+        [TestCase("class A\n{\n    void M() => list.ForEach(x => { x.Go(); });\n}\n", "after", "M",
+            "class A\n{\n    void M() => list.ForEach(x => { x.Go(); });\n\n    void N() { }\n}\n")]
+        public void Insert_LandsInsideTheClass(string source, string position, string anchor, string expected)
+        {
+            var result = ApplyTo(source, CSharpMemberEditor.OpInsert, null, "void N() { }", position, anchor);
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.AreEqual(expected, result.Source);
+        }
+
         [Test]
         public void Mask_BlanksLiteralsAndCommentsWithoutMovingAnyIndex()
         {

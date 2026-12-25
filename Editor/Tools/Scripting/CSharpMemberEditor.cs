@@ -108,8 +108,11 @@ namespace KitWright.Editor.Tools.Scripting
             var found = ResolveSingleMethod(source, mask, bodyOpen, bodyClose, edit.MethodName, out var failure);
             if (found == null) return failure;
 
-            return Replaced(source, found.Start, found.End,
-                Reindent(edit.Replacement, IndentOfLineAt(source, found.Start)));
+            var text = Reindent(edit.Replacement, IndentFor(source, bodyOpen, bodyClose, found.Start));
+            // What precedes the member on its line stays, the indent included.
+            if (found.Start > LineStart(source, found.Start)) text = text.TrimStart(' ', '\t');
+
+            return Replaced(source, found.Start, found.End, text);
         }
 
         private static EditOutcome Delete(string source, string mask, int bodyOpen, int bodyClose, MemberEdit edit)
@@ -117,10 +120,28 @@ namespace KitWright.Editor.Tools.Scripting
             var found = ResolveSingleMethod(source, mask, bodyOpen, bodyClose, edit.MethodName, out var failure);
             if (found == null) return failure;
 
-            // Takes the member's own line break and the blank line after it, so the gap left behind
-            // looks like every other gap between members.
-            var trailing = Regex.Match(source.Substring(found.End), @"^\r?\n([ \t]*\r?\n)?").Length;
-            return Replaced(source, LineStart(source, found.Start), found.End + trailing, string.Empty);
+            var start = found.Start;
+            var end = found.End;
+            var next = end;
+            while (next < source.Length && (source[next] == ' ' || source[next] == '\t')) next++;
+
+            if (!OwnLine(source, start))
+                start = TrimBack(source, start);
+            else if (next < source.Length && source[next] != '\r' && source[next] != '\n')
+            {
+                // Code follows on the line: it takes over the member's indent.
+                start = SkipWhitespace(source, start);
+                end = next;
+            }
+            else
+            {
+                // Takes the member's own line break and the blank line after it, so the gap left behind
+                // looks like every other gap between members.
+                start = LineStart(source, start);
+                end += Regex.Match(source.Substring(end), @"^\r?\n([ \t]*\r?\n)?").Length;
+            }
+
+            return Replaced(source, start, end, string.Empty);
         }
 
         private static EditOutcome Insert(string source, string mask, int bodyOpen, int bodyClose, MemberEdit edit)
@@ -141,7 +162,7 @@ namespace KitWright.Editor.Tools.Scripting
             }
 
             var body = Reindent(edit.Replacement, anchor != null
-                ? IndentOfLineAt(source, anchor.Start)
+                ? IndentFor(source, bodyOpen, bodyClose, anchor.Start)
                 : MemberIndent(source, bodyOpen, bodyClose));
 
             // Each position lands on a different side of an existing line break, so the padding that
@@ -149,9 +170,18 @@ namespace KitWright.Editor.Tools.Scripting
             switch (position)
             {
                 case "after": return Inserted(source, anchor.End, "\n\n" + body);
-                case "before": return Inserted(source, LineStart(source, anchor.Start), body + "\n\n");
+                case "before":
+                    return OwnLine(source, anchor.Start)
+                        ? Inserted(source, LineStart(source, anchor.Start), body + "\n\n")
+                        : Replaced(source, TrimBack(source, anchor.Start), anchor.Start,
+                            "\n\n" + body + "\n\n" + IndentOfLineAt(source, anchor.Start));
                 case "start": return Inserted(source, bodyOpen + 1, "\n" + body + "\n");
-                case "end": return Inserted(source, LineStart(source, bodyClose), "\n" + body + "\n");
+                case "end":
+                    // A '}' sharing its line: inserting at the line start would land outside the type.
+                    return LineStart(source, bodyClose) > bodyOpen && OwnLine(source, bodyClose)
+                        ? Inserted(source, LineStart(source, bodyClose), "\n" + body + "\n")
+                        : Replaced(source, TrimBack(source, bodyClose), bodyClose,
+                            "\n" + body + "\n" + IndentOfLineAt(source, bodyOpen));
                 default:
                     return Fail("INVALID_EDIT",
                         $"Unknown position '{edit.Position}'. Expected start, end, after or before.");
@@ -278,6 +308,9 @@ namespace KitWright.Editor.Tools.Scripting
                     continue;
                 }
 
+                // A directive is not code: '#region Don't (x' must not open a literal or a bracket.
+                if (c == '#' && OwnLine(source, i)) { inLineComment = true; masked[i] = ' '; continue; }
+
                 if (c == '/' && next == '/') { inLineComment = true; masked[i] = ' '; continue; }
                 if (c == '/' && next == '*') { inBlockComment = true; masked[i] = ' '; continue; }
 
@@ -390,74 +423,109 @@ namespace KitWright.Editor.Tools.Scripting
         }
 
         /// <summary>
-        /// Separates a declaration from a call. Everything between the end of the previous member and
-        /// the name must be modifiers and a return type -- no '=' (a field holding a lambda that calls
-        /// the same name) and no '(' (a call inside an initializer).
+        /// Separates a declaration from a call by walking back to the previous member. A return type may
+        /// carry commas and parentheses (generics, tuples), so those mean "call" only outside brackets;
+        /// attributes and indexers are skipped whole, named arguments and all.
         /// </summary>
         private static bool LooksLikeDeclaration(string mask, int bodyOpen, int nameIndex)
         {
+            int parens = 0, angles = 0, squares = 0;
             for (var i = nameIndex - 1; i > bodyOpen; i--)
             {
                 var c = mask[i];
-                if (c == ';' || c == '{' || c == '}' || c == ']') return true;
-                if (c == '=' || c == '(' || c == ',') return false;
+                if (c == ']') squares++;
+                else if (c == '[')
+                {
+                    if (squares-- == 0) return false;
+                }
+                else if (squares > 0) continue;
+                else if (c == ')') parens++;
+                else if (c == '(')
+                {
+                    if (parens-- == 0) return false;
+                }
+                else if (c == '>') angles++;
+                else if (c == '<') angles--;
+                else if (c == '=') return false;
+                else if (c == ',' && parens == 0 && angles <= 0) return false;
+                else if (parens == 0 && (c == ';' || c == '{')) return true;
+                else if (parens == 0 && c == '}')
+                {
+                    // "new X { }.Y()" closes an initializer, not the previous member.
+                    var after = mask[SkipWhitespace(mask, i + 1)];
+                    return after != '.' && after != '?';
+                }
             }
 
             return true;
         }
 
-        // A member ends at its closing brace, at the ';' of an expression body, or at the ';' of a
-        // declaration with no body at all (abstract, extern, interface).
+        // A member ends at its closing brace or, for an expression body or no body, at its ';'. Both
+        // count only outside brackets: a lambda body or a constructor initializer has its own.
         private static int FindMemberEnd(string mask, int afterArguments)
         {
+            var depth = 0;
+            var expression = false;
             for (var i = afterArguments; i < mask.Length; i++)
             {
                 var c = mask[i];
-                if (char.IsWhiteSpace(c)) continue;
-
-                if (c == '{')
-                    return TryMatchPair(mask, i, '{', '}', out var close) ? close + 1 : -1;
-
-                if (c == ';')
-                    return i + 1;
-
-                if (c == '=' && i + 1 < mask.Length && mask[i + 1] == '>')
+                if (depth == 0)
                 {
-                    var terminator = mask.IndexOf(';', i);
-                    return terminator < 0 ? -1 : terminator + 1;
+                    if (c == '{' && !expression)
+                        return TryMatchPair(mask, i, '{', '}', out var close) ? close + 1 : -1;
+                    if (c == ';') return i + 1;
+                    if (c == '=' && i + 1 < mask.Length && mask[i + 1] == '>') expression = true;
                 }
+
+                if (c == '(' || c == '[' || c == '{') depth++;
+                else if (c == ')' || c == ']' || c == '}') depth--;
             }
 
             return -1;
         }
 
-        // Attributes and the comment above a member are part of it: leaving them behind would
-        // duplicate whatever the replacement carries.
+        // The member starts after the previous one's ';' or brace, so its attributes, comments and a
+        // header split over lines come with it, while code sharing its first line does not.
         private static int DeclarationStart(string source, string mask, int bodyOpen, int nameIndex)
         {
-            var start = LineStart(source, nameIndex);
+            var boundary = bodyOpen;
+            var depth = 0;
+            for (var i = nameIndex - 1; i > bodyOpen; i--)
+            {
+                var c = mask[i];
+                if (c == ')' || c == ']') depth++;
+                else if (c == '(' || c == '[') depth--;
+                else if (depth == 0 && (c == ';' || c == '{' || c == '}'))
+                {
+                    boundary = i;
+                    break;
+                }
+            }
 
-            while (start > bodyOpen)
+            var first = SkipWhitespace(mask, boundary + 1);
+            if (LineStart(source, first) <= boundary) return first;
+
+            var start = LineStart(source, nameIndex);
+            while (true)
             {
                 // start - 2, not start - 1: at start - 1 sits the line break that ends the previous
                 // line, and LineStart of a line break is the line after it -- which is this one.
-                var previousStart = LineStart(source, Math.Max(0, start - 2));
-                if (previousStart >= start) break;
+                var previous = LineStart(source, Math.Max(0, start - 2));
+                if (previous >= start || previous <= boundary) break;
 
-                var raw = source.Substring(previousStart, start - previousStart);
-                if (raw.Trim().Length == 0) break;
+                var line = source.Substring(previous, start - previous).Trim();
+                if (line.StartsWith("#", StringComparison.Ordinal)) break;
+                // A blank line ends the member's comment, but not the gap between an attribute and it.
+                if (line.Length == 0 && previous <= first) break;
 
-                // The attribute test reads the masked line so a bracket inside a string does not
-                // count; the comment test reads the raw line, because a comment masks to blank.
-                var masked = mask.Substring(previousStart, start - previousStart).Trim();
-                var isAttribute = masked.StartsWith("[", StringComparison.Ordinal) && masked.EndsWith("]", StringComparison.Ordinal);
-                var isComment = raw.TrimStart().StartsWith("//", StringComparison.Ordinal);
-                if (!isAttribute && !isComment) break;
-
-                start = previousStart;
+                start = previous;
             }
 
-            return start;
+            // A block comment opened on the previous member's line belongs to that member.
+            Mask(source.Substring(boundary + 1, start - boundary - 1), out var open);
+            if (open == "block comment") return first;
+
+            return LineStart(source, SkipWhitespace(source, start));
         }
 
         private static int DepthBetween(string mask, int from, int to)
@@ -532,11 +600,29 @@ namespace KitWright.Editor.Tools.Scripting
         {
             for (var i = bodyOpen + 1; i < bodyClose; i++)
             {
-                if (!char.IsWhiteSpace(source[i]))
+                if (!char.IsWhiteSpace(source[i]) && LineStart(source, i) > bodyOpen)
                     return IndentOfLineAt(source, i);
             }
 
             return IndentOfLineAt(source, bodyOpen) + "    ";
+        }
+
+        // A member on the same line as the type's '{' shows the type's indent, not a member's.
+        private static string IndentFor(string source, int bodyOpen, int bodyClose, int member) =>
+            LineStart(source, member) > bodyOpen
+                ? IndentOfLineAt(source, member)
+                : MemberIndent(source, bodyOpen, bodyClose);
+
+        private static bool OwnLine(string source, int index)
+        {
+            var before = TrimBack(source, index);
+            return before == 0 || source[before - 1] == '\n' || source[before - 1] == '\uFEFF';
+        }
+
+        private static int TrimBack(string source, int index)
+        {
+            while (index > 0 && (source[index - 1] == ' ' || source[index - 1] == '\t')) index--;
+            return index;
         }
 
         /// <summary>
