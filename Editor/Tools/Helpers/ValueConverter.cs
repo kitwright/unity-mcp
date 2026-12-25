@@ -2,6 +2,9 @@
 
 using System;
 using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
@@ -81,11 +84,33 @@ namespace KitWright.Editor.Tools.Helpers
             return name != null && Enum.TryParse(name, out result);
         }
 
+        // Replies print a vector as {"x":..} and clients also send [x,y,z]; both become the 'x,y,z' the parsers split.
+        // An object with any other key passes through untouched and is refused by them.
+        internal static string VectorText(string value)
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (!text.StartsWith("{"))
+                return text.Trim('[', ']', '(', ')', ' ');
+
+            try
+            {
+                var obj = JsonParse.Object(text);
+                var keys = new[] { "x", "y", "z", "w" }.Take(obj.Count).ToArray();
+                return keys.Length == obj.Count && keys.All(k => obj[k] is JValue)
+                    ? string.Join(",", keys.Select(k => ((JValue)obj[k]).ToString(CultureInfo.InvariantCulture)))
+                    : text;
+            }
+            catch (JsonException)
+            {
+                return text;
+            }
+        }
+
         public static bool TryParseVector3(string value, out Vector3 result, out string error)
         {
             result = Vector3.zero;
             error = null;
-            var parts = (value ?? string.Empty).Trim('(', ')', ' ').Split(',');
+            var parts = VectorText(value).Split(',');
             if (parts.Length != 3)
             {
                 error = $"expected 3 comma-separated numbers 'x,y,z', got {parts.Length}";
@@ -104,7 +129,7 @@ namespace KitWright.Editor.Tools.Helpers
         {
             result = Vector2.zero;
             error = null;
-            var parts = (value ?? string.Empty).Trim('(', ')', ' ').Split(',');
+            var parts = VectorText(value).Split(',');
             if (parts.Length != 2)
             {
                 error = $"expected 2 comma-separated numbers 'x,y', got {parts.Length}";
