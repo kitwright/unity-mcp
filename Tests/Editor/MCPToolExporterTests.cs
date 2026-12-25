@@ -268,6 +268,20 @@ namespace KitWright.Editor.Tests
                 "so update ExpectedReadOnlyTools deliberately.");
         }
 
+        // Every client pays for this list in every session, so growing past the budget is a
+        // deliberate edit of the number. Project and add-on tools are not counted.
+        [Test]
+        public void TheBuiltInCoreListStaysInsideItsTokenBudget()
+        {
+            var sizes = ExportCoreTools()
+                .Where(t => !ToolRegistry.IsCustomTool((string)t["name"]))
+                .Select(t => JsonCodec.Serialize(new[] { t["name"], t["description"], t["inputSchema"] }).Length)
+                .ToList();
+
+            Assert.LessOrEqual(sizes.Sum(), 60000,
+                $"{sizes.Count} tools are {sizes.Sum()} characters, about {sizes.Sum() / 4} tokens.");
+        }
+
         [Test]
         public void CoreProfileExposesReflectApi()
         {
