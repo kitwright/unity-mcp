@@ -251,6 +251,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void DeleteAsset_OfThePrefabOpenInPrefabMode_ClosesTheStage()
+        {
+            var path = _folder + "/Staged.prefab";
+            var source = new GameObject("Staged");
+            PrefabUtility.SaveAsPrefabAsset(source, path);
+            UnityEngine.Object.DestroyImmediate(source);
+            UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(path);
+            try
+            {
+                var result = AssetFunctions.DeleteAsset(_folder);
+
+                StringAssert.Contains("closed its Prefab Mode", result);
+                Assert.IsNull(UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage());
+            }
+            finally { UnityEditor.SceneManagement.StageUtility.GoToMainStage(); }
+        }
+
+        [Test]
         public void FolderTools_StopAtAFileInTheWay_WithoutLeavingAJunkFolder()
         {
             var file = _folder + "/notes.txt";

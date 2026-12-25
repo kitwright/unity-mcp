@@ -184,6 +184,13 @@ namespace KitWright.Editor.Tools.Builtins
             if (dirtyStage != null)
                 return dirtyStage;
 
+            // Left open, the stage would stand on an asset that is gone.
+            var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+            var closed = stage != null && (string.Equals(stage.assetPath, normalized, StringComparison.OrdinalIgnoreCase) ||
+                                           stage.assetPath.StartsWith(normalized + "/", StringComparison.OrdinalIgnoreCase));
+            if (closed)
+                UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+
             bool deleted = AssetDatabase.MoveAssetToTrash(normalized);
             if (!deleted)
             {
@@ -192,7 +199,7 @@ namespace KitWright.Editor.Tools.Builtins
                 AssetDatabase.ImportAsset(normalized, ImportAssetOptions.ForceSynchronousImport);
                 deleted = AssetDatabase.MoveAssetToTrash(normalized);
             }
-            return deleted ? $"Moved asset to OS trash: {normalized}" : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path });
+            return deleted ? $"Moved asset to OS trash: {normalized}" + (closed ? " (closed its Prefab Mode)" : "") : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path });
         }
 
         [Description("Copy an asset to a new location. Refuses to replace an existing asset unless overwrite=true.")]
