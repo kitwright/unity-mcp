@@ -34,7 +34,14 @@
 - The screenshot tools do not replace a PNG under `Assets/` or `Packages/`. `apply_prefab_overrides` and `revert_prefab_overrides` refuse a child of a prefab instance; they acted on the whole instance. `create_material` and `set_camera_settings` refuse 0-255 colors.
 - `list_tests` lists 200 tests by default. `get_performance_snapshot` averages 30 frames and no longer gives the editor's repaint time as game FPS in Edit Mode.
 - `get_console_logs` shows the file and line of each error without the full stack traces.
-- Configure raises the tool call timeouts of Codex and Claude Code, so a long recompile, build or wait is not dropped by the client. Press Configure again to apply.
+- The first `execute_code` after a script reload answers in about 0.2 s; it took 3 s.
+- The `simulate_*` tools are no longer marked read-only, so a client may ask before they press buttons in your game.
+- `execute_code` answers `null` for a returned null; "OK" means the snippet returned nothing.
+- `get_scene_info` lists every root and at most 500 child objects, and says how many it left out.
+- The guidance that Project Skills writes (CLAUDE.md, AGENTS.md, the Cursor rule and the workflow skill) is much shorter, and Cursor loads its rule only when it is relevant.
+- A Git install from `#upm` no longer downloads the README's GIFs and video (8.8 MB).
+- For custom tools: `ObjectsHelper.FindObject`, `FindObjects` and `FindTarget` lost `searchInChildren`, which did nothing beside `root`, and `ValueConverter.ParseColor` gives way to `TryParseColor`.
+- Configure raises the tool call timeouts of Codex, Claude Code, Cline, Junie, Kimi Code and Kiro, so a long recompile, build or wait is not dropped by the client. Press Configure again to apply.
 - The MCP window asks before Reset or a profile switch discards a tool selection, and restarts the server after a Broker Mono Path is typed, not on every key.
 - Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
 - A tool call that takes longer than 10 s is answered as an event stream opened early and kept alive, when the client accepts one. Claude Code drops a call whose response headers have not come after 60 s ("The operation timed out"), so a long recompile or `execute_code` lost its result.
@@ -91,6 +98,14 @@ Connection and recovery
 - `request_recompile` no longer reports a compile that ended with only warnings as failed, and `get_compilation_errors` with `include_warnings` still lists them after the reload.
 - After a reload interrupts `execute_code` or `batch_execute`, the message says whether it had run, and how many commands had. A call that times out behind another one says it did not run. Stopping the server answers the waiting calls.
 - Clients that send chunked requests, such as the C# MCP SDK, can connect. A request or result cut off in transit is no longer run or returned as if it were complete.
+- Calls held while Unity reloads run in the order they arrived; they ran last to first. A read-only call that a reload cuts off is run again instead of answered "call it again".
+- A call the broker gives up on says whether it ran and what to check, instead of a bare 504. After the Editor closes, `initialize` and `tools/list` say it is not running, not that it is reloading.
+- A client that was idle for 30 minutes no longer gets "Session not found" after another one connects.
+- On macOS and Linux only its owner can read the broker's token file.
+- A request with a wrong project pin cannot write its own text into the Console, and each such pin is logged once.
+- An error answer over 10,000 characters is saved in full to a file, like other large results. Claude Code cut out its middle.
+- `request_recompile` lists a repeated Play Mode error once with its count, and stack traces leave out `Debug.Log`'s own frames.
+- `request_recompile` no longer reports success when the patch engine never saw one of the edits (a script of a `file:` package or a linked folder).
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.
@@ -107,6 +122,8 @@ Connection and recovery
 - `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project. The file tools open `Packages/` paths of registry packages.
 - `fetch_docs` finds the pages of properties, fields and constructors, keeps the line breaks of code examples, and says when the network failed. `reflect_api` finds static members of a base class and takes `List<int>` and `int` as C# writes them.
 - `execute_code` gives the instance id of a Unity object it returns, and no longer prints the whole text of a returned TextAsset.
+- `execute_code` compiles snippets that use `Span<T>` again (CS0433). A runtime error names its line whichever compiler built the snippet, and its stack ends at the snippet.
+- When csc runs out of time, the compile error that follows says to retry before changing the code. csc works in the project's `Temp` folder, not in the one all users share, and so does the updater's download.
 
 Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
@@ -124,6 +141,9 @@ Objects, prefabs and assets
 - `create_shader` and `get_shader_info` report the shader's compile errors, also before anything has drawn it. The volume tools warn when no camera renders post-processing.
 - A property write in which every field fails no longer marks the object as changed or saves the ScriptableObject.
 - Reading a component resource calls no property getter, so reading a TextMeshPro component no longer replaces its material with an instance.
+- In Prefab Mode the UI tools no longer put an element on a Canvas of the scene behind the prefab, and `find_game_objects` hides inactive objects unless `include_inactive` is true.
+- When a scene file cannot be written, the error says so instead of offering to discard the changes.
+- `bake_nav_mesh_surfaces` waits for a bake that is still running instead of starting a second one.
 
 Screens and input
 - Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
@@ -135,11 +155,13 @@ Screens and input
 
 Tests, build, settings
 - A test run that fails inside the Test Runner is reported as failed instead of staying "running". `switch_build_target_status` reports a refused switch, and `audit` a finished code scan.
-- `package_status` answers `no_change_seen` for a resolve that changed nothing in 2 minutes; it read `in_progress` for ever.
+- `package_status` answers `no_change_seen` for a resolve that changed nothing in 2 minutes; it read `in_progress` for ever. A slow `install_package` or `remove_package` points to it.
+- A custom tool whose parameter name the model APIs refuse (not ASCII, or over 64 characters) is left out with a Console warning. It made them refuse every request.
 - `memory_take_full_snapshot` is no longer cut off at 170 seconds, a failed memory lookup is an error, and snapshot queries leave no watcher behind.
 - The MCP window no longer leaks its screenshot previews on every recompile, and its activity list no longer grows past the log's capacity.
 - Qwen Code, Kilo Code, Roo Code and the CodeBuddy CLI can connect: press Configure again. Delete the old `.kilocode/mcp.json` and the old entry in `.codebuddy/settings.json`, which hold the access token.
-- Configure leaves no Codex sub-table behind, does not rewrite a config that is already right, and keeps the file's line endings.
+- Configure writes the settings file today's Cline reads (`~/.cline/data/settings`); it wrote an old one. Press Configure again.
+- Configure leaves no Codex sub-table behind, does not rewrite a config that is already right, and keeps the file's line endings. For Codex it no longer adds `rmcp_client`, which nothing needs, and says that a project's config is read only in a trusted folder. When the server is off it tells you to press Connect.
 - Configuring project skills for one client no longer deletes the files of clients this machine never enabled, and an interrupted sync cannot truncate them.
 - The in-editor updater keeps the package's dependency list, works when the folder was moved out of `Assets/unity-mcp`, and leaves no old script behind when it updates from 1.0.0. Updating a git install keeps a fork or SSH URL and reports Package Manager errors.
 
