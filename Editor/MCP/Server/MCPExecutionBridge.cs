@@ -324,6 +324,10 @@ namespace KitWright.Editor.MCP.Server
                     {
                         _stateController.SetState(KitWrightState.ExecutingFunction);
                         DomainReloadHandler.SavePendingFunction(functionCall);
+                        // Unity opens a new undo group on user input only, so without this one Ctrl+Z
+                        // reverts every call made since the last click.
+                        UnityEditor.Undo.FlushUndoRecordObjects();
+                        UnityEditor.Undo.IncrementCurrentGroup();
                     }
 
                     PluginDebugLogger.Log($"[KitWright MCP Server] Executing tool: {toolName}");

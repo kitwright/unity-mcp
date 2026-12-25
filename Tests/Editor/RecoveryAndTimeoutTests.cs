@@ -259,6 +259,34 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public async Task EachMutatingCall_IsItsOwnUndoStep()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            using (var threadHelper = new EditorThreadHelper())
+            {
+                var bridge = new MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+                try
+                {
+                    foreach (var name in new[] { "KwUndoFirst", "KwUndoSecond" })
+                        await bridge.ExecuteToolAsync("create_game_object",
+                            new Dictionary<string, object> { ["name"] = name }, CancellationToken.None);
+
+                    UnityEditor.Undo.PerformUndo();
+
+                    Assert.IsNull(UnityEngine.GameObject.Find("KwUndoSecond"));
+                    Assert.IsNotNull(UnityEngine.GameObject.Find("KwUndoFirst"), "one undo reverts one call");
+                }
+                finally
+                {
+                    foreach (var name in new[] { "KwUndoFirst", "KwUndoSecond" })
+                        UnityEngine.Object.DestroyImmediate(UnityEngine.GameObject.Find(name));
+                }
+            }
+        }
+
+        [Test]
         public async Task AFinishedReadOnlyCall_LeavesTheMarkerOfAMutatingCallStillRunning()
         {
             var settings = new SettingsController(_tempRoot);
