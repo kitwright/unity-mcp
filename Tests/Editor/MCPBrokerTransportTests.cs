@@ -428,6 +428,46 @@ namespace KitWright.Editor
                 var call = SendToolCallBodyAsync(port, "get_scene_info");
                 yield return WaitForTask(call, 8f);
                 Assert.That(call.Result, Does.Contain("not running"));
+
+                var list = SendToolsListAsync(port);
+                yield return WaitForTask(list, 8f);
+                Assert.That(list.Result, Does.Contain("Editor is not running"), "a protocol call was told to wait for a reload");
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        // The real deadline is half an hour, so this runs a copy of the broker with a short one.
+        [UnityTest]
+        public IEnumerator BrokerTransport_SaysWhatHappenedToACallHeldPastTheDeadline()
+        {
+            var root = CreateTempRoot();
+            var port = GetFreeTcpPort();
+            var source = File.ReadAllText(ResolveBrokerSourcePath());
+            var shortened = source.Replace("HoldDeadlineMs = 1920000;", "HoldDeadlineMs = 1000;");
+            Assert.AreNotEqual(source, shortened);
+            var sourcePath = Path.Combine(root, "broker.cs.txt");
+            File.WriteAllText(sourcePath, shortened);
+            var paths = new MCPBrokerProcessManager.MCPBrokerRuntimePaths(
+                Path.Combine(root, "broker.pid"), Path.Combine(root, "cache"), sourcePath);
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                SendRawAndLeave(port, "POST " + MCPBrokerProtocol.AttachPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                                      MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                                      MCPBrokerProtocol.SessionHeader + ": busy\r\nContent-Length: 0\r\n\r\n");
+
+                var call = SendToolCallBodyAsync(port, "get_scene_info");
+                yield return WaitForTask(call, 8f);
+                Assert.That(call.Result, Does.Contain("did not run"));
             }
             finally
             {

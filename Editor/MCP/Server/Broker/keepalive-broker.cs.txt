@@ -52,6 +52,14 @@ namespace KitWright.UnityMcp.Broker
             "Check the project before calling it again.";
         private const string StoppedQueuedNotice =
             "The MCP server was stopped or restarted in Unity, so this tool did not run. Call it again once it is back.";
+        private const string UnityNotRunningMessage =
+            "The Unity Editor is not running. Open the project in Unity, then try again.";
+        private const string HeldTooLongRanNotice =
+            "Unity did not answer within 32 minutes, so what this tool did is unknown. Check the Editor for a dialog " +
+            "or a stuck script reload, then the project, before calling it again.";
+        private const string HeldTooLongQueuedNotice =
+            "Unity did not take this call within 32 minutes, so this tool did not run. Check the Editor for a dialog " +
+            "or a stuck script reload, then call it again.";
         private const string TokenHeader = "X-KitWright-Broker-Token";
         private const string SessionHeader = "X-KitWright-Broker-Session";
         private const string ReqIdHeader = "X-KitWright-Broker-ReqId";
@@ -551,22 +559,25 @@ namespace KitWright.UnityMcp.Broker
             }
 
             foreach (var pending in Pending.Values)
-            {
-                try
-                {
-                    // Redelivered: an earlier session had started it before its domain reloaded.
-                    var ran = !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered;
-                    Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
-                        BackendUnavailableBody(pending.Body, ran ? ranNotice : notRunNotice, ran));
-                }
-                catch
-                {
-                }
-                SafeClose(pending.Client);
-            }
+                Release(pending, ranNotice, notRunNotice);
 
             Pending.Clear();
             Queue.Clear();
+        }
+
+        private static void Release(PendingRequest pending, string ranNotice, string notRunNotice)
+        {
+            try
+            {
+                // Redelivered: an earlier session had started it before its domain reloaded.
+                var ran = !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered;
+                Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
+                    BackendUnavailableBody(pending.Body, ran ? ranNotice : notRunNotice, ran));
+            }
+            catch
+            {
+            }
+            SafeClose(pending.Client);
         }
 
         private static void HandleDetach(string session)
@@ -916,15 +927,7 @@ namespace KitWright.UnityMcp.Broker
                         var pending = Pending[reqId];
                         Pending.Remove(reqId);
                         Queue.Remove(reqId);
-                        try
-                        {
-                            Answer(pending, 504, "Gateway Timeout", "application/json",
-                                null, "{\"error\":\"broker_hold_deadline_exceeded\"}");
-                        }
-                        catch
-                        {
-                        }
-                        SafeClose(pending.Client);
+                        Release(pending, HeldTooLongRanNotice, HeldTooLongQueuedNotice);
                     }
 
                     foreach (var item in Pending)
@@ -1208,8 +1211,9 @@ namespace KitWright.UnityMcp.Broker
                   EscapeJson(toolNotice) + "\"}]}}"
                 : "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral +
                   ",\"error\":{\"code\":" + BackendUnavailableCode +
-                  ",\"message\":\"" + EscapeJson(BackendUnavailableMessage) +
-                  "\",\"data\":{\"retryable\":true,\"reason\":\"unity_backend_reloading\"}}}";
+                  ",\"message\":\"" + EscapeJson(UnityExited ? UnityNotRunningMessage : BackendUnavailableMessage) +
+                  "\",\"data\":{\"retryable\":true,\"reason\":\"" +
+                  (UnityExited ? "unity_not_running" : "unity_backend_reloading") + "\"}}}";
         }
 
         private static string ExtractTopLevelLiteral(string json, string property, int atDepth = 1)
