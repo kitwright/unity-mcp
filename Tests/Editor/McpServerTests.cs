@@ -164,6 +164,39 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public async Task ToolsCall_WithArgumentsThatAreNotAnObject_DoesNotRunTheTool()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    new MCPToolExporter(settings),
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                foreach (var bad in new object[] { "{\"save\":false}", new List<object> { false } })
+                {
+                    var response = await handler.HandleRequestAsync(new MCPRequest
+                    {
+                        JsonRpc = "2.0",
+                        Id = 1,
+                        Method = "tools/call",
+                        Params = new Dictionary<string, object> { ["name"] = "get_editor_dialog", ["arguments"] = bad }
+                    }, CancellationToken.None);
+
+                    Assert.IsNull(response.Result, "the tool must not have run");
+                    Assert.IsNotNull(response.Error);
+                }
+            }
+        }
+
         // The profile lookup used to sit below the off-editor-thread branch, so a [OffEditorThread]
         // tool went straight to the invoker whatever the profile said. dismiss_editor_dialog is one
         // of them, and it clicks buttons on a modal - 'Don't Save' among them.

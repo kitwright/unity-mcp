@@ -206,9 +206,13 @@ namespace KitWright.Editor.MCP.Server
                 if (!request.Params.TryGetValue("name", out var nameObj) || !(nameObj is string toolName))
                     return CreateErrorResponse(request.Id, -32602, "Invalid params: 'name' is required");
 
-                var arguments = request.Params.ContainsKey("arguments") && request.Params["arguments"] is Dictionary<string, object> args
-                    ? args
-                    : new Dictionary<string, object>();
+                // Running on defaults what was sent in the wrong shape can do what the caller ruled out (save: false).
+                request.Params.TryGetValue("arguments", out var raw);
+                if (raw != null && !(raw is Dictionary<string, object>) && !"".Equals(raw) &&
+                    !(raw is System.Collections.ICollection empty && empty.Count == 0))
+                    return CreateErrorResponse(request.Id, -32602, "Invalid params: 'arguments' must be an object");
+
+                var arguments = raw as Dictionary<string, object> ?? new Dictionary<string, object>();
 
                 PluginDebugLogger.Log($"[KitWright MCP Server] Calling tool: {toolName}");
                 var result = await _executionBridge.ExecuteToolAsync(
