@@ -684,7 +684,7 @@ namespace KitWright.Editor.Tools.Builtins
             object swallowedBy = null;
             if (results.Count > 0 && results[0].gameObject != null)
             {
-                var topHandlerGo = ExecuteEvents.GetEventHandler<IPointerClickHandler>(results[0].gameObject);
+                var topHandlerGo = PressHandlerOf(results[0].gameObject);
                 if (topHandlerGo != null)
                     clickReceiver = DescribeClickHandler(topHandlerGo);
                 else
@@ -692,10 +692,10 @@ namespace KitWright.Editor.Tools.Builtins
                     {
                         path = ObjectsHelper.GetGameObjectPath(results[0].gameObject),
                         hint = results[0].gameObject.GetComponent<Graphic>() != null
-                            ? "The topmost hit has no IPointerClickHandler anywhere up its parent chain, so a click " +
+                            ? "The topmost hit has no click or pointer-down handler up its parent chain, so a click " +
                               "here is consumed without reaching anything -- check for a stray raycastTarget Graphic " +
                               "or a leftover full-screen shield."
-                            : "The topmost hit is a physics object with no IPointerClickHandler anywhere up its parent " +
+                            : "The topmost hit is a physics object with no click or pointer-down handler up its parent " +
                               "chain, so a click here reaches nothing."
                     };
             }
@@ -716,6 +716,13 @@ namespace KitWright.Editor.Tools.Builtins
                     swallowed_by = swallowedBy,
                     hits
                 }));
+        }
+
+        // Sliders and scrollbars act on pointer-down alone.
+        internal static GameObject PressHandlerOf(GameObject go)
+        {
+            var handler = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);
+            return handler != null ? handler : ExecuteEvents.GetEventHandler<IPointerDownHandler>(go);
         }
 
         private static string DescribeNonGraphicRaycastReceiver(GameObject go)
@@ -739,7 +746,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
 
             var handlerComponents = handlerGo.GetComponents<Component>()
-                .Where(c => c is IPointerClickHandler)
+                .Where(c => c is IPointerClickHandler || c is IPointerDownHandler)
                 .Select(c => c.GetType().Name)
                 .ToArray();
 

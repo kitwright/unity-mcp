@@ -47,6 +47,26 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("INVALID_PARAM", InputInteractionFunctions.MapFromImage(-1, ref untouched));
         }
 
+        [Test]
+        public void PressHandlerOf_FindsClickAndPointerDownHandlersUpTheChain()
+        {
+            var slider = new GameObject("KwSlider", typeof(RectTransform), typeof(Slider));
+            var handle = new GameObject("KwHandle", typeof(RectTransform), typeof(Image));
+            var panel = new GameObject("KwPanel", typeof(RectTransform), typeof(Image));
+            try
+            {
+                handle.transform.SetParent(slider.transform, false);
+
+                Assert.AreSame(slider, UIFunctions.PressHandlerOf(handle), "a Slider acts on pointer-down, with no click handler");
+                Assert.IsNull(UIFunctions.PressHandlerOf(panel));
+            }
+            finally
+            {
+                Object.DestroyImmediate(slider);
+                Object.DestroyImmediate(panel);
+            }
+        }
+
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
         [ExecuteAlways]
         private sealed class MouseMessages : MonoBehaviour
@@ -55,6 +75,22 @@ namespace KitWright.Editor.Tests
             private void OnMouseDown() => Seen += "down ";
             private void OnMouseUp() => Seen += "up ";
             private void OnMouseUpAsButton() => Seen += "asButton";
+        }
+
+        [Test]
+        public void HandlesMouseMessages_IsFalseForAColliderNoScriptListensOn()
+        {
+            var go = new GameObject("KwNoMouseMessages");
+            try
+            {
+                Assert.IsFalse(InputInteractionFunctions.HandlesMouseMessages(go));
+                go.AddComponent<MouseMessages>();
+                Assert.IsTrue(InputInteractionFunctions.HandlesMouseMessages(go));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
         }
 
         [Test]
@@ -112,12 +148,13 @@ namespace KitWright.Editor.Tests
                 var results = new StringBuilder();
 
                 Assert.IsTrue(InputInteractionFunctions.TryClickUiDocument(results, at, screen,
-                    PointerEventData.InputButton.Left), results.ToString());
+                    PointerEventData.InputButton.Left, out _), results.ToString());
                 Assert.AreEqual(1, s_clicks, results.ToString());
 
                 button.SetEnabled(false);
-                Assert.IsTrue(InputInteractionFunctions.TryClickUiDocument(results, at, screen,
-                    PointerEventData.InputButton.Left), results.ToString());
+                Assert.IsFalse(InputInteractionFunctions.TryClickUiDocument(results, at, screen,
+                    PointerEventData.InputButton.Left, out var hit), results.ToString());
+                Assert.IsTrue(hit, results.ToString());
                 Assert.AreEqual(1, s_clicks, results.ToString());
                 StringAssert.Contains("is disabled, not clicked", results.ToString());
             }
@@ -224,6 +261,23 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("'KwClickButton' is not interactable", answer);
 
             button.interactable = true;
+            var cover = new GameObject("KwClickCover", typeof(RectTransform), typeof(Image));
+            Stretch(cover, canvasGo.transform);
+            yield return null;
+
+            answer = InputInteractionFunctions.SimulateMouseClick(x, y);
+            Assert.AreEqual(2, s_clicks, answer);
+            StringAssert.Contains("CLICK_NOT_HANDLED", answer);
+            StringAssert.Contains("nothing pressed. 'KwClickCanvas/KwClickCover' was hit", answer);
+            StringAssert.Contains("Clickable under it: 'KwClickCanvas/KwClickButton", answer);
+            StringAssert.DoesNotContain("clicked on", answer);
+
+            button.gameObject.SetActive(false);
+            answer = InputInteractionFunctions.SimulateMouseClick(x, y);
+            StringAssert.Contains("Nothing clickable lies under that point", answer);
+            button.gameObject.SetActive(true);
+            Object.DestroyImmediate(cover);
+
             group.interactable = false;
             yield return null;
 
@@ -272,7 +326,7 @@ namespace KitWright.Editor.Tests
         private static string Fallback(Vector2 point)
         {
             var results = new System.Text.StringBuilder();
-            InputInteractionFunctions.AppendDirectButtonFallback(results, point, PointerEventData.InputButton.Left);
+            InputInteractionFunctions.AppendDirectButtonFallback(results, point, PointerEventData.InputButton.Left, out _);
             return results.ToString();
         }
 
