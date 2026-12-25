@@ -1,9 +1,9 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-using System.Collections;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
-using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 #if KITWRIGHT_ANIMATION
 using UnityEngine.Animations;
@@ -120,28 +120,59 @@ namespace KitWright.Editor.Tests
 #endif
 
 #if KITWRIGHT_ANIMATION
-        // Unity captures the offset when it next evaluates the constraint, on a later frame.
-        [UnityTest]
-        public IEnumerator AddConstraintKeepsThePose()
+        // Left alone Unity computes the offset in its next editor loop, and a scene saved before that holds none.
+        [TestCase("position", "m_TranslationOffset")]
+        [TestCase("rotation", "m_RotationOffset")]
+        [TestCase("scale", "m_ScaleOffset")]
+        [TestCase("aim", "m_RotationOffset")]
+        [TestCase("parent", "m_TranslationOffsets.Array.data[0]")]
+        public void AddConstraintKeepsThePoseInASceneSavedRightAfter(string type, string offset)
         {
-            var placed = new Vector3(1f, 2f, 3f);
-            subject.transform.position = placed;
+            source.transform.SetPositionAndRotation(new Vector3(10f, 0f, 0f), Quaternion.Euler(0f, 90f, 0f));
+            source.transform.localScale = new Vector3(2f, 2f, 2f);
+            subject.transform.SetPositionAndRotation(new Vector3(1f, 2f, 3f), Quaternion.Euler(10f, 20f, 30f));
+            subject.transform.localScale = new Vector3(1f, 2f, 3f);
+            var pose = Pose();
 
-            Ok("add_constraint", "target", Subject, "type", "position", "source", Source);
+            var added = Ok("add_constraint", "target", Subject, "type", type, "source", Source);
 
-            var constraint = subject.GetComponent<PositionConstraint>();
-            Assert.AreEqual(placed, constraint.translationAtRest);
-            Assert.IsTrue(constraint.constraintActive);
-            Assert.IsTrue(constraint.locked);
+            Assert.IsTrue((bool)added["data"]["active"]);
+            Assert.IsTrue((bool)added["data"]["locked"]);
+            var stored = new SerializedObject((Component)subject.GetComponent<IConstraint>()).FindProperty(offset).vector3Value;
+            Assert.AreNotEqual(type == "scale" ? Vector3.one : Vector3.zero, stored, "the offset is not there yet");
+            Assert.AreEqual(pose, Pose());
 
-            for (var frame = 0; frame < 60 && constraint.translationOffset == Vector3.zero; frame++)
+            // A second source moves the average: the pose is kept again.
+            Ok("add_constraint", "target", Subject, "type", type, "source", "KwLodChild");
+            Assert.AreEqual(2, subject.GetComponent<IConstraint>().sourceCount);
+            Assert.AreEqual(pose, Pose());
+        }
+
+        private string Pose() =>
+            $"{subject.transform.position:F2} {subject.transform.eulerAngles:F1} {subject.transform.localScale:F2}";
+
+        [Test]
+        public void AddConstraintRefusesToActivateWhereUnityComputesNoOffset([Values] bool throughParent)
+        {
+            var parent = new GameObject("KwLodParent");
+            try
             {
-                UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
-                yield return null;
-            }
+                subject.transform.SetParent(parent.transform, false);
+                (throughParent ? parent : subject).SetActive(false);
+                var id = ObjectIdCodec.GetSerializableId(subject).ToString();
 
-            Assert.AreEqual(placed, constraint.translationOffset);
-            Assert.AreEqual(placed, subject.transform.position);
+                Assert.AreEqual("TARGET_INACTIVE", Code("add_constraint", "target", id, "type", "position", "source", Source));
+                Assert.IsNull(subject.GetComponent<PositionConstraint>(), "A refused call must not leave a constraint behind.");
+
+                var added = Ok("add_constraint", "target", id, "type", "position", "source", Source, "activate", "false");
+                Assert.IsFalse((bool)added["data"]["active"]);
+                Assert.AreEqual(1, subject.GetComponent<PositionConstraint>().sourceCount);
+            }
+            finally
+            {
+                subject.transform.SetParent(null);
+                Object.DestroyImmediate(parent);
+            }
         }
 #endif
 

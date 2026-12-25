@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Linq;
+using System.Reflection;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
@@ -101,7 +102,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Target GameObject name, hierarchy path, or instance ID")] string target,
             [ToolParam("Constraint type: position, rotation, scale, aim, lookat, parent")] string type,
             [ToolParam("Source GameObject to drive the constraint", Required = false)] string source = null,
-            [ToolParam("Activate and lock now; the object keeps its current pose", Required = false)] bool activate = true)
+            [ToolParam("Activate and lock now; the object keeps its pose (lookat turns to the source)", Required = false)] bool activate = true)
         {
             var go = ObjectsHelper.FindTarget(target);
             if (go == null) return ObjectsHelper.NotFound("target", target);
@@ -109,6 +110,10 @@ namespace KitWright.Editor.Tools.Builtins
             var (componentType, canonical) = ResolveConstraintType(type);
             if (componentType == null)
                 return Response.Error("INVALID_CONSTRAINT_TYPE", new { type, valid = new[] { "position", "rotation", "scale", "aim", "lookat", "parent" } });
+
+            if (activate && !go.activeInHierarchy && !EditorApplication.isPlaying)
+                return Response.Error("TARGET_INACTIVE", new { target },
+                    "Unity computes no offset for an inactive object, which would then jump to the source. Activate it first, or pass activate=false.");
 
             // Resolved before the component is added: doing it after left a dead constraint on the
             // object whenever the source name was a typo, next to an answer that said the call failed.
@@ -144,6 +149,13 @@ namespace KitWright.Editor.Tools.Builtins
                 preserveOffset.Invoke(component, null);
                 constraint.locked = true;
                 constraint.constraintActive = true;
+
+                // Unity computes the offset in its next editor loop, which a save may not wait for and a hidden window does not have.
+                if (!EditorApplication.isPlaying)
+                {
+                    EditorApplication.QueuePlayerLoopUpdate();
+                    typeof(EditorApplication).GetMethod("UpdateSceneIfNeeded", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, null);
+                }
             }
 
             EditorUtility.SetDirty(component);
