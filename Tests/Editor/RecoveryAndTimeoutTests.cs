@@ -284,6 +284,41 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Skipping the refresh leaves no await, so the marker ends up saying the snippet was reached.
+        [Test]
+        public async Task ExecuteCode_TellsReloadRecoveryWhetherTheSnippetWasReached()
+        {
+            try
+            {
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "execute_code" });
+                await ScriptExecutionFunctions.ExecuteCode("return 1;", safety_checks: false, skip_refresh: true);
+
+                StringAssert.Contains("had been started",
+                    DomainReloadHandler.ConsumeInterruptedState().GetDescription());
+            }
+            finally
+            {
+                DomainReloadHandler.ClearPendingFunction();
+            }
+        }
+
+        [Test]
+        public void PendingProgress_IsOnlyWrittenByTheCallThatOwnsTheMarker()
+        {
+            try
+            {
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
+                DomainReloadHandler.SetPendingProgress("from a sub-command", "execute_code");
+
+                StringAssert.DoesNotContain("from a sub-command",
+                    DomainReloadHandler.ConsumeInterruptedState().GetDescription());
+            }
+            finally
+            {
+                DomainReloadHandler.ClearPendingFunction();
+            }
+        }
+
         [Test]
         public void SyncContextLostInAnInitializeOnLoadConstructor_IsTakenAgainOnTheEditorThread()
         {

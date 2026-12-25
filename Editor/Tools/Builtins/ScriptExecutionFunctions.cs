@@ -81,6 +81,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            // The awaits below are the only places a reload can cut this call short: the run itself is synchronous.
+            RecordProgress("The snippet had not run: the reload came first, so call it again.");
+
             // The refresh can trigger an import and a domain reload, which tears down Play Mode
             // and never returns to the caller. The parameter doc has always promised this is
             // skipped while playing; only the check was missing.
@@ -114,6 +117,8 @@ namespace KitWright.Editor.Tools.Builtins
                 ResolveProjectNamespaceInjection(),
                 out var actualClassName);
 
+            RecordProgress("The snippet had been started: check what it changed before calling it again.");
+
             try
             {
                 var result = RunInSingleUndoGroup(UndoGroupName(code),
@@ -137,6 +142,9 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
         }
+
+        private static void RecordProgress(string progress) =>
+            State.DomainReloadHandler.SetPendingProgress(progress, "execute_code", ToolRegistry.ReplayExecuteCodeToolName);
 
         internal static object WithStaleCode(object result, string staleCode)
         {

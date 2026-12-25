@@ -769,11 +769,8 @@ namespace KitWright.Editor.MCP.Server
                 (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10 &&
                 !(recovery.TimestampUtc < request.BrokerEnqueuedAtUtc))
             {
-                summary =
-                    "Broker mode recovered a tool call that was interrupted by Unity domain reload.\n" +
-                    "Tool: " + recovery.ToolName + "\n" +
-                    "Status: " + recovery.Status + "\n" +
-                    recovery.Summary;
+                summary = "'" + recovery.ToolName + "' was not re-run after the domain reload. Recorded outcome (" +
+                          recovery.Status + "):\n" + recovery.Summary;
                 isError = !string.Equals(recovery.Status, MCPToolCallStatus.Success.ToString(), StringComparison.OrdinalIgnoreCase);
             }
             else
@@ -811,10 +808,9 @@ namespace KitWright.Editor.MCP.Server
                        "It changed nothing and left no recovery record, so there is no need to call get_reload_recovery_status: just call it again.";
             }
 
-            return "Tool '" + name + "' was interrupted by Unity domain reload. Broker mode kept the HTTP request alive, " +
-                   "but the original Unity AppDomain was unloaded before it could send a response. " +
-                   "The tool was not re-run automatically to avoid duplicate side effects. " +
-                   "Call get_reload_recovery_status, then retry only if more work is needed.";
+            return "Tool '" + name + "' was interrupted by Unity domain reload before it could answer and was not re-run " +
+                   "automatically: it may have run, fully or in part. Call get_reload_recovery_status or check its effect, " +
+                   "and call it again only if that effect is missing.";
         }
 
         private static string GetToolName(MCPRequest request)
