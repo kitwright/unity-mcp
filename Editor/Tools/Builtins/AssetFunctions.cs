@@ -321,16 +321,23 @@ namespace KitWright.Editor.Tools.Builtins
         // A file name holds 255 and Unity adds ".meta"; past that it raises a modal dialog instead of failing.
         private const int MaxNameLength = 250;
 
+        // NTFS counts UTF-16 characters; macOS and Linux count UTF-8 bytes.
+        internal static bool IsNameTooLong(string name, bool countsBytes) =>
+            (countsBytes ? System.Text.Encoding.UTF8.GetByteCount(name) : name.Length) > MaxNameLength;
+
+        private static bool IsNameTooLong(string name) =>
+            IsNameTooLong(name, Application.platform != RuntimePlatform.WindowsEditor);
+
         internal static string LongNameError(string path) =>
-            path != null && path.Split('/', '\\').Any(s => s.Length > MaxNameLength)
+            path != null && path.Split('/', '\\').Any(IsNameTooLong)
                 ? ToolResultFormatter.Error("INVALID_PATH", new { path },
-                    $"A file or folder name may hold at most {MaxNameLength} characters.")
+                    $"A file or folder name may hold at most {MaxNameLength} characters (UTF-8 bytes on macOS and Linux).")
                 : null;
 
         // Unity renames or hides an asset whose name has a leading or trailing dot or space or a
         // character a file name cannot hold, so the one that appears is not the one asked for.
         internal static bool IsValidAssetName(string name) =>
-            !string.IsNullOrEmpty(name) && name.Length <= MaxNameLength && name.Trim(' ', '.') == name &&
+            !string.IsNullOrEmpty(name) && !IsNameTooLong(name) && name.Trim(' ', '.') == name &&
             name.IndexOfAny(InvalidNameChars) < 0;
 
         // Unity skips a folder ending in '~' on import, so an asset saved inside one never shows up.

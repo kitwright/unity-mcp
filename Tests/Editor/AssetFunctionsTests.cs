@@ -231,6 +231,26 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void NameLimit_CountsBytesWhereTheFileSystemDoes()
+        {
+            var accented = new string('\u1EC7', 100);
+
+            Assert.IsFalse(AssetFunctions.IsNameTooLong(accented, countsBytes: false));
+            Assert.IsTrue(AssetFunctions.IsNameTooLong(accented, countsBytes: true));
+            Assert.IsFalse(AssetFunctions.IsNameTooLong(new string('a', 250), countsBytes: true));
+            Assert.IsTrue(AssetFunctions.IsNameTooLong(new string('a', 251), countsBytes: false));
+        }
+
+        [Test]
+        public void TextWritingTools_RefuseANameTooLongForTheFileSystem()
+        {
+            var name = _folder + "/" + new string('a', 260);
+
+            StringAssert.Contains("INVALID_PATH", FileFunctions.WriteFile(name + ".txt", "x"));
+            StringAssert.Contains("INVALID_PATH", AssemblyDefinitionFunctions.CreateAssemblyDef(name + ".asmdef").ToString());
+        }
+
+        [Test]
         public void FolderTools_StopAtAFileInTheWay_WithoutLeavingAJunkFolder()
         {
             var file = _folder + "/notes.txt";

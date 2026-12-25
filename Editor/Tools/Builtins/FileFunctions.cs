@@ -91,7 +91,7 @@ namespace KitWright.Editor.Tools.Builtins
             string expected_sha256 = null)
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
-            var refusal = ReadOnlyPackageRefusal(path, fullPath);
+            var refusal = AssetFunctions.LongNameError(path) ?? ReadOnlyPackageRefusal(path, fullPath);
             if (refusal != null) return refusal;
 
             if (File.Exists(fullPath))

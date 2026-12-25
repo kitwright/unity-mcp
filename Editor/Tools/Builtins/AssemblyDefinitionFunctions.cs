@@ -43,6 +43,8 @@ namespace KitWright.Editor.Tools.Builtins
             { return Response.Error("INVALID_PATH", new { path, message = ex.Message }); }
 
             if (File.Exists(fullPath)) return Response.Error("ASMDEF_EXISTS", new { path });
+            var tooLong = AssetFunctions.LongNameError(path);
+            if (tooLong != null) return tooLong;
 
             var folder = Path.GetDirectoryName(fullPath);
             var occupant = !Directory.Exists(folder) ? null : Directory.EnumerateFiles(folder).FirstOrDefault(f =>
