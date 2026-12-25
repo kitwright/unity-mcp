@@ -263,6 +263,19 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator ListTests_AnswersADefaultCallInAFewRows()
+        {
+            var task = TestListFunctions.ListTests("editmode");
+            while (!task.IsCompleted)
+                yield return null;
+
+            var data = AssertSuccess(task.Result)["data"];
+            Assert.LessOrEqual(((Newtonsoft.Json.Linq.JArray)data["tests"]).Count, 200);
+            foreach (var test in data["tests"])
+                Assert.AreNotEqual("[\"Uncategorized\"]", test["categories"]?.ToString(Newtonsoft.Json.Formatting.None));
+        }
+
+        [UnityTest]
         public IEnumerator PackageSearch_FindsAPackageInTheLocalCache()
         {
             var task = PackageFunctions.PackageSearch("com.unity.test-framework", true);
