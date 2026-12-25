@@ -567,7 +567,9 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         internal static string ParentNotFoundHint(bool canvasToolExposed) =>
-            canvasToolExposed ? "Create a Canvas first." : "Pass an existing Canvas or a UI element inside one as parent_name.";
+            canvasToolExposed
+                ? "No object has that name. Create it first (create_canvas if there is no Canvas), or pass an existing UI element."
+                : "No object has that name. Pass an existing Canvas or a UI element inside one as parent_name.";
 
         private static Transform ResolveParent(string name, out string error)
         {
