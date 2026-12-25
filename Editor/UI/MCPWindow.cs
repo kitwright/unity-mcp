@@ -86,7 +86,9 @@ namespace KitWright.Editor.MCP.Server
             _tabBar?.TintIcon(Tab.Server, running ? RunningIconColor : Color.white);
         }
 
-        private void OnDestroy()
+        // Not OnDestroy: a domain reload skips it, and the panel's HideAndDontSave textures outlive
+        // the domain that knew about them.
+        private void OnDisable()
         {
             UpdateChecker.StateChanged -= RefreshUpdateButton;
             _activePanel?.Dispose();
