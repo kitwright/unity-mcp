@@ -79,7 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
                         {
                             var hold = Mathf.Clamp(duration, 0.01f, 5f);
                             ReleaseAfter(hold, () => QueueKeys(keyboard, false, keyControl));
-                            return FormattableString.Invariant($"Key '{key}' pressed and held for {hold:F2}s") + PausedNote();
+                            return FormattableString.Invariant($"Key '{key}' pressed, holding for {hold:F2}s, released in the background") + PausedNote();
                         }
 
                         return $"Key '{key}' pressed (held down until action=release)" + PausedNote();
@@ -134,7 +134,7 @@ namespace KitWright.Editor.Tools.Builtins
                 QueueKeys(keyboard, true, controls);
                 ReleaseAfter(duration, () => QueueKeys(keyboard, false, controls));
 
-                return FormattableString.Invariant($"Keys [{keys}] held for {duration:F2}s") + PausedNote();
+                return FormattableString.Invariant($"Holding keys [{keys}] for {duration:F2}s, released in the background") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -253,7 +253,7 @@ namespace KitWright.Editor.Tools.Builtins
                         var hold = Mathf.Clamp(duration <= 0f ? 0.05f : duration, 0.05f, 5f);
                         QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Began, position);
                         ReleaseAfter(hold, () => QueueTouch(touchscreen, touch_id, UnityEngine.InputSystem.TouchPhase.Ended, position));
-                        return FormattableString.Invariant($"Touch {touch_id} tapped at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s") + UiNote() + PausedNote();
+                        return FormattableString.Invariant($"Touch {touch_id} holding at ({position.x:0.#},{position.y:0.#}) for {hold:F2}s, released in the background") + UiNote() + PausedNote();
                 }
             }
             catch (Exception ex)
@@ -406,7 +406,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var held = gamepad[target.Value];
                 ReleaseAfter(holdFor, () => QueueState(gamepad, null, (held, 0f)));
 
-                return FormattableString.Invariant($"Gamepad button '{button}' tapped for {holdFor:F2}s") + PausedNote();
+                return FormattableString.Invariant($"Holding gamepad button '{button}' for {holdFor:F2}s, released in the background") + PausedNote();
             }
             catch (Exception ex)
             {
@@ -751,7 +751,7 @@ namespace KitWright.Editor.Tools.Builtins
             var hold = duration <= 0f ? 0f : Mathf.Clamp(duration, 0.01f, 5f);
             QueueKeys(keyboard, true, keyControl);
             ReleaseAfter(hold, () => QueueKeys(keyboard, false, keyControl));
-            return hold > 0f ? FormattableString.Invariant($"Key '{key}' held for {hold:F2}s") : $"Key '{key}' tapped";
+            return hold > 0f ? FormattableString.Invariant($"Holding key '{key}' for {hold:F2}s, released in the background") : $"Key '{key}' tapped";
         }
 
         private static Keyboard EnsureKeyboard()
