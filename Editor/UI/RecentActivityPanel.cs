@@ -302,22 +302,48 @@ namespace KitWright.Editor.MCP.Server
 
         public void OnEntryAdded(MCPLogEntry entry)
         {
-            EditorApplication.delayCall += () =>
+            EditorApplication.delayCall += () => Append(entry);
+        }
+
+        internal void Append(MCPLogEntry entry)
+        {
+            if (_scrollView == null)
+                return;
+
+            RefreshFilterCounts();
+
+            if (!PassesFilter(entry.Status))
+                return;
+
+            AddRow(entry);
+            TrimRows();
+
+            // Stick-to-bottom: only auto-scroll if user was already at the bottom.
+            if (_stickToBottom)
+                ScrollToBottom();
+        }
+
+        // The log drops its oldest entry at capacity; the card and its decoded preview go with it.
+        private void TrimRows()
+        {
+            var shown = 0;
+            foreach (var entry in _log.GetEntries())
             {
-                if (_scrollView == null)
-                    return;
+                if (PassesFilter(entry.Status))
+                    shown++;
+            }
 
-                RefreshFilterCounts();
-
-                if (!PassesFilter(entry.Status))
-                    return;
-
-                AddRow(entry);
-
-                // Stick-to-bottom: only auto-scroll if user was already at the bottom.
-                if (_stickToBottom)
-                    ScrollToBottom();
-            };
+            var cards = _scrollView.contentContainer;
+            while (cards.childCount > shown)
+            {
+                cards[0].Query<Image>().ForEach(image =>
+                {
+                    // Only our own decoded previews: the status icon is Unity's texture.
+                    if (image.image is Texture2D texture && _previewTextures.Remove(texture))
+                        UnityEngine.Object.DestroyImmediate(texture);
+                });
+                cards.RemoveAt(0);
+            }
         }
 
         // Assigning float.MaxValue is clamped by the scroller's high value, which is still the

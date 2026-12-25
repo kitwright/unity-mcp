@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using KitWright.Editor.MCP.Server;
 using NUnit.Framework;
@@ -53,6 +54,32 @@ namespace KitWright.Editor.Tests
                 Call(panel, "OnPlayModeStateChanged", PlayModeStateChange.EnteredPlayMode);
 
                 Assert.AreSame(first, cards[0]);
+            });
+        }
+
+        // The log drops old entries at capacity; the panel kept every card and texture it ever made.
+        [Test]
+        public void LiveEntries_DropTheOldestCardAndItsPreviewWithTheLog()
+        {
+            WithActivityPanel((log, panel, cards) =>
+            {
+                for (var i = 0; i < 50; i++)
+                {
+                    log.Add("get_editor_state", MCPToolCallStatus.Success, "ok");
+                    panel.Append(log.GetEntries()[0]);
+                }
+
+                var texture = new Texture2D(2, 2) { hideFlags = HideFlags.HideAndDontSave };
+                cards[0].Add(new Image { image = texture });
+                ((List<Texture2D>)typeof(RecentActivityPanel)
+                    .GetField("_previewTextures", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(panel)).Add(texture);
+
+                log.Add("get_editor_state", MCPToolCallStatus.Success, "ok");
+                panel.Append(log.GetEntries()[0]);
+
+                Assert.AreEqual(50, cards.childCount);
+                Assert.IsTrue(texture == null, "the dropped card's preview must be destroyed");
             });
         }
 
