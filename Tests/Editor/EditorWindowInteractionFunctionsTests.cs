@@ -31,6 +31,15 @@ namespace KitWright.Editor.Tests
                 button.style.height = 40;
                 rootVisualElement.Add(button);
 
+                var label = new Label("off") { name = "offLabel" };
+                label.style.position = Position.Absolute;
+                label.style.left = 200;
+                label.style.top = 0;
+                label.style.width = 80;
+                label.style.height = 40;
+                label.SetEnabled(false);
+                button.Add(label);
+
                 // Both bands are deep enough that the tool's pixelsPerPoint division cannot land a
                 // click in the wrong one on a HiDPI editor.
                 var imgui = new IMGUIContainer(() => GUILayout.Label("imgui"));
@@ -106,6 +115,11 @@ namespace KitWright.Editor.Tests
                     image_width: Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint));
                 StringAssert.Contains("ELEMENT_DISABLED", refused);
                 Assert.AreEqual(2, window.Clicks, refused);
+
+                // The button under a disabled child still takes the press.
+                clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 240, 20,
+                    image_width: Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint));
+                Assert.AreEqual(3, window.Clicks, clicked);
             }
             finally
             {

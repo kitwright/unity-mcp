@@ -74,7 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
-                if (!picked.enabledInHierarchy)
+                if (!picked.enabledInHierarchy && !HasEnabledClickableAbove(picked))
                 {
                     return ToolResultFormatter.Error("ELEMENT_DISABLED", new
                     {
@@ -237,6 +237,18 @@ namespace KitWright.Editor.Tools.Builtins
                     break;
             }
             return null;
+        }
+
+        // A disabled child of a button does not stop the press from reaching the button.
+        private static bool HasEnabledClickableAbove(VisualElement element)
+        {
+            for (var above = element.parent; above != null; above = above.parent)
+            {
+                if (above.enabledInHierarchy && (above is UnityEngine.UIElements.Button || above is UnityEngine.UIElements.Toggle))
+                    return true;
+            }
+
+            return false;
         }
 
         private static void FocusPicked(VisualElement element)
