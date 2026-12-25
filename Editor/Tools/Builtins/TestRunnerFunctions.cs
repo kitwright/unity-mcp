@@ -159,8 +159,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrEmpty(job_id) && !string.Equals(job_id, storedId, StringComparison.Ordinal))
                 return Response.Error("JOB_NOT_FOUND", new { job_id, activeJobId = storedId, hint = "Only the most recent run is tracked." });
 
-            job = await WaitWhileRunningAsync(job, Mathf.Clamp(wait_seconds, 0, 25), LoadJob);
             var waited = System.Diagnostics.Stopwatch.StartNew();
+            job = await WaitWhileRunningAsync(job, Mathf.Clamp(wait_seconds, 0, 25), LoadJob);
             while (IsLeavingPlayMode(job, EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 if (waited.Elapsed.TotalSeconds >= Mathf.Clamp(wait_seconds, 0, 25))
