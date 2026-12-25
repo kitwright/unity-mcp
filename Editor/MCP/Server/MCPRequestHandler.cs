@@ -124,7 +124,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}\n{ex.StackTrace}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}\n{ex.StackTrace}");
                 return CreateErrorResponse(request?.Id, -32603, $"Internal error: {ex.Message}");
             }
         }
@@ -236,7 +236,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error executing tool: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error executing tool: {ex.Message}");
                 return CreateErrorResponse(request.Id, -32603, $"Tool execution failed: {ex.Message}");
             }
         }

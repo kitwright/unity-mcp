@@ -144,7 +144,7 @@ namespace KitWright.Editor.Tools.Builtins
             catch (Exception ex)
             {
                 var root = UnwrapTargetInvocationException(ex);
-                Debug.LogError($"[KitWright] ExecuteCode failed: {root.GetType().FullName}: {root.Message}\n{root.StackTrace}");
+                Debug.LogWarning($"[KitWright] ExecuteCode failed: {root.GetType().FullName}: {root.Message}\n{root.StackTrace}");
                 AppendHistory(code, false, $"{root.GetType().Name}: {root.Message}");
                 return Response.Error("EXECUTE_CODE_FAILED", new
                 {

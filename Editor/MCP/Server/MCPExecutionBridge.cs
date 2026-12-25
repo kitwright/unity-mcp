@@ -356,7 +356,7 @@ namespace KitWright.Editor.MCP.Server
                     }
                     var exError = ToolResultFormatter.Error("TOOL_EXCEPTION",
                         new { tool = toolName, message = ex.Message });
-                    Debug.LogError($"[KitWright MCP Server] Error executing tool '{toolName}': {ex.Message}\n{ex.StackTrace}");
+                    Debug.LogWarning($"[KitWright MCP Server] Error executing tool '{toolName}': {ex.Message}\n{ex.StackTrace}");
                     _interactionLog?.Add(toolName, MCPToolCallStatus.Error, exError);
                     return exError;
                 }

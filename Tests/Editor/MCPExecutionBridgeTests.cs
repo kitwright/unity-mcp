@@ -261,7 +261,8 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                LogAssert.Expect(LogType.Error, $"[KitWright] Manual tool '{toolName}' failed: boom");
+                // A warning: Error Pause would stop the game on a failure the client already has.
+                LogAssert.Expect(LogType.Warning, $"[KitWright] Manual tool '{toolName}' failed: boom");
 
                 var invoker = new FunctionInvoker();
                 var result = invoker.Invoke(new FunctionCall

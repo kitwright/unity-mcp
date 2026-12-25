@@ -505,7 +505,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}");
                 if (stream != null)
                     await SendErrorResponseAsync(stream, request?.Id, -32603, $"Internal error: {ex.Message}", CancellationToken.None);
             }
@@ -741,7 +741,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] JSON parse error: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] JSON parse error: {ex.Message}");
                 return null;
             }
         }

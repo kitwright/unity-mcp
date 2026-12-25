@@ -62,7 +62,7 @@ namespace KitWright.Editor.Tools
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError($"[KitWright] Manual tool '{functionCall.FunctionName}' failed: {ex.Message}");
+                    Debug.LogWarning($"[KitWright] Manual tool '{functionCall.FunctionName}' failed: {ex.Message}");
                     return ToolResultFormatter.Error("MANUAL_TOOL_FAILED",
                         new { tool = functionCall.FunctionName, message = ex.Message });
                 }
@@ -117,13 +117,13 @@ namespace KitWright.Editor.Tools
                         },
                         "Pass one of the candidate ids as the target (find_method=by_id where the tool has that parameter).");
 
-                Debug.LogError($"[KitWright] Function '{functionCall.FunctionName}' failed: {inner.Message}\n{inner.StackTrace}");
+                Debug.LogWarning($"[KitWright] Function '{functionCall.FunctionName}' failed: {inner.Message}\n{inner.StackTrace}");
                 return ToolResultFormatter.Error("FUNCTION_FAILED",
                     new { function = functionCall.FunctionName, message = inner.Message });
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright] Function invoke error for '{functionCall.FunctionName}': {ex.Message}");
+                Debug.LogWarning($"[KitWright] Function invoke error for '{functionCall.FunctionName}': {ex.Message}");
                 return ToolResultFormatter.Error("FUNCTION_INVOKE_ERROR",
                     new { function = functionCall.FunctionName, message = ex.Message });
             }

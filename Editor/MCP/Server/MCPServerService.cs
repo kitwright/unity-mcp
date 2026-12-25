@@ -514,7 +514,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}");
                 sendResponse(new MCPResponse
                 {
                     Id = request?.Id,
