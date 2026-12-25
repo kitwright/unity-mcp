@@ -521,13 +521,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             private readonly object _cachedSnapshot;
+            private readonly object _service;
             private readonly Type _cachedSnapshotType;
             private readonly List<NativeObjectRow> _rows;
 
             public long NativeObjectCount => _rows.Count;
 
-            private SnapshotAccessor(object cachedSnapshot, Type cachedSnapshotType, List<NativeObjectRow> rows)
+            private SnapshotAccessor(object service, object cachedSnapshot, Type cachedSnapshotType, List<NativeObjectRow> rows)
             {
+                _service = service;
                 _cachedSnapshot = cachedSnapshot;
                 _cachedSnapshotType = cachedSnapshotType;
                 _rows = rows;
@@ -536,6 +538,8 @@ namespace KitWright.Editor.Tools.Builtins
             public static SnapshotAccessor Load(string path, out string error)
             {
                 error = null;
+                object service = null, cachedSnapshot = null;
+                SnapshotAccessor loaded = null;
                 try
                 {
                     var serviceType = ResolvePackageType("Unity.MemoryProfiler.Editor.SnapshotDataService");
@@ -545,9 +549,9 @@ namespace KitWright.Editor.Tools.Builtins
                         return null;
                     }
 
-                    var service = Activator.CreateInstance(serviceType, nonPublic: true);
+                    service = Activator.CreateInstance(serviceType, nonPublic: true);
                     var loadMethod = serviceType.GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    var cachedSnapshot = loadMethod?.Invoke(service, new object[] { path, true });
+                    cachedSnapshot = loadMethod?.Invoke(service, new object[] { path, true });
                     if (cachedSnapshot == null)
                     {
                         error = "The Memory Profiler package could not crawl this file (LoadWithoutLoadingToUI returned null).";
@@ -556,13 +560,25 @@ namespace KitWright.Editor.Tools.Builtins
 
                     var csType = cachedSnapshot.GetType();
                     var rows = BuildNativeObjectRows(cachedSnapshot, csType);
-                    return new SnapshotAccessor(cachedSnapshot, csType, rows);
+                    return loaded = new SnapshotAccessor(service, cachedSnapshot, csType, rows);
                 }
                 catch (Exception ex)
                 {
                     error = ex.InnerException?.Message ?? ex.Message;
                     return null;
                 }
+                finally
+                {
+                    if (loaded == null)
+                        Release(cachedSnapshot, service);
+                }
+            }
+
+            // The package's service starts a folder watcher and an editor update hook that only Dispose stops.
+            private static void Release(object cachedSnapshot, object service)
+            {
+                (cachedSnapshot as IDisposable)?.Dispose();
+                (service as IDisposable)?.Dispose();
             }
 
             private static List<NativeObjectRow> BuildNativeObjectRows(object cachedSnapshot, Type csType)
@@ -673,10 +689,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            public void Dispose()
-            {
-                (_cachedSnapshot as IDisposable)?.Dispose();
-            }
+            public void Dispose() => Release(_cachedSnapshot, _service);
         }
     }
 }
