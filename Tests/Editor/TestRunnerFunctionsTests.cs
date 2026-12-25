@@ -160,6 +160,8 @@ namespace KitWright.Editor.Tests
             });
             Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure("System.Exception : boom", setUp), "its tests say it");
             Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : other", setUp));
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("System.Exception : boom", setUp, setUp.Count),
+                "another fixture with the same message is still its own failure");
         }
 
         [Test]

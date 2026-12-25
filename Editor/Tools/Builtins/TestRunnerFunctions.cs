@@ -356,16 +356,16 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // False when the suite only repeats that its tests failed (NUnit's wording) or what one of them
-        // already says, as after a OneTimeSetUp that threw.
-        internal static bool IsSuiteOwnFailure(string message, JArray failures)
+        // already says, as after a OneTimeSetUp that threw. `from` skips the other suites' entries.
+        internal static bool IsSuiteOwnFailure(string message, JArray failures, int from = 0)
         {
             if (string.IsNullOrEmpty(message) || message == "One or more child tests had errors")
                 return false;
 
             var head = message.Length > 200 ? message.Substring(0, 200) : message;
-            foreach (var failure in failures)
+            for (var i = from; i < failures.Count; i++)
             {
-                if (failure.Value<string>("message")?.Contains(head) == true)
+                if (failures[i].Value<string>("message")?.Contains(head) == true)
                     return false;
             }
 
@@ -604,6 +604,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return;
                 }
 
+                var first = failures.Count;
                 if (result.Children != null)
                 {
                     foreach (var child in result.Children)
@@ -614,7 +615,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 // A throwing OneTimeTearDown fails the fixture and none of its tests.
-                if (result.TestStatus == TestStatus.Failed && TestRunnerFunctions.IsSuiteOwnFailure(result.Message, failures))
+                if (result.TestStatus == TestStatus.Failed && TestRunnerFunctions.IsSuiteOwnFailure(result.Message, failures, first))
                 {
                     failures.Add(new JObject
                     {
