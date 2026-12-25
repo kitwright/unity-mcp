@@ -339,6 +339,8 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static readonly TimeSpan EngineIdleGrace = TimeSpan.FromSeconds(2);
+        // The newest edit a call already waited out, so that a snippet right behind request_recompile does not again.
+        private static DateTime _settledEdit;
 
         /// <summary>
         /// The KitWright patch engine's verdict on the newest script edit. Null in Edit Mode means a full compile is
@@ -377,6 +379,7 @@ namespace KitWright.Editor.Tools.Builtins
                 while (!Interop.KitWrightEngine.ServerIdle() && DateTime.UtcNow < deadline)
                     await Task.Delay(100);
                 await Task.Delay(300);
+                _settledEdit = since.Value;
                 var oldest = state.StaleAssemblies.Values.Append(since.Value).Min();
                 outcomes = Interop.KitWrightEngine.Current(
                     Interop.KitWrightEngine.OutcomesSince(oldest) ?? outcomes, since.Value, state.StaleAssemblies);
@@ -426,7 +429,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             // An edit stays newer than its dll until Unity compiles, so a patch made minutes ago must cost nothing here.
             var since = state.NewestChangeUtc.Value;
-            bool Recent() => DateTime.UtcNow - since < EngineIdleGrace;
+            bool Recent() => since != _settledEdit && DateTime.UtcNow - since < EngineIdleGrace;
             var deadline = DateTime.UtcNow + SnippetPatchWait;
             var outcomes = Interop.KitWrightEngine.OutcomesSince(since);
             do
@@ -446,6 +449,7 @@ namespace KitWright.Editor.Tools.Builtins
                     break;
                 await Task.Delay(300);
             } while (!Interop.KitWrightEngine.ServerIdle());
+            _settledEdit = since;
 
             if (Interop.KitWrightEngine.OutcomesSince(since) == null &&
                 LacksVerdict(DateTime.UtcNow - since, Interop.KitWrightEngine.ServerRuns()))
