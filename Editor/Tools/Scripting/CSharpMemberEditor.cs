@@ -642,7 +642,10 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 if (i > 0) builder.Append('\n');
                 if (lines[i].Trim().Length == 0) continue;
-                builder.Append(indent).Append(lines[i].Substring(common).TrimEnd());
+                var line = lines[i].Substring(common).TrimEnd();
+                // A replacement written with spaces would leave a tab-indented file with both.
+                var levels = indent.StartsWith("\t") ? (line.Length - line.TrimStart(' ').Length) / 4 : 0;
+                builder.Append(indent).Append('\t', levels).Append(line, levels * 4, line.Length - levels * 4);
             }
 
             return builder.ToString();

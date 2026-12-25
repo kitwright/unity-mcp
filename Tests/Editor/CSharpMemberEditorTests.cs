@@ -50,6 +50,13 @@ public class Player : MonoBehaviour
             };
 
         [Test]
+        public void Reindent_IntoATabIndentedType_UsesTabs()
+        {
+            Assert.AreEqual("\tvoid F()\n\t{\n\t\treturn;\n\t}",
+                KitWright.Editor.Tools.Scripting.CSharpMemberEditor.Reindent("void F()\n{\n    return;\n}", "\t"));
+        }
+
+        [Test]
         public void ReplaceMethod_SwapsTheBodyAndLeavesNeighboursIntact()
         {
             var result = Apply(Edit(CSharpMemberEditor.OpReplace, "Jump", "public void Jump()\n{\n    Debug.Log(\"up\");\n}"));
