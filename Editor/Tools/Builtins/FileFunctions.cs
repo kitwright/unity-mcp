@@ -93,12 +93,8 @@ namespace KitWright.Editor.Tools.Builtins
             var fullPath = PathSafety.ResolveProjectPath(path);
             var exists = File.Exists(fullPath);
 
-            // A read maps a registry package's path elsewhere; writing the literal one would edit nothing.
-            var served = exists ? fullPath : PathSafety.ResolveReadPath(path);
-            if (!string.Equals(served, fullPath, System.StringComparison.OrdinalIgnoreCase))
-                return ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = served },
-                    "Unity serves this package from 'resolved', not from this Packages/ path, so nothing was written. " +
-                    "A copy under Library/PackageCache is regenerated: embed the package under Packages/ to edit it.");
+            var refusal = exists ? null : ReadOnlyPackageRefusal(path, fullPath);
+            if (refusal != null) return refusal;
 
             if (exists)
             {
@@ -128,6 +124,17 @@ namespace KitWright.Editor.Tools.Builtins
             AtomicFile.WriteAllText(fullPath, content);
             EditorRefreshPipeline.ImportWrittenFile(fullPath);
             return $"Written {content.Length} chars to {path} (sha256: {CodeFunctions.ComputeSha256(content)})";
+        }
+
+        // A read maps a registry package's path elsewhere; writing the literal one would edit nothing.
+        internal static string ReadOnlyPackageRefusal(string path, string fullPath)
+        {
+            var served = PathSafety.ResolveReadPath(path);
+            return string.Equals(served, fullPath, System.StringComparison.OrdinalIgnoreCase)
+                ? null
+                : ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = served },
+                    "Unity serves this package from 'resolved', not from this Packages/ path, so nothing was written. " +
+                    "A copy under Library/PackageCache is regenerated: embed the package under Packages/ to edit it.");
         }
 
         [Description("Search for files by name pattern in the project. A page cut short by max reports a " +

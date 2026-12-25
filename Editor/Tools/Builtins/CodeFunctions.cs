@@ -57,7 +57,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             var fullPath = PathSafety.ResolveProjectPath(path);
             if (!File.Exists(fullPath))
-                return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
+                return FileFunctions.ReadOnlyPackageRefusal(path, fullPath) ??
+                       ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
             if (!AtomicFile.TryReadUtf8(fullPath, out var content)) return NotUtf8(path);
 
@@ -126,7 +127,8 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
             if (!File.Exists(fullPath))
-                return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
+                return FileFunctions.ReadOnlyPackageRefusal(path, fullPath) ??
+                       ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
             List<CSharpMemberEditor.MemberEdit> parsed;
             try

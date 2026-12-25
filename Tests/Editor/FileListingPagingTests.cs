@@ -122,6 +122,9 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("READ_ONLY_PACKAGE", FileFunctions.WriteFile(package + "/__kw.txt", "x"));
                 StringAssert.Contains("READ_ONLY_PACKAGE",
                     FileFunctions.WriteFile(package + "/package.json", "x", new string('0', 64)));
+                // package.json is not on disk under Packages/, so the script tools cannot find it either.
+                StringAssert.Contains("READ_ONLY_PACKAGE", CodeFunctions.PatchScript(package + "/package.json", "a", "b"));
+                StringAssert.Contains("READ_ONLY_PACKAGE", CodeFunctions.EditScriptMembers(package + "/package.json", "[]"));
                 Assert.IsFalse(Directory.Exists(literal), "A refused write must not create the folder.");
             }
             finally
