@@ -70,14 +70,26 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
-            var nativeWidth = Mathf.Clamp(Mathf.RoundToInt(target.position.width * pixelsPerPoint), 16, 8192);
-            var nativeHeight = Mathf.Clamp(Mathf.RoundToInt(target.position.height * pixelsPerPoint), 16, 8192);
+            // A dock area draws only its selected tab, so a hidden window has to be selected for the grab.
+            var selected = focus ? null : parent.GetType()
+                .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(parent) as EditorWindow;
 
             RenderTexture grabTexture = null;
             Texture2D screenshot = null;
             try
             {
+                if (selected != null && selected != target)
+                {
+                    target.ShowTab();
+                    TryRepaintNow(target);
+                }
+
+                // Read after the swap: a hidden tab can hold a stale size.
+                var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
+                var nativeWidth = Mathf.Clamp(Mathf.RoundToInt(target.position.width * pixelsPerPoint), 16, 8192);
+                var nativeHeight = Mathf.Clamp(Mathf.RoundToInt(target.position.height * pixelsPerPoint), 16, 8192);
+
                 // Linear RT: GrabPixels bytes are already sRGB-final; a Default/sRGB RT double-encodes
                 // them in a Linear-colorspace project and washes the capture out.
                 grabTexture = new RenderTexture(nativeWidth, nativeHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -123,6 +135,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
+                if (selected != null && selected != target)
+                    selected.ShowTab();
                 if (grabTexture != null)
                 {
                     grabTexture.Release();

@@ -39,6 +39,56 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private class FillWindow : UnityEditor.EditorWindow
+        {
+            public Color Fill;
+
+            private void OnGUI() => UnityEditor.EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), Fill);
+        }
+
+        [Test]
+        public void CaptureEditorWindow_WithoutFocus_CapturesAHiddenTabAndGivesTheTabBack()
+        {
+            if (Application.isBatchMode || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("No window is drawn here.");
+
+            const string Relative = "Temp/kw-hidden-tab.png";
+            var path = Path.Combine(Path.GetDirectoryName(Application.dataPath), Relative);
+            var hidden = UnityEditor.EditorWindow.CreateWindow<FillWindow>("KwHiddenTab");
+            UnityEditor.EditorWindow shown = null;
+            Texture2D image = null;
+            try
+            {
+                hidden.Fill = Color.green;
+                var front = UnityEditor.EditorWindow.CreateWindow<FillWindow>("KwShownTab", typeof(FillWindow));
+                shown = front;
+                front.Fill = Color.red;
+                front.ShowTab();
+
+                var answer = ScreenshotFunctions.CaptureEditorWindow("KwHiddenTab", save_to_file: true,
+                    output_path: Relative, focus: false);
+
+                Assert.IsTrue(File.Exists(path), answer);
+                image = new Texture2D(2, 2);
+                image.LoadImage(File.ReadAllBytes(path));
+                AssertGreen(image.GetPixel(image.width / 2, image.height / 2));
+                var host = typeof(UnityEditor.EditorWindow)
+                    .GetField("m_Parent", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(front);
+                Assert.AreSame(front, host.GetType()
+                    .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(host), "the selected tab has to be given back");
+            }
+            finally
+            {
+                if (image != null)
+                    UnityEngine.Object.DestroyImmediate(image);
+                if (shown != null)
+                    shown.Close();
+                hidden.Close();
+                File.Delete(path);
+            }
+        }
+
         [Test]
         public void FlipTextureVertically_SwapsRows()
         {
