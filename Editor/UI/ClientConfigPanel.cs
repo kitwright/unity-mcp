@@ -803,6 +803,9 @@ namespace KitWright.Editor.MCP.Server
             if (_configResultLabel == null)
                 return;
 
+            if (!_settings.MCPServerEnabled)
+                message += " The server is off - press Connect.";
+
             _configResultLabel.text = message;
             _configResultLabel.style.display = DisplayStyle.Flex;
 
