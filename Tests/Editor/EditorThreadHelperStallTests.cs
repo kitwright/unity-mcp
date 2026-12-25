@@ -130,6 +130,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void BlockedMessage_NamesARunningBuildInsteadOfADialog()
+        {
+            EditorThreadHelper.BusyWith = "A player build is running. Poll build_status.";
+            try
+            {
+                var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), "Building Player");
+
+                StringAssert.Contains("build_status", message);
+                StringAssert.Contains("Building Player", message, "a prompt raised during the build has to be mentioned");
+                StringAssert.DoesNotContain("dismiss", message);
+            }
+            finally
+            {
+                EditorThreadHelper.BusyWith = null;
+            }
+        }
+
+        [Test]
         public void BlockedMessage_NamesTheDialogWhenTheProbeIdentifiedOne()
         {
             var message = EditorThreadHelper.BlockedMessage(

@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Threading;
 using KitWright.Editor.Tools.Helpers;
@@ -51,6 +52,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrWhiteSpace(expected_title) || string.IsNullOrWhiteSpace(button))
                 return Response.Error("DIALOG_ARGS_REQUIRED",
                     new { hint = "Pass both expected_title and button; call get_editor_dialog to read them." });
+
+            // Closing the progress window of a running build would cancel it.
+            if (EditorThreadHelper.BusyWith != null &&
+                string.Equals(button.Trim(), Win32Dialogs.CloseCaption, StringComparison.OrdinalIgnoreCase))
+                return Response.Error("DIALOG_NOT_DISMISSED", new { expected_title, button }, EditorThreadHelper.BusyWith);
 
             var refusal = Win32Dialogs.ClickBlockingDialogButton(expected_title, button);
             if (refusal != null)

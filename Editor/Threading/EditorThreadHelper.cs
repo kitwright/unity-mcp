@@ -67,8 +67,24 @@ namespace KitWright.Editor.Threading
             return BlockedMessage(sinceLastPump, Win32Dialogs.BlockingDialog());
         }
 
+        // What a tool knows is holding the main thread, outside any work item: a player build stalls the
+        // pump as a dialog does, and its progress window can pass for one.
+        internal static volatile string BusyWith;
+
         internal static string BlockedMessage(TimeSpan sinceLastPump, string dialog)
         {
+            var busy = BusyWith;
+            if (busy != null)
+            {
+                // The build's own progress bar passes for a dialog, so this cannot say which one it is.
+                var window = string.IsNullOrEmpty(dialog)
+                    ? ""
+                    : " If it stays building, this window may be a prompt waiting for a click, or only the " +
+                      $"progress bar: {dialog}. Ask the user to look at Unity.";
+                return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s. {busy} " +
+                       "The queued call is dropped, so call it again then." + window;
+            }
+
             var cause = string.IsNullOrEmpty(dialog)
                 ? "The usual cause is a modal dialog waiting for a click in the Unity window - most often " +
                   "'Scene(s) Have Been Modified' after something tried to replace a scene with unsaved changes."

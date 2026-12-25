@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Services;
+using KitWright.Editor.Threading;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -39,7 +40,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Start a player build and return at once; poll build_status until it is completed. The editor is busy while " +
-                     "the build runs, so other tools answer only afterwards, but build_status always answers. Requires confirm=true " +
+                     "the build runs, so only build_status answers. Requires confirm=true " +
                      "(dry_run validates without building). By default builds the enabled scenes from Build Settings to the active " +
                      "build target. An output folder inside a system directory, or that is the project root, contains the project, or is " +
                      "Assets, ProjectSettings, Library, Packages, UserSettings, Temp or Logs, is refused (OUTPUT_PATH_REFUSED). " +
@@ -172,6 +173,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static void Run(BuildTarget target, string outputPath, string[] scenes, BuildOptions buildOptions, object profile)
         {
             lock (Gate) status = "building";
+            EditorThreadHelper.BusyWith = "A player build started by build is running. Poll build_status until it says completed.";
 
             string snapshot;
             try
@@ -194,6 +196,10 @@ namespace KitWright.Editor.Tools.Builtins
             catch (Exception ex)
             {
                 snapshot = JsonConvert.SerializeObject(new { result = "Exception", target = target.ToString(), outputPath, message = ex.Message });
+            }
+            finally
+            {
+                EditorThreadHelper.BusyWith = null;
             }
 
             SessionState.SetString(ResultKey, snapshot);
