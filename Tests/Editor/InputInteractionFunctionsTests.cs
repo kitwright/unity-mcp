@@ -153,6 +153,11 @@ namespace KitWright.Editor.Tests
 
             int x = Screen.width / 2, y = Screen.height / 2;
 
+            // Clamped to the edge, this would press the full-screen button.
+            var offScreen = InputInteractionFunctions.SimulateMouseClick(1000000, y);
+            StringAssert.Contains("INVALID_PARAM", offScreen);
+            Assert.AreEqual(0, s_clicks, offScreen);
+
             var answer = InputInteractionFunctions.SimulateMouseClick(x, y);
 
             // An overlay canvas only gets a depth for its graphics in a render pass, and GraphicRaycaster skips a

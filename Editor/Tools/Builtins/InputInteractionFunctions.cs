@@ -41,6 +41,17 @@ namespace KitWright.Editor.Tools.Builtins
                 if (mapError != null)
                     return mapError;
 
+                if (TryGetGameViewRenderSize(out var size) &&
+                    (point.x < 0f || point.y < 0f || point.x > size.x || point.y > size.y))
+                    return ToolResultFormatter.Error("INVALID_PARAM", new
+                    {
+                        x = point.x,
+                        y = point.y,
+                        render_width = size.x,
+                        render_height = size.y,
+                        hint = "Off screen, nothing clicked. Pass screen pixels from the bottom-left, or image_width for a point read off a capture."
+                    });
+
                 var results = new StringBuilder();
                 var inputButton = ParseButton(button);
                 var uiPosition = ResolveUiClickPosition(point.x, point.y, out var uiMessage);
@@ -99,10 +110,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (renderSize.x <= 0f || renderSize.y <= 0f)
                 return new Vector2(x, y);
 
-            var uiX = Mathf.Clamp(x, 0f, renderSize.x);
-            var uiY = Mathf.Clamp(y, 0f, renderSize.y);
-            message = FormattableString.Invariant($"  UI mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> ({uiX:F1}, {uiY:F1})");
-            return new Vector2(uiX, uiY);
+            message = FormattableString.Invariant($"  UI mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0}");
+            return new Vector2(x, y);
         }
 
         private static Vector2 ResolveViewportClickPosition(float x, float y, out string message)
@@ -112,9 +121,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryGetGameViewRenderSize(out var renderSize) || renderSize.x <= 0f || renderSize.y <= 0f)
                 return new Vector2(0.5f, 0.5f);
 
-            var viewport = new Vector2(
-                Mathf.Clamp01(x / Mathf.Max(1f, renderSize.x)),
-                Mathf.Clamp01(y / Mathf.Max(1f, renderSize.y)));
+            var viewport = new Vector2(x / Mathf.Max(1f, renderSize.x), y / Mathf.Max(1f, renderSize.y));
             message = FormattableString.Invariant($"  Physics mapping: input ({x:F1}, {y:F1}) in render {renderSize.x:F0}x{renderSize.y:F0} -> viewport ({viewport.x:F3}, {viewport.y:F3})");
             return viewport;
         }
