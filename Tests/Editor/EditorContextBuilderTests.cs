@@ -2,9 +2,13 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using KitWright.Editor.Services;
 using NUnit.Framework;
+using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -45,6 +49,39 @@ namespace KitWright.Editor.Tests
                 builder.Dispose();
                 if (spawned != null)
                     Object.DestroyImmediate(spawned);
+            }
+        }
+
+        [Test]
+        public void CompileErrorContext_ShowsTheLinesAroundAnErrorAsUnityWritesIt()
+        {
+            var messages = (List<CompilerMessage>)typeof(CompilationService)
+                .GetField("LatestMessages", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            var backup = messages.ToList();
+            var script = Path.Combine(Path.GetTempPath(), "KwContext" + Guid.NewGuid().ToString("N") + ".cs");
+            var builder = new EditorContextBuilder(CompilationService.Instance, null);
+
+            try
+            {
+                File.WriteAllLines(script, Enumerable.Range(1, 9).Select(line => "// line " + line));
+                messages.Clear();
+                messages.Add(new CompilerMessage
+                {
+                    message = script + "(5,3): error CS1002: ; expected", file = script, line = 5, type = CompilerMessageType.Error
+                });
+
+                var context = builder.GetCompileErrorContext(maxEntries: 5, snippetRadius: 1);
+                StringAssert.Contains($"[{script}]", context);
+                StringAssert.Contains("   4: // line 4", context);
+                StringAssert.Contains("   6: // line 6", context);
+                Assert.That(context, Does.Not.Contain("line 7"));
+            }
+            finally
+            {
+                messages.Clear();
+                messages.AddRange(backup);
+                builder.Dispose();
+                File.Delete(script);
             }
         }
     }
