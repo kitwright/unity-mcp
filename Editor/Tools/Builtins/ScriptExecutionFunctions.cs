@@ -34,8 +34,8 @@ namespace KitWright.Editor.Tools.Builtins
         private const string RefreshDidNotStartCompilationCode = "REFRESH_DID_NOT_START_COMPILATION";
         private const int WarmUpWaitMilliseconds = 5000;
 
-        [Description("Run a C# snippet in the Editor (compiled in memory, on the main thread); use it for whatever no dedicated " +
-                     "tool does. Write one of:\n" +
+        [Description("Run a C# snippet in the Editor (compiled in memory, on the main thread); use it when no dedicated " +
+                     "tool does it. Write one of:\n" +
                      "1) a bare method body: may use `await` and open with `using` lines; common usings (UnityEngine, UnityEditor, " +
                      "System.Linq, SceneManagement...) are added. `return x` is the answer (collections and objects as JSON, " +
                      "1000 items max; a returned task is awaited).\n" +
@@ -45,8 +45,8 @@ namespace KitWright.Editor.Tools.Builtins
                      "alone gives no Ctrl+Z.\n" +
                      "3) a class with `public static` Run().\n" +
                      "A using left out is added when only one namespace fits (answer: added_usings). Saved file edits are imported " +
-                     "and compiled first, except in Play Mode, where the code already loaded runs. Cut off after ~170 s while the " +
-                     "Editor keeps working (see timeout_seconds).")]
+                     "and compiled first, except in Play Mode, where the code already loaded runs. Cut off after ~170 s; the " +
+                     "Editor works on (see timeout_seconds).")]
         public static async Task<object> ExecuteCode(
             [ToolParam("Method body, or full class (IKitWrightCommand or static Run()).")] string code,
             [ToolParam("Reject dangerous code (file deletes, System.IO writes, absolute or traversal paths, Process.Start, DeleteAsset, " +
