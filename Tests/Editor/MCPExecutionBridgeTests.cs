@@ -596,6 +596,42 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // The choice persists, so the hint names the smallest list that has the tool, and no list that lacks it.
+        [Test]
+        public void NotExposedHint_NamesTheSmallestProfileThatHasTheTool()
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-hint-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var settings = new SettingsController(tempRoot);
+                settings.MCPToolExportProfile = "minimal";
+
+                StringAssert.Contains("set_tool_profile 'core'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "create_game_object"));
+                StringAssert.Contains("switch back to 'minimal'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "create_game_object"));
+                StringAssert.Contains("set_tool_profile 'extended'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "get_execute_code_history"));
+
+                settings.SetProfileTools("full", new[] { "set_tool_profile" });
+                settings.MCPToolExportProfile = "full";
+
+                StringAssert.DoesNotContain("set_tool_profile 'full'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+                StringAssert.Contains("set_tool_profile 'extended'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+                settings.SetProfileTools("core", new[] { "set_tool_profile" });
+                settings.SetProfileTools("extended", new[] { "set_tool_profile" });
+                StringAssert.Contains("Tool Exposure",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
         // The default numeric format keeps 15 significant digits, so a double the client sent in full
         // came back rounded - a silent edit of the caller's own value.
         [Test]

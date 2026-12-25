@@ -178,7 +178,7 @@ namespace KitWright.Editor.Tools.Builtins
                         refusal = ToolResultFormatter.Error("UNKNOWN_TOOL", new { tool = name });
                     else if (!MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey))
                         refusal = MCPExecutionBridge.WithheldToolError(
-                            name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings()));
+                            name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings(), name));
 
                     if (refusal != null)
                     {

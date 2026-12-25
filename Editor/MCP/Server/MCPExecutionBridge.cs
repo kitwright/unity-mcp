@@ -31,13 +31,29 @@ namespace KitWright.Editor.MCP.Server
         private readonly FunctionInvoker _invoker;
         private readonly MCPInteractionLog _interactionLog;
 
-        internal static string NotExposedHint(SettingsController settings) =>
-            MCPToolExportPolicy.IsToolAllowed("set_tool_profile", settings, out _)
-                ? "Call set_tool_profile 'full', then retry."
-                : null;
+        // Smallest first, since the choice persists and a bigger list costs every later session; minimal
+        // last, as leaving for it drops tools. A saved list replaces a profile's defaults, so ask each one.
+        private static readonly string[] HintOrder = { "core", "extended", "full", "minimal" };
+
+        internal static string NotExposedHint(SettingsController settings, string toolName)
+        {
+            if (!MCPToolExportPolicy.IsToolAllowed("set_tool_profile", settings, out var current))
+                return null;
+
+            foreach (var profile in HintOrder)
+            {
+                if (profile != current && MCPToolExportPolicy.IsToolAllowed(toolName, MCPToolExportPolicy.Parse(profile),
+                        settings?.IsProfileConfigured(profile) ?? false, settings?.GetProfileTools(profile)))
+                    return $"Call set_tool_profile '{profile}', then retry. The choice persists: switch back to '{current}' afterwards.";
+            }
+
+            return "No profile's tool list has it, so switching will not help. " +
+                   "Ask the user to enable it in the KitWright MCP window > Tool Exposure.";
+        }
 
         private string WithheldToolError(string toolName, string profileKey) =>
-            WithheldToolError(toolName, profileKey, ToolPackageGate.MissingPackageFor(toolName), NotExposedHint(_settings));
+            WithheldToolError(toolName, profileKey, ToolPackageGate.MissingPackageFor(toolName),
+                NotExposedHint(_settings, toolName));
 
         // A tool whose package is missing is withheld under every profile, including full, so telling
         // the caller to switch profile sends it round in a circle: name the package instead.

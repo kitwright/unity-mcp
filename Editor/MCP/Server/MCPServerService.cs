@@ -537,7 +537,7 @@ namespace KitWright.Editor.MCP.Server
                   $"{ToolRegistry.MaxExecuteCodeTimeoutSeconds}); " +
                   (historyExposed
                       ? "get_execute_code_history shows whether it finished."
-                      : "set_tool_profile 'full' exposes get_execute_code_history, which shows whether it finished.")
+                      : "set_tool_profile 'extended' exposes get_execute_code_history, which shows whether it finished.")
                 : message;
         }
 
