@@ -365,6 +365,30 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // A tool the profile hides is absent from tools/list, so an agent with only one half of a pair
+        // does the other half in execute_code, and cannot follow a hint that names the missing tool.
+        [Test]
+        public void CoreProfileHasBothHalvesOfTheBasicPairs()
+        {
+            foreach (var name in new[]
+                     {
+                         "open_scene",
+                         "open_prefab_stage",
+                         "save_prefab_stage",
+                         "close_prefab_stage",
+                         "instantiate_prefab",
+                         "create_canvas",
+                         "get_asset_import_settings",
+                         "set_scriptable_object_properties",
+                         "cancel_test_run"
+                     })
+            {
+                Assert.IsTrue(MCPToolExportPolicy.IsToolAllowed(
+                    name, MCPToolExportProfile.Core, profileConfigured: false, profileTools: null),
+                    $"'{name}' is missing from the core profile while its counterpart is in it.");
+            }
+        }
+
         // The add-on's skills (/match, /playtest, /agentplay) are tool scripts an agent follows call by
         // call. A tool the default profile does not export is not in tools/list at all, so the agent
         // gets no error naming it - it improvises with execute_code, or stops mid-run. The add-on
