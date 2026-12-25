@@ -269,6 +269,8 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var activeScene = EditorSceneManager.GetActiveScene();
             var sb = new System.Text.StringBuilder();
+            var left = SceneInfoChildBudget;
+            var omitted = 0;
 
             var dontDestroyOnLoad = ObjectsHelper.DontDestroyOnLoadScene();
             foreach (var scene in ObjectsHelper.EnumerateLoadedScenes())
@@ -283,9 +285,12 @@ namespace KitWright.Editor.Tools.Builtins
 
                 foreach (var go in rootObjects)
                 {
-                    AppendHierarchy(sb, go.transform, 1, 3);
+                    AppendHierarchy(sb, go.transform, 1, 3, ref left, ref omitted);
                 }
             }
+
+            if (omitted > 0)
+                sb.AppendLine($"{omitted} more objects not listed; use get_hierarchy.");
 
             return sb.ToString();
         }
@@ -405,9 +410,24 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Time.timeScale changed from {previousScale:F2} to {scale:F2}";
         }
 
-        private static void AppendHierarchy(System.Text.StringBuilder sb, Transform t, int depth, int maxDepth)
+        // Children only: a root that ran out of budget would vanish from the overview.
+        private const int SceneInfoChildBudget = 500;
+
+        private static void AppendHierarchy(System.Text.StringBuilder sb, Transform t, int depth, int maxDepth,
+            ref int left, ref int omitted)
         {
             if (depth > maxDepth) return;
+            if (depth > 1)
+            {
+                if (left == 0)
+                {
+                    omitted++;
+                    for (int i = 0; i < t.childCount; i++)
+                        AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth, ref left, ref omitted);
+                    return;
+                }
+                left--;
+            }
             var indent = new string(' ', depth * 2);
             var components = t.GetComponents<Component>();
             var compNames = new System.Collections.Generic.List<string>();
@@ -421,7 +441,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             for (int i = 0; i < t.childCount; i++)
             {
-                AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth);
+                AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth, ref left, ref omitted);
             }
         }
     }

@@ -64,6 +64,34 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetSceneInfo_CutsChildrenButStillListsEveryRoot()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var suffix = Guid.NewGuid().ToString("N");
+            var crowded = new GameObject("KwCrowded_" + suffix);
+            var last = new GameObject("KwLastRoot_" + suffix);
+
+            try
+            {
+                for (var i = 0; i < 501; i++)
+                    new GameObject("KwCrowd").transform.SetParent(crowded.transform);
+
+                var info = SceneFunctions.GetSceneInfo();
+
+                StringAssert.Contains(last.name, info);
+                StringAssert.Contains("more objects not listed; use get_hierarchy", info);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(crowded);
+                UnityEngine.Object.DestroyImmediate(last);
+                if (!wasDirty && scene.IsValid())
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
         public void HierarchyAndSceneInfo_IncludeLoadedAdditiveScenes()
         {
             var originalSetup = EditorSceneManager.GetSceneManagerSetup();
