@@ -40,6 +40,15 @@ namespace KitWright.Editor.Tests
                 imgui.style.width = 280;
                 imgui.style.height = 140;
                 rootVisualElement.Add(imgui);
+
+                var disabled = new Button(() => Clicks++) { name = "off" };
+                disabled.style.position = Position.Absolute;
+                disabled.style.left = 0;
+                disabled.style.top = 220;
+                disabled.style.width = 280;
+                disabled.style.height = 60;
+                disabled.SetEnabled(false);
+                rootVisualElement.Add(disabled);
             }
         }
 
@@ -85,6 +94,11 @@ namespace KitWright.Editor.Tests
                 var refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 180);
                 StringAssert.Contains("IMGUI_CLICK_UNSUPPORTED", refused);
                 Assert.AreEqual(2, window.Clicks, "A refused click must not dispatch anything either.");
+
+                refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 250,
+                    image_width: Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint));
+                StringAssert.Contains("ELEMENT_DISABLED", refused);
+                Assert.AreEqual(2, window.Clicks, refused);
             }
             finally
             {

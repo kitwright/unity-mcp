@@ -74,6 +74,16 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
+                if (!picked.enabledInHierarchy)
+                {
+                    return ToolResultFormatter.Error("ELEMENT_DISABLED", new
+                    {
+                        window = target.titleContent.text,
+                        element = string.IsNullOrEmpty(picked.name) ? picked.GetType().Name : picked.name,
+                        hint = "That point is on a disabled element, so no click was sent."
+                    });
+                }
+
                 // Only a click that is really sent may move editor focus; the refusals above must not.
                 if (focus)
                 {
