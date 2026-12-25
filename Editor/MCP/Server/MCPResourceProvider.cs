@@ -175,11 +175,14 @@ namespace KitWright.Editor.MCP.Server
             using (var reader = new StreamReader(fullPath))
                 read = reader.ReadBlock(buffer, 0, buffer.Length);
 
-            var content = read > MaxAssetChars
-                ? new string(buffer, 0, MaxAssetChars) + "\n... (truncated)"
-                : new string(buffer, 0, read);
+            if (Array.IndexOf(buffer, '\0', 0, read) >= 0)
+                return $"{assetPath} is not a text file ({new FileInfo(fullPath).Length} bytes).";
 
-            return $"[{assetPath}]\n{content}";
+            if (read <= MaxAssetChars)
+                return $"[{assetPath}]\n{new string(buffer, 0, read)}";
+
+            var length = char.IsHighSurrogate(buffer[MaxAssetChars - 1]) ? MaxAssetChars - 1 : MaxAssetChars;
+            return $"[{assetPath}]\n{new string(buffer, 0, length)}\n... (truncated)";
         }
 
         private const int MaxAssetChars = 12000;

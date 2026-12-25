@@ -105,6 +105,35 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AssetResource_SaysAFileIsNotTextAndCutsNoCharacterInTwo()
+        {
+            var folder = Path.Combine(KitWright.Editor.Services.ApplicationPaths.ProjectRoot, "Temp");
+            Directory.CreateDirectory(folder);
+            var binary = "kw-resource-" + Guid.NewGuid().ToString("N") + ".png";
+            var emoji = "kw-resource-" + Guid.NewGuid().ToString("N") + ".txt";
+            try
+            {
+                File.WriteAllBytes(Path.Combine(folder, binary), new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13 });
+                File.WriteAllText(Path.Combine(folder, emoji), new string('x', 11999) + "\U0001F41F" + "tail");
+
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var refused = ReadText(provider, "unity://asset/path/Temp/" + binary);
+                    Assert.That(refused, Does.Contain("not a text file").And.Contain("8 bytes"));
+                    Assert.That(refused, Does.Not.Contain("PNG"));
+
+                    var cut = ReadText(provider, "unity://asset/path/Temp/" + emoji);
+                    Assert.That(cut, Does.EndWith("x\n... (truncated)"));
+                }
+            }
+            finally
+            {
+                File.Delete(Path.Combine(folder, binary));
+                File.Delete(Path.Combine(folder, emoji));
+            }
+        }
+
+        [Test]
         public void SceneObjectResource_TakesNameIdAndPathAndListsNamesakes()
         {
             var leaf = "kw-res-leaf-" + Guid.NewGuid().ToString("N");
