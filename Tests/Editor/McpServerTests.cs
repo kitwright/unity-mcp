@@ -182,6 +182,23 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(MCPRequestHandler.TryParseEnvelope("{not json", out _, out _));
         }
 
+        // Codex shows the model structuredContent alone when it is there, so an image beside it is never seen.
+        [Test]
+        public void BuildCallResult_WithAnImageBlock_LeavesStructuredContentOut()
+        {
+            var batch = "{\"success\":false,\"data\":{\"results\":[{\"result\":\"data:image/png;base64,iVBORw0KGgo=\"}]}}";
+
+            var withImage = MCPRequestHandler.BuildCallResult(batch, true, "batch_execute", _tempRoot);
+            var content = (List<Dictionary<string, object>>)withImage["content"];
+
+            Assert.IsFalse(withImage.ContainsKey("structuredContent"));
+            Assert.AreEqual("image", content[1]["type"]);
+            Assert.AreEqual(true, withImage["isError"]);
+
+            var textOnly = MCPRequestHandler.BuildCallResult("{\"success\":true}", true, "get_scene_info", _tempRoot);
+            Assert.IsTrue(textOnly.ContainsKey("structuredContent"));
+        }
+
         private static List<Dictionary<string, object>> TextContent(string text) =>
             new List<Dictionary<string, object>> { new Dictionary<string, object> { ["type"] = "text", ["text"] = text } };
 

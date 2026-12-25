@@ -213,32 +213,13 @@ namespace KitWright.Editor.MCP.Server
                 var result = await _executionBridge.ExecuteToolAsync(
                     toolName, arguments, ct, RequestCancellation.CallKey(request.SessionId, request.Id));
 
-                var content = BuildContentFromResult(result);
-                var spilled = SpillOversizedText(content, toolName, _spillDirectory);
-                var callResult = new Dictionary<string, object>
-                {
-                    ["content"] = content
-                };
                 // Version strings are ISO dates, so ordinal compare is a revision compare.
-                // structuredContent is the same payload again, so a spilled result drops it.
-                if (!spilled && string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0)
-                {
-                    if (TryParseEnvelope(result, out var envelope, out var isError))
-                    {
-                        callResult["structuredContent"] = envelope;
-                        if (isError)
-                            callResult["isError"] = true;
-                    }
-                }
-                else if (ToolResultFormatter.IsError(result))
-                {
-                    callResult["isError"] = true;
-                }
+                var structured = string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0;
 
                 return new MCPResponse
                 {
                     Id = request.Id,
-                    Result = callResult
+                    Result = BuildCallResult(result, structured, toolName, _spillDirectory)
                 };
             }
             // The service answers a cancelled or timed out call itself; a queued one ending here is not an error.
@@ -251,6 +232,28 @@ namespace KitWright.Editor.MCP.Server
                 Debug.LogError($"[KitWright MCP Server] Error executing tool: {ex.Message}");
                 return CreateErrorResponse(request.Id, -32603, $"Tool execution failed: {ex.Message}");
             }
+        }
+
+        internal static Dictionary<string, object> BuildCallResult(string result, bool structured, string toolName, string spillDirectory)
+        {
+            var content = BuildContentFromResult(result);
+            var spilled = SpillOversizedText(content, toolName, spillDirectory);
+            var callResult = new Dictionary<string, object> { ["content"] = content };
+
+            // structuredContent is the same payload again, so a spilled result drops it. So does one
+            // with an image block: Codex shows the model structuredContent alone when it is there.
+            if (structured && !spilled && content.Count == 1 && TryParseEnvelope(result, out var envelope, out var isError))
+            {
+                callResult["structuredContent"] = envelope;
+                if (isError)
+                    callResult["isError"] = true;
+            }
+            else if (ToolResultFormatter.IsError(result))
+            {
+                callResult["isError"] = true;
+            }
+
+            return callResult;
         }
 
         // Only text spills: an image block is sized by the capture tools and is not read as tokens.
