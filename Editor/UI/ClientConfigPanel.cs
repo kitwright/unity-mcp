@@ -708,7 +708,8 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "CodeBuddy CLI",
-                    ProjectConfigPath = Path.Combine(project, ".codebuddy", "settings.json"),
+                    // The same file and entry format as Claude Code's.
+                    ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     IncludeTypeField = true
                 },
                 new MCPConfigTarget

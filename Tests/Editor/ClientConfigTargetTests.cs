@@ -856,6 +856,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CodeBuddy_IsWrittenToItsProjectMcpFile()
+            => Assert.AreEqual(
+                Path.Combine(ProjectRoot, ".mcp.json").Replace('\\', '/'),
+                Target("CodeBuddy CLI").ProjectConfigPath.Replace('\\', '/'));
+
+        [Test]
+        public void TokenCarriers_IncludeTheFilesOlderVersionsWrote()
+        {
+            var candidates = MCPClientConfigAutoRewrite.TokenCarrierCandidates()
+                .Select(path => path.Replace('\\', '/'))
+                .ToList();
+
+            foreach (var legacy in new[] { ".codebuddy/settings.json", ".kilocode/mcp.json" })
+            {
+                var path = ProjectRoot.Replace('\\', '/') + "/" + legacy;
+                CollectionAssert.Contains(candidates, path);
+                CollectionAssert.Contains(candidates, path + ".bak");
+            }
+        }
+
+        [Test]
         public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
         {
             Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);

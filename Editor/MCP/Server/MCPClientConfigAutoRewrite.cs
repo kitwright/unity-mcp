@@ -82,16 +82,24 @@ namespace KitWright.Editor.MCP.Server
                 return;
 
             // The .bak Configure leaves next to a config holds the URL it replaced, token included.
-            var carriers = ClientConfigPanel.GetAllTargets()
-                .Select(target => target.ProjectConfigPath)
-                .Where(path => !string.IsNullOrEmpty(path))
-                .SelectMany(path => new[] { path, path + ".bak" })
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var carriers = TokenCarrierCandidates()
                 .Where(path => Carries(path, token))
                 .ToList();
 
             if (carriers.Count > 0)
                 System.Threading.Tasks.Task.Run(() => carriers.ForEach(ServerToken.WarnIfGitWouldCommit));
+        }
+
+        internal static IEnumerable<string> TokenCarrierCandidates()
+        {
+            var root = ApplicationPaths.ProjectRoot;
+            return ClientConfigPanel.GetAllTargets()
+                .Select(target => target.ProjectConfigPath)
+                .Where(path => !string.IsNullOrEmpty(path))
+                // Older versions wrote the CodeBuddy and Kilo entries here, and the token stays in them.
+                .Concat(new[] { Path.Combine(root, ".codebuddy", "settings.json"), Path.Combine(root, ".kilocode", "mcp.json") })
+                .SelectMany(path => new[] { path, path + ".bak" })
+                .Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
         internal static bool Carries(string path, string token)
