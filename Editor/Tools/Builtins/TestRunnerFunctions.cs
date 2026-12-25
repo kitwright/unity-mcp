@@ -342,6 +342,23 @@ namespace KitWright.Editor.Tools.Builtins
             job.Remove("currentTestStartedAt");
         }
 
+        // False when the suite only repeats that its tests failed (NUnit's wording) or what one of them
+        // already says, as after a OneTimeSetUp that threw.
+        internal static bool IsSuiteOwnFailure(string message, JArray failures)
+        {
+            if (string.IsNullOrEmpty(message) || message == "One or more child tests had errors")
+                return false;
+
+            var head = message.Length > 200 ? message.Substring(0, 200) : message;
+            foreach (var failure in failures)
+            {
+                if (failure.Value<string>("message")?.Contains(head) == true)
+                    return false;
+            }
+
+            return true;
+        }
+
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
@@ -558,11 +575,24 @@ namespace KitWright.Editor.Tools.Builtins
                     return;
                 }
 
-                if (result.Children == null) return;
-                foreach (var child in result.Children)
+                if (result.Children != null)
                 {
-                    CollectFailures(child, failures, maxFailures);
-                    if (failures.Count >= maxFailures) return;
+                    foreach (var child in result.Children)
+                    {
+                        CollectFailures(child, failures, maxFailures);
+                        if (failures.Count >= maxFailures) return;
+                    }
+                }
+
+                // A throwing OneTimeTearDown fails the fixture and none of its tests.
+                if (result.TestStatus == TestStatus.Failed && TestRunnerFunctions.IsSuiteOwnFailure(result.Message, failures))
+                {
+                    failures.Add(new JObject
+                    {
+                        ["test"] = result.FullName,
+                        ["message"] = Truncate(result.Message, 500),
+                        ["stackTrace"] = Truncate(result.StackTrace, 500)
+                    });
                 }
             }
 

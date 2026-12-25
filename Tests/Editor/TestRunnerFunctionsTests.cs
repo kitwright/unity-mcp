@@ -144,6 +144,24 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("running", hasFilters: false, totalTests: 0)));
         }
 
+        [Test]
+        public void AFixtureThatFailedOnItsOwnIsListed()
+        {
+            var none = new Newtonsoft.Json.Linq.JArray();
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : boom", none));
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure(
+                "One or more child tests had errors\nTearDown : System.Exception : boom", none));
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure("One or more child tests had errors", none));
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure(null, none));
+
+            var setUp = new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject
+            {
+                ["message"] = "OneTimeSetUp: System.Exception : boom"
+            });
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure("System.Exception : boom", setUp), "its tests say it");
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : other", setUp));
+        }
+
         // get_test_job answered "running" at once, so agents polled it about twice per run. It waits
         // for the run now - and has to answer the moment the run ends, not when its wait runs out.
         // The jobs are handed in rather than saved: the real job slot belongs to whatever run is
