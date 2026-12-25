@@ -274,6 +274,27 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(Sound, Read("EmptyNeedle.txt"));
         }
 
+        // The .txt extension, as above, keeps the edit from starting a compile.
+        [Test]
+        public void EditScriptMembers_RefusesAStaleOrBrokenEditAndKeepsCrlf()
+        {
+            const string original = "class A\r\n{\r\n    void Jump() { }\r\n}\r\n";
+            const string edit = "[{\"op\":\"replace_method\",\"class_name\":\"A\",\"method_name\":\"Jump\",\"replacement\":\"void Jump() { return; }\"}]";
+            var path = Write("Members.txt", original);
+
+            StringAssert.Contains("STALE_FILE",
+                CodeFunctions.EditScriptMembers(path, edit, CodeFunctions.ComputeSha256("other")));
+            StringAssert.Contains("SYNTAX_REGRESSION",
+                CodeFunctions.EditScriptMembers(path, edit.Replace("{ return; }", "{ return;")));
+            StringAssert.Contains("INVALID_EDITS", CodeFunctions.EditScriptMembers(path, "not json"));
+            Assert.AreEqual(original, Read("Members.txt"), "A refused edit must leave the file untouched.");
+
+            var applied = CodeFunctions.EditScriptMembers(path, edit, CodeFunctions.ComputeSha256(original));
+
+            StringAssert.Contains("Applied 1", applied);
+            Assert.AreEqual("class A\r\n{\r\n    void Jump() { return; }\r\n}\r\n", Read("Members.txt"));
+        }
+
         private static string Write(string fileName, string content)
         {
             File.WriteAllText(FullPath(fileName), content);

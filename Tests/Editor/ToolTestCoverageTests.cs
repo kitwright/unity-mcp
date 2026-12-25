@@ -34,7 +34,6 @@ namespace KitWright.Editor.Tests
             // batch_execute left this list when CoreProfileCoversWhatTheShippedSkillsCall started
             // naming it; running it in a test is still off the table for the reason above.
             "clear_execute_code_history",
-            "edit_script_members",
             // minutes of work, or a file the size of the heap
             "bake_lightmaps",
             "memory_take_full_snapshot",
