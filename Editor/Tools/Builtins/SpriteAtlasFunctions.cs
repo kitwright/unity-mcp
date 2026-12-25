@@ -18,14 +18,15 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const int MaxAtlasPadding = 1024;
 
-        [Description("Create a new SpriteAtlas asset (.spriteatlas) at the given path.")]
+        [Description("Create a new SpriteAtlas asset at the given path.")]
         public static object CreateSpriteAtlas(
-            [ToolParam("Asset path, e.g. 'Assets/Atlases/MyAtlas.spriteatlas'")] string path,
+            [ToolParam("Asset path, e.g. 'Assets/Atlases/MyAtlas'; without an extension it follows the project's Sprite Packer mode")] string path,
             [ToolParam("Include the atlas in builds", Required = false)] bool include_in_build = true)
         {
             var requested = path;
-            if (!string.IsNullOrWhiteSpace(path) && !path.TrimEnd().EndsWith(".spriteatlas", StringComparison.OrdinalIgnoreCase))
-                path = path.TrimEnd() + ".spriteatlas";
+            if (!string.IsNullOrWhiteSpace(path) && !IsV2(path.TrimEnd()) &&
+                !path.TrimEnd().EndsWith(".spriteatlas", StringComparison.OrdinalIgnoreCase))
+                path = path.TrimEnd() + (EditorSettings.spritePackerMode.ToString().StartsWith("SpriteAtlasV2") ? ".spriteatlasv2" : ".spriteatlas");
 
             if (!AssetFunctions.TryNormalizeAssetPath(path, out path))
                 return Response.Error("INVALID_PATH", new { path = requested },
@@ -41,17 +42,28 @@ namespace KitWright.Editor.Tools.Builtins
 
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath));
 
-            var atlas = new SpriteAtlas();
-            atlas.SetIncludeInBuild(include_in_build);
-            AssetDatabase.CreateAsset(atlas, path);
-            AssetDatabase.SaveAssetIfDirty(atlas);
-            AssetDatabase.ImportAsset(path);
+            if (IsV2(path))
+            {
+                SpriteAtlasAsset.Save(new SpriteAtlasAsset(), path);
+                AssetDatabase.ImportAsset(path);
+                if (AssetImporter.GetAtPath(path) is SpriteAtlasImporter importer)
+                {
+                    importer.includeInBuild = include_in_build;
+                    importer.SaveAndReimport();
+                }
+            }
+            else
+            {
+                var atlas = new SpriteAtlas();
+                atlas.SetIncludeInBuild(include_in_build);
+                AssetDatabase.CreateAsset(atlas, path);
+                AssetDatabase.SaveAssetIfDirty(atlas);
+                AssetDatabase.ImportAsset(path);
+                if (!AssetDatabase.Contains(atlas)) Object.DestroyImmediate(atlas);
+            }
 
             if (AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path) == null)
-            {
-                if (!AssetDatabase.Contains(atlas)) Object.DestroyImmediate(atlas);
                 return Response.Error("ATLAS_CREATE_FAILED", new { path });
-            }
 
             return Response.Success($"SpriteAtlas created at '{path}'.", new { path, includeInBuild = include_in_build });
         }
@@ -105,14 +117,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (fresh.Length > 0)
             {
                 var before = atlas.GetPackables().Length;
-                atlas.Add(fresh);
+                atlas = ChangePackables(atlas, fresh, add: true);
                 added = atlas.GetPackables().Length - before;
-            }
-            if (added > 0)
-            {
-                EditorUtility.SetDirty(atlas);
-                AssetDatabase.SaveAssetIfDirty(atlas);
-                AssetDatabase.ImportAsset(path);
             }
 
             return Response.Success(added > 0
@@ -139,15 +145,11 @@ namespace KitWright.Editor.Tools.Builtins
 
             var before = atlas.GetPackables().Length;
             if (members.Length > 0)
-                atlas.Remove(members);
+                atlas = ChangePackables(atlas, members, add: false);
             var removed = before - atlas.GetPackables().Length;
             if (removed == 0)
                 return Response.Error("NOT_PACKED", new { path, requested = objects.Count, packableCount = before },
                     "None of those assets is packed in this atlas, so nothing was removed. get_sprite_atlas_info lists the packables.");
-
-            EditorUtility.SetDirty(atlas);
-            AssetDatabase.SaveAssetIfDirty(atlas);
-            AssetDatabase.ImportAsset(path);
 
             return Response.Success($"Removed {removed} packable(s) from '{Path.GetFileName(path)}'.",
                 new { removed, requested = objects.Count, packableCount = atlas.GetPackables().Length });
@@ -189,30 +191,43 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_PARAM", new { param = "padding", provided = padding.Value },
                     $"padding must be between 0 and {MaxAtlasPadding} pixels.");
 
-            if (include_in_build.HasValue) atlas.SetIncludeInBuild(include_in_build.Value);
+            var assetPath = AssetDatabase.GetAssetPath(atlas);
+            var importer = IsV2(assetPath) ? (SpriteAtlasImporter)AssetImporter.GetAtPath(assetPath) : null;
+
+            if (include_in_build.HasValue)
+            {
+                if (importer != null) importer.includeInBuild = include_in_build.Value;
+                else atlas.SetIncludeInBuild(include_in_build.Value);
+            }
 
             if (enable_rotation.HasValue || enable_tight_packing.HasValue || padding.HasValue)
             {
-                var packing = atlas.GetPackingSettings();
+                var packing = importer != null ? importer.packingSettings : atlas.GetPackingSettings();
                 if (enable_rotation.HasValue) packing.enableRotation = enable_rotation.Value;
                 if (enable_tight_packing.HasValue) packing.enableTightPacking = enable_tight_packing.Value;
                 if (padding.HasValue) packing.padding = padding.Value;
-                atlas.SetPackingSettings(packing);
+                if (importer != null) importer.packingSettings = packing;
+                else atlas.SetPackingSettings(packing);
             }
 
             if (readable.HasValue || generate_mip_maps.HasValue || srgb.HasValue || filter_mode != null)
             {
-                var texture = atlas.GetTextureSettings();
+                var texture = importer != null ? importer.textureSettings : atlas.GetTextureSettings();
                 if (readable.HasValue) texture.readable = readable.Value;
                 if (generate_mip_maps.HasValue) texture.generateMipMaps = generate_mip_maps.Value;
                 if (srgb.HasValue) texture.sRGB = srgb.Value;
                 if (filterMode.HasValue) texture.filterMode = filterMode.Value;
-                atlas.SetTextureSettings(texture);
+                if (importer != null) importer.textureSettings = texture;
+                else atlas.SetTextureSettings(texture);
             }
 
-            EditorUtility.SetDirty(atlas);
-            AssetDatabase.SaveAssetIfDirty(atlas);
-            AssetDatabase.ImportAsset(path);
+            if (importer != null) importer.SaveAndReimport();
+            else
+            {
+                EditorUtility.SetDirty(atlas);
+                AssetDatabase.SaveAssetIfDirty(atlas);
+                AssetDatabase.ImportAsset(path);
+            }
             return Response.Success($"SpriteAtlas settings updated for '{Path.GetFileName(path)}'.");
         }
 
@@ -222,6 +237,30 @@ namespace KitWright.Editor.Tools.Builtins
             var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
             if (atlas == null) error = Response.Error("ATLAS_NOT_FOUND", new { path });
             return atlas;
+        }
+
+        private static bool IsV2(string path) => path.EndsWith(".spriteatlasv2", StringComparison.OrdinalIgnoreCase);
+
+        private static SpriteAtlas ChangePackables(SpriteAtlas atlas, Object[] objects, bool add)
+        {
+            var path = AssetDatabase.GetAssetPath(atlas);
+            if (IsV2(path))
+            {
+                // The SpriteAtlas of a .spriteatlasv2 is only its import result: a change to it never reaches the file.
+                var source = SpriteAtlasAsset.Load(path);
+                if (add) source.Add(objects);
+                else source.Remove(objects);
+                SpriteAtlasAsset.Save(source, path);
+            }
+            else
+            {
+                if (add) atlas.Add(objects);
+                else atlas.Remove(objects);
+                EditorUtility.SetDirty(atlas);
+                AssetDatabase.SaveAssetIfDirty(atlas);
+            }
+            AssetDatabase.ImportAsset(path);
+            return AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
         }
 
         private static HashSet<string> PackedPaths(SpriteAtlas atlas) =>

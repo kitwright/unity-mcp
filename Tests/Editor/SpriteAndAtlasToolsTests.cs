@@ -134,6 +134,31 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AV2AtlasIsWrittenToItsSourceFile()
+        {
+            var path = Folder + "/KwAtlasV2.spriteatlasv2";
+            SpriteAtlas V2() => AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+
+            Ok("apply_pattern", "path", Sheet, "pattern", "dots", "width", "32", "height", "32");
+            Ok("create_sprite_atlas", "path", path);
+            Assert.IsTrue(File.Exists(path));
+            Assert.IsFalse(File.Exists(path + ".spriteatlas"));
+
+            Ok("add_to_sprite_atlas", "path", path, "asset_paths", Sheet);
+            Ok("set_sprite_atlas_settings", "path", path, "padding", "8", "include_in_build", "false");
+
+            // Rebuilt from disk: whatever only reached the imported object is gone here.
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            Assert.AreEqual(1, V2().GetPackables().Length);
+            Assert.AreEqual(8, V2().GetPackingSettings().padding);
+            Assert.IsFalse(V2().IsIncludeInBuild());
+
+            Ok("remove_from_sprite_atlas", "path", path, "asset_paths", Sheet);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            Assert.AreEqual(0, V2().GetPackables().Length);
+        }
+
+        [Test]
         public void AtlasPackablesGoInAndComeOutAndTheSettingsSurviveTheReimport()
         {
             Ok("apply_pattern", "path", Sheet, "pattern", "dots", "width", "32", "height", "32");
