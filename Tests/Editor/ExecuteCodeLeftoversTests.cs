@@ -100,6 +100,9 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("at W.Run () in snippet:2", placement.ToSnippetStack("at W.Run () in snippet:4"));
             Assert.AreEqual("at W.Run ()", placement.ToSnippetStack("at W.Run () in snippet:5"));
+            Assert.AreEqual("at W.Run () in snippet:2", placement.ToSnippetStack(@"at W.Run () in C:\P\Temp/KwExec\0a1b\Snippet.cs:4"));
+            const string projectFile = "at Game.Snippet.Cut () in /p/Assets/Snippet.cs:4";
+            Assert.AreEqual(projectFile, placement.ToSnippetStack(projectFile));
         }
 
         // Without debug code optimization the stack has no line at all, which passes too.
