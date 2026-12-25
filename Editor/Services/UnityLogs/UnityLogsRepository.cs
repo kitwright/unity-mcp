@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Helpers;
-using Newtonsoft.Json;
 using UnityEditor;
 using UnityEngine;
 
@@ -52,7 +51,7 @@ namespace KitWright.Editor.Services.UnityLogs
             _isListening = true;
             // A blob that no longer parses only costs the old entries; throwing here would stop the listener.
             try { Restore(SessionState.GetString(StateKey, null)); }
-            catch (JsonException) { }
+            catch (ArgumentException) { }
             SessionState.EraseString(StateKey);
             AssemblyReloadEvents.beforeAssemblyReload += Persist;
             // Threaded, so a log raised while a modal owns the main thread still reaches subscribers.
@@ -75,7 +74,7 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
             {
-                return JsonConvert.SerializeObject(new State
+                return JsonUtility.ToJson(new State
                 {
                     SessionBase = _sessionBase,
                     NextSeq = _nextSeq,
@@ -100,7 +99,7 @@ namespace KitWright.Editor.Services.UnityLogs
                 var entry = _logs[i];
                 entries.Add(i >= keepStacksFrom || string.IsNullOrEmpty(entry.StackTrace)
                     ? entry
-                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Timestamp = entry.Timestamp, Shown = entry.Shown });
+                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Ticks = entry.Ticks, Shown = entry.Shown });
             }
 
             return entries;
@@ -110,7 +109,7 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
             {
-                var state = string.IsNullOrEmpty(snapshot) ? null : JsonConvert.DeserializeObject<State>(snapshot);
+                var state = string.IsNullOrEmpty(snapshot) ? null : JsonUtility.FromJson<State>(snapshot);
                 if (state == null)
                     return;
 
@@ -498,7 +497,7 @@ namespace KitWright.Editor.Services.UnityLogs
                     Message = Cap(message, MaxStoredMessageChars),
                     StackTrace = Cap(stackTrace, MaxStoredStackChars),
                     Type = type,
-                    Timestamp = DateTime.Now
+                    Ticks = DateTime.Now.Ticks
                 });
 
                 if (type == LogType.Warning) _warningCount++;
@@ -557,27 +556,30 @@ namespace KitWright.Editor.Services.UnityLogs
         private static string Cap(string text, int max) =>
             text == null || text.Length <= max ? text : text.Substring(0, max);
 
+        // JsonUtility, not Newtonsoft: building its contracts for these cost about 150 ms in every new domain.
+        [Serializable]
         private sealed class State
         {
-            public long SessionBase { get; set; }
-            public long NextSeq { get; set; }
-            public int Errors { get; set; }
-            public int Warnings { get; set; }
-            public int Logs { get; set; }
-            public long ErrorMark { get; set; }
-            public int UnreportedErrors { get; set; }
-            public List<LogEntry> Entries { get; set; }
+            public long SessionBase;
+            public long NextSeq;
+            public int Errors;
+            public int Warnings;
+            public int Logs;
+            public long ErrorMark;
+            public int UnreportedErrors;
+            public List<LogEntry> Entries;
         }
 
+        [Serializable]
         private sealed class LogEntry
         {
-            public long Seq { get; set; }
-            public string Message { get; set; }
-            public string StackTrace { get; set; }
-            public LogType Type { get; set; }
-            public DateTime Timestamp { get; set; }
-            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-            public bool Shown { get; set; }
+            public long Seq;
+            public string Message;
+            public string StackTrace;
+            public LogType Type;
+            public long Ticks;
+            public DateTime Timestamp => new DateTime(Ticks);
+            public bool Shown;
         }
     }
 }

@@ -403,6 +403,26 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void Snapshot_CarriesEntriesAcrossADomainReload()
+        {
+            var token = "KitWrightReload_" + System.Guid.NewGuid().ToString("N");
+
+            using (var before = new UnityLogsRepository())
+            using (var after = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                receive.Invoke(before, new object[] { token, "Foo.Bar () (at Assets/Foo.cs:12)\n", LogType.Exception });
+                after.Restore(before.Snapshot());
+
+                var logs = after.GetRecentLogs(count: 10, filterText: token, includeTimestamps: true);
+
+                Assert.That(logs, Is.EqualTo(before.GetRecentLogs(count: 10, filterText: token, includeTimestamps: true)));
+                Assert.That(logs, Does.Contain("Foo.cs:12"));
+            }
+        }
+
+        [Test]
         public void FormatStackTrace_NormalizesLineEndingsAndCapsLength()
         {
             var normalized = UnityLogsRepository.FormatStackTrace("First\r\nSecond\rThird\n");
