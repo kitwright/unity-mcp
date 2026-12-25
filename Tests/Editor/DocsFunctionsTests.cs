@@ -27,6 +27,16 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ScriptReferenceCandidates_TriesTheHyphenFormOfAMember()
+        {
+            CollectionAssert.AreEqual(new[] { "Time.deltaTime", "Time-deltaTime" },
+                DocsFunctions.ScriptReferenceCandidates("UnityEngine.Time.deltaTime"));
+            CollectionAssert.AreEqual(new[] { "Vector3.ctor", "Vector3-ctor" },
+                DocsFunctions.ScriptReferenceCandidates("Vector3.ctor"));
+            CollectionAssert.AreEqual(new[] { "Transform" }, DocsFunctions.ScriptReferenceCandidates("Transform"));
+        }
+
+        [Test]
         public void HtmlToText_DropsNavBeforeHeadingAndFooterAfter()
         {
             const string html =

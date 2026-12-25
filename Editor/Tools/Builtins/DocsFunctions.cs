@@ -80,8 +80,9 @@ namespace KitWright.Editor.Tools.Builtins
             var fetches = requested.Select(entry =>
             {
                 var pageName = PageName(entry, out var manual);
-                return pageName.Length == 0 ? Task.FromResult<DocPage>(null)
-                    : GetPageAsync(manual ? ManualUrl(pageName) : ScriptReferenceUrl(pageName));
+                return pageName.Length == 0 ? null
+                    : FindPageAsync(manual ? new[] { ManualUrl(pageName) }
+                        : ScriptReferenceCandidates(pageName).Select(ScriptReferenceUrl).ToArray());
             }).ToList();
 
             for (var e = 0; e < requested.Count; e++)
@@ -95,8 +96,7 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
                 }
 
-                var url = isManual ? ManualUrl(name) : ScriptReferenceUrl(name);
-                var page = await fetches[e];
+                var (page, url) = await fetches[e];
 
                 if (page == null)
                 {
@@ -134,6 +134,17 @@ namespace KitWright.Editor.Tools.Builtins
         {
             isManual = entry.StartsWith("manual:", StringComparison.OrdinalIgnoreCase);
             return isManual ? entry.Substring("manual:".Length).Trim() : entry;
+        }
+
+        private static async Task<(DocPage page, string url)> FindPageAsync(string[] urls)
+        {
+            foreach (var url in urls)
+            {
+                var page = await GetPageAsync(url);
+                if (page != null) return (page, url);
+            }
+
+            return (null, urls[0]);
         }
 
         private static async Task<DocPage> GetPageAsync(string url)
@@ -182,11 +193,16 @@ namespace KitWright.Editor.Tools.Builtins
                 .ToArray();
         }
 
-        private static string ScriptReferenceUrl(string symbol)
+        // Properties, fields and constructors are filed as Type-member; enum values and nested types keep the dot.
+        internal static string[] ScriptReferenceCandidates(string symbol)
         {
             var page = symbol.Trim().Replace("UnityEngine.", "").Replace("UnityEditor.", "");
-            return $"https://docs.unity3d.com/{DocVersion()}/Documentation/ScriptReference/{page}.html";
+            var dot = page.LastIndexOf('.');
+            return dot < 0 ? new[] { page } : new[] { page, page.Substring(0, dot) + "-" + page.Substring(dot + 1) };
         }
+
+        private static string ScriptReferenceUrl(string page) =>
+            $"https://docs.unity3d.com/{DocVersion()}/Documentation/ScriptReference/{page}.html";
 
         private static string ManualUrl(string slug)
         {
