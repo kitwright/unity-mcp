@@ -568,7 +568,8 @@ namespace KitWright.Editor.Tests
                     AssetFunctions.CopyAsset(otherPath, prefabPath, overwrite: true),
                     Json(PrefabFunctions.CreatePrefabVariant(otherPath, prefabPath, overwrite: true)),
                     Json(PrefabFunctions.CreatePrefab("KwUnsaved", prefabPath, overwrite: true)),
-                    Json(FileFunctions.WriteFile(prefabPath, "x", CodeFunctions.ComputeSha256(System.IO.File.ReadAllText(prefabPath))))
+                    Json(FileFunctions.WriteFile(prefabPath, "x", CodeFunctions.ComputeSha256(System.IO.File.ReadAllText(prefabPath)))),
+                    Json(EditorUtilityFunctions.ImportAsset(System.IO.Path.GetFullPath(otherPath), prefabPath, confirm: true))
                 };
                 foreach (var answer in refused)
                     Assert.That(answer, Does.Contain("PREFAB_STAGE_DIRTY"));

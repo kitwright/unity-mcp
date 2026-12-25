@@ -109,6 +109,10 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("ASSET_EXISTS", new { path = assetPath },
                     "An asset is already at this path. Pass confirm=true to replace it.");
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(assetPath);
+            if (dirtyStage != null)
+                return dirtyStage;
+
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath));
             File.Copy(source, absolutePath, true);
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
