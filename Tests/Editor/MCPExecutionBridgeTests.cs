@@ -553,6 +553,49 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // A reload finds the mark of a call that never started, and only of that one.
+        [UnityTest]
+        public IEnumerator AMutatingCallIsMarkedAsWaitingOnlyUntilItStarts()
+        {
+            const string writeProbe = "tool_gate_write_probe";
+            const string runningKey = "kw-test|1", waitingKey = "kw-test|2";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, new SettingsController(tempRoot), new StateController(), new FunctionInvoker(), null);
+                var noArgs = new Dictionary<string, object>();
+
+                var first = bridge.ExecuteToolAsync(writeProbe, noArgs, CancellationToken.None, runningKey);
+                var second = bridge.ExecuteToolAsync(writeProbe, noArgs, CancellationToken.None, waitingKey);
+
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(runningKey));
+                Assert.IsTrue(DomainReloadHandler.IsWaiting(waitingKey));
+
+                ToolGateProbeProvider.Finish.SetResult(true);
+                var all = Task.WhenAll(first, second);
+                var startedAt = Time.realtimeSinceStartup;
+                while (!all.IsCompleted && Time.realtimeSinceStartup - startedAt < 5f)
+                    yield return null;
+
+                Assert.IsTrue(all.IsCompleted);
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(waitingKey), "it has run, so a redelivery must not run it again");
+            }
+            finally
+            {
+                ToolGateProbeProvider.Finish.TrySetResult(true);
+                DomainReloadHandler.SetWaiting(waitingKey, false);
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
         // The default numeric format keeps 15 significant digits, so a double the client sent in full
         // came back rounded - a silent edit of the caller's own value.
         [Test]

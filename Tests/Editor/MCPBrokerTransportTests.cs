@@ -1353,6 +1353,31 @@ namespace KitWright.Editor
         }
 
         [Test]
+        public void BrokerRedeliveryResponse_RunsACallThatWasStillWaitingAndNeverAnswersItWithAnothersRecord()
+        {
+            DomainReloadHandler.StoreRecoveryInfo("execute_code", MCPToolCallStatus.Interrupted.ToString(), "another call's outcome");
+            var request = Redelivery("execute_code");
+            request.SessionId = "kw-waiting-session";
+            request.Id = 7L;
+            var key = RequestCancellation.CallKey(request.SessionId, request.Id);
+
+            try
+            {
+                DomainReloadHandler.SetWaiting(key, true);
+                Assert.IsNull(MCPServerService.TryCreateBrokerRedeliveryResponse(request));
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(key), "a second redelivery must not run it again");
+
+                var started = (Dictionary<string, object>)MCPServerService.TryCreateBrokerRedeliveryResponse(request).Result;
+                Assert.AreEqual(true, started["isError"], "an interrupted call is not a success");
+            }
+            finally
+            {
+                DomainReloadHandler.SetWaiting(key, false);
+                DomainReloadHandler.GetLastRecoveryInfo(consume: true);
+            }
+        }
+
+        [Test]
         public void BrokerRedeliveryResponse_ReturnsGenericErrorWhenRecoveryIsUnavailable()
         {
             DomainReloadHandler.GetLastRecoveryInfo(consume: true);

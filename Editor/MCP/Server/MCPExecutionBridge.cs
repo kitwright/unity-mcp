@@ -71,7 +71,8 @@ namespace KitWright.Editor.MCP.Server
         public async Task<string> ExecuteToolAsync(
             string toolName,
             Dictionary<string, object> arguments,
-            CancellationToken ct)
+            CancellationToken ct,
+            string callKey = null)
         {
             // Read before the branch: the off-editor-thread path skips the body below, and a tool the
             // profile withholds must not be reachable just because it answers from another thread.
@@ -98,7 +99,19 @@ namespace KitWright.Editor.MCP.Server
             // A call the ceiling already answered gives the gate up, as broker mode used to move on to
             // the next request then, so a tool that never returns cannot lock every mutation out
             // until the next domain reload.
-            await MutatingToolGate.WaitAsync(ct);
+            if (MutatingToolGate.CurrentCount == 0)
+                DomainReloadHandler.SetWaiting(callKey, true);
+            try
+            {
+                await MutatingToolGate.WaitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                // Answered now, so a redelivery must not run what its client gave up on.
+                DomainReloadHandler.SetWaiting(callKey, false);
+                throw;
+            }
+
             var released = 0;
             void Release()
             {
@@ -110,7 +123,7 @@ namespace KitWright.Editor.MCP.Server
             {
                 try
                 {
-                    return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct);
+                    return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct, callKey);
                 }
                 finally
                 {
@@ -154,7 +167,7 @@ namespace KitWright.Editor.MCP.Server
             method == null || !ToolRegistry.IsReadOnly(method);
 
         private Task<string> InvokeOnEditorThreadAsync(string toolName, Dictionary<string, object> arguments,
-            bool isAllowed, string profileKey, CancellationToken ct)
+            bool isAllowed, string profileKey, CancellationToken ct, string callKey = null)
         {
             return _threadHelper.ExecuteAsyncOnEditorThreadAsync(async () =>
             {
@@ -193,6 +206,7 @@ namespace KitWright.Editor.MCP.Server
                     }
 
                     PluginDebugLogger.Log($"[KitWright MCP Server] Executing tool: {toolName}");
+                    DomainReloadHandler.SetWaiting(callKey, false);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(ct))
                         invocation = _invoker.InvokeAsync(functionCall);

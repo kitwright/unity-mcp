@@ -22,6 +22,7 @@ namespace KitWright.Editor.State
         private const string LastRecoveryInfoKey = "KitWright_LastRecoveryInfo";
         private const string ResumeCountKey = "KitWright_ConsecutiveResumeCount";
         private const string LastResumeTimestampKey = "KitWright_LastResumeTimestamp";
+        private const string WaitingKeyPrefix = "KitWright_WaitingCall_";
 
         private const int MaxConsecutiveResumes = 5;
         private const double ResumeCountResetSeconds = 120;
@@ -100,6 +101,22 @@ namespace KitWright.Editor.State
 
             stateController?.ReturnToPreviousState();
         }
+
+        // A call queued behind the mutation gate. Only "not started" is recorded: a mark left behind costs
+        // nothing, while a missed "started" one would let a redelivery run the call twice.
+        public static void SetWaiting(string callKey, bool waiting)
+        {
+            if (callKey == null)
+                return;
+
+            if (waiting)
+                SessionState.SetBool(WaitingKeyPrefix + callKey, true);
+            else
+                SessionState.EraseBool(WaitingKeyPrefix + callKey);
+        }
+
+        public static bool IsWaiting(string callKey) =>
+            callKey != null && SessionState.GetBool(WaitingKeyPrefix + callKey, false);
 
         public static void StoreRecoveryInfo(string toolName, string status, string summary)
         {

@@ -61,6 +61,10 @@ namespace KitWright.Editor.MCP.Server
             return new Restore(previous);
         }
 
+        // Null for a call that cannot be told apart from another client's, as in Register.
+        internal static string CallKey(string sessionId, object requestId) =>
+            requestId == null || string.IsNullOrEmpty(sessionId) ? null : Key(sessionId, requestId);
+
         // JSON numbers arrive as long or double depending on the parser path, so 5 and 5.0 must meet.
         private static string Key(string sessionId, object requestId)
         {

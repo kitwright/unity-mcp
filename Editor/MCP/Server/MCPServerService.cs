@@ -751,6 +751,14 @@ namespace KitWright.Editor.MCP.Server
             if (ToolRegistry.IsReplaySafe(toolName))
                 return null;
 
+            // It was still queued when the domain went: it changed nothing, and any record is another call's.
+            var callKey = RequestCancellation.CallKey(request.SessionId, request.Id);
+            if (DomainReloadHandler.IsWaiting(callKey))
+            {
+                DomainReloadHandler.SetWaiting(callKey, false);
+                return null;
+            }
+
             var recovery = DomainReloadHandler.GetLastRecoveryInfo(false);
             string summary;
             bool isError;
@@ -766,7 +774,7 @@ namespace KitWright.Editor.MCP.Server
                     "Tool: " + recovery.ToolName + "\n" +
                     "Status: " + recovery.Status + "\n" +
                     recovery.Summary;
-                isError = string.Equals(recovery.Status, MCPToolCallStatus.Error.ToString(), StringComparison.OrdinalIgnoreCase);
+                isError = !string.Equals(recovery.Status, MCPToolCallStatus.Success.ToString(), StringComparison.OrdinalIgnoreCase);
             }
             else
             {

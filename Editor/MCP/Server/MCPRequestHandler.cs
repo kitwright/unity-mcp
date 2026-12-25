@@ -210,7 +210,8 @@ namespace KitWright.Editor.MCP.Server
                     : new Dictionary<string, object>();
 
                 PluginDebugLogger.Log($"[KitWright MCP Server] Calling tool: {toolName}");
-                var result = await _executionBridge.ExecuteToolAsync(toolName, arguments, ct);
+                var result = await _executionBridge.ExecuteToolAsync(
+                    toolName, arguments, ct, RequestCancellation.CallKey(request.SessionId, request.Id));
 
                 var content = BuildContentFromResult(result);
                 var spilled = SpillOversizedText(content, toolName, _spillDirectory);
