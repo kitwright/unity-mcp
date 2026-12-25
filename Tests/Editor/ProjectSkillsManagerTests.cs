@@ -153,6 +153,17 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Only known modal items are refused; a promise that every '...' path is would let an agent hang the editor.
+        [Test]
+        public void WorkflowSkill_DoesNotPromiseThatDialogPathsAreRefused()
+        {
+            var rules = string.Join("\n", ProjectSkillsManager.GetBuiltInSkills()
+                .Single(skill => skill.Id == "unity-mcp-workflow").Rules);
+
+            StringAssert.DoesNotContain("A path ending in '...' is refused", rules);
+            StringAssert.Contains("only known ones are refused (MENU_ITEM_OPENS_MODAL)", rules);
+        }
+
         // Claude Code already lists every .claude/skills description, so the block would repeat each one.
         [Test]
         public void ApplyConfiguration_ClaudeBlockDoesNotRepeatSkillDescriptions()
