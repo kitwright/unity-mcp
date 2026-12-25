@@ -1021,6 +1021,17 @@ namespace KitWright.Editor
             }
         }
 
+        [Test]
+        public void ASessionIdleForHoursOutlivesAnotherClientsInitialize()
+        {
+            var idle = SSESessionManager.Instance.CreateSession();
+            idle.LastActiveAt = DateTime.UtcNow.AddHours(-12);
+
+            SSESessionManager.Instance.CreateSession();
+
+            Assert.IsTrue(SSESessionManager.Instance.TryGetSession(idle.SessionId, out _));
+        }
+
         [UnityTest]
         public IEnumerator PostRequest_WithoutSessionId_StillSucceeds()
         {

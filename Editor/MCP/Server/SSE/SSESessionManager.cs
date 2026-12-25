@@ -71,7 +71,8 @@ namespace KitWright.Editor.MCP.Server.SSE
         public int LogDedupWindowMs { get; set; } = 100;
 
         public int PingIntervalMs { get; set; } = 15_000;
-        public TimeSpan SessionTtl { get; set; } = TimeSpan.FromMinutes(30);
+        // Days: in broker mode no session has a stream to mark it alive, and an idle client is not a gone one.
+        public TimeSpan SessionTtl { get; set; } = TimeSpan.FromDays(7);
 
         public SSESession CreateSession()
         {
