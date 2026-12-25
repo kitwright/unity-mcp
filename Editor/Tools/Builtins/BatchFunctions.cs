@@ -8,6 +8,7 @@ using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Settings;
+using KitWright.Editor.State;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -56,6 +57,17 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return await Run(parsed, stop_on_error, undo_label, rollback_on_error, resolve_references, dry_run);
+        }
+
+        // Read back after a domain reload cut the batch: without it the caller resends commands already applied.
+        private static string DescribeProgress(int running, List<string> names, bool[] succeeded, bool rollback)
+        {
+            var failed = string.Join(", ", Enumerable.Range(0, running).Where(i => !succeeded[i]));
+            return $"The first {running} of {names.Count} command(s) had run" +
+                   (failed.Length > 0 ? $" (failed: index {failed})" : string.Empty) +
+                   $"; command index {running} ('{names[running]}') was running and may be partly applied, none after it ran. " +
+                   (rollback ? "Nothing was rolled back. " : string.Empty) +
+                   "Send only what is still missing, not the whole batch.";
         }
 
         // References are opt-in because batch_execute shipped without them: a "$5.99" label a client already
@@ -197,6 +209,8 @@ namespace KitWright.Editor.Tools.Builtins
                     // Await instead of blocking: async tools pump their state
                     // machine on EditorApplication.update — a sync .GetAwaiter().GetResult() here
                     // deadlocks the editor main thread against that update loop.
+                    DomainReloadHandler.SetPendingProgress(
+                        DescribeProgress(i, names, succeeded, rollback_on_error), ToolRegistry.BatchToolName);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(cancellation))
                         invocation = invoker.InvokeAsync(fc);

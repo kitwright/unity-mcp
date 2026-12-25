@@ -4,6 +4,8 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Threading.Tasks;
+using KitWright.Editor.Api.Models;
+using KitWright.Editor.State;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json;
@@ -451,6 +453,38 @@ namespace KitWright.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(GameObject.Find("$0.instanceId"));
+            }
+        }
+
+        // A reload drops the batch's results with the domain, so the marker is all recovery has to go on.
+        [UnityTest]
+        public IEnumerator Batch_LeavesHowFarItGotForReloadRecovery()
+        {
+            const string probe = "kw_batch_progress_probe";
+            string description = null;
+            ToolRegistry.Register(probe,
+                new ToolDefinition { name = probe, description = "Test-only probe." },
+                _ =>
+                {
+                    description = DomainReloadHandler.ConsumeInterruptedState()?.GetDescription();
+                    return "ok";
+                });
+
+            try
+            {
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
+                var batch = BatchFunctions.BatchExecute(
+                    "[{\"name\":\"get_editor_state\",\"params\":{}},{\"name\":\"" + probe + "\",\"params\":{}}]");
+                yield return WaitForTask(batch);
+
+                StringAssert.Contains("The first 1 of 2 command(s) had run", description);
+                StringAssert.Contains("command index 1 ('" + probe + "') was running", description);
+                StringAssert.Contains("not the whole batch", description);
+            }
+            finally
+            {
+                ToolRegistry.Unregister(probe);
+                DomainReloadHandler.ClearPendingFunction();
             }
         }
 

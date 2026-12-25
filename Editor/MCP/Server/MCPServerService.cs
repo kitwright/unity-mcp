@@ -929,10 +929,15 @@ namespace KitWright.Editor.MCP.Server
             if (interrupted == null)
                 return;
 
+            // A call that reported no progress: all that is known is that it started and never returned.
+            var advice = interrupted.PendingFunction?.Progress == null
+                ? " It had started and not returned, so it may be partly applied: check its effect before calling it again."
+                : string.Empty;
+
             if (!DomainReloadHandler.CanAutoResume())
             {
-                var summary = interrupted.GetDescription() +
-                              " Auto-recovery paused after too many consecutive recompilations. Retry the tool manually.";
+                var summary = interrupted.GetDescription() + advice +
+                              " Auto-recovery paused after too many consecutive recompilations.";
                 PublishRecoverySummary(interrupted, summary, MCPToolCallStatus.Error);
                 DomainReloadHandler.ResetResumeCounter();
                 return;
@@ -955,7 +960,7 @@ namespace KitWright.Editor.MCP.Server
                     return;
                 }
 
-                summary += " The MCP server recovered after reload. Re-run the tool if more work is needed.";
+                summary += advice;
                 PublishRecoverySummary(interrupted, summary, MCPToolCallStatus.Interrupted);
             });
         }

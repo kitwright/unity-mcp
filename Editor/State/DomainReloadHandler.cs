@@ -57,10 +57,24 @@ namespace KitWright.Editor.State
             if (functionCall == null)
                 return;
 
-            var payload = new Dictionary<string, object>
-            {
-                ["functionName"] = functionCall.FunctionName ?? string.Empty
-            };
+            SavePending(functionCall.FunctionName, null);
+        }
+
+        // Only the call that owns the marker may say how far it got: a batch's sub-commands and a
+        // read-only call running beside it would overwrite what recovery has to report.
+        public static void SetPendingProgress(string progress, params string[] owners)
+        {
+            var pending = ParsePendingFunction(SessionState.GetString(PendingFunctionKey, ""));
+            if (pending != null &&
+                Array.Exists(owners, owner => string.Equals(owner, pending.FunctionName, StringComparison.OrdinalIgnoreCase)))
+                SavePending(pending.FunctionName, progress);
+        }
+
+        private static void SavePending(string functionName, string progress)
+        {
+            var payload = new Dictionary<string, object> { ["functionName"] = functionName ?? string.Empty };
+            if (progress != null)
+                payload["progress"] = progress;
 
             SessionState.SetString(PendingFunctionKey, JsonCodec.Serialize(payload));
         }
@@ -299,7 +313,8 @@ namespace KitWright.Editor.State
 
                 return new PendingFunctionInfo
                 {
-                    FunctionName = GetString(dict, "functionName")
+                    FunctionName = GetString(dict, "functionName"),
+                    Progress = dict.ContainsKey("progress") ? GetString(dict, "progress") : null
                 };
             }
             catch (Exception ex)
@@ -323,7 +338,8 @@ namespace KitWright.Editor.State
             public string GetDescription()
             {
                 if (!string.IsNullOrEmpty(PendingFunction?.FunctionName))
-                    return $"Tool '{PendingFunction.FunctionName}' was interrupted by script recompilation.";
+                    return $"Tool '{PendingFunction.FunctionName}' was interrupted by script recompilation." +
+                           (PendingFunction.Progress == null ? string.Empty : " " + PendingFunction.Progress);
 
                 switch (State)
                 {
@@ -338,6 +354,7 @@ namespace KitWright.Editor.State
         internal class PendingFunctionInfo
         {
             public string FunctionName;
+            public string Progress;
         }
 
         internal class RecoveryInfo
