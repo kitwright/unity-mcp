@@ -92,6 +92,9 @@ namespace KitWright.Editor.Tools.Helpers
             bool searchInactive = false, bool searchInChildren = false, GameObject root = null)
         {
             var list = FindObjects(target, searchMethod, findAll: false, searchInactive, searchInChildren, root);
+            // Otherwise set_active(true) could never name a switched-off child. An active match still wins.
+            if (list.Count == 0 && !searchInactive)
+                list = FindObjects(target, searchMethod, findAll: false, searchInactive: true, searchInChildren, root);
             return list.Count > 0 ? list[0] : null;
         }
 
@@ -316,9 +319,8 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         /// <summary>
-        /// Enumerate every GameObject considered "in scope" — active scene roots, additively-loaded
-        /// scenes, and the open prefab stage. <paramref name="includeInactive"/> uses
-        /// <c>Resources.FindObjectsOfTypeAll</c> to also surface inactive editor-time objects.
+        /// Enumerate every GameObject considered "in scope": every loaded scene and the open prefab stage.
+        /// Walked from the roots because <c>Resources.FindObjectsOfTypeAll</c> also returns preview-scene objects.
         /// </summary>
         private static IEnumerable<GameObject> EnumerateSearchPool(GameObject root, bool includeInactive)
         {
@@ -329,24 +331,11 @@ namespace KitWright.Editor.Tools.Helpers
                 yield break;
             }
 
-            if (includeInactive)
-            {
-                foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>())
-                {
-                    if (!go.scene.IsValid())
-                        continue;
-                    if (go.hideFlags == HideFlags.NotEditable || go.hideFlags == HideFlags.HideAndDontSave)
-                        continue;
-                    yield return go;
-                }
-                yield break;
-            }
-
             foreach (var scene in EnumerateLoadedScenes())
             {
                 foreach (var sceneRoot in scene.GetRootGameObjects())
                 {
-                    foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(false))
+                    foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(includeInactive))
                         yield return t.gameObject;
                 }
             }

@@ -764,6 +764,40 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetActive_ByName_ReachesAnInactiveChild_AndAnActiveMatchStillWins()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var suffix = Guid.NewGuid().ToString("N");
+            var parent = new GameObject("__KitWrightHiddenParent_" + suffix);
+            var kid = new GameObject("__KitWrightHiddenKid_" + suffix);
+            kid.transform.SetParent(parent.transform);
+            var hiddenRoot = new GameObject("__KitWrightHiddenRoot_" + suffix);
+            GameObject twin = null;
+            try
+            {
+                kid.SetActive(false);
+                hiddenRoot.SetActive(false);
+                ToolCall.Ok("set_active", "target", kid.name, "active", "true");
+                ToolCall.Ok("set_active", "target", hiddenRoot.name, "active", "true");
+                Assert.IsTrue(kid.activeSelf);
+                Assert.IsTrue(hiddenRoot.activeSelf);
+
+                twin = new GameObject(kid.name);
+                twin.SetActive(false);
+                Assert.AreSame(kid, ObjectsHelper.FindObject(kid.name));
+            }
+            finally
+            {
+                if (twin != null) UnityEngine.Object.DestroyImmediate(twin);
+                UnityEngine.Object.DestroyImmediate(hiddenRoot);
+                UnityEngine.Object.DestroyImmediate(parent);
+                if (!wasDirty && scene.IsValid())
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
         public void FindGameObjects_MaxCap_ReportsThePreCapTotalAndTheShownCount()
         {
             var name = "__KitWrightCapped_" + Guid.NewGuid().ToString("N");

@@ -71,8 +71,7 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Replace the current selection. Pass either a comma-separated list of instance ids, names, or paths. " +
                      "Use find_method to control how each token is resolved (by_id, by_name, by_path). " +
                      "Duplicate tokens count once; tokens that match nothing are listed in notFound. " +
-                     "If no token resolves the call fails and the current selection is left untouched; an empty targets clears the selection. " +
-                     "An inactive object is not found by name: give its hierarchy path or instance id.")]
+                     "If no token resolves the call fails and the current selection is left untouched; an empty targets clears the selection.")]
         public static object SetSelection(
             [ToolParam("Comma-separated instance ids, names, or paths")] string targets,
             [ToolParam("How to resolve each token: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
