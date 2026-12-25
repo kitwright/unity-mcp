@@ -27,6 +27,8 @@ namespace KitWright.Editor.Tests
         internal static int WritesStarted;
         internal static int ReadsStarted;
 
+        public static bool HasWritten => WritesStarted > 0;
+
         [Description("Test-only probe: a mutating tool that waits until the test lets it finish.")]
         public static async Task<object> ToolGateWriteProbe()
         {
@@ -680,6 +682,49 @@ namespace KitWright.Editor.Tests
                 ToolGateProbeProvider.Finish.TrySetResult(true);
                 cancel.Dispose();
                 resourceProvider.Dispose();
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        // What a foreground wait is waiting for is usually brought about by a changing call sent after it.
+        [UnityTest]
+        public IEnumerator AForegroundWaitDoesNotHoldBackTheCallThatWouldSatisfyIt()
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            ToolGateProbeProvider.Finish.SetResult(true);
+            ToolGateProbeProvider.WritesStarted = 0;
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                // wait_for is outside the default core profile.
+                var settings = new SettingsController(tempRoot) { MCPToolExportProfile = "full" };
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+
+                var wait = bridge.ExecuteToolAsync("wait_for", new Dictionary<string, object>
+                {
+                    ["member"] = "KitWright.Editor.Tests.ToolGateProbeProvider.HasWritten",
+                    ["value"] = "true",
+                    ["timeout_seconds"] = 5
+                }, CancellationToken.None);
+                var write = bridge.ExecuteToolAsync("tool_gate_write_probe", new Dictionary<string, object>(), CancellationToken.None);
+
+                var all = Task.WhenAll(wait, write);
+                var startedAt = Time.realtimeSinceStartup;
+                while (!all.IsCompleted && Time.realtimeSinceStartup - startedAt < 15f)
+                    yield return null;
+
+                Assert.IsTrue(all.IsCompleted);
+                StringAssert.Contains("met the condition", wait.Result);
+            }
+            finally
+            {
                 threadHelper.Dispose();
                 ToolRegistry.ScanAssemblies();
                 if (Directory.Exists(tempRoot))

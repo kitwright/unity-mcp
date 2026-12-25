@@ -784,7 +784,7 @@ namespace KitWright.Editor.MCP.Server
             else
             {
                 var method = string.IsNullOrEmpty(toolName) ? null : ToolRegistry.GetMethod(toolName);
-                summary = DescribeInterruptedCall(toolName, method != null && ToolRegistry.IsReadOnly(method));
+                summary = DescribeInterruptedCall(toolName, method != null && !MCPExecutionBridge.MarksPendingFunction(method));
                 isError = true;
             }
 

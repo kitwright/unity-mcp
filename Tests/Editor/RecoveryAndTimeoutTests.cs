@@ -253,6 +253,7 @@ namespace KitWright.Editor.Tests
         public void OnlyAMutatingCallMarksItselfPending()
         {
             Assert.IsFalse(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("get_editor_state")));
+            Assert.IsFalse(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("wait_for")));
             Assert.IsTrue(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("set_transform")));
             Assert.IsTrue(MCPExecutionBridge.MarksPendingFunction(null), "a manual tool has no attributes and is treated as mutating");
         }

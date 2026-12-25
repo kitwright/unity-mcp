@@ -129,7 +129,7 @@ namespace KitWright.Editor.MCP.Server
             // mutating one just to be told no.
             var method = ToolRegistry.GetMethod(toolName);
             var answersWithoutRunning = !isAllowed || (method == null && !ToolRegistry.IsManualTool(toolName));
-            if (answersWithoutRunning || (method != null && ToolRegistry.IsReadOnly(method)))
+            if (answersWithoutRunning || (method != null && RunsBesideChanges(method)))
                 return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct);
 
             // Calls run side by side in both transports, and a tool that awaits lets another one run
@@ -219,10 +219,17 @@ namespace KitWright.Editor.MCP.Server
             finally { Thread.CurrentThread.CurrentCulture = culture; }
         }
 
-        // Read-only calls run beside a mutating one, which owns the single pending marker: a read
-        // that finished would clear it, and a reload would then find nothing interrupted.
+        // wait_for and wait_cancel change nothing a changing tool could collide with, and a wait holding the gate blocks
+        // the very call that would satisfy it. They are not [ReadOnlyTool]: that would tell clients to auto-approve them.
+        internal static bool RunsBesideChanges(MethodInfo method) =>
+            ToolRegistry.IsReadOnly(method) ||
+            method.DeclaringType == typeof(Tools.Builtins.WaitFunctions) &&
+            (method.Name == nameof(Tools.Builtins.WaitFunctions.WaitFor) || method.Name == nameof(Tools.Builtins.WaitFunctions.WaitCancel));
+
+        // Such calls run beside a mutating one, which owns the single pending marker: one that
+        // finished would clear it, and a reload would then find nothing interrupted.
         internal static bool MarksPendingFunction(MethodInfo method) =>
-            method == null || !ToolRegistry.IsReadOnly(method);
+            method == null || !RunsBesideChanges(method);
 
         private Task<string> InvokeOnEditorThreadAsync(string toolName, Dictionary<string, object> arguments,
             bool isAllowed, string profileKey, CancellationToken ct, string callKey = null)
