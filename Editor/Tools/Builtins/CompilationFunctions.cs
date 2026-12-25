@@ -27,7 +27,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         private const string PlayModeCompileStarted =
             "Unity started compiling the script changes while playing (Script Changes While Playing recompiles them). " +
-            "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
+            "Call wait_for_compilation before using new types. " +
+                       "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
 
         [Description("Refresh and wait for script compilation; returns its errors or success. Use after editing scripts, " +
                      "before Play Mode.")]
