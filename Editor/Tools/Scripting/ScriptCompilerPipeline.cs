@@ -86,10 +86,11 @@ namespace KitWright.Editor.Tools.Scripting
         }
 
         // Not an attempt worth reporting: the next compiler does the same job and its answer is the one that counts.
-        public static ScriptCompilationResult HandOff(string compilerName, string message)
+        public static ScriptCompilationResult HandOff(string compilerName, string message, List<ScriptCompilationError> errors = null)
         {
             var result = Unavailable(compilerName, message);
             result.IsHandOff = true;
+            result.Errors = errors;
             return result;
         }
 
@@ -122,6 +123,7 @@ namespace KitWright.Editor.Tools.Scripting
         {
             var attempts = new List<ScriptCompilerAttempt>();
             ScriptCompilationResult lastUnavailable = null;
+            ScriptCompilationResult handedOff = null;
 
             foreach (var compiler in compilers ?? Array.Empty<IScriptCompiler>())
             {
@@ -165,6 +167,25 @@ namespace KitWright.Editor.Tools.Scripting
 
                 lastUnavailable = result;
                 PluginDebugLogger.Log($"[KitWright MCP Server] {compiler.Name} unavailable for execute_code: {result.Message}");
+
+                if (result.IsHandOff)
+                {
+                    handedOff = result.Errors?.Count > 0 ? result : handedOff;
+                    continue;
+                }
+
+                if (handedOff == null)
+                    continue;
+
+                // csc was the compiler that could still have accepted the snippet. The one after it knows less C# than
+                // the one that already found these errors.
+                attempts.Add(new ScriptCompilerAttempt
+                {
+                    compiler = handedOff.CompilerName,
+                    status = nameof(ScriptCompilationStatus.CompilationFailed),
+                    message = handedOff.Message
+                });
+                return ScriptCompilationResult.CompilationFailed(handedOff.CompilerName, handedOff.Errors).WithAttempts(attempts);
             }
 
             return (lastUnavailable ?? ScriptCompilationResult.Unavailable("none", "No script compiler was configured."))

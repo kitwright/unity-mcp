@@ -70,8 +70,7 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("the real reason", result.Attempts[0].message);
         }
 
-        [Test]
-        public void InProcessRoslyn_WarmCompile_TakesUnder60Ms()
+        private static InProcessRoslynScriptCompiler WarmInProcessCompiler()
         {
             var compiler = new InProcessRoslynScriptCompiler();
             var first = compiler.Compile("public class WarmSmoke0 { public static object Run() { return 1 + 1; } }");
@@ -82,6 +81,13 @@ namespace KitWright.Editor.Tests
             while (!InProcessRoslynScriptCompiler.IsWarm && wait.Elapsed.TotalSeconds < 60)
                 System.Threading.Thread.Sleep(50);
             Assert.IsTrue(InProcessRoslynScriptCompiler.IsWarm, "the background warm-up never finished");
+            return compiler;
+        }
+
+        [Test]
+        public void InProcessRoslyn_WarmCompile_TakesUnder60Ms()
+        {
+            var compiler = WarmInProcessCompiler();
 
             var timings = new long[10];
             for (var i = 0; i < timings.Length; i++)
@@ -115,13 +121,70 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void InProcessRoslyn_RealError_IsReportedByCsc()
+        public void InProcessRoslyn_RealError_IsAnsweredWithoutStartingCsc()
         {
-            var result = ScriptCompilerPipeline.Compile("public class RealError { public static int Run() { return \"x\"; } }");
+            var result = ScriptCompilerPipeline.Compile(
+                "public class RealError { public static int Run() { return \"x\"; } }",
+                new IScriptCompiler[] { WarmInProcessCompiler(), new FakeUnavailableCompiler("Roslyn") });
 
             Assert.AreEqual(ScriptCompilationStatus.CompilationFailed, result.Status);
-            Assert.AreEqual("Roslyn", result.CompilerName);
+            Assert.AreEqual(InProcessRoslynScriptCompiler.CompilerName, result.CompilerName);
+            Assert.AreEqual(1, result.Attempts.Count, "csc was started for an error it can only repeat");
             Assert.IsTrue(result.Errors.Any(e => e.code == "CS0029" && e.line == 1), string.Join("; ", result.Errors.Select(e => e.code + " " + e.text)));
+        }
+
+        [TestCase("CS0029", "Cannot implicitly convert type 'string' to 'int'", "int x = \"a\";", true)]
+        [TestCase("CS1503", "Argument 1: cannot convert from 'method group' to 'Delegate'", "Take(Foo);", false)]
+        [TestCase("CS0103", "The name 'q' does not exist in the current context", "[Tag(nameof(q))] void G(int q) { }", false)]
+        [TestCase("CS1002", "; expected", "return 1", false)]
+        public void InProcessRoslyn_AnswersOnlyForErrorsNoNewerSyntaxCanCause(string code, string text, string source, bool conclusive)
+        {
+            Assert.AreEqual(conclusive, InProcessRoslynScriptCompiler.IsConclusive(
+                new ScriptCompilationError { code = code, text = text }, source));
+        }
+
+        [Test]
+        public void CompilerPipeline_ReportsTheInProcessErrorsWhenCscCannotRun()
+        {
+            var result = ScriptCompilerPipeline.Compile("return 1", new IScriptCompiler[]
+            {
+                new FakeHandOffCompiler("RoslynInProcess"),
+                new FakeUnavailableCompiler("Roslyn"),
+                new FakeSuccessCompiler("CodeDom")
+            });
+
+            Assert.AreEqual(ScriptCompilationStatus.CompilationFailed, result.Status);
+            Assert.AreEqual("CS1002", result.Errors.Single().code);
+            CollectionAssert.AreEqual(new[] { "Roslyn", "RoslynInProcess" }, result.Attempts.Select(a => a.compiler));
+        }
+
+        [Test]
+        public void InProcessRoslyn_IsFoundUnderEitherEditorLayout()
+        {
+            var editor = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwRoslynLayout" + Guid.NewGuid().ToString("N"));
+            var scripting = System.IO.Path.Combine(editor, "Resources", "Scripting");
+            var expected = System.IO.Path.Combine(scripting, "MonoBleedingEdge", "lib", "mono", "4.5");
+            System.IO.Directory.CreateDirectory(expected);
+            try
+            {
+                Assert.AreEqual(expected, InProcessRoslynScriptCompiler.RoslynDirectoryIn(new[] { editor, scripting }));
+                Assert.IsTrue(System.IO.Directory.Exists(InProcessRoslynScriptCompiler.DefaultRoslynDirectory()),
+                    InProcessRoslynScriptCompiler.DefaultRoslynDirectory());
+            }
+            finally
+            {
+                System.IO.Directory.Delete(editor, true);
+            }
+        }
+
+        [TestCase("public record P(int X);", true)]
+        [TestCase("static string Name([CallerArgumentExpression(\"x\")] string e = null) => e;", true)]
+        [TestCase("foreach (var record in records) Use(record);", false)]
+        public void InProcessRoslyn_LeavesWhatItBuildsDifferentlyToCsc(string code, bool handedOff)
+        {
+            var result = WarmInProcessCompiler().Compile(code);
+
+            Assert.AreEqual(handedOff, result.IsHandOff && result.Message.Contains("does not fully support"), result.Message);
         }
 
         [Test]
@@ -749,6 +812,22 @@ public class CommandSyntax : IKitWrightCommand
             public ScriptCompilationResult Compile(string code)
             {
                 return ScriptCompilationResult.Unavailable(Name, "forced unavailable");
+            }
+        }
+
+        private sealed class FakeHandOffCompiler : IScriptCompiler
+        {
+            public FakeHandOffCompiler(string name)
+            {
+                Name = name;
+            }
+
+            public string Name { get; }
+
+            public ScriptCompilationResult Compile(string code)
+            {
+                return ScriptCompilationResult.HandOff(Name, "retrying with csc",
+                    new System.Collections.Generic.List<ScriptCompilationError> { new ScriptCompilationError { code = "CS1002", text = "; expected", line = 1 } });
             }
         }
 

@@ -17,8 +17,8 @@ namespace KitWright.Editor.Tools.Scripting
     // 3.7, netstandard2.0). It is reached through reflection, so the package carries no Roslyn of its own and
     // never clashes with a package that does. Reusing the MetadataReference objects is what makes a warm
     // compile ~20 ms against ~580 ms for spawning csc: Roslyn keeps each reference's parsed metadata.
-    // Any error is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7 is C# 8
-    // plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
+    // An error newer syntax could cause is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7
+    // is C# 8 plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
     [InitializeOnLoad]
     internal sealed class InProcessRoslynScriptCompiler : IScriptCompiler
     {
@@ -181,9 +181,13 @@ namespace KitWright.Editor.Tools.Scripting
 
             if (emitted == null || errors.Count > 0)
             {
+                if (errors.Count > 0 && errors.All(error => IsConclusive(error, code)))
+                    return ScriptCompilationResult.CompilationFailed(CompilerName, errors, "In-process Roslyn reported compilation errors.");
+
                 var first = errors.FirstOrDefault();
                 return ScriptCompilationResult.HandOff(CompilerName,
-                    $"{errors.Count} error(s) in-process, retrying with csc" + (first == null ? "." : $" (first: {first.code} {first.text})."));
+                    $"{errors.Count} error(s) in-process, retrying with csc" + (first == null ? "." : $" (first: {first.code} {first.text})."),
+                    errors);
             }
 
             return ScriptCompilationResult.Success(CompilerName, load ? Assembly.Load(emitted) : null, warnings);
@@ -204,6 +208,25 @@ namespace KitWright.Editor.Tools.Scripting
             public string Severity;
             public ScriptCompilationError Error;
         }
+
+        // Wrong names, members, overloads and conversions: what 3.7 rejects here, csc rejects with the same code, so
+        // spawning it only made the caller wait. Syntax, inference, definite assignment and lambdas changed in later
+        // C# versions; those codes stay off this list.
+        private static readonly HashSet<string> ConclusiveErrors = new HashSet<string>
+        {
+            "CS0019", "CS0029", "CS0103", "CS0104", "CS0117", "CS0118", "CS0119", "CS0120", "CS0122", "CS0126", "CS0127",
+            "CS0128", "CS0144", "CS0161", "CS0176", "CS0234", "CS0246", "CS0266", "CS0305", "CS0308", "CS0535", "CS0619",
+            "CS0738", "CS1061", "CS1501", "CS1503", "CS1729", "CS1739", "CS1929", "CS1955", "CS4032", "CS4033", "CS7036"
+        };
+
+        // Operands a newer compiler converts where 3.7 cannot, whatever the error code.
+        private static readonly string[] NewerConversions = { "method group", "lambda expression", "anonymous method", "InterpolatedStringHandler" };
+
+        internal static bool IsConclusive(ScriptCompilationError error, string code) =>
+            ConclusiveErrors.Contains(error.code) &&
+            !NewerConversions.Any(operand => error.text.Contains(operand)) &&
+            // C# 11 lets an attribute name its method's parameters.
+            !(error.code == "CS0103" && code.Contains("nameof("));
 
         private sealed class RoslynApi
         {
