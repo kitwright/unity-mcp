@@ -22,6 +22,13 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("NavMesh")]
     internal static class NavMeshSurfaceFunctions
     {
+        // The package's asset manager writes a new NavMeshData, may delete the old one, and only marks the scene dirty.
+        internal const string SaveSceneHint = "Save the scene with save_scene: the new NavMeshData reference is not saved yet " +
+                                              "and the previous asset may already be deleted.";
+
+        private const string SaveAfterBakeHint = "Call save_scene only after the bake finishes: the new NavMeshData is assigned then, " +
+                                                 "so an earlier save keeps the old reference.";
+
         [Description("Bake every NavMeshSurface component in the loaded scenes (AI Navigation package), the way the Bake button " +
                      "does: the NavMeshData is saved as an asset next to the scene. Edit Mode only. A scene that was never saved " +
                      "is refused (SCENE_NOT_SAVED). With wait=true (default) the call returns when every surface is done, up to " +
@@ -52,14 +59,14 @@ namespace KitWright.Editor.Tools.Builtins
             manager.StartBakingSurfaces(surfaces.Cast<UnityEngine.Object>().ToArray());
 
             if (!wait)
-                return Response.Success($"Started baking {surfaces.Length} NavMeshSurface(s).", new { started = surfaces.Length });
+                return Response.Success($"Started baking {surfaces.Length} NavMeshSurface(s).", new { started = surfaces.Length }, SaveAfterBakeHint);
 
             var deadline = DateTime.UtcNow.AddSeconds(timeout_seconds);
             while (surfaces.Any(manager.IsSurfaceBaking))
             {
                 if (DateTime.UtcNow >= deadline)
                     return Response.Error("BAKE_TIMEOUT", new { stillBaking = surfaces.Count(manager.IsSurfaceBaking) },
-                        "The bake is still running in the editor. Check the Navigation window, or retry with a longer timeout_seconds.");
+                        "The bake is still running in the editor. Check the Navigation window, or retry with a longer timeout_seconds. " + SaveAfterBakeHint);
 
                 await Task.Delay(250);
             }
@@ -72,7 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
                 navMeshData = s.navMeshData != null ? AssetDatabase.GetAssetPath(s.navMeshData) : null
             }).ToArray();
 
-            return Response.Success($"Baked {baked.Length} NavMeshSurface(s).", new { baked });
+            return Response.Success($"Baked {baked.Length} NavMeshSurface(s).", new { baked }, SaveSceneHint);
         }
 
         private static string NavMeshSurfaceAgentName(NavMeshSurface surface) =>

@@ -75,6 +75,25 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(surface.navMeshData);
             Assert.IsNotEmpty(AssetDatabase.GetAssetPath(surface.navMeshData));
             Assert.AreEqual(1, ((JArray)result["data"]["baked"]).Count);
+            StringAssert.Contains("save_scene", result.Value<string>("hint"));
+        }
+
+        [UnityTest]
+        public IEnumerator BakeNavMeshSurfaces_WithoutWaiting_SaysToSaveOnlyAfterTheBake()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject.CreatePrimitive(PrimitiveType.Plane).isStatic = true;
+            var surface = new GameObject("Surface").AddComponent<NavMeshSurface>();
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+
+            var result = Json(NavMeshSurfaceFunctions.BakeNavMeshSurfaces(false).Result);
+            StringAssert.Contains("only after the bake finishes", result.Value<string>("hint"));
+
+            // The bake must end before TearDown deletes the folder it writes into.
+            var deadline = EditorApplication.timeSinceStartup + 120;
+            while (surface.navMeshData == null && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsNotNull(surface.navMeshData);
         }
     }
 }
