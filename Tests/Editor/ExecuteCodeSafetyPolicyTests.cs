@@ -390,6 +390,7 @@ namespace KitWright.Editor.Tests
         [TestCase("var file = \"test\";", true)]
         [TestCase("Debug.Log(\"Hello World\");", true)]
         [TestCase("var path = \"Assets/Scripts/MyScript.cs\";", true)]
+        [TestCase("Debug.Log(\"Loading...\\n\" + name);", true)]
         public void StrictRules_AllowsSafePatterns(string code, bool strict)
         {
             AssertAllowed(code, strict);

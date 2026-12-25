@@ -56,7 +56,8 @@ namespace KitWright.Editor.Tools.Builtins
             new SafetyRule("\"(?:[A-Za-z]:\\\\|\\\\\\\\\\\\\\\\|/Users/|/home/|/root/|/System/|/Library/|/Applications/|/bin/|/sbin/|/usr/|/etc/|/var/|/private/|/tmp/)", "Absolute or system path blocked by strict filesystem safety", ProjectPathAlternative),
             // Verbatim UNC path. A plain "\\..." literal is one backslash: Replace("\\", "/"), a regex.
             new SafetyRule("@\\$?\"\\\\\\\\(?:[{\"]|[\\w.$-]+\\\\)", "UNC path blocked by strict filesystem safety", ProjectPathAlternative),
-            new SafetyRule("\"[^\"]*(?:\\.\\./|\\.\\.\\\\)[^\"]*\"", "Path traversal blocked by strict filesystem safety", "Use a path inside the project, built from Application.dataPath, instead of `..`."),
+            // Two dots exactly: "Loading...\n" is an ellipsis before an escape, not a parent folder.
+            new SafetyRule("\"[^\"]*(?<!\\.)(?:\\.\\./|\\.\\.\\\\)[^\"]*\"", "Path traversal blocked by strict filesystem safety", "Use a path inside the project, built from Application.dataPath, instead of `..`."),
         };
 
         // Concatenated adjacent string literals ("Fi" + "le.Delete") match the same rules as the
