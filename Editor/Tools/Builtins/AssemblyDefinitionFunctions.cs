@@ -335,7 +335,12 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string[] SplitCsv(string csv)
         {
             if (string.IsNullOrWhiteSpace(csv)) return Array.Empty<string>();
-            return csv.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
+            var text = csv.Trim();
+            // A JSON array reaches a string parameter as its own text; splitting that wrote '["A"' into the file.
+            var parts = text.StartsWith("[", StringComparison.Ordinal)
+                ? JsonParse.Array(text).Select(t => t.ToString())
+                : text.Split(',');
+            return parts.Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
         }
 
         private static JObject LoadAsmdef(string path, out object error)

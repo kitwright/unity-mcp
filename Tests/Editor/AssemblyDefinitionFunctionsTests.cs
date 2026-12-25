@@ -21,6 +21,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SplitCsv_ReadsAJsonArrayAsItsNames()
+        {
+            CollectionAssert.AreEqual(new[] { "Editor", "Android" },
+                AssemblyDefinitionFunctions.SplitCsv("[\"Editor\", \"Android\"]"));
+            Assert.Catch(() => AssemblyDefinitionFunctions.SplitCsv("[\"Editor\","),
+                "A broken array must not be written into the .asmdef as names.");
+        }
+
+        [Test]
         public void SplitCsv_TrimsAndDropsBlanks()
         {
             var parts = AssemblyDefinitionFunctions.SplitCsv(" A , B ,, C ");
