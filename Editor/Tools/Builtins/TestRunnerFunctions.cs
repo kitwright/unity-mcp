@@ -60,7 +60,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("TESTS_ALREADY_RUNNING", new
                 {
                     job_id = active.Value<string>("jobId"),
-                    hint = "Call get_test_job to wait for it, or cancel_test_run if the run is stuck."
+                    hint = "Call get_test_job to wait for it. If the run is stuck, cancel_test_run ends it " +
+                           "(set_tool_profile lists it when the current profile does not)."
                 });
             }
 
