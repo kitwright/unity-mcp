@@ -91,6 +91,7 @@
 Connection and recovery
 - A broker that is slow or stuck no longer makes the server move to another port and cut off every connected agent: it is waited for, and replaced on the same port if it stays silent. If the broker dies while the Editor is blocked, the server starts it again once the Editor is free.
 - A copied or cloned project no longer takes over or shuts down the original project's broker.
+- The first start after an upgrade no longer freezes the Editor while the broker is compiled. On a busy machine it compiled twice, for up to 20 s each, with the old broker already stopped, and then went on without one.
 - A broker that fails to start says why at once and names its log, and a running one no longer stops the deletion of the Library folder on Windows.
 - A call that waited its turn while Unity reloaded scripts runs after the reload, instead of getting another call's result or being reported as interrupted. A call cancelled while Unity compiles does not run afterwards.
 - A change that waits behind another one is no longer applied after it was already answered with `EDITOR_NOT_PUMPING`, so a retry does not apply it twice. A cancelled tool that never ends no longer blocks every later edit until a script reload.

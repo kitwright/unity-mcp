@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -595,6 +596,78 @@ namespace KitWright.Editor
                 old?.Dispose();
                 DeleteTempRoot(root);
             }
+        }
+
+        // It used to be compiled a second time, on the editor thread and with the older broker already stopped.
+        [Test]
+        public void BrokerProcess_ThatDoesNotCompileIsTriedOnceWhileTheOlderBrokerStillRuns()
+        {
+            var root = CreateTempRoot();
+            var paths = new MCPBrokerProcessManager.MCPBrokerRuntimePaths(
+                Path.Combine(root, "broker.pid"), Path.Combine(root, "cache"), ResolveBrokerSourcePath());
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                WriteBrokerState(paths, pid: 12345, port: port, token: "oldtoken", protocol: MCPBrokerProtocol.Version - 1);
+                var mono = CreateFakeMono(root, hangs: false);
+
+                Assert.IsFalse(MCPBrokerProcessManager.EnsureRunning(port, mono, paths));
+
+                StringAssert.StartsWith("Broker compile failed", MCPBrokerProcessManager.LastError);
+                CollectionAssert.AreEqual(new[] { "older broker recorded" },
+                    File.ReadAllLines(Path.Combine(Path.GetDirectoryName(mono), "runs.txt")).Select(line => line.Trim()));
+                Assert.IsFalse(File.Exists(paths.PidFilePath), "the in-process server takes over the older broker's port");
+            }
+            finally
+            {
+                DeleteTempRoot(root);
+            }
+        }
+
+        [Test]
+        public void BrokerExe_OfACompilerThatHangsIsGivenUp()
+        {
+            var root = CreateTempRoot();
+            var paths = new MCPBrokerProcessManager.MCPBrokerRuntimePaths(
+                Path.Combine(root, "broker.pid"), Path.Combine(root, "cache"), ResolveBrokerSourcePath());
+
+            try
+            {
+                Assert.IsNull(MCPBrokerProcessManager.EnsureBrokerExe(paths, CreateFakeMono(root, hangs: true), timeoutMs: 1000));
+                Assert.AreEqual("Broker compile timed out.", MCPBrokerProcessManager.LastError);
+            }
+            finally
+            {
+                DeleteTempRoot(root);
+            }
+        }
+
+        // Stands in for Unity's Mono: notes whether an older broker is still recorded, then fails or hangs.
+        private static string CreateFakeMono(string root, bool hangs)
+        {
+            var bin = Path.Combine(root, "mono", "bin");
+            var compiler = Path.Combine(root, "mono", "lib", "mono", "4.5", "mcs.exe");
+            Directory.CreateDirectory(bin);
+            Directory.CreateDirectory(Path.GetDirectoryName(compiler));
+            File.WriteAllText(compiler, string.Empty);
+
+            if (Application.platform == RuntimePlatform.WindowsEditor)
+            {
+                var batch = Path.Combine(bin, "mono.bat");
+                File.WriteAllText(batch, "@echo off\r\n" +
+                    "if exist \"%~dp0..\\..\\broker.pid\" (echo older broker recorded>>\"%~dp0runs.txt\") else (echo no broker>>\"%~dp0runs.txt\")\r\n" +
+                    (hangs ? ":again\r\ngoto again\r\n" : "exit /b 1\r\n"));
+                return batch;
+            }
+
+            var script = Path.Combine(bin, "mono.sh");
+            File.WriteAllText(script, "#!/bin/sh\nhere=$(dirname \"$0\")\n" +
+                "if [ -f \"$here/../../broker.pid\" ]; then echo older broker recorded; else echo no broker; fi >> \"$here/runs.txt\"\n" +
+                (hangs ? "exec sleep 60\n" : "exit 1\n"));
+            using (var chmod = Process.Start(new ProcessStartInfo("/bin/chmod", "755 \"" + script + "\"") { UseShellExecute = false }))
+                chmod.WaitForExit();
+            return script;
         }
 
         // A broker that stops answering still holds the port its clients are configured with.

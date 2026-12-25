@@ -19,7 +19,10 @@ namespace KitWright.Editor.MCP.Server
     [InitializeOnLoad]
     internal static class MCPBrokerProcessManager
     {
-        private const int StartProbeAttempts = 40;
+        // Both waits are off the editor thread and end as soon as they can: the limits only have to outlast a
+        // machine out of CPU and memory, where the compile, about a second otherwise, took over 40.
+        private const int CompileTimeoutMs = 120000;
+        private const int StartTimeoutMs = 30000;
         private const int StartProbeDelayMs = 125;
         private const int ProbeTimeoutMs = 500;
         // A live broker on a loaded machine can take seconds to answer, and replacing it cuts the calls it holds.
@@ -63,30 +66,29 @@ namespace KitWright.Editor.MCP.Server
         }
 
         /// <summary>
-        /// Spawns the broker if needed, then waits for its health probe off the editor thread.
-        /// The wait is the slow part (a cold broker takes up to <see cref="StartProbeAttempts"/> x
-        /// <see cref="StartProbeDelayMs"/> ms), so it must not run as a blocking sleep -- that
-        /// freezes the editor UI, including the Connect button's own progress indicator.
+        /// Spawns the broker if needed, then waits for its health probe off the editor thread: a
+        /// blocking sleep would freeze the editor UI, including the Connect button's own progress indicator.
         /// </summary>
         internal static async Task<bool> EnsureRunningAsync(
             int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
-            // Compiling the broker is a Process.WaitForExit of up to 20s, and it runs on whatever
-            // thread called in -- on the editor thread that is a frozen editor on first launch
-            // after an install or upgrade. Nothing in EnsureBrokerExe touches the editor API, so
-            // warm the cache off-thread here and let SpawnBroker hit it. The await returns to the
-            // editor thread, which SpawnBroker still needs; the synchronous EnsureRunning below
-            // enters through Task.Run precisely so that return has no blocked thread to wait for.
+            // The first launch after an install or upgrade compiles the broker. Off the editor thread, which it
+            // would freeze, and before SpawnBroker stops an older broker: until then that one holds its clients'
+            // calls. The await returns to the editor thread, which SpawnBroker still needs; the synchronous
+            // EnsureRunning below enters through Task.Run precisely so that return has no blocked thread to wait for.
+            LastError = null;
             var mono = ResolveMono(monoPathOverride);
-            if (!string.IsNullOrEmpty(mono))
-                await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
+            var brokerExe = string.IsNullOrEmpty(mono)
+                ? null
+                : await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
 
-            var outcome = SpawnBroker(port, monoPathOverride, paths, out var process, out var token);
+            var outcome = SpawnBroker(port, mono, brokerExe, paths, out var process, out var token);
             if (outcome != BrokerSpawn.Spawned)
                 return outcome == BrokerSpawn.AlreadyRunning;
 
             var pid = process.Id;
-            for (var attempt = 0; attempt < StartProbeAttempts && !process.HasExited; attempt++)
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < StartTimeoutMs && !process.HasExited)
             {
                 if (TryProbeBroker(port, token, out var health) && health.Pid == pid)
                 {
@@ -123,22 +125,21 @@ namespace KitWright.Editor.MCP.Server
 
         private enum BrokerSpawn { AlreadyRunning, Spawned, Failed }
 
-        // Everything here needs the editor thread (AssetDatabase lookups when preparing the
-        // broker exe) and the process-wide gate, but all of it is fast.
-        private static BrokerSpawn SpawnBroker(
-            int port, string monoPathOverride, MCPBrokerRuntimePaths paths, out Process process, out string token)
+        private static BrokerSpawn SpawnBroker(int port, string mono, string brokerExe, MCPBrokerRuntimePaths paths,
+            out Process process, out string token)
         {
             process = null;
             token = null;
 
             lock (Gate)
             {
-                LastError = null;
-
                 if (TryReadState(paths.PidFilePath, out var existing))
                 {
                     if (existing.Port == port && IsAnswering(existing))
+                    {
+                        LastError = null;
                         return BrokerSpawn.AlreadyRunning;
+                    }
 
                     // Ours, but on the wrong port (the setting changed), of another protocol (package upgrade)
                     // or hung: replace it, on the same port when that is the one asked for.
@@ -159,7 +160,6 @@ namespace KitWright.Editor.MCP.Server
                     return BrokerSpawn.Failed;
                 }
 
-                var mono = ResolveMono(monoPathOverride);
                 if (string.IsNullOrEmpty(mono))
                 {
                     LastError = "Unity-bundled Mono runtime was not found.";
@@ -167,7 +167,6 @@ namespace KitWright.Editor.MCP.Server
                     return BrokerSpawn.Failed;
                 }
 
-                var brokerExe = EnsureBrokerExe(paths, mono);
                 if (string.IsNullOrEmpty(brokerExe))
                 {
                     LastError = LastError ?? "Broker executable could not be prepared.";
@@ -436,7 +435,7 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        internal static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono)
+        internal static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono, int timeoutMs = CompileTimeoutMs)
         {
             try
             {
@@ -494,7 +493,7 @@ namespace KitWright.Editor.MCP.Server
                     var stdoutRead = process.StandardOutput.ReadToEndAsync();
                     var stderrRead = process.StandardError.ReadToEndAsync();
 
-                    if (!process.WaitForExit(20000))
+                    if (!process.WaitForExit(timeoutMs))
                     {
                         try { process.Kill(); } catch { }
                         LastError = "Broker compile timed out.";
