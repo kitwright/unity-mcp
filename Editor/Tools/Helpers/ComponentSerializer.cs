@@ -193,7 +193,10 @@ namespace KitWright.Editor.Tools.Helpers
                 case SerializedPropertyType.ObjectReference:
                     var o = p.objectReferenceValue;
                     if (o == null)
-                        return null;
+                        // The id outlives the object, which tells a broken reference from a field never assigned.
+                        return ObjectIdCodec.HasSerializedObjectReferenceId(p)
+                            ? new { missing = true, type = ExtractPPtrTypeName(p.type) }
+                            : null;
                     var assetPath = AssetDatabase.GetAssetPath(o);
                     return new
                     {
@@ -489,6 +492,11 @@ namespace KitWright.Editor.Tools.Helpers
             }
             else if (value is JObject obj)
             {
+                if (obj.TryGetValue("missing", out _))
+                {
+                    error = "This is a missing reference as it was read: pass an existing object, or null to clear it.";
+                    return false;
+                }
                 if (obj.TryGetValue("fileID", out var fid)) instanceId = fid.ToString();
                 else if (obj.TryGetValue("instanceId", out var iid)) instanceId = iid.ToString();
                 if (obj.TryGetValue("assetPath", out var ap)) assetPath = ap.ToObject<string>();

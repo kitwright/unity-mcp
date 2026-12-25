@@ -658,6 +658,30 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void ReadProperties_AMissingReferenceIsNotReadAsUnassigned()
+        {
+            var go = new GameObject("__KitWrightMissingRefProbe");
+            var mesh = new Mesh();
+            try
+            {
+                var filter = go.AddComponent<MeshFilter>();
+                object Read() => ComponentSerializer.ReadProperties(filter, out _).Single(p => p.Name == "m_Mesh").Value;
+                Assert.IsNull(Read());
+
+                filter.sharedMesh = mesh;
+                UnityEngine.Object.DestroyImmediate(mesh);
+
+                var value = Read();
+                Assert.IsNotNull(value);
+                Assert.IsTrue(JObject.FromObject(value).Value<bool>("missing"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         // WriteProperties has two callers, so the guard above only half-closed the hole: a typo on
         // an .asset still came back as success, with "asset saved" attached to a write that landed
         // nothing.
