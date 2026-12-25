@@ -164,7 +164,7 @@ namespace KitWright.Editor.Tools.Builtins
             var undoName = string.IsNullOrWhiteSpace(undo_label)
                 ? $"MCP batch ({parsed.Count} command(s))"
                 : undo_label;
-            Undo.SetCurrentGroupName(undoName);
+            ScriptExecutionFunctions.NameUndoGroup(undoName);
 
             try
             {
@@ -245,7 +245,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // RecordObject entries are finalized at end of frame, so without the flush the last
                 // command's component changes land in a group opened after the collapse.
                 Undo.FlushUndoRecordObjects();
-                Undo.SetCurrentGroupName(undoName);
+                ScriptExecutionFunctions.NameUndoGroup(undoName);
                 Undo.CollapseUndoOperations(undoGroup);
             }
 

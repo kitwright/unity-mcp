@@ -455,11 +455,47 @@ public class CommandSyntax : IKitWrightCommand
         [Test]
         public void UndoGroup_ThrowingSnippetStillCollapses()
         {
-            Assert.Throws<InvalidOperationException>(() =>
-                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Boom",
-                    () => throw new InvalidOperationException("boom")));
+            GameObject made = null;
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Boom", () =>
+                    {
+                        made = new GameObject("KitWrightUndoProbeBoom");
+                        Undo.RegisterCreatedObjectUndo(made, "execute_code: create");
+                        throw new InvalidOperationException("boom");
+                    }));
 
-            Assert.AreEqual("execute_code: Boom", Undo.GetCurrentGroupName());
+                Assert.AreEqual("execute_code: Boom", Undo.GetCurrentGroupName());
+            }
+            finally
+            {
+                if (made != null) UnityEngine.Object.DestroyImmediate(made);
+            }
+        }
+
+        [Test]
+        public void UndoGroup_ThatRecordsNothingKeepsTheRedoStack()
+        {
+            var probe = new GameObject("KitWrightRedoProbe");
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(probe, "rename");
+                probe.name = "KitWrightRedone";
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.AreEqual("KitWrightRedoProbe", probe.name);
+
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: return 1;", () => 1);
+                Undo.PerformRedo();
+
+                Assert.AreEqual("KitWrightRedone", probe.name);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
         }
 
         [TestCase("public class Snippet : IKitWrightCommand { }", "execute_code: Snippet")]

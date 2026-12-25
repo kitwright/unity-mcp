@@ -440,9 +440,23 @@ namespace KitWright.Editor.Tools.Builtins
                 // RecordObject entries are finalized at end of frame, so without the flush every
                 // component mutation the snippet made lands in a group created after the collapse.
                 Undo.FlushUndoRecordObjects();
-                Undo.SetCurrentGroupName(groupName);
+                NameUndoGroup(groupName);
                 Undo.CollapseUndoOperations(group);
             }
+        }
+
+        private static readonly System.Reflection.MethodInfo UndoRecords = typeof(Undo).GetMethod("GetRecords",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, null,
+            new[] { typeof(List<string>), typeof(List<string>) }, null);
+
+        // Naming a group that recorded nothing still empties the redo stack. A group that did record has emptied it already,
+        // so a redo stack with entries means there is nothing to name.
+        internal static void NameUndoGroup(string name)
+        {
+            var redo = new List<string>();
+            UndoRecords?.Invoke(null, new object[] { new List<string>(), redo });
+            if (redo.Count == 0)
+                Undo.SetCurrentGroupName(name);
         }
 
         internal static string UndoGroupName(string code)
