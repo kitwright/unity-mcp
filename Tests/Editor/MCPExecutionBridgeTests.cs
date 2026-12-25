@@ -707,6 +707,22 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void AnUnknownToolNameIsAnsweredWithTheOneItMostLikelyMeant()
+        {
+            var names = new[] { "get_console_logs", "clear_console", "get_hierarchy", "probe_episode_stop", "probe_episode_start" };
+
+            Assert.AreEqual("get_console_logs", MCP.Server.MCPExecutionBridge.SuggestTool("get_console_log", names));
+            Assert.AreEqual("get_console_logs", MCP.Server.MCPExecutionBridge.SuggestTool("get_logs", names));
+            Assert.AreEqual("probe_episode_stop", MCP.Server.MCPExecutionBridge.SuggestTool("episode_stop", names));
+            Assert.AreEqual("get_hierarchy", MCP.Server.MCPExecutionBridge.SuggestTool("get_hierachy", names));
+            Assert.IsNull(MCP.Server.MCPExecutionBridge.SuggestTool("build_player_now", names));
+
+            var error = MCP.Server.MCPExecutionBridge.UnknownToolError("get_console_log");
+            StringAssert.Contains("\"did_you_mean\":\"get_console_logs\"", error);
+            StringAssert.Contains("tools/list", error);
+        }
+
         // The default numeric format keeps 15 significant digits, so a double the client sent in full
         // came back rounded - a silent edit of the caller's own value.
         [Test]

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -68,6 +69,27 @@ namespace KitWright.Editor.MCP.Server
                 $"Install it with install_package (package_id '{missingPackage}') or Window > Package Manager, then retry. " +
                 "install_package is not listed under the minimal and core profiles; the extended and full profiles list it. " +
                 "A profile alone does not make this tool appear.");
+        }
+
+        internal static string UnknownToolError(string toolName)
+        {
+            var closest = SuggestTool(toolName, ToolRegistry.MethodCache.Keys.Concat(ToolRegistry.ManualTools.Keys));
+            return ToolResultFormatter.Error("UNKNOWN_TOOL",
+                closest == null ? (object)new { tool = toolName } : new { tool = toolName, did_you_mean = closest },
+                "No tool has this name. Use a name from tools/list.");
+        }
+
+        // The one name holding every word typed (get_logs, episode_stop), else a near spelling.
+        internal static string SuggestTool(string typed, IEnumerable<string> names)
+        {
+            var words = (typed ?? string.Empty).Split(new[] { '_' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+                return null;
+
+            var all = names.ToArray();
+            var holding = all.Where(name => words.All(word => name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0))
+                .Take(2).ToArray();
+            return holding.Length == 1 ? holding[0] : FunctionInvoker.SuggestParameter(typed, all);
         }
 
         public MCPExecutionBridge(
@@ -225,7 +247,7 @@ namespace KitWright.Editor.MCP.Server
                     var method = ToolRegistry.GetMethod(toolName);
                     if (method == null && manualTool == null)
                     {
-                        var error = ToolResultFormatter.Error("UNKNOWN_TOOL", new { tool = toolName });
+                        var error = UnknownToolError(toolName);
                         _interactionLog?.Add(toolName, MCPToolCallStatus.Error, error);
                         return error;
                     }

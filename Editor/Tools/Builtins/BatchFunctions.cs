@@ -175,7 +175,7 @@ namespace KitWright.Editor.Tools.Builtins
                         refusal = ToolResultFormatter.Error("BATCH_NESTED", new { tool = name },
                             "batch_execute cannot run inside batch_execute. Put the inner commands in this batch's own commands array (up to 100).");
                     else if (ToolRegistry.GetMethod(name) == null && !ToolRegistry.IsManualTool(name))
-                        refusal = ToolResultFormatter.Error("UNKNOWN_TOOL", new { tool = name });
+                        refusal = MCPExecutionBridge.UnknownToolError(name);
                     else if (!MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey))
                         refusal = MCPExecutionBridge.WithheldToolError(
                             name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings(), name));
