@@ -178,6 +178,25 @@ namespace KitWright.Editor.Tools.Builtins
             return exception;
         }
 
+        // message is the outermost exception's only; the cause is often the one that says what to fix.
+        private static string ExceptionChain(Exception exception)
+        {
+            var chain = exception.GetType().Name;
+            for (var cause = exception.InnerException; cause != null; cause = cause.InnerException)
+                chain += $" <- {cause.GetType().Name}: {cause.Message}";
+            return chain;
+        }
+
+        // The frames under the snippet's are the reflection call that started it, a kilobyte of nothing.
+        private static string SnippetStack(Exception exception)
+        {
+            var stack = exception.StackTrace;
+            var reflection = stack?.IndexOf("at (wrapper managed-to-native) System.Reflection.", StringComparison.Ordinal) ?? -1;
+            return reflection > 0 && stack.LastIndexOf("TempScript_", reflection, StringComparison.Ordinal) >= 0
+                ? stack.Substring(0, reflection).TrimEnd()
+                : stack;
+        }
+
         // The code request_recompile and wait_for_compilation already answer for the same condition.
         internal static object RefreshDidNotStartCompilationError(EditorRefreshDidNotStartCompilationException exception)
         {
@@ -827,7 +846,7 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("stack", snippet.Placement.ToSnippetStack(inner.StackTrace))));
+                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner)))));
             }
 
             // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
@@ -952,8 +971,7 @@ namespace KitWright.Editor.Tools.Builtins
             object Fail(Exception ex)
             {
                 var inner = UnwrapTargetInvocationException(ex);
-                return Response.Error("COMMAND_RUNTIME_ERROR",
-                    Data(("message", inner.Message), ("stack", snippet.Placement.ToSnippetStack(inner.StackTrace))));
+                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner)))));
             }
 
             try

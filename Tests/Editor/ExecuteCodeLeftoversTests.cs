@@ -391,6 +391,18 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual("after", (string)answer["data"]["result"], answer.ToString());
         }
 
+        [UnityTest]
+        public IEnumerator ARuntimeError_NamesItsTypeAndCause()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "throw new System.ApplicationException(\"outer\", new System.ArgumentException(\"inner\"));", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("ApplicationException <- ArgumentException: inner", (string)answer["data"]["exception"], answer.ToString());
+            StringAssert.DoesNotContain("System.Reflection.", (string)answer["data"]["stack"]);
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;
