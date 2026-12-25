@@ -516,6 +516,66 @@ namespace KitWright.Editor
             }
         }
 
+        // A broker that stops answering still holds the port its clients are configured with.
+        [Test]
+        public void BrokerProcess_ThatDoesNotAnswerIsReplacedOnItsOwnPort()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            var hung = 0;
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var first));
+                hung = first.Pid;
+
+                // With the wrong token it answers nothing the editor can use, like a hung one.
+                var lines = File.ReadAllLines(paths.PidFilePath);
+                lines[2] = "unanswered";
+                File.WriteAllLines(paths.PidFilePath, lines);
+
+                Assert.IsTrue(MCPBrokerProcessManager.HoldsPort(paths, port));
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var second));
+                Assert.AreNotEqual(first.Pid, second.Pid);
+                // Windows still hands out an exited process while the handle that started it is open.
+                try
+                {
+                    using (var old = Process.GetProcessById(first.Pid))
+                        Assert.IsTrue(old.HasExited);
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                KillIfAlive(hung);
+                DeleteTempRoot(root);
+            }
+        }
+
+        private static void KillIfAlive(int pid)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(pid))
+                {
+                    if (!process.HasExited && process.ProcessName.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0)
+                        process.Kill();
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
         private static void SendRawAndLeave(int port, string request)
         {
             using (var client = new TcpClient())

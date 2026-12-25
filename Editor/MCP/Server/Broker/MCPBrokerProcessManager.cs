@@ -19,6 +19,9 @@ namespace KitWright.Editor.MCP.Server
     {
         private const int StartProbeAttempts = 40;
         private const int StartProbeDelayMs = 125;
+        private const int ProbeTimeoutMs = 500;
+        // A live broker on a loaded machine can take seconds to answer, and replacing it cuts the calls it holds.
+        private static readonly int[] PatientProbeTimeoutsMs = { ProbeTimeoutMs, 1500, 3000 };
         private static readonly object Gate = new object();
         private static readonly string ProjectRoot;
         private static readonly string RuntimeDirectory;
@@ -133,25 +136,15 @@ namespace KitWright.Editor.MCP.Server
 
                 if (TryReadState(paths.PidFilePath, out var existing))
                 {
-                    var verified = TryProbeBroker(existing.Port, existing.Token, out var health) &&
-                                   health.Pid == existing.Pid;
-                    if (verified && existing.Port == port)
+                    if (existing.Port == port && IsAnswering(existing))
                         return BrokerSpawn.AlreadyRunning;
 
-                    // The pid file points at a broker we previously started, either on this
-                    // port (but it no longer passes the health probe -- typically a
-                    // protocol-version mismatch after a package upgrade) or on a different
-                    // port (the Server Port setting changed). Either way it's ours: shut it
-                    // down with its recorded token so its port frees up, instead of leaving
-                    // it orphaned and squatting on that port forever. A broker the probe
-                    // verified is killed even when the shutdown POST times out, as Stop() does:
-                    // gating the kill on a 1s HTTP round trip left it alive under load.
-                    if (verified || IsTcpPortOpen(existing.Port))
+                    // Ours, but on the wrong port (the setting changed), of another protocol (package upgrade)
+                    // or hung: replace it, on the same port when that is the one asked for.
+                    if (!TryStopRecorded(existing))
                     {
-                        var shutdownAccepted = SendShutdown(existing.Port, existing.Token);
-                        WaitForExit(existing.Pid, 2500);
-                        if (verified || shutdownAccepted)
-                            KillVerifiedProcess(existing.Pid);
+                        LastError = "The previous broker (pid " + existing.Pid + ") could not be stopped.";
+                        return BrokerSpawn.Failed;
                     }
 
                     DeletePidFile(paths.PidFilePath);
@@ -241,7 +234,7 @@ namespace KitWright.Editor.MCP.Server
             if (!TryReadState(paths.PidFilePath, out var state) || state.Port != expectedPort)
                 return false;
 
-            if (!TryProbeBroker(state.Port, state.Token, out var health) || health.Pid != state.Pid)
+            if (!IsAnswering(state))
                 return false;
 
             connection = new BrokerConnectionInfo
@@ -291,26 +284,70 @@ namespace KitWright.Editor.MCP.Server
                 if (!TryReadState(paths.PidFilePath, out var state))
                     return;
 
-                var verified = TryProbeBroker(state.Port, state.Token, out var health) && health.Pid == state.Pid;
-                if (verified)
-                {
-                    SendShutdown(state.Port, state.Token);
-                    WaitForExit(state.Pid, 2500);
-                    KillVerifiedProcess(state.Pid);
-                }
-
-                DeletePidFile(paths.PidFilePath);
+                if (TryStopRecorded(state))
+                    DeletePidFile(paths.PidFilePath);
             }
         }
 
         /// <summary>
-        /// Whether the port is held by the broker this project started, of whatever protocol version: only it knows the
-        /// recorded token. One left from before a package upgrade is replaced on its port, where every client expects it.
+        /// Whether the port is held by the broker this project started, of whatever protocol version and whether or
+        /// not it answers right now. One left from before a package upgrade, or hung, is replaced on its port, where
+        /// every client expects it.
         /// </summary>
         internal static bool HoldsPort(int port) => HoldsPort(DefaultPaths, port);
 
         internal static bool HoldsPort(MCPBrokerRuntimePaths paths, int port) =>
-            TryReadState(paths.PidFilePath, out var state) && state.Port == port && TryReadHealth(port, state.Token, out _);
+            TryReadState(paths.PidFilePath, out var state) && state.Port == port &&
+            (IsBrokerProcess(state) || TryReadHealth(port, state.Token, out _));
+
+        // The recorded pid, still the broker: a pid handed on to another process belongs to one that started
+        // after the file was written.
+        private static bool IsBrokerProcess(BrokerProcessState state)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(state.Pid))
+                {
+                    return !process.HasExited &&
+                           process.ProcessName.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           process.StartTime.ToUniversalTime() <= state.WrittenAtUtc.AddSeconds(2);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsAnswering(BrokerProcessState state)
+        {
+            var alive = IsBrokerProcess(state);
+            foreach (var timeoutMs in PatientProbeTimeoutsMs)
+            {
+                if (TryReadHealth(state.Port, state.Token, out var health, timeoutMs))
+                    return health.Pid == state.Pid && health.Protocol == MCPBrokerProtocol.Version;
+
+                if (!alive)
+                    break;
+            }
+
+            return false;
+        }
+
+        // False when the broker is still running: its pid file is then the only way back to its port.
+        private static bool TryStopRecorded(BrokerProcessState state)
+        {
+            if (!IsBrokerProcess(state) &&
+                !(TryReadHealth(state.Port, state.Token, out var health) && health.Pid == state.Pid))
+            {
+                return true;
+            }
+
+            SendShutdown(state.Port, state.Token);
+            WaitForExit(state.Pid, 2500);
+            KillVerifiedProcess(state.Pid);
+            return !IsBrokerProcess(state);
+        }
 
         internal static bool TryProbeBroker(int port, string token, out BrokerHealth health)
         {
@@ -321,7 +358,8 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        private static bool TryReadHealth(int port, string token, out BrokerHealth health)
+        private static bool TryReadHealth(int port, string token, out BrokerHealth health,
+            int timeoutMs = ProbeTimeoutMs)
         {
             health = null;
             if (port <= 0 || string.IsNullOrEmpty(token))
@@ -331,8 +369,8 @@ namespace KitWright.Editor.MCP.Server
             {
                 var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + MCPBrokerProtocol.HealthPath);
                 request.Method = "GET";
-                request.Timeout = 500;
-                request.ReadWriteTimeout = 500;
+                request.Timeout = timeoutMs;
+                request.ReadWriteTimeout = timeoutMs;
                 request.KeepAlive = false;
                 request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
                 request.Headers[MCPBrokerProtocol.TokenHeader] = token;
@@ -615,7 +653,8 @@ namespace KitWright.Editor.MCP.Server
                     Pid = pid,
                     Port = port,
                     Token = lines[2],
-                    Protocol = protocol
+                    Protocol = protocol,
+                    WrittenAtUtc = File.GetLastWriteTimeUtc(pidFilePath)
                 };
 
                 // Keep stale protocol records readable so upgrades can shut down a
@@ -768,6 +807,7 @@ namespace KitWright.Editor.MCP.Server
             public int Port;
             public string Token;
             public int Protocol;
+            public DateTime WrittenAtUtc;
         }
     }
 }

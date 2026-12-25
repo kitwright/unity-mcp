@@ -266,7 +266,8 @@ namespace KitWright.UnityMcp.Broker
 
                 var response = "{\"ok\":true,\"name\":\"kitwright-unity-mcp-broker\",\"protocol\":" +
                                ProtocolVersion + ",\"pid\":" + Process.GetCurrentProcess().Id +
-                               ",\"pending\":" + GetPendingCount() + "}";
+                               // Unlocked: Gate is held while writing to clients, and a late answer reads as hung.
+                               ",\"pending\":" + Pending.Count + "}";
                 WriteResponse(stream, 200, "OK", "application/json", BrokerHeaderLine(), response);
                 SafeClose(client);
                 return;
@@ -1282,12 +1283,6 @@ namespace KitWright.UnityMcp.Broker
         {
             string value;
             return headers.TryGetValue(name.ToLowerInvariant(), out value) && value != null ? value : string.Empty;
-        }
-
-        private static int GetPendingCount()
-        {
-            lock (Gate)
-                return Pending.Count;
         }
 
         private static long NowMs()
