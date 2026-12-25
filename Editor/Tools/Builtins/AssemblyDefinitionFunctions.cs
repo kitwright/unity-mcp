@@ -432,7 +432,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var full = PathSafety.ResolveProjectPath(path);
             AtomicFile.WriteAllText(full, Serialize(obj, File.Exists(full) ? File.ReadAllText(full) : null));
-            AssetDatabase.ImportAsset(full.Substring(Path.GetFullPath(ApplicationPaths.ProjectRoot).Length).TrimStart('\\', '/').Replace('\\', '/'));
+            // A file: package may lie elsewhere in the project folder, where the path on disk is not the asset path.
+            AssetDatabase.ImportAsset(AssetFunctions.TryNormalizeAssetPath(path, out var assetPath)
+                ? assetPath
+                : full.Substring(Path.GetFullPath(ApplicationPaths.ProjectRoot).Length).TrimStart('\\', '/').Replace('\\', '/'));
         }
 
         // Unity writes asmdef files with 4-space indents; Json.NET's own default is 2 spaces and the platform's
