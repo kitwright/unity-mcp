@@ -138,7 +138,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void BlockedMessage_NamesTheCauseAndTheWayOut()
         {
-            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21));
+            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), null, canListDialogs: false);
 
             StringAssert.Contains("EDITOR_NOT_PUMPING", message);
             StringAssert.Contains("21s", message);
@@ -147,6 +147,17 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("ask the user", message, "an agent told to dismiss the dialog itself polled the blocked editor instead");
             StringAssert.Contains("check what it did", message,
                 "a later probe fails calls that are already running, and a blind retry applies them twice");
+        }
+
+        // Where the windows were listed and none is a dialog, a long frame or import must not stop an agent.
+        [Test]
+        public void BlockedMessage_WithNoDialogWindowSaysToCallAgain()
+        {
+            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), null, canListDialogs: true);
+
+            StringAssert.Contains("No dialog window was found", message);
+            StringAssert.Contains("Call again", message);
+            StringAssert.DoesNotContain("do not retry", message);
         }
 
         [Test]

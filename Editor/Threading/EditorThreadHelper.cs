@@ -76,7 +76,13 @@ namespace KitWright.Editor.Threading
         // pump as a dialog does, and its progress window can pass for one.
         internal static volatile string BusyWith;
 
-        internal static string BlockedMessage(TimeSpan sinceLastPump, string dialog)
+#if UNITY_EDITOR_WIN
+        private const bool CanListDialogs = true;
+#else
+        private const bool CanListDialogs = false;
+#endif
+
+        internal static string BlockedMessage(TimeSpan sinceLastPump, string dialog, bool canListDialogs = CanListDialogs)
         {
             var busy = BusyWith;
             if (busy != null)
@@ -89,6 +95,13 @@ namespace KitWright.Editor.Threading
                 return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s. {busy} " +
                        "The queued call is dropped, so call it again then." + window;
             }
+
+            if (string.IsNullOrEmpty(dialog) && canListDialogs)
+                return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s, " +
+                       "so this call cannot finish now. No dialog window was found: the main thread is busy (import, " +
+                       "reload, game code). Call again in about 30 seconds; ask the user to look at Unity only if this " +
+                       "lasts for minutes. A call still queued is dropped; one already running carries on, so check " +
+                       "what it did before running it again.";
 
             var cause = string.IsNullOrEmpty(dialog)
                 ? "The usual cause is a modal dialog waiting for a click in the Unity window - most often " +
