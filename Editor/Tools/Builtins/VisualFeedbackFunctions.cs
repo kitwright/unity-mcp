@@ -184,17 +184,9 @@ namespace KitWright.Editor.Tools.Builtins
                     if (message != null &&
                         message.StartsWith("[KitWright", StringComparison.Ordinal)) continue;
 
-                    // Classify: ERROR (bits 0,1,4,8,11), WARN (bits 9,12), LOG (others)
-                    const int errorMask = 1 | (1 << 1) | (1 << 4) | (1 << 8) | (1 << 11);
-                    const int warningMask = (1 << 9) | (1 << 12);
-
-                    bool isError = (mode & errorMask) != 0;
-                    bool isWarning = !isError && (mode & warningMask) != 0;
-
-                    string typeLabel;
-                    if (isError) typeLabel = "ERROR";
-                    else if (isWarning) typeLabel = "WARN";
-                    else typeLabel = "LOG";
+                    var typeLabel = ConsoleModeLabel(mode);
+                    bool isError = typeLabel == "ERROR";
+                    bool isWarning = typeLabel == "WARN";
 
                     string filterLower = log_type.ToLowerInvariant();
                     if (filterLower == "error" && !isError) continue;
@@ -248,6 +240,15 @@ namespace KitWright.Editor.Tools.Builtins
             normalized = string.IsNullOrWhiteSpace(logType) ? "all" : logType.Trim().ToLowerInvariant();
             return normalized == "all" || normalized == "log" || normalized == "warning" || normalized == "error";
         }
+
+        // Error, Assert, Fatal, AssetImportError, ScriptingError, ScriptCompileError, ScriptingException,
+        // GraphCompileError and ScriptingAssertion of UnityEditor.ConsoleWindow.Mode.
+        private const int ConsoleErrorModes = 1 | 1 << 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 11 | 1 << 17 | 1 << 20 | 1 << 21;
+        // AssetImportWarning, ScriptingWarning, ScriptCompileWarning.
+        private const int ConsoleWarningModes = 1 << 7 | 1 << 9 | 1 << 12;
+
+        internal static string ConsoleModeLabel(int mode) =>
+            (mode & ConsoleErrorModes) != 0 ? "ERROR" : (mode & ConsoleWarningModes) != 0 ? "WARN" : "LOG";
 
         // LogLevelLog, LogLevelWarning, LogLevelError in UnityEditor's console flags.
         internal static readonly int[] ConsoleLevelBits = { 1 << 7, 1 << 8, 1 << 9 };

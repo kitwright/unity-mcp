@@ -491,6 +491,43 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(UnityLogsRepository.FormatStackTrace("UnityEngine.Debug:Log (object)\n"));
         }
 
+        // Values of UnityEditor.ConsoleWindow.Mode.
+        [TestCase(1 << 0, "ERROR")]
+        [TestCase(1 << 1, "ERROR")]
+        [TestCase(1 << 2, "LOG")]
+        [TestCase(1 << 4, "ERROR")]
+        [TestCase(1 << 6, "ERROR")]
+        [TestCase(1 << 7, "WARN")]
+        [TestCase(1 << 8, "ERROR")]
+        [TestCase(1 << 9, "WARN")]
+        [TestCase(1 << 10, "LOG")]
+        [TestCase(1 << 11, "ERROR")]
+        [TestCase(1 << 12, "WARN")]
+        [TestCase(1 << 17, "ERROR")]
+        [TestCase(1 << 20, "ERROR")]
+        [TestCase(1 << 21, "ERROR")]
+        [TestCase(1 << 22, "LOG")]
+        [TestCase(1 << 9 | 1 << 17, "ERROR")]
+        public void ConsoleModeLabel_FollowsTheConsoleWindow(int mode, string label)
+        {
+            Assert.AreEqual(label, Tools.Builtins.VisualFeedbackFunctions.ConsoleModeLabel(mode));
+        }
+
+        [Test]
+        public void ConsoleRead_ListsExceptionsAndAssertionsAsErrors()
+        {
+            var token = "KitWrightModes_" + System.Guid.NewGuid().ToString("N");
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(token));
+            Debug.LogException(new System.Exception(token + " exception"));
+            LogAssert.Expect(LogType.Assert, token + " assert");
+            Debug.LogAssertion(token + " assert");
+
+            var errors = Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs("error", source: "console", filter_text: token);
+
+            Assert.That(errors, Does.Contain(token + " exception"));
+            Assert.That(errors, Does.Contain(token + " assert"));
+        }
+
         [Test]
         public void MissingConsoleLevelBits_ReportsTheLevelsTheConsoleWindowIsHiding()
         {
