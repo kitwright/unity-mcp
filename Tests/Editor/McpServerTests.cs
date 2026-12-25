@@ -378,6 +378,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ALongErrorSpillsBeforeAClientCutsItsMiddle()
+        {
+            var error = KitWright.Editor.Tools.Helpers.ToolResultFormatter.Error(
+                "EXECUTION_FAILED", new { log = new string('x', 20000) });
+
+            var result = MCPRequestHandler.BuildCallResult(error, true, "execute_code", _tempRoot);
+
+            Assert.AreEqual(true, result["isError"]);
+            Assert.AreEqual(error, File.ReadAllText(Directory.GetFiles(_tempRoot, "*.txt").Single()));
+            var inline = (string)((List<Dictionary<string, object>>)result["content"])[0]["text"];
+            Assert.Less(inline.Length, MCPRequestHandler.MaxInlineErrorChars);
+            StringAssert.Contains("EXECUTION_FAILED", inline);
+        }
+
+        [Test]
         public void SpillingKeepsOnlyTheNewestOutputs()
         {
             Directory.CreateDirectory(_tempRoot);

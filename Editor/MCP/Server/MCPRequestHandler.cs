@@ -42,6 +42,8 @@ namespace KitWright.Editor.MCP.Server
         // ~100 KB), and a refused result is a failed call. 64K chars is ~16K tokens, which leaves
         // the rest of the response room under the default cap.
         internal const int MaxInlineTextChars = 64 * 1024;
+        // Claude Code saves a long successful result to a file, but keeps only both ends of an error past about 11k.
+        internal const int MaxInlineErrorChars = 10 * 1024;
         internal const int SpillPreviewChars = 4 * 1024;
         internal const int SpilledOutputsKept = 20;
         private const string SpillDirRelative = "Library/KitWrightMcp/Outputs";
@@ -242,7 +244,10 @@ namespace KitWright.Editor.MCP.Server
         internal static Dictionary<string, object> BuildCallResult(string result, bool structured, string toolName, string spillDirectory)
         {
             var content = BuildContentFromResult(result);
-            var spilled = SpillOversizedText(content, toolName, spillDirectory);
+            var limit = result?.Length > MaxInlineErrorChars && ToolResultFormatter.IsError(result)
+                ? MaxInlineErrorChars
+                : MaxInlineTextChars;
+            var spilled = SpillOversizedText(content, toolName, spillDirectory, limit);
             var callResult = new Dictionary<string, object> { ["content"] = content };
 
             // structuredContent is the same payload again, so a spilled result drops it. So does one
@@ -262,14 +267,15 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // Only text spills: an image block is sized by the capture tools and is not read as tokens.
-        internal static bool SpillOversizedText(List<Dictionary<string, object>> content, string toolName, string directory)
+        internal static bool SpillOversizedText(List<Dictionary<string, object>> content, string toolName, string directory,
+            int limit = MaxInlineTextChars)
         {
             var spilled = false;
             foreach (var block in content)
             {
                 if (!block.TryGetValue("type", out var type) || !"text".Equals(type) ||
                     !block.TryGetValue("text", out var value) || !(value is string text) ||
-                    text.Length <= MaxInlineTextChars)
+                    text.Length <= limit)
                     continue;
 
                 string path;
@@ -287,7 +293,7 @@ namespace KitWright.Editor.MCP.Server
 
                 var preview = char.IsHighSurrogate(text[SpillPreviewChars - 1]) ? SpillPreviewChars - 1 : SpillPreviewChars;
                 block["text"] =
-                    $"This result is {text.Length} characters, over the {MaxInlineTextChars}-character inline limit, so all of it was written to {path}. " +
+                    $"This result is {text.Length} characters, over the {limit}-character inline limit, so all of it was written to {path}. " +
                     "Read that file with your own file tools (read_file returns only the start of a long file), " +
                     "or repeat the call with the tool's paging or max_* parameters for a smaller answer. " +
                     $"The first {preview} characters follow.\n\n" + text.Substring(0, preview);
