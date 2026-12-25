@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -66,6 +67,15 @@ namespace KitWright.Editor.Tests
                 Code("instantiate_prefab", "prefab_path", PrefabPath, "position", "over there"));
             Object.DestroyImmediate(instance);
             Assert.IsNull(GameObject.Find(Root), "A refused instantiate must not leave an instance behind.");
+        }
+
+        [Test]
+        public void InstantiateAnswersWithTheNewInstancesId()
+        {
+            var answer = Ok("instantiate_prefab", "prefab_path", PrefabPath, "name", Root);
+
+            Assert.AreSame(GameObject.Find(Root),
+                ObjectsHelper.FindObject(answer["data"]["instanceId"].ToString(), ObjectsHelper.MethodById));
         }
 
         [Test]

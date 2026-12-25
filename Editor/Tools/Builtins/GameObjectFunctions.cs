@@ -123,6 +123,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             dup.transform.SetSiblingIndex(go.transform.GetSiblingIndex() + 1);
             dup.name = string.IsNullOrEmpty(new_name) ? go.name + " (Copy)" : new_name;
+            if (PrefabUtility.IsPartOfPrefabInstance(dup))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(dup);
             Selection.activeGameObject = dup;
 
             return Response.Success($"Duplicated '{go.name}' as '{dup.name}'.",

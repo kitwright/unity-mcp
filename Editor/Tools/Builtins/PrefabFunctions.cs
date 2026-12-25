@@ -88,10 +88,13 @@ namespace KitWright.Editor.Tools.Builtins
                 instance.name = name;
 
             instance.transform.position = pos;
+            // A scripted write to an instance is only sure to survive a reload once it is recorded.
+            PrefabUtility.RecordPrefabInstancePropertyModifications(instance);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(instance.transform);
             Selection.activeGameObject = instance;
 
             return Response.Success($"Instantiated prefab '{prefab.name}' as '{instance.name}' at {instance.transform.position}",
-                new { instanceId = ObjectIdCodec.GetSerializableId(instance), name = instance.name, path = ObjectsHelper.GetGameObjectPath(instance) });
+                GameObjectSerializer.DescribeCreated(instance));
         }
 
         [Description("Unpack a prefab instance in the scene")]
