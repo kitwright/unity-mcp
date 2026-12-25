@@ -20,7 +20,7 @@ namespace KitWright.Editor.Tests
     {
         private int secret = 7;
         private static string Label { get; } = "label";
-        private void Reset() => secret = 0;
+        private void Reset() => secret++;
     }
 
     public sealed class KwHiddenMembersChild : KwHiddenMembers { }
