@@ -286,6 +286,9 @@ namespace KitWright.Editor.Tools.Builtins
                 // "Assets" is the project's default index; a name no index has reads as ready.
                 if (context.providers.Any(p => p.id == "asset") && !UnityEditor.Search.SearchService.IsIndexReady("Assets"))
                     message += " The search index may be incomplete; use find_assets.";
+                // The scene provider learns of new objects on the next editor tick, which a batch_execute has not reached.
+                if (all.Count == 0 && context.providers.Any(p => p.id == "scene"))
+                    message += " Just-made scene objects may be missing; use find_game_objects.";
                 return Response.Success(message, new { count = items.Length, results = items });
             }
         }

@@ -314,6 +314,8 @@ namespace KitWright.Editor.Tests
         {
             Assert.IsTrue(Json(UnityCliAssetFunctions.Search("t:Material", 3)).ContainsKey("success"));
             Error(UnityCliAssetFunctions.Search(" "), "INVALID_PARAM");
+            StringAssert.Contains("find_game_objects", Json(UnityCliAssetFunctions.Search("h: KwNoSuchObject_7f3a"))["message"].ToString());
+            StringAssert.DoesNotContain("find_game_objects", Json(UnityCliAssetFunctions.Search("p: KwNoSuchAsset_7f3a"))["message"].ToString());
         }
 
         // Menu items are the one source that needs no index and no scene to be caught up.
