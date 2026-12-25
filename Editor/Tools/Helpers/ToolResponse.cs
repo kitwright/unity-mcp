@@ -49,12 +49,12 @@ namespace KitWright.Editor.Tools.Helpers
         {
             try
             {
-                return JsonConvert.SerializeObject(Response.Success(message, data, hint));
+                return ServerJson.Serialize(Response.Success(message, data, hint));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool success response: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Success(message, new { serialization_error = ex.Message }));
+                return ServerJson.Serialize(Response.Success(message, new { serialization_error = ex.Message }));
             }
         }
 
@@ -62,12 +62,12 @@ namespace KitWright.Editor.Tools.Helpers
         {
             try
             {
-                return JsonConvert.SerializeObject(Response.Error(code, data, hint));
+                return ServerJson.Serialize(Response.Error(code, data, hint));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool error response: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Error(code, new { serialization_error = ex.Message }));
+                return ServerJson.Serialize(Response.Error(code, new { serialization_error = ex.Message }));
             }
         }
 

@@ -514,7 +514,7 @@ namespace KitWright.Editor.Tools.Builtins
                     systemUsedMemory = ReadCounterOrZero("Memory", "System Used Memory"),
                 };
 
-                var json = Newtonsoft.Json.JsonConvert.SerializeObject(data, Newtonsoft.Json.Formatting.Indented);
+                var json = ServerJson.Serialize(data, Newtonsoft.Json.Formatting.Indented);
                 AtomicFile.WriteAllText(path, json);
 
                 return $"Snapshot saved: {path}\nTotal Allocated: {ValueConverter.FormatBytes(data.totalAllocated)}, Mono Used: {ValueConverter.FormatBytes(data.monoUsed)}";
@@ -596,7 +596,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!System.IO.File.Exists(path))
                 return null;
             var json = System.IO.File.ReadAllText(path);
-            return Newtonsoft.Json.JsonConvert.DeserializeObject<MemorySnapshotData>(json);
+            return ServerJson.Deserialize<MemorySnapshotData>(json);
         }
 
         private static void AppendDelta(StringBuilder sb, string label, long before, long after)

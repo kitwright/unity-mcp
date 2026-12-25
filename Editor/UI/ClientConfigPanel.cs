@@ -989,7 +989,7 @@ namespace KitWright.Editor.MCP.Server
             // with the entry.
             var existing = servers[serverName] as JObject ?? FirstStaleEntryWithUrl(servers);
             RemoveOurNames(servers);
-            servers[serverName] = MergeEntry(existing, JObject.FromObject(entry));
+            servers[serverName] = MergeEntry(existing, ServerJson.ObjectFrom(entry));
 
             if (!string.IsNullOrEmpty(schemaUrl) && root["$schema"] == null)
                 root["$schema"] = schemaUrl;

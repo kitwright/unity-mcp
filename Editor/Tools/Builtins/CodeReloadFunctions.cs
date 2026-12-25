@@ -94,7 +94,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("CODE_RELOAD_FAILED", new { message = (ex.InnerException ?? ex).Message });
             }
 
-            var json = result == null ? new JObject() : JObject.FromObject(result);
+            var json = result == null ? new JObject() : ServerJson.ObjectFrom(result);
             var success = (json["Success"] ?? json["success"])?.Value<bool>() ?? true;
             return success
                 ? Response.Success((json["Message"] ?? json["message"])?.ToString() ?? "Done.", json)

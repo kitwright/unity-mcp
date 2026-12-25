@@ -63,7 +63,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TrySaveScreenshotBytes(pngBytes, outputPath, defaultBaseName, out var savedPath, out var error))
                 return ToolResultFormatter.Error(SaveErrorCode(error, "SCREENSHOT_SAVE_FAILED"), error);
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 autoFallback
                     ? $"Screenshot ({pngBytes.Length} bytes) exceeded the inline transport limit and was saved to a file instead. Read the file to view it."
                     : "Screenshot saved to file.",

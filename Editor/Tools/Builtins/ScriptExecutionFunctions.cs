@@ -182,7 +182,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             try
             {
-                var response = JObject.FromObject(result);
+                var response = ServerJson.ObjectFrom(result);
                 response[name] = value;
                 return response;
             }
@@ -343,7 +343,7 @@ namespace KitWright.Editor.Tools.Builtins
             var before = box.entries.Count;
             // lastId stays, so an id handed out before the clear is never given to a new entry.
             box.entries.Clear();
-            SessionState.SetString(HistorySessionKey, JsonConvert.SerializeObject(box));
+            SessionState.SetString(HistorySessionKey, ServerJson.Serialize(box));
             return Response.Success($"Cleared {before} history entr{(before == 1 ? "y" : "ies")}.",
                 new { cleared = before });
         }
@@ -394,7 +394,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return NewHistoryBox();
             try
             {
-                var box = JsonConvert.DeserializeObject<HistoryBox>(raw) ?? NewHistoryBox();
+                var box = ServerJson.Deserialize<HistoryBox>(raw) ?? NewHistoryBox();
                 // Entries written before ids existed all read as 0, which would make them share one id.
                 foreach (var entry in box.entries)
                     if (entry.id <= 0)
@@ -433,7 +433,7 @@ namespace KitWright.Editor.Tools.Builtins
         // An entry never changes once it is in the list, so each is serialized once.
         internal static string SerializeHistory(HistoryBox box) =>
             "{\"entries\":[" +
-            string.Join(",", box.entries.Select(entry => entry.json ?? (entry.json = JsonConvert.SerializeObject(entry)))) +
+            string.Join(",", box.entries.Select(entry => entry.json ?? (entry.json = ServerJson.Serialize(entry)))) +
             "],\"lastId\":" + box.lastId.ToString(CultureInfo.InvariantCulture) + "}";
 
         private static void AppendHistory(string code, bool success, string summary)

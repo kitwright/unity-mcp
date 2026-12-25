@@ -237,8 +237,8 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 resultToken = result == null ? null
                     : result is UnityEngine.Object unityObject
-                        ? JToken.FromObject(new { instanceId = ObjectIdCodec.GetSerializableId(unityObject), name = unityObject.name, type = unityObject.GetType().Name })
-                        : JToken.FromObject(result);
+                        ? ServerJson.TokenFrom(new { instanceId = ObjectIdCodec.GetSerializableId(unityObject), name = unityObject.name, type = unityObject.GetType().Name })
+                        : ServerJson.TokenFrom(result);
             }
             catch (Exception ex) when (ex is Newtonsoft.Json.JsonException || ex is InvalidOperationException || ex is NotSupportedException)
             {
@@ -335,7 +335,7 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
                 }
 
-                try { values[i] = supplied[i].ToObject(parameterType); }
+                try { values[i] = supplied[i].To(parameterType); }
                 catch (Exception ex)
                 {
                     error = Response.Error("INVALID_ARGUMENT", new { parameter = parameters[i].Name, expected = parameters[i].ParameterType.Name, message = ex.Message });

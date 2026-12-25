@@ -216,7 +216,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 var report = Execute(target, outputPath, scenes, buildOptions, profile);
                 var summary = report.summary;
-                snapshot = JsonConvert.SerializeObject(new
+                snapshot = ServerJson.Serialize(new
                 {
                     result = summary.result.ToString(),
                     target = target.ToString(),
@@ -231,7 +231,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (Exception ex)
             {
-                snapshot = JsonConvert.SerializeObject(new { result = "Exception", target = target.ToString(), outputPath, message = ex.Message });
+                snapshot = ServerJson.Serialize(new { result = "Exception", target = target.ToString(), outputPath, message = ex.Message });
             }
             finally
             {

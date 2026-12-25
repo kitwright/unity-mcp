@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using KitWright.Editor.Api.Models;
 using KitWright.Editor.Tools;
+using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -13,6 +14,48 @@ namespace KitWright.Editor.Tests
 {
     public sealed class FunctionInvokerTests
     {
+        // A game may set these; JsonConvert reads them even when it is given settings of its own.
+        [Test]
+        public void TheProjectsJsonDefaults_ChangeNoAnswerAndNoArgument()
+        {
+            var value = new { Name = "a", Items = new[] { 1, 2 }, Missing = (string)null };
+            string Answers() => FunctionInvoker.SerializeResult(value) + FunctionInvoker.SerializeResult("[1]") +
+                                FunctionInvoker.SerializeResult(null) + ToolResultFormatter.Success("m", value) +
+                                ToolResultFormatter.Error("CODE", value) + ServerJson.ObjectFrom(value).ToString() +
+                                string.Join(",", JArray.Parse("['x']").To<string[]>());
+
+            var before = Newtonsoft.Json.JsonConvert.DefaultSettings;
+            try
+            {
+                Newtonsoft.Json.JsonConvert.DefaultSettings = null;
+                var plain = Answers();
+
+                Newtonsoft.Json.JsonConvert.DefaultSettings = () => new Newtonsoft.Json.JsonSerializerSettings
+                {
+                    TypeNameHandling = Newtonsoft.Json.TypeNameHandling.All,
+                    ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
+                    Formatting = Newtonsoft.Json.Formatting.Indented,
+                    NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore
+                };
+
+                Assert.AreEqual(plain, Answers());
+            }
+            finally
+            {
+                Newtonsoft.Json.JsonConvert.DefaultSettings = before;
+            }
+        }
+
+        [Test]
+        public void ServerJson_ReadsBackWhatItWrites_AndRefusesTrailingText()
+        {
+            var json = ServerJson.Serialize(new[] { 1.5, 2 });
+
+            Assert.AreEqual("[1.5,2.0]", json);
+            CollectionAssert.AreEqual(new[] { 1.5, 2 }, ServerJson.Deserialize<double[]>(json));
+            Assert.Throws<Newtonsoft.Json.JsonReaderException>(() => ServerJson.Deserialize<double[]>(json + "x"));
+        }
+
         [Test]
         public void Invoke_RejectsMalformedTypedParameter()
         {

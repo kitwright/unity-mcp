@@ -111,7 +111,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (open_in_profiler)
                 opened = TryOpenSnapshotInProfiler(path, out openError);
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 "Memory snapshot captured.",
                 new
                 {
@@ -147,7 +147,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (!Directory.Exists(dir))
-                return JsonConvert.SerializeObject(Response.Success("No snapshot folder yet.", new { directory = dir, snapshots = Array.Empty<object>() }));
+                return ServerJson.Serialize(Response.Success("No snapshot folder yet.", new { directory = dir, snapshots = Array.Empty<object>() }));
 
             var snapshots = Directory.GetFiles(dir, "*.snap")
                 .Select(f => new FileInfo(f))
@@ -162,7 +162,7 @@ namespace KitWright.Editor.Tools.Builtins
                 })
                 .ToArray();
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 $"{snapshots.Length} snapshot(s) in {dir}.",
                 new { directory = dir, snapshots }));
         }
@@ -192,7 +192,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryOpenSnapshotInProfiler(path, out var error))
                 return ToolResultFormatter.Error("OPEN_IN_PROFILER_FAILED", new { path, message = error });
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 "Snapshot loaded in the Memory Profiler window.",
                 new { path, hint = "Use capture_editor_window('Memory Profiler') to inspect the analysis visually." }));
         }
@@ -243,7 +243,7 @@ namespace KitWright.Editor.Tools.Builtins
                         })
                         .ToArray();
 
-                    return JsonConvert.SerializeObject(Response.Success(
+                    return ServerJson.Serialize(Response.Success(
                         $"{top.Length} native object(s) (out of {accessor.NativeObjectCount} total in the snapshot).",
                         new { path, type_filter, objects = top }));
                 }
@@ -308,7 +308,7 @@ namespace KitWright.Editor.Tools.Builtins
                     var references = Paging.Page(all, cursor, max_results);
                     var nextCursor = Paging.Next(cursor, references.Count, all.Length);
 
-                    return JsonConvert.SerializeObject(Response.Success(
+                    return ServerJson.Serialize(Response.Success(
                         $"{all.Length} {directionNormalized} reference(s) for '{resolved.Name}'." +
                         Paging.Suffix(cursor, references.Count, all.Length),
                         new

@@ -382,7 +382,7 @@ namespace KitWright.Editor.MCP.Server
             // and writes it back to the component.
             var properties = ComponentSerializer.ReadProperties(component, out var total, maxProperties: 100);
             foreach (var property in properties)
-                sb.AppendLine(property.Name + " = " + JsonConvert.SerializeObject(property.Value));
+                sb.AppendLine(property.Name + " = " + ServerJson.Serialize(property.Value));
             if (total > properties.Count)
                 sb.AppendLine($"... ({total - properties.Count} more; use get_component_properties)");
 

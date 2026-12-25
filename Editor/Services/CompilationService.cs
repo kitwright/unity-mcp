@@ -177,7 +177,7 @@ namespace KitWright.Editor.Services
         private static void ReadSavedWarnings()
         {
             if (!string.IsNullOrEmpty(_savedWarnings))
-                LatestMessages.InsertRange(0, JsonConvert.DeserializeObject<CompilerMessage[]>(_savedWarnings));
+                LatestMessages.InsertRange(0, ServerJson.Deserialize<CompilerMessage[]>(_savedWarnings));
             _savedWarnings = null;
         }
 
@@ -236,7 +236,7 @@ namespace KitWright.Editor.Services
             {
                 waitSource = _compilationFinishedTcs;
                 ReadSavedWarnings();
-                SessionState.SetString(WarningsKey, JsonConvert.SerializeObject(
+                SessionState.SetString(WarningsKey, ServerJson.Serialize(
                     LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
             }
 

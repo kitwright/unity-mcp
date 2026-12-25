@@ -103,13 +103,13 @@ namespace KitWright.Editor.Tools.Builtins
                 path,
                 name = (string)obj["name"],
                 rootNamespace = (string)obj["rootNamespace"],
-                references = obj["references"]?.ToObject<string[]>() ?? Array.Empty<string>(),
-                includePlatforms = obj["includePlatforms"]?.ToObject<string[]>() ?? Array.Empty<string>(),
-                excludePlatforms = obj["excludePlatforms"]?.ToObject<string[]>() ?? Array.Empty<string>(),
+                references = obj["references"]?.To<string[]>() ?? Array.Empty<string>(),
+                includePlatforms = obj["includePlatforms"]?.To<string[]>() ?? Array.Empty<string>(),
+                excludePlatforms = obj["excludePlatforms"]?.To<string[]>() ?? Array.Empty<string>(),
                 allowUnsafeCode = (bool?)obj["allowUnsafeCode"] ?? false,
                 autoReferenced = (bool?)obj["autoReferenced"] ?? true,
                 noEngineReferences = (bool?)obj["noEngineReferences"] ?? false,
-                defineConstraints = obj["defineConstraints"]?.ToObject<string[]>() ?? Array.Empty<string>()
+                defineConstraints = obj["defineConstraints"]?.To<string[]>() ?? Array.Empty<string>()
             });
         }
 
@@ -223,8 +223,8 @@ namespace KitWright.Editor.Tools.Builtins
             Save(path, obj);
             return Response.Success($"Platforms updated for '{obj["name"]}'.", new
             {
-                includePlatforms = obj["includePlatforms"].ToObject<string[]>(),
-                excludePlatforms = obj["excludePlatforms"].ToObject<string[]>()
+                includePlatforms = obj["includePlatforms"].To<string[]>(),
+                excludePlatforms = obj["excludePlatforms"].To<string[]>()
             });
         }
 

@@ -411,7 +411,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryParse(settings, out var json, out var error)) return error;
 
             var inputType = PipelineType("Unity.Pipeline.Editor.Commands.ProjectSettings.RuntimePipelineSettingsInput");
-            return InvokePipeline("Set", new[] { inputType != null ? json.ToObject(inputType) : null, confirm, dry_run });
+            return InvokePipeline("Set", new[] { inputType != null ? json.To(inputType) : null, confirm, dry_run });
         }
 
         // ---- shared ----
@@ -535,7 +535,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                var result = JObject.FromObject(target.Invoke(null, args));
+                var result = ServerJson.ObjectFrom(target.Invoke(null, args));
                 var success = (result["Success"] ?? result["success"])?.Value<bool>() ?? true;
                 return success ? Response.Success("Pipeline runtime settings.", result) : Response.Error("PIPELINE_SETTINGS_FAILED", result);
             }

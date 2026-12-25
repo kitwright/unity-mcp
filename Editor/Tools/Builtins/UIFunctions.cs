@@ -700,7 +700,7 @@ namespace KitWright.Editor.Tools.Builtins
                     };
             }
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 results.Count == 0
                     ? outsideScreen
                         ? $"The point ({px:0.##}, {py:0.##}) is outside the {screenWidth}x{screenHeight} screen, so nothing can be hit there."

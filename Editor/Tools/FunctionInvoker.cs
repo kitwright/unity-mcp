@@ -155,17 +155,17 @@ namespace KitWright.Editor.Tools
         internal static string SerializeResult(object value)
         {
             if (value == null)
-                return JsonConvert.SerializeObject(Response.Success("OK"));
+                return ServerJson.Serialize(Response.Success("OK"));
             if (value is string s)
                 return WrapLegacyStringResult(s);
             try
             {
-                return JsonConvert.SerializeObject(IsEnvelopeObject(value) ? value : Response.Success("OK", value));
+                return ServerJson.Serialize(IsEnvelopeObject(value) ? value : Response.Success("OK", value));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool result: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Success(value.ToString() ?? "OK"));
+                return ServerJson.Serialize(Response.Success(value.ToString() ?? "OK"));
             }
         }
 
@@ -193,14 +193,14 @@ namespace KitWright.Editor.Tools
         internal static string WrapLegacyStringResult(string s)
         {
             if (s == null)
-                return JsonConvert.SerializeObject(Response.Success("OK"));
+                return ServerJson.Serialize(Response.Success("OK"));
             if (s.StartsWith("data:", StringComparison.Ordinal))
                 return s;
             if (IsEnvelopeJson(s))
                 return s;
             if (TryParseJsonPayload(s, out var payload))
-                return JsonConvert.SerializeObject(Response.Success("OK", payload));
-            return JsonConvert.SerializeObject(Response.Success(s));
+                return ServerJson.Serialize(Response.Success("OK", payload));
+            return ServerJson.Serialize(Response.Success(s));
         }
 
         // A legacy tool that hand-builds JSON without a `success` field would otherwise have its
@@ -541,7 +541,7 @@ namespace KitWright.Editor.Tools
                 var element = targetType.IsArray ? targetType.GetElementType() : targetType.GetGenericArguments()[0];
                 if (IsIntegralType(element))
                     RequireIntegerElements(array);
-                return array.ToObject(targetType);
+                return array.To(targetType);
             }
 
             return Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);

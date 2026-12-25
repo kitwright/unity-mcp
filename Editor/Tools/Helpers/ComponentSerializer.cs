@@ -909,7 +909,7 @@ namespace KitWright.Editor.Tools.Helpers
                 if (targetType == typeof(Quaternion)) return ToQuaternion(members);
                 if (targetType == typeof(Rect)) return ToRect(members);
             }
-            return token.ToObject(targetType);
+            return token.To(targetType);
         }
     }
 }
