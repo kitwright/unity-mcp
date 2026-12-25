@@ -792,7 +792,7 @@ namespace KitWright.Editor.MCP.Server
                 (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10 &&
                 !(recovery.TimestampUtc < request.BrokerEnqueuedAtUtc))
             {
-                summary = "'" + recovery.ToolName + "' was not re-run after the domain reload. Recorded outcome (" +
+                summary = "The domain reload came before '" + recovery.ToolName + "' could answer; this is its recorded outcome (" +
                           recovery.Status + "):\n" + recovery.Summary;
                 isError = !string.Equals(recovery.Status, MCPToolCallStatus.Success.ToString(), StringComparison.OrdinalIgnoreCase);
             }
