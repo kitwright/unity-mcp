@@ -154,8 +154,12 @@ namespace KitWright.Editor.Tools.Scripting
                 var property = open < 0 && !IsAccessor(k - 1);
                 if (At(end) == ";" && (IsAccessor(k - 1) || (IsName(At(member)) && IsType(At(member - 1)))))
                 {
-                    var returns = At(k - 1) != "set" && At(k - 1) != "init" && At(member - 1) != "void" &&
-                                  !(At(member - 1) == "Task" && !property);
+                    // Nothing to return from a setter, a void, a constructor (a modifier where a type would be) or an async Task.
+                    var type = member - 1;
+                    while (At(type - 1) == ".") type -= 2;
+                    var returns = !(At(k - 1) is "set" or "init") &&
+                                  !(At(member - 1) is "void" or "public" or "private" or "protected" or "internal") &&
+                                  !(At(member - 1) is "Task" or "ValueTask" && At(type - 1) == "async");
                     var head = "{ " + (property ? "get { " : "") + Guard + "EnterBody(); " + (returns ? "return " : "");
                     edits.Add((tokens[k].Offset, 2, head));
                     edits.Add((tokens[end].Offset + 1, 0, property ? " } }" : " }"));

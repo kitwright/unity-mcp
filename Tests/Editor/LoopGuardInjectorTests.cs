@@ -146,6 +146,9 @@ namespace KitWright.Editor.Tests
         [TestCase("int P { get { return P; } }", "int P { get {" + Body + " return P; } }")]
         [TestCase("static int R(int x) => R(x);", "static int R(int x) { " + Body + " return  R(x); }")]
         [TestCase("void R() => R();", "void R() { " + Body + "  R(); }")]
+        [TestCase("public N(int v) => V = v;", "public N(int v) { " + Body + "  V = v; }")]
+        [TestCase("Task R() => R();", "Task R() { " + Body + " return  R(); }")]
+        [TestCase("async System.Threading.Tasks.Task R() => await R();", "async System.Threading.Tasks.Task R() { " + Body + "  await R(); }")]
         [TestCase("int P => P;", "int P { get { " + Body + " return  P; } }")]
         [TestCase("f = n => f(n - 1);", "f = n => " + Deeper + "f(n - 1));")]
         public void GuardsEveryBodyThatCanRecurse(string source, string expected) =>
@@ -166,6 +169,10 @@ namespace KitWright.Editor.Tests
             {
                 ("R", "static int R(int x) { return R(x + 1) + 1; }", "return R(0);"),
                 ("R", "static int R(int x) => R(x + 1) + 1;", "return R(0);"),
+                // An expression-bodied constructor or Task method beside it must not cost the check.
+                ("R", "public int V; public Snippet() { } public Snippet(int v) => V = v; " +
+                      "static System.Threading.Tasks.Task Done() => System.Threading.Tasks.Task.CompletedTask; " +
+                      "static int R(int x) => R(new Snippet(x).V + 1) + 1;", "return R(0);"),
                 ("R", "", "int R(int x) { return R(x + 1) + 1; } return R(0);"),
                 ("a lambda in Run", "", "System.Func<int, int> f = null; f = x => f(x + 1) + 1; return f(0);"),
                 ("P", "static int P { get { return P + 1; } }", "return P;"),
