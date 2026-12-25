@@ -134,8 +134,14 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: true, totalTests: 1)));
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("running", hasFilters: true, totalTests: 0)),
                 "A filtered run reports no total until it finishes.");
-            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 0)),
-                "An unfiltered run of a project with no tests is not the caller's mistake.");
+        }
+
+        [Test]
+        public void AnUnfilteredRunThatExecutedNothingIsNotAPassEither()
+        {
+            Assert.IsTrue(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 0)));
+            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 1)));
+            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("running", hasFilters: false, totalTests: 0)));
         }
 
         // get_test_job answered "running" at once, so agents polled it about twice per run. It waits

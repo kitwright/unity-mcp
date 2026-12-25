@@ -165,9 +165,10 @@ namespace KitWright.Editor.Tools.Builtins
             // anything that only looks at resultState - a misspelt name or the wrong list separator
             // would silently test nothing at all.
             if (MatchedNothing(job))
-                return Response.Error("NO_TESTS_MATCHED", job,
-                    "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
-                    "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests shows them.");
+                return Response.Error("NO_TESTS_MATCHED", job, job.Value<bool?>("hasFilters") == true
+                    ? "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
+                      "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests shows them."
+                    : "There are no tests in this mode, so nothing ran. list_tests shows each mode's tests.");
 
             return Response.Success($"Test job {job.Value<string>("status")}.", job);
         }
@@ -343,7 +344,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
-            job.Value<bool?>("hasFilters") == true &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
 
         // Every get_test_job answer carries the job, so a long list of names is echoed by its head only.
