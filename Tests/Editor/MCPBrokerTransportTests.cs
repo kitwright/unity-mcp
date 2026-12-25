@@ -2140,10 +2140,45 @@ namespace KitWright.Editor
         private static MCPBrokerProcessManager.MCPBrokerRuntimePaths CreateBrokerPaths(string root)
         {
             var cache = Path.Combine(root, "cache");
+            SeedBrokerCache(cache);
             return new MCPBrokerProcessManager.MCPBrokerRuntimePaths(
                 Path.Combine(root, "broker.pid"),
                 cache,
                 ResolveBrokerSourcePath());
+        }
+
+        private static string s_builtBrokerCache;
+
+        // One mcs run for the whole fixture; each test still gets a cache of its own, copied from it.
+        private static void SeedBrokerCache(string cache)
+        {
+            var mono = MCPBrokerProcessManager.ResolveMono(string.Empty);
+            if (string.IsNullOrEmpty(mono))
+                return;
+
+            if (s_builtBrokerCache == null || !Directory.Exists(s_builtBrokerCache))
+            {
+                s_builtBrokerCache = CreateTempRoot();
+                MCPBrokerProcessManager.EnsureBrokerExe(new MCPBrokerProcessManager.MCPBrokerRuntimePaths(
+                    Path.Combine(s_builtBrokerCache, "broker.pid"), s_builtBrokerCache, ResolveBrokerSourcePath()), mono);
+            }
+
+            Directory.CreateDirectory(cache);
+            // A build that failed leaves nothing to copy, and the test then reports it from its own compile.
+            foreach (var name in new[] { "keepalive-broker-env.exe", "keepalive-broker.built.txt" })
+            {
+                var built = Path.Combine(s_builtBrokerCache, name);
+                if (File.Exists(built))
+                    File.Copy(built, Path.Combine(cache, name));
+            }
+        }
+
+        [OneTimeTearDown]
+        public void DeleteBuiltBroker()
+        {
+            if (s_builtBrokerCache != null)
+                DeleteTempRoot(s_builtBrokerCache);
+            s_builtBrokerCache = null;
         }
 
         // These tests read the broker source straight off disk (and via AssetDatabase) so a

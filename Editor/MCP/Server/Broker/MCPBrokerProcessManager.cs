@@ -436,7 +436,7 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        private static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono)
+        internal static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono)
         {
             try
             {
