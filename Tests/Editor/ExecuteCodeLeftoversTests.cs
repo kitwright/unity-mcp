@@ -369,6 +369,17 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual("editor", (string)answer["data"]["result"], answer.ToString());
         }
 
+        [UnityTest]
+        public IEnumerator ABareReturn_MayLeaveABodyEarly()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "var n = 1;\nif (n > 0) return;\nreturn n;", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("OK", (string)answer["data"]["result"], answer.ToString());
+        }
+
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
         {
             var start = Time.realtimeSinceStartup;

@@ -692,6 +692,9 @@ namespace KitWright.Editor.Tools.Builtins
         {
             added = new List<string>();
             var compilation = ScriptCompilerPipeline.Compile(source);
+            var returning = ReturnNothingAsNull(source, compilation.Errors);
+            if (returning != source)
+                compilation = ScriptCompilerPipeline.Compile(source = returning);
             for (var round = 0; round < MaxUsingRounds && compilation.Status == ScriptCompilationStatus.CompilationFailed; round++)
             {
                 var missing = CompileErrorHelp.MissingNamespaces(source, compilation.Errors);
@@ -726,6 +729,23 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return compilation;
+        }
+
+        // A guard clause's bare `return;` does not compile in the wrapper's Run(), which returns object.
+        private static string ReturnNothingAsNull(string source, IEnumerable<ScriptCompilationError> errors)
+        {
+            var lines = source.Split('\n');
+            foreach (var error in errors.Where(e => e.code == "CS0126").OrderByDescending(e => e.column))
+            {
+                if (error.line < 1 || error.line > lines.Length || error.column < 1 || error.column > lines[error.line - 1].Length)
+                    continue;
+                var line = lines[error.line - 1];
+                var bare = new Regex(@"\Greturn(?=\s*;)").Match(line, error.column - 1);
+                if (bare.Success)
+                    lines[error.line - 1] = line.Insert(bare.Index + bare.Length, " null");
+            }
+
+            return string.Join("\n", lines);
         }
 
         private static string AliasFor(ScriptCompilationError error, List<string> addedNamespaces)
