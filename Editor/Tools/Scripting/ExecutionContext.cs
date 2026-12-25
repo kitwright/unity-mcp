@@ -53,6 +53,8 @@ namespace KitWright.Editor.Tools.Scripting
         {
             if (obj == null) return;
             Undo.RecordObject(obj, "execute_code: modify");
+            // RecordObject dirties only when flushed, so a save in the snippet that skips clean scenes and assets would miss it.
+            EditorUtility.SetDirty(obj);
             _modified.Add(ObjectIdCodec.GetSerializableId(obj));
         }
 

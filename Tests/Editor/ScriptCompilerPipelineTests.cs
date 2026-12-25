@@ -528,6 +528,18 @@ public class CommandSyntax : IKitWrightCommand
                 Undo.FlushUndoRecordObjects();
 
                 Assert.IsFalse(scene.isDirty);
+
+                // SaveOpenScenes skips a clean scene, so what ctx records has to dirty it at once.
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Save", () =>
+                {
+                    new KitWright.Editor.Tools.Scripting.ExecutionContext().RegisterObjectModification(target);
+                    target.position = Vector3.one * 7;
+                    return UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+                });
+                Undo.FlushUndoRecordObjects();
+
+                Assert.IsFalse(scene.isDirty);
+                StringAssert.Contains("x: 7, y: 7, z: 7", System.IO.File.ReadAllText(folder + "/S.unity"));
             }
             finally
             {
