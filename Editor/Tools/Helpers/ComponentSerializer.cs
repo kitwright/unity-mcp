@@ -491,12 +491,21 @@ namespace KitWright.Editor.Tools.Helpers
                     var comp = droppedGo.GetComponent(wanted);
                     if (comp != null)
                         resolved = comp;
+                    else if (!string.IsNullOrEmpty(assetPath) && !IsA(typeof(GameObject), wanted))
+                    {
+                        // A model file's main asset is a GameObject: its mesh, clip or avatar sits under it.
+                        // Components are left out, or a child's would be taken for the field.
+                        if (!TryPickSubAsset(assetPath, subAsset,
+                                a => !(a is Component) && !(a is GameObject) && IsA(a.GetType(), wanted), true, out var part, out error))
+                            return false;
+                        resolved = part ?? resolved;
+                    }
                 }
             }
             else if (!string.IsNullOrEmpty(assetPath) && !string.IsNullOrEmpty(wanted) && !IsA(resolved.GetType(), wanted))
             {
                 // A .png's main asset is its Texture2D; a Sprite field takes the Sprite under it.
-                if (!TryPickSubAsset(assetPath, subAsset, a => IsA(a.GetType(), wanted), wanted == "Sprite", out var picked, out error))
+                if (!TryPickSubAsset(assetPath, subAsset, a => IsA(a.GetType(), wanted), true, out var picked, out error))
                     return false;
                 resolved = picked ?? resolved;
             }
@@ -518,14 +527,16 @@ namespace KitWright.Editor.Tools.Helpers
             return false;
         }
 
-        // A sliced sprite sheet holds many Sprites under one path; taking the first wrote an arbitrary
+        // A sliced sprite sheet holds many Sprites under one path (a model many meshes); taking the first wrote an arbitrary
         // frame and reported success. picked stays null when nothing matches and no name was asked for.
         internal static bool TryPickSubAsset(string assetPath, string subAsset, Func<UnityEngine.Object, bool> matches,
             bool refuseAmbiguous, out UnityEngine.Object picked, out string error)
         {
             picked = null;
             error = null;
-            var candidates = AssetDatabase.LoadAllAssetsAtPath(assetPath).Where(a => a != null && matches(a)).ToArray();
+            // "__preview__" clips are the importer's own copies, which would make every one-clip model ambiguous.
+            var candidates = AssetDatabase.LoadAllAssetsAtPath(assetPath)
+                .Where(a => a != null && !a.name.StartsWith("__preview__", StringComparison.Ordinal) && matches(a)).ToArray();
             var names = string.Join(", ", candidates.Select(a => a.name).Take(30));
 
             if (!string.IsNullOrEmpty(subAsset))
@@ -785,9 +796,11 @@ namespace KitWright.Editor.Tools.Helpers
                     // Texture2D, so a Sprite-typed field needs the sub-asset search, not a typed load.
                     var subAsset = (token as JObject)?["subAsset"]?.ToObject<string>();
                     UnityEngine.Object loaded;
-                    if (!string.IsNullOrEmpty(subAsset) || targetType == typeof(Sprite))
+                    var main = AssetDatabase.LoadMainAssetAtPath(path);
+                    if (!string.IsNullOrEmpty(subAsset) ||
+                        !typeof(Component).IsAssignableFrom(targetType) && main != null && !targetType.IsInstanceOfType(main))
                     {
-                        if (!TryPickSubAsset(path, subAsset, a => targetType.IsInstanceOfType(a), targetType == typeof(Sprite), out loaded, out var pickError))
+                        if (!TryPickSubAsset(path, subAsset, a => targetType.IsInstanceOfType(a), true, out loaded, out var pickError))
                             throw new ArgumentException(pickError);
                     }
                     else

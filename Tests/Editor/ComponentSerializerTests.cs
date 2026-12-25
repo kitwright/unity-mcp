@@ -558,6 +558,63 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class AnyObjectFixture : ScriptableObject
+        {
+            public UnityEngine.Object Asset;
+        }
+
+        [Test]
+        public void MeshFieldTakesTheMeshUnderAGameObjectAsset_AndRefusesToGuessBetweenTwo()
+        {
+            const string folderName = "__KitWrightSubAssetProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            var go = new GameObject("__KitWrightSubAssetProbe");
+            try
+            {
+                var path = folder + "/Probe.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, path);
+                AssetDatabase.AddObjectToAsset(new Mesh { name = "Lid" }, path);
+                AssetDatabase.SaveAssets();
+
+                var filter = go.AddComponent<MeshFilter>();
+                var write = JObject.Parse($@"{{""m_Mesh"": {{""assetPath"": ""{path}""}}}}");
+                var result = ComponentSerializer.WriteProperties(filter, write)[0];
+                Assert.IsTrue(result.Success, result.Error);
+                Assert.AreEqual("Lid", filter.sharedMesh.name);
+
+                var holder = ScriptableObject.CreateInstance<AnyObjectFixture>();
+                try
+                {
+                    result = ComponentSerializer.WriteProperties(holder,
+                        JObject.Parse($@"{{""Asset"": {{""assetPath"": ""{path}""}}}}"))[0];
+                    Assert.IsTrue(result.Success, result.Error);
+                    Assert.AreEqual(AssetDatabase.LoadMainAssetAtPath(path), holder.Asset);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
+
+                AssetDatabase.AddObjectToAsset(new Mesh { name = "Body" }, path);
+                AssetDatabase.SaveAssets();
+                filter.sharedMesh = null;
+
+                result = ComponentSerializer.WriteProperties(filter, write)[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("Lid", result.Error);
+                StringAssert.Contains("Body", result.Error);
+                Assert.IsNull(filter.sharedMesh);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         // WriteProperties has two callers, so the guard above only half-closed the hole: a typo on
         // an .asset still came back as success, with "asset saved" attached to a write that landed
         // nothing.
