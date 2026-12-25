@@ -547,6 +547,27 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void ObjectReference_GivenASceneObjectName_SaysHowToPassASceneObject()
+        {
+            var go = new GameObject("__KitWrightNameAsReferenceProbe");
+            try
+            {
+                var result = ComponentSerializer.WriteProperties(go.AddComponent<Camera>(),
+                    JObject.Parse(@"{""m_TargetTexture"": ""SomeSceneObject""}"))[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("fileID", result.Error);
+
+                var property = ComponentSerializer.WriteProperties(go.GetComponent<Camera>(),
+                    JObject.Parse(@"{""targetTexture"": ""SomeSceneObject""}"));
+                StringAssert.Contains("fileID", property[0].Error);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         // A .png's main asset is a Texture2D, which a Sprite field wrote as null and reported success:
         // a match run swapped a header to the right sprite and rendered a blank box.
         [Test]

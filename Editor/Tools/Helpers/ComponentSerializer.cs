@@ -531,7 +531,8 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 error = !string.IsNullOrWhiteSpace(instanceId)
                     ? $"No object with instanceId={instanceId}"
-                    : $"Could not load asset at '{assetPath}'";
+                    : $"Could not load asset at '{assetPath}'. A string is read as an asset path; " +
+                      "for a scene object pass {\"fileID\": instanceId}.";
                 return false;
             }
 
@@ -883,7 +884,8 @@ namespace KitWright.Editor.Tools.Helpers
                         loaded = AssetDatabase.LoadAssetAtPath(path, targetType)
                             ?? AssetDatabase.LoadAllAssetsAtPath(path).FirstOrDefault(a => a != null && targetType.IsInstanceOfType(a));
                     }
-                    return loaded ?? throw new ArgumentException($"No {targetType.Name} at '{path}'.");
+                    return loaded ?? throw new ArgumentException($"No {targetType.Name} at '{path}'. A string is read as an asset path; " +
+                        "for a scene object pass {\"fileID\": instanceId}.");
                 }
             }
             if (token is JObject members)
