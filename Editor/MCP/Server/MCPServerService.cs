@@ -503,7 +503,7 @@ namespace KitWright.Editor.MCP.Server
                         return;
                     }
 
-                    var notPumping = EditorNotPumpingResponse(request, editorThreadTask);
+                    var notPumping = EditorNotPumpingResponse(request, editorThreadTask, callCts.Token, ceilingCts);
                     if (notPumping != null)
                     {
                         sendResponse(notPumping);
@@ -551,10 +551,16 @@ namespace KitWright.Editor.MCP.Server
 
         // The stall watchdog's verdict is an answer, not a crash: left to the generic catch it
         // reads "-32603 Internal error: One or more errors occurred" and logs an error.
-        internal static MCPResponse EditorNotPumpingResponse(MCPRequest request, Task editorThreadTask)
+        internal static MCPResponse EditorNotPumpingResponse(MCPRequest request, Task editorThreadTask,
+            CancellationToken callToken = default, CancellationTokenSource ceiling = null)
         {
             if (editorThreadTask.Exception?.InnerException is not EditorNotPumpingException notPumping)
                 return null;
+
+            // A call waiting for the mutation gate has left the queue the watchdog drops from, so it
+            // would still run once the dialog closes. One already running is left to finish.
+            if (RequestCancellation.TryAbandon(callToken))
+                ceiling?.Cancel();
 
             return new MCPResponse
             {

@@ -296,6 +296,35 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void EditorNotPumpingResponse_DropsACallThatHasNotStartedAndLeavesARunningOne()
+        {
+            var blocked = Task.FromException<MCPResponse>(new EditorNotPumpingException("EDITOR_NOT_PUMPING: stalled"));
+            var request = new MCPRequest { Id = 7 };
+
+            using (var waiting = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            using (RequestCancellation.Register("stall", 7L, waiting, waiting.Token, ceiling.Token))
+            {
+                MCPServerService.EditorNotPumpingResponse(request, blocked, waiting.Token, ceiling);
+
+                Assert.IsTrue(ceiling.IsCancellationRequested, "the gate waiter must leave the gate queue");
+                Assert.IsFalse(RequestCancellation.TryStart(waiting.Token),
+                    "the answer says it was dropped, so a retry would apply it twice");
+            }
+
+            using (var running = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            using (RequestCancellation.Register("stall", 8L, running, running.Token, ceiling.Token))
+            {
+                Assert.IsTrue(RequestCancellation.TryStart(running.Token));
+
+                MCPServerService.EditorNotPumpingResponse(request, blocked, running.Token, ceiling);
+
+                Assert.IsFalse(ceiling.IsCancellationRequested, "a running call keeps the mutation gate");
+            }
+        }
+
+        [Test]
         public void FailBlockedCall_LeavesAFinishedCallAlone()
         {
             var tcs = new TaskCompletionSource<string>();
