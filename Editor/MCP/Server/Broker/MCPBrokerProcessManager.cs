@@ -97,8 +97,8 @@ namespace KitWright.Editor.MCP.Server
             }
 
             LastError = process.HasExited
-                ? "Broker process exited with code " + process.ExitCode + ". Its log, broker-<pin>.log, is in " +
-                  paths.CacheDirectory + "."
+                ? "Broker process exited with code " + process.ExitCode + ". See " + Path.Combine(paths.CacheDirectory,
+                    "broker-" + ProjectIdentity.PinFromProjectPath(ProjectRoot) + ".log")
                 : "Broker process started but did not pass health checks.";
             Debug.LogWarning("[KitWright MCP Server] " + LastError);
             lock (Gate)

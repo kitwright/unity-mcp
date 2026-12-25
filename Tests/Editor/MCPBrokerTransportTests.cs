@@ -616,9 +616,9 @@ namespace KitWright.Editor
                 squatter.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 var port = ((IPEndPoint)squatter.LocalEndPoint).Port;
 
-                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("exited with code"));
                 Assert.IsFalse(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths));
-                StringAssert.Contains("broker-<pin>.log", MCPBrokerProcessManager.LastError);
+                StringAssert.Contains("exited with code", MCPBrokerProcessManager.LastError);
+                StringAssert.EndsWith(".log", MCPBrokerProcessManager.LastError);
             }
             finally
             {
