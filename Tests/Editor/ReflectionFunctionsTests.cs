@@ -152,6 +152,7 @@ namespace KitWright.Editor.Tests
         {
             Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("Camera.GateFitMode", out _, out _));
             Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("UnityEngine.Camera+GateFitMode", out _, out _));
+            Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("UnityEngine.Camera.GateFitMode", out _, out _));
         }
 
         [Test]
