@@ -21,9 +21,7 @@ namespace KitWright.Editor.MCP.Server
         private readonly string _projectName;
 
         private string _cachedProjectSummary;
-        private string _cachedProjectContext;
         private DateTime _projectSummaryCachedAt = DateTime.MinValue;
-        private DateTime _projectContextCachedAt = DateTime.MinValue;
         private bool _projectSummaryDirty = true;
         private bool _disposed;
 
@@ -111,7 +109,7 @@ namespace KitWright.Editor.MCP.Server
             switch (uri)
             {
                 case "unity://project/context":
-                    return GetProjectContextCached();
+                    return BuildProjectContext();
                 case "unity://project/summary":
                     return GetProjectSummaryCached();
                 case "unity://scene/active":
@@ -197,23 +195,6 @@ namespace KitWright.Editor.MCP.Server
             lock (_lock)
             {
                 _projectSummaryDirty = true;
-            }
-        }
-
-        private string GetProjectContextCached()
-        {
-            var now = DateTime.UtcNow;
-            lock (_lock)
-            {
-                if (!string.IsNullOrEmpty(_cachedProjectContext) &&
-                    (now - _projectContextCachedAt).TotalSeconds < 1.0d)
-                {
-                    return _cachedProjectContext;
-                }
-
-                _cachedProjectContext = BuildProjectContext();
-                _projectContextCachedAt = now;
-                return _cachedProjectContext;
             }
         }
 

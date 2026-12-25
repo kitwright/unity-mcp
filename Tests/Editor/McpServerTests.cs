@@ -97,6 +97,12 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        internal static string ReadText(MCPResourceProvider provider, string uri)
+        {
+            var contents = (List<object>)provider.ReadResource(uri)["contents"];
+            return (string)((Dictionary<string, object>)contents[0])["text"];
+        }
+
         // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
         // so the resource may only show what is serialized.
         [Test]

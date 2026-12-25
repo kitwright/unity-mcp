@@ -111,6 +111,7 @@ Connection and recovery
 - `request_recompile` no longer reports success when the patch engine never saw one of the edits (a script of a `file:` package or a linked folder).
 - On Windows, an Editor that is busy with no dialog open is no longer reported as blocked by a dialog that needs you.
 - A resource read longer than 65,536 characters is cut and says so.
+- The scene, selection and project context resources show the Editor as it is when they are read. They could be one change behind, a scene that turned dirty stayed "Is Dirty: False", and the selection never counted more than 5 objects.
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.

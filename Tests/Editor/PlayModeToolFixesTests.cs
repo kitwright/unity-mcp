@@ -218,7 +218,6 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
-                builder.Dispose();
                 logs.Dispose();
             }
         }
@@ -234,16 +233,11 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("Currently compiling", builder.GetCompileErrorContext());
 
                 CompilationService.IsCompilingOverride = false;
-                typeof(EditorContextBuilder)
-                    .GetMethod("OnCompilationStateChanged", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(builder, new object[] { null });
-
                 StringAssert.DoesNotContain("Currently compiling", builder.GetCompileErrorContext());
             }
             finally
             {
                 CompilationService.IsCompilingOverride = null;
-                builder.Dispose();
             }
         }
 
