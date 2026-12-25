@@ -131,6 +131,37 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void UnsavedChanges_StagedPrefabWhoseFileIsGone_IsNotBlamedOnAWriteFailure()
+        {
+            var path = DiskFolder + "/Gone.prefab";
+            Directory.CreateDirectory(DiskFolder);
+            AssetDatabase.Refresh();
+            var source = new GameObject("Gone");
+            PrefabUtility.SaveAsPrefabAsset(source, path);
+            Object.DestroyImmediate(source);
+            var stage = PrefabStageUtility.OpenPrefab(path);
+            try
+            {
+                EditorSceneManager.MarkSceneDirty(stage.scene);
+                File.Delete(path);
+
+                var refusal = SceneFunctions.UnsavedChangesError(discardUnsaved: false, saveFirst: true, stageOnly: true);
+
+                StringAssert.Contains("file is gone", refusal);
+                StringAssert.Contains("discard_unsaved", refusal);
+            }
+            finally
+            {
+                // Unity 6000.3 logs its own NullReferenceException on closing a stage whose file is gone.
+                UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
+                stage.ClearDirtiness();
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(DiskFolder);
+                UnityEngine.TestTools.LogAssert.ignoreFailingMessages = false;
+            }
+        }
+
+        [Test]
         public void CreateNewScene_PathAlreadyOccupied_RefusesWithoutTouchingTheFile()
         {
             var before = new FileInfo(OccupiedPath);

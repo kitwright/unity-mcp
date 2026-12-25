@@ -91,6 +91,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var failed = new List<string>();
             var writeFailed = false;
+            var stageFileGone = false;
 
             // Not one of the loaded scenes, and Unity asks about it in a dialog of its own, additive opens included.
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
@@ -108,6 +109,7 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     failed.Add(stage.assetPath);
                     writeFailed = true;
+                    stageFileGone = !System.IO.File.Exists(stage.assetPath);
                 }
             }
 
@@ -137,7 +139,8 @@ namespace KitWright.Editor.Tools.Builtins
             return ToolResultFormatter.Error(saveFirst ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
             {
                 scenes = failed.ToArray(),
-                hint = saveFirst ? SaveFailedHint(writeFailed) : DirtySceneHint
+                hint = stageFileGone ? "The open prefab's file is gone, so it cannot be saved. Pass discard_unsaved=true to drop its edits."
+                    : saveFirst ? SaveFailedHint(writeFailed) : DirtySceneHint
             });
         }
 
