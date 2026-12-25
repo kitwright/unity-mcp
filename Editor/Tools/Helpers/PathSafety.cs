@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using KitWright.Editor.Services;
 
 namespace KitWright.Editor.Tools.Helpers
@@ -15,11 +16,16 @@ namespace KitWright.Editor.Tools.Helpers
 
     internal static class PathSafety
     {
+        // Linux file systems tell "Project" from "project"; Windows and a default macOS volume do not.
+        private static readonly StringComparison RootComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+
         public static bool IsInsideDirectory(string path, string directory)
         {
             var normalizedPath = Path.GetFullPath(path);
             var normalizedDirectory = EnsureTrailingSeparator(Path.GetFullPath(directory));
-            return normalizedPath.StartsWith(normalizedDirectory, StringComparison.OrdinalIgnoreCase);
+            return normalizedPath.StartsWith(normalizedDirectory, RootComparison);
         }
 
         public static string ResolveProjectPath(string path)
@@ -27,7 +33,7 @@ namespace KitWright.Editor.Tools.Helpers
             var root = Path.GetFullPath(ApplicationPaths.ProjectRoot);
             var resolved = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
 
-            if (!string.Equals(resolved, root, StringComparison.OrdinalIgnoreCase)
+            if (!string.Equals(resolved, root, RootComparison)
                 && !IsInsideDirectory(resolved, root))
                 throw new PathOutsideProjectException(
                     $"Path '{path}' resolves to '{resolved}', which escaped the project. " +

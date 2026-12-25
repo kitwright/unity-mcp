@@ -24,6 +24,16 @@ namespace KitWright.Editor.Tests
             Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveProjectPath(outside));
         }
 
+        [Test]
+        public void IsInsideDirectory_TellsCaseApartOnlyWhereTheFileSystemDoes()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "Project");
+            var sibling = Path.Combine(Path.GetTempPath(), "project", "x.cs");
+
+            Assert.AreEqual(UnityEngine.Application.platform != UnityEngine.RuntimePlatform.LinuxEditor,
+                PathSafety.IsInsideDirectory(sibling, directory));
+        }
+
         [TestCase("Assets/Foo/Bar.cs", "Assets/Foo/Bar.cs")]
         [TestCase("Assets/A/../B.cs", "Assets/B.cs")]
         [TestCase("Assets/a:/b.txt", "Assets/a:/b.txt")]
