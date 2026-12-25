@@ -88,7 +88,10 @@ namespace KitWright.Editor.Tests
                 EditorSceneManager.MarkSceneDirty(scene);
                 WriteScene(path, "AfterOutsideEdit");
 
-                StringAssert.Contains("SCENE_CHANGED_ON_DISK", OpenFileSync.Sync(out var reloaded));
+                var refusal = OpenFileSync.Sync(out var reloaded);
+                StringAssert.Contains("SCENE_CHANGED_ON_DISK", refusal);
+                // The test runner's scene is open too, and save_scene only reaches the active one.
+                StringAssert.Contains("close_scene", refusal);
 
                 Assert.IsNull(reloaded);
                 Assert.IsTrue(OpenFileSync.Blocked());
