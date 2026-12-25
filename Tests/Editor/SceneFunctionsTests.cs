@@ -32,7 +32,7 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(TestFolder, true);
         }
 
-        private const string DiskFolder = "Assets/__KitWrightDiskTests";
+        internal const string DiskFolder = "Assets/__KitWrightDiskTests";
 
         // Written by hand: NewScene cannot add beside the untitled scene a batch run starts with.
         private static void WriteScene(string path, string objectName)
@@ -44,14 +44,14 @@ namespace KitWright.Editor.Tests
                 "--- !u!4 &2\nTransform:\n  m_GameObject: {fileID: 1}\n");
         }
 
-        private static Scene OpenFromDisk(string path)
+        internal static Scene OpenFromDisk(string path)
         {
             WriteScene(path, "Before");
             AssetDatabase.ImportAsset(path);
             return EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
         }
 
-        private static void CloseAndDelete(string path)
+        internal static void CloseAndDelete(string path)
         {
             EditorSceneManager.CloseScene(SceneManager.GetSceneByPath(path), true);
             AssetDatabase.DeleteAsset(DiskFolder);

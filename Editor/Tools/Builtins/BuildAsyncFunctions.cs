@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Services;
@@ -9,6 +10,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -111,10 +113,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (!confirm)
                 return Response.Error("CONFIRM_REQUIRED", plan, "A build blocks the editor for its whole duration. Pass confirm=true to run it, or dry_run=true to only validate.");
 
-            // BuildPlayer asks about a modified stage in a dialog of its own.
-            var dirtyStage = PrefabFunctions.DirtyStageRefusal();
-            if (dirtyStage != null)
-                return dirtyStage;
+            var refusal = UnsavedBuildRefusal();
+            if (refusal != null)
+                return refusal;
 
             lock (Gate)
             {
@@ -127,6 +128,27 @@ namespace KitWright.Editor.Tools.Builtins
             EditorThreadHelper.OnNextUpdate(() => Run(buildTarget, outputPath, sceneArray, buildOptions, profile));
 
             return Response.Success("Queued the build. Poll build_status.", plan);
+        }
+
+        // BuildPlayer raises a dialog for a modified stage or scene, and reads the files from disk.
+        internal static string UnsavedBuildRefusal()
+        {
+            var refusal = PrefabFunctions.DirtyStageRefusal() ?? OpenFileSync.Sync(out _);
+            if (refusal != null)
+                return refusal;
+
+            var dirty = new List<string>();
+            for (var i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isDirty)
+                    dirty.Add(string.IsNullOrEmpty(scene.path) ? scene.name : scene.path);
+            }
+
+            return dirty.Count == 0
+                ? null
+                : ToolResultFormatter.Error("SCENE_HAS_UNSAVED_CHANGES", new { scenes = dirty },
+                    "Nothing was built. Call save_scene first.");
         }
 
         [Description("Report the current or most recent build started with build: idle, queued, building or completed. A completed " +

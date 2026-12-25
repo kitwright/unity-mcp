@@ -8,6 +8,24 @@ namespace KitWright.Editor.Tests
 {
     public sealed class BuildFunctionsTests
     {
+        [Test]
+        public void UnsavedBuildRefusal_NamesTheModifiedScene()
+        {
+            var path = SceneFunctionsTests.DiskFolder + "/Unbuilt.unity";
+            var scene = SceneFunctionsTests.OpenFromDisk(path);
+            try
+            {
+                StringAssert.DoesNotContain(path, BuildAsyncFunctions.UnsavedBuildRefusal() ?? "");
+
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+
+                var refusal = BuildAsyncFunctions.UnsavedBuildRefusal();
+                StringAssert.Contains("SCENE_HAS_UNSAVED_CHANGES", refusal);
+                StringAssert.Contains(path, refusal);
+            }
+            finally { SceneFunctionsTests.CloseAndDelete(path); }
+        }
+
         private sealed class FakeProfile : UnityEngine.ScriptableObject
         {
             public BuildTarget m_BuildTarget = BuildTarget.Android;
