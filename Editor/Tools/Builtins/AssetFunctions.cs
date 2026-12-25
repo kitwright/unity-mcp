@@ -308,7 +308,8 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string FileAsFolderError(string savePath, string extension)
         {
             var folder = (savePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
-            if (!folder.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            // An existing folder may end that way: 'Assets/Some.Unity'.
+            if (!folder.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || Directory.Exists(folder))
                 return null;
 
             var cut = folder.LastIndexOf('/') + 1;

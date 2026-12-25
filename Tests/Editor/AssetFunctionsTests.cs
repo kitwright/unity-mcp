@@ -272,6 +272,10 @@ namespace KitWright.Editor.Tests
 #endif
             StringAssert.Contains("INVALID_PATH", SceneFunctions.CreateNewScene("S", _folder + "/S.unity", additive: true));
             Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
+
+            AssetDatabase.CreateFolder(_folder, "Kw.mat");
+            StringAssert.DoesNotContain("INVALID_PATH",
+                AssetFunctions.CreateMaterial("Floor", "1,1,1,1", "Sprites/Default", _folder + "/Kw.mat"));
         }
     }
 }
