@@ -279,9 +279,14 @@ namespace KitWright.Editor.Tools.Builtins
             limit = Math.Max(1, Math.Min(limit, MaxSearchResults));
             using (var context = UnityEditor.Search.SearchService.CreateContext(query))
             {
-                var items = UnityEditor.Search.SearchService.GetItems(context, UnityEditor.Search.SearchFlags.Synchronous).Take(limit)
+                var all = UnityEditor.Search.SearchService.GetItems(context, UnityEditor.Search.SearchFlags.Synchronous);
+                var items = all.Take(limit)
                     .Select(i => new { id = i.id, label = i.GetLabel(context, true), description = i.GetDescription(context, true), provider = i.provider?.id }).ToArray();
-                return Response.Success($"{items.Length} result(s).", new { count = items.Length, results = items });
+                var message = items.Length < all.Count ? $"Showing {items.Length} of {all.Count} result(s)." : $"{items.Length} result(s).";
+                // "Assets" is the project's default index; a name no index has reads as ready.
+                if (context.providers.Any(p => p.id == "asset") && !UnityEditor.Search.SearchService.IsIndexReady("Assets"))
+                    message += " The search index may be incomplete; use find_assets.";
+                return Response.Success(message, new { count = items.Length, results = items });
             }
         }
 

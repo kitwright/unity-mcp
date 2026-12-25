@@ -315,5 +315,14 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Json(UnityCliAssetFunctions.Search("t:Material", 3)).ContainsKey("success"));
             Error(UnityCliAssetFunctions.Search(" "), "INVALID_PARAM");
         }
+
+        // Menu items are the one source that needs no index and no scene to be caught up.
+        [Test]
+        public void Search_SaysHowManyMatchedWhenTheLimitCuts()
+        {
+            var answer = Json(UnityCliAssetFunctions.Search("m: Assets", 1));
+
+            StringAssert.IsMatch(@"Showing 1 of \d+ result", (string)answer["message"]);
+        }
     }
 }
