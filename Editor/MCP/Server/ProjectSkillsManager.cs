@@ -204,19 +204,30 @@ namespace KitWright.Editor.MCP.Server
         internal static void ApplyConfiguration(string projectRoot, IEnumerable<string> selectedPlatforms)
         {
             var retired = ReadRetiredSkillIds(projectRoot);
-            var manifest = new ProjectSkillsManifest
+            var previous = LoadManifest(projectRoot);
+            var manifest = NormalizeManifest(new ProjectSkillsManifest
             {
                 platforms = selectedPlatforms?.Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new List<string>(),
-                managedFiles = LoadManifest(projectRoot).managedFiles
-            };
+                managedFiles = previous.managedFiles
+            });
 
-            ValidateInstructionFiles(projectRoot, NormalizeManifest(manifest));
+            // Only what was recorded here as on: the files of any other platform may be a teammate's.
+            var turnedOff = previous.platforms.Except(manifest.platforms, StringComparer.OrdinalIgnoreCase).ToList();
+
+            ValidateInstructionFiles(projectRoot, manifest, turnedOff);
             SaveManifest(projectRoot, manifest);
 
             var normalized = LoadManifest(projectRoot);
             normalized.retiredSkillIds = retired;
             try
             {
+                // Removals first: CLAUDE.md may be a link to AGENTS.md, and a later removal would strip the block just written.
+                foreach (var platform in turnedOff.ToList())
+                {
+                    RemovePlatform(projectRoot, normalized, platform);
+                    turnedOff.Remove(platform);
+                }
+
                 SyncCodex(projectRoot, normalized);
                 SyncClaude(projectRoot, normalized);
                 SyncCursor(projectRoot, normalized);
@@ -224,6 +235,8 @@ namespace KitWright.Editor.MCP.Server
             }
             finally
             {
+                // A platform whose removal failed stays recorded as on, so turning it off again retries.
+                normalized.platforms.AddRange(turnedOff);
                 SaveManifest(projectRoot, normalized);
             }
         }
@@ -254,7 +267,7 @@ namespace KitWright.Editor.MCP.Server
 
         // Every refusal an instructions file can raise happens here, before the manifest or any file is
         // written, so a refused configuration leaves the project as it was.
-        private static void ValidateInstructionFiles(string projectRoot, ProjectSkillsManifest manifest)
+        private static void ValidateInstructionFiles(string projectRoot, ProjectSkillsManifest manifest, ICollection<string> turnedOff)
         {
             var codexPath = GetCodexAgentsPath(projectRoot);
             var claudePath = GetClaudeInstructionsPath(projectRoot);
@@ -263,12 +276,12 @@ namespace KitWright.Editor.MCP.Server
 
             if (manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase))
                 WriteManagedBlock(codexPath, "# AGENTS.md", BuildCodexManagedBlock(projectRoot, manifest), codexLegacy, true);
-            else
+            else if (turnedOff.Contains("codex"))
                 RemoveManagedBlock(codexPath, "# AGENTS.md", codexLegacy, true);
 
             if (manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase))
                 WriteManagedBlock(claudePath, "# CLAUDE.md", BuildClaudeManagedBlock(projectRoot, manifest), claudeLegacy, true);
-            else
+            else if (turnedOff.Contains("claude"))
                 RemoveManagedBlock(claudePath, "# CLAUDE.md", claudeLegacy, true);
         }
 
@@ -387,25 +400,39 @@ namespace KitWright.Editor.MCP.Server
             return paths;
         }
 
+        private static void RemovePlatform(string projectRoot, ProjectSkillsManifest manifest, string platform)
+        {
+            switch (platform)
+            {
+                case "codex":
+                    RemoveManagedBlock(GetCodexAgentsPath(projectRoot), "# AGENTS.md", BuildLegacyCodexAgentsContent(projectRoot, manifest));
+                    DeleteManagedSkillDirectories(projectRoot, GetCodexSkillsRoot(projectRoot), manifest);
+                    break;
+                case "claude":
+                    RemoveManagedBlock(GetClaudeInstructionsPath(projectRoot), "# CLAUDE.md", BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
+                    DeleteManagedSkillDirectories(projectRoot, GetClaudeSkillsRoot(projectRoot), manifest);
+                    break;
+                case "cursor":
+                    DeleteManagedCursorRules(GetCursorRulesPath(projectRoot));
+                    break;
+                case "agents":
+                    DeleteManagedSkillDirectories(projectRoot, GetAgentsSkillsRoot(projectRoot), manifest);
+                    break;
+            }
+        }
+
         private static void SyncCodex(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase);
-            var agentsPath = GetCodexAgentsPath(projectRoot);
-            var skillsRoot = GetCodexSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                RemoveManagedBlock(agentsPath, "# AGENTS.md", BuildLegacyCodexAgentsContent(projectRoot, manifest));
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var skillsRoot = GetCodexSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
             // Manage only the delimited begin..end block; hand-authored content elsewhere in
             // AGENTS.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
-                agentsPath,
+                GetCodexAgentsPath(projectRoot),
                 "# AGENTS.md",
                 BuildCodexManagedBlock(projectRoot, manifest),
                 BuildLegacyCodexAgentsContent(projectRoot, manifest));
@@ -415,23 +442,16 @@ namespace KitWright.Editor.MCP.Server
 
         private static void SyncClaude(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase);
-            var claudePath = GetClaudeInstructionsPath(projectRoot);
-            var skillsRoot = GetClaudeSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                RemoveManagedBlock(claudePath, "# CLAUDE.md", BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var skillsRoot = GetClaudeSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
             // Manage only the delimited begin..end block; hand-authored content elsewhere in
             // CLAUDE.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
-                claudePath,
+                GetClaudeInstructionsPath(projectRoot),
                 "# CLAUDE.md",
                 BuildClaudeManagedBlock(projectRoot, manifest),
                 BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
@@ -441,30 +461,20 @@ namespace KitWright.Editor.MCP.Server
 
         private static void SyncCursor(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("cursor", StringComparer.OrdinalIgnoreCase);
-            var rulesRoot = GetCursorRulesPath(projectRoot);
-
-            if (!enabled)
-            {
-                DeleteManagedCursorRules(rulesRoot);
+            if (!manifest.platforms.Contains("cursor", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var rulesRoot = GetCursorRulesPath(projectRoot);
             Directory.CreateDirectory(rulesRoot);
             WriteManagedCursorRules(rulesRoot, manifest);
         }
 
         private static void SyncAgents(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("agents", StringComparer.OrdinalIgnoreCase);
-            var skillsRoot = GetAgentsSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains("agents", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var skillsRoot = GetAgentsSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
             WriteManagedSkillDirectories(projectRoot, skillsRoot, manifest, SkillPlatform.Agents, GetInstalledSkills());
         }
@@ -652,10 +662,10 @@ namespace KitWright.Editor.MCP.Server
                     if (keep != null && keep.Contains(relative))
                         continue;
 
-                    manifest.managedFiles.Remove(relative);
                     var full = userTookOver ? null : ResolveInside(skillsRoot, relative.Substring(prefix.Length));
                     if (full != null && File.Exists(full))
                         File.Delete(full);
+                    manifest.managedFiles.Remove(relative);
                 }
 
                 PruneEmptyDirectories(folderPath);

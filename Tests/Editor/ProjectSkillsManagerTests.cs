@@ -572,6 +572,107 @@ namespace KitWright.Editor.Tests
             Assert.Throws<DecoderFallbackException>(() => ManagedTextFile.Decode(new byte[] { 0x61, 0xFF, 0x62 }, out _, out _));
         }
 
+        // The manifest is per machine and often not committed; without it nothing is known to be turned off.
+        [Test]
+        public void ApplyConfiguration_WithoutAManifestKeepsTheOtherPlatformsFiles()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+                File.Delete(ProjectSkillsManager.GetManifestPath(projectRoot));
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "cursor" });
+
+                StringAssert.Contains(BeginMarker, File.ReadAllText(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot)));
+                Assert.IsTrue(File.Exists(ClaudeSkillPath(projectRoot, "unity-mcp-workflow")));
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        [Test]
+        public void ApplyConfiguration_TurningOffOnePlatformKeepsTheBlockOfAFileLinkedToAnother()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                var agentsPath = ProjectSkillsManager.GetCodexAgentsPath(projectRoot);
+                File.WriteAllText(agentsPath, "# Team\n");
+                if (!TryHardLink(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot), agentsPath))
+                    Assert.Ignore("This machine cannot create a hard link.");
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex", "claude" });
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex" });
+
+                StringAssert.Contains(BeginMarker, File.ReadAllText(agentsPath));
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        [Test]
+        public void ApplyConfiguration_AFailedRemovalIsRetriedOnTheNextApply()
+        {
+            var projectRoot = CreateTempProjectPath();
+            var notes = Path.Combine(
+                ProjectSkillsManager.GetClaudeSkillsRoot(projectRoot), "unity-mcp-workflow", "notes.md");
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+                File.WriteAllText(notes, "copied");
+                var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
+                manifest.managedFiles.Add(".claude/skills/unity-mcp-workflow/notes.md");
+                ProjectSkillsManager.SaveManifest(projectRoot, manifest);
+                File.SetAttributes(notes, FileAttributes.ReadOnly);
+
+                try
+                {
+                    ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+                    Assert.Ignore("This file system deletes read-only files.");
+                }
+                catch (System.UnauthorizedAccessException)
+                {
+                }
+
+                CollectionAssert.Contains(ProjectSkillsManager.LoadManifest(projectRoot).platforms, "claude");
+
+                File.SetAttributes(notes, FileAttributes.Normal);
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+
+                Assert.IsFalse(File.Exists(notes));
+                CollectionAssert.IsEmpty(ProjectSkillsManager.LoadManifest(projectRoot).platforms);
+            }
+            finally
+            {
+                if (File.Exists(notes))
+                    File.SetAttributes(notes, FileAttributes.Normal);
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        private static bool TryHardLink(string link, string target)
+        {
+            var windows = Path.DirectorySeparatorChar == '\\';
+            var start = new System.Diagnostics.ProcessStartInfo(
+                windows ? "cmd.exe" : "ln",
+                windows ? $"/c mklink /H \"{link}\" \"{target}\"" : $"\"{target}\" \"{link}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using (var process = System.Diagnostics.Process.Start(start))
+                return process.WaitForExit(10000) && process.ExitCode == 0 && File.Exists(link);
+        }
+
         [Test]
         public void ApplyConfiguration_IgnoresProseThatMentionsTheMarkers()
         {
