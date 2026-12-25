@@ -254,6 +254,7 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefab(go.name, longPath)));
                 StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefabVariant(source, longPath)));
                 StringAssert.Contains("250", SceneFunctions.CreateNewScene(new string('d', 260), _folder + "/", additive: true));
+                StringAssert.Contains("250", SceneFunctions.SaveScene($"{_folder}/{new string('d', 260)}.unity"));
             }
             finally
             {

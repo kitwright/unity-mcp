@@ -24,6 +24,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var scene = EditorSceneManager.GetActiveScene();
 
+            var tooLong = AssetFunctions.LongNameError(path);
+            if (tooLong != null)
+                return tooLong;
+
             if (string.IsNullOrEmpty(path) && string.IsNullOrEmpty(scene.path))
                 return ToolResultFormatter.Error("SCENE_HAS_NO_PATH", new
                 {
