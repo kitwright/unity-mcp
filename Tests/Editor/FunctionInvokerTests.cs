@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using KitWright.Editor.Api.Models;
 using KitWright.Editor.Tools;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -217,6 +218,17 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual(image, FunctionInvoker.WrapLegacyStringResult(image));
             Assert.AreEqual(envelope, FunctionInvoker.WrapLegacyStringResult(envelope));
+        }
+
+        [Test]
+        public void WrapLegacyStringResult_SendsTheMessageWithLfAndDataAsItIs()
+        {
+            var listing = JObject.Parse(FunctionInvoker.WrapLegacyStringResult("a\r\nb"));
+            var read = JObject.Parse(FunctionInvoker.SerializeResult(
+                KitWright.Editor.Tools.Helpers.Response.Success("ok", new { content = "a\r\nb" })));
+
+            Assert.AreEqual("a\nb", (string)listing["message"]);
+            Assert.AreEqual("a\r\nb", (string)read["data"]["content"]);
         }
 
         [Test]

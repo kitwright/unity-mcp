@@ -17,6 +17,8 @@ namespace KitWright.Editor.Tools.Helpers
     {
         public static object Success(string message, object data = null, string hint = null)
         {
+            // AppendLine writes CRLF on Windows: a token per line. Only the prose; data goes out as it is.
+            message = message?.Replace("\r\n", "\n");
             if (data != null && !string.IsNullOrEmpty(hint))
                 return new { success = true, message, data, hint };
             if (data != null)
