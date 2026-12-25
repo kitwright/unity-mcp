@@ -464,7 +464,9 @@ namespace KitWright.Editor.Tools.Helpers
                         {
                             if (!p.isArray && value is JObject members)
                                 return TryWriteMembers(p, members, out error);
-                            error = p.isArray ? "Expected a JSON array." : $"'{p.type}' takes a JSON object of its fields.";
+                            error = p.isArray ? "Expected a JSON array."
+                                : p.type == "MinMaxCurve" ? "'MinMaxCurve' takes a JSON object; a constant is {\"minMaxState\":0,\"scalar\":2}."
+                                : $"'{p.type}' takes a JSON object of its fields.";
                             return false;
                         }
                         error = $"Unsupported property type {p.propertyType}";

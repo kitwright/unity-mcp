@@ -548,6 +548,23 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void MinMaxCurveGivenANumber_ShowsTheConstantShape()
+        {
+            var go = new GameObject("__KitWrightCurveProbe", typeof(ParticleSystem));
+            try
+            {
+                var result = ComponentSerializer.WriteProperties(go.GetComponent<ParticleSystem>(),
+                    JObject.Parse(@"{""InitialModule.startSpeed"": 2}"))[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("scalar", result.Error);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void ObjectReference_GivenASceneObjectName_SaysHowToPassASceneObject()
         {
             var go = new GameObject("__KitWrightNameAsReferenceProbe");
