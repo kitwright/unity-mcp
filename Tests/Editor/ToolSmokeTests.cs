@@ -257,7 +257,10 @@ namespace KitWright.Editor.Tests
                 while (!defaultTask.IsCompleted)
                     yield return null;
                 if (UnityEngine.Application.isBatchMode)
+                {
                     Assert.AreEqual("manual_scan", GetProperty<string>(GetProperty<object>(defaultTask.Result, "data"), "reverse_scan_method"));
+                    Assert.Greater(GetProperty<int>(GetProperty<object>(defaultTask.Result, "data"), "scanned"), 0, "the scan had no time left");
+                }
 
                 var limitedTask = ReferenceFunctions.FindReferences(
                     materialPath,

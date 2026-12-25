@@ -754,7 +754,8 @@ namespace KitWright.Editor.Tools.Builtins
         private static string ReturnNothingAsNull(string source, IEnumerable<ScriptCompilationError> errors)
         {
             var lines = source.Split('\n');
-            foreach (var error in errors.Where(e => e.code == "CS0126").OrderByDescending(e => e.column))
+            // Only where object is wanted: in an int function the added null would replace the error with a wrong one.
+            foreach (var error in errors.Where(e => e.code == "CS0126" && e.text.Contains("object'")).OrderByDescending(e => e.column))
             {
                 if (error.line < 1 || error.line > lines.Length || error.column < 1 || error.column > lines[error.line - 1].Length)
                     continue;
