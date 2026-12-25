@@ -1,6 +1,8 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System.Reflection;
 using KitWright.Editor.Api.Models;
@@ -13,6 +15,12 @@ namespace KitWright.Editor.Tools
     /// </summary>
     internal static class ToolSchemaBuilder
     {
+        // Model APIs refuse a whole request, every other tool with it, over one property key outside this.
+        private static readonly Regex PropertyKey = new Regex(@"^[a-zA-Z0-9_.-]{1,64}\z");
+
+        // The list is rebuilt on every tools/list; a reload is what can change the answer.
+        private static readonly HashSet<string> Warned = new HashSet<string>();
+
         public static List<ToolDefinition> BuildAll()
         {
             var definitions = new List<ToolDefinition>();
@@ -44,6 +52,15 @@ namespace KitWright.Editor.Tools
         {
             var description = GetMethodDescription(method);
             var parameters = BuildParametersSchema(method);
+
+            var illegal = parameters.properties.Keys.FirstOrDefault(key => !PropertyKey.IsMatch(key));
+            if (illegal != null)
+            {
+                if (Warned.Add(functionName))
+                    UnityEngine.Debug.LogWarning($"[KitWright] Tool '{functionName}' is not listed: its parameter '{illegal}' " +
+                                                 "must be at most 64 characters of a-z, A-Z, 0-9, '_', '.' or '-'. Rename it.");
+                return null;
+            }
 
             return new ToolDefinition
             {
