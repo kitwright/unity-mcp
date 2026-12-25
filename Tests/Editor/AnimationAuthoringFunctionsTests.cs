@@ -189,8 +189,9 @@ namespace KitWright.Editor.Tests
                 "A refused call must not leave a transition on the source state.");
 
             // Malformed JSON has to behave the same way.
-            StringAssert.Contains("INVALID_CONDITIONS_JSON",
-                AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", "not json"));
+            var notJson = AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", "not json");
+            StringAssert.Contains("INVALID_CONDITIONS_JSON", notJson);
+            StringAssert.Contains("threshold", notJson, "The refusal shows the shape conditions take.");
             Assert.IsEmpty(FindState(StateMachine(), "Idle").transitions);
         }
 

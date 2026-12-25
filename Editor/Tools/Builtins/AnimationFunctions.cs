@@ -530,7 +530,8 @@ namespace KitWright.Editor.Tools.Builtins
             try { parsed = JsonParse.Array(conditions); }
             catch (Exception ex)
             {
-                error = ToolResultFormatter.Error("INVALID_CONDITIONS_JSON", new { message = ex.Message });
+                error = ToolResultFormatter.Error("INVALID_CONDITIONS_JSON", new { message = ex.Message },
+                    "conditions is a JSON array such as [{\"parameter\":\"Speed\",\"mode\":\"Greater\",\"threshold\":0.1}].");
                 return false;
             }
 
