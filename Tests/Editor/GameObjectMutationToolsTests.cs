@@ -69,6 +69,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetActiveSaysWhenAParentStillHidesTheObject()
+        {
+            var parent = new GameObject(Orphan);
+            subject.transform.SetParent(parent.transform);
+            parent.SetActive(false);
+
+            var answer = Ok("set_active", "target", KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(subject), "active", "true", "find_method", "by_id");
+
+            StringAssert.Contains("inactive in the hierarchy", answer.ToString());
+        }
+
+        [Test]
         public void SetActiveTurnsTheObjectOffAndBackOn()
         {
             Ok("set_active", "target", Subject, "active", "false");

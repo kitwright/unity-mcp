@@ -398,8 +398,11 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(go, $"Set active {go.name}");
             go.SetActive(active);
-            return Response.Success($"Set '{go.name}' active = {active}.",
-                new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf });
+            var note = active && !go.activeInHierarchy && go.scene.IsValid()
+                ? " It is still inactive in the hierarchy because a parent is inactive; activate the parent too."
+                : string.Empty;
+            return Response.Success($"Set '{go.name}' active = {active}.{note}",
+                new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf, activeInHierarchy = go.activeInHierarchy });
         }
 
         [Description("Find GameObjects by id, name, path, tag, layer or component. A cut page reports next_cursor.")]
