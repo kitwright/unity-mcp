@@ -1,12 +1,41 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System;
+using System.Reflection;
 using KitWright.Editor.Tools.Builtins;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
     public sealed class PackageFunctionsTests
     {
+        [Test]
+        public void AResolveThatChangesNothingDoesNotStayInProgress()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var type = typeof(PackageFunctions);
+            var fields = new[] { "lastRequest", "lastRequestWhat", "resolveRequestedUtc", "resolveCompletedUtc" };
+            var backup = Array.ConvertAll(fields, name => type.GetField(name, hidden).GetValue(null));
+
+            try
+            {
+                type.GetField("lastRequest", hidden).SetValue(null, null);
+                type.GetField("lastRequestWhat", hidden).SetValue(null, "resolve");
+                type.GetField("resolveRequestedUtc", hidden).SetValue(null, (DateTime?)DateTime.UtcNow.AddMinutes(-3));
+                type.GetField("resolveCompletedUtc", hidden).SetValue(null, null);
+
+                var response = JObject.FromObject(PackageFunctions.PackageStatus());
+
+                Assert.AreEqual("no_change_seen", (string)response["data"]["status"], response.ToString());
+            }
+            finally
+            {
+                for (var i = 0; i < fields.Length; i++)
+                    type.GetField(fields[i], hidden).SetValue(null, backup[i]);
+            }
+        }
+
         [Test]
         public void ARegistryIdIsNotARemoteSource()
         {

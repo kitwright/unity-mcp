@@ -128,10 +128,18 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (lastRequest == null && lastRequestWhat == "resolve" && resolveRequestedUtc != null)
             {
-                var done = resolveCompletedUtc != null;
-                return Response.Success($"The last package request (resolve) is {(done ? "completed" : "in_progress")}.", new
+                // registeredPackages only fires when the package set changes: a resolve that changed
+                // nothing, or failed, never raises it.
+                var state = resolveCompletedUtc != null ? "completed"
+                    : DateTime.UtcNow - resolveRequestedUtc.Value < TimeSpan.FromMinutes(2) ? "in_progress"
+                    : "no_change_seen";
+                var message = state == "no_change_seen"
+                    ? "No package change seen 2 minutes after the resolve: nothing needed changing, it failed, " +
+                      "or a slow download is still running. Check get_console_logs and list_packages before polling again."
+                    : $"The last package request (resolve) is {state}.";
+                return Response.Success(message, new
                 {
-                    status = done ? "completed" : "in_progress",
+                    status = state,
                     request = "resolve",
                     requestedUtc = resolveRequestedUtc.Value.ToString("o"),
                     completedUtc = resolveCompletedUtc?.ToString("o")
