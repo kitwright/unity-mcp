@@ -213,6 +213,9 @@ namespace KitWright.Editor.MCP.Server
                 if (prop.Value.@enum != null && prop.Value.@enum.Count > 0)
                     propertySchema["enum"] = prop.Value.@enum;
 
+                if (prop.Value.type == "array")
+                    propertySchema["items"] = ConvertItems(prop.Value.items);
+
                 properties[prop.Key] = propertySchema;
             }
 
@@ -225,6 +228,17 @@ namespace KitWright.Editor.MCP.Server
             if (parameters.required != null && parameters.required.Count > 0)
                 schema["required"] = parameters.required;
 
+            return schema;
+        }
+
+        // A hand-registered tool names no element type, and its handler is given strings.
+        private static Dictionary<string, object> ConvertItems(KitWright.Editor.Api.Models.ToolPropertyDef items)
+        {
+            var schema = new Dictionary<string, object> { ["type"] = items?.type ?? "string" };
+            if (items?.@enum != null)
+                schema["enum"] = items.@enum;
+            if (items?.type == "array")
+                schema["items"] = ConvertItems(items.items);
             return schema;
         }
     }

@@ -41,6 +41,38 @@ namespace KitWright.Editor.Tests
                    hint is bool value && value;
         }
 
+        private enum Shade { Light, Dark }
+
+        private static void ShapesProbe(string[] names, List<int> counts, Shade[] shades, Shade? shade = null) { }
+
+        // Some clients refuse the whole list over one array without `items`, and an optional enum
+        // without its values left the agent to guess them.
+        [Test]
+        public void ArraysNameTheirElementsAndNullableEnumsTheirValues()
+        {
+            var method = typeof(MCPToolExporterTests).GetMethod(nameof(ShapesProbe),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var properties = ToolSchemaBuilder.BuildFromMethod("shapes_probe", method).parameters.properties;
+
+            Assert.AreEqual("string", properties["names"].items.type);
+            Assert.AreEqual("integer", properties["counts"].items.type);
+            CollectionAssert.AreEqual(new[] { "Light", "Dark" }, properties["shades"].items.@enum);
+            CollectionAssert.AreEqual(new[] { "Light", "Dark" }, properties["shade"].@enum);
+
+            var name = "kw_array_probe_" + System.Guid.NewGuid().ToString("N");
+            var definition = new KitWright.Editor.Api.Models.ToolDefinition { name = name, description = "Probe." };
+            definition.parameters = new KitWright.Editor.Api.Models.ToolParametersDef();
+            definition.parameters.properties["names"] = new KitWright.Editor.Api.Models.ToolPropertyDef { type = "array" };
+            ToolRegistry.Register(name, definition, _ => string.Empty);
+            try
+            {
+                var schema = (Dictionary<string, object>)Tool(name)["inputSchema"];
+                var exported = (Dictionary<string, object>)((Dictionary<string, object>)schema["properties"])["names"];
+                Assert.AreEqual("string", ((Dictionary<string, object>)exported["items"])["type"]);
+            }
+            finally { ToolRegistry.Unregister(name); }
+        }
+
         [Test]
         public void CompactDescriptionsDoNotStopAtAnAbbreviation()
         {
