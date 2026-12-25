@@ -175,6 +175,34 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExecuteCodeFile_RunsAnEntryThatOnlyCompilesUnguarded()
+        {
+            var file = Folder + "/Pattern.cs";
+            File.WriteAllText(file, "public static class ParityPattern { public static int Go() { object o = 1; var t = 0; while (o is int n) { t += n; o = null; } return t; } }");
+
+            var run = Success(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityPattern.Go").Result);
+            Assert.AreEqual(1, (int)run["data"]["result"]);
+            StringAssert.Contains("unguarded", run.Value<string>("message"));
+        }
+
+        // A cancelled call is what a loop check can be made to throw on without waiting out its budget.
+        [Test]
+        public void ExecuteCodeFile_EntryLoopsAreGuarded()
+        {
+            var file = Folder + "/Loop.cs";
+            File.WriteAllText(file, "public static class ParityLoop { public static int Go() { int i = 0; while (i < 100000) i++; return i; } }");
+
+            using (var cancelled = new System.Threading.CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                using (KitWright.Editor.MCP.Server.RequestCancellation.Enter(cancelled.Token))
+                    Error(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityLoop.Go").Result, "RUN_FAILED");
+            }
+
+            Success(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityLoop.Go").Result);
+        }
+
+        [Test]
         public void ExecuteCodeFile_ReportsEntryWarningsOnTheFileLine_PastItsDefines()
         {
             var file = Folder + "/Warn.cs";

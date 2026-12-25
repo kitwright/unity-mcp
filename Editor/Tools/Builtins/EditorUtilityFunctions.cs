@@ -134,7 +134,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static async Task<object> ExecuteCodeFile(
             [ToolParam("Path of the .cs file, relative to the project root or absolute inside it")] string file_path,
             [ToolParam("Same as execute_code's safety_checks. If omitted, the MCP Settings window default is used. Ignored with entry.", Required = false)] bool? safety_checks = null,
-            [ToolParam("Same as execute_code's timeout_seconds (up to 1680): raises the call ceiling and the snippet's loop budget. 0 (default) keeps both. With entry, how long its task may run (default 30).", Required = false)] int timeout_seconds = 0,
+            [ToolParam("Same as execute_code's timeout_seconds (up to 1680): raises the call ceiling and the snippet's loop budget. 0 (default) keeps both. With entry, how long its task may run and the time budget for its loops (default 30).", Required = false)] int timeout_seconds = 0,
             [ToolParam("Static method to call: Namespace.Type.Method, Type.Method or Method. Omit to run the file as an execute_code snippet.", Required = false)] string entry = null,
             [ToolParam("JSON array of arguments for entry", Required = false)] string args = null,
             [ToolParam("JSON array of extra #define symbols, for entry", Required = false)] string defines = null,
@@ -158,12 +158,22 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static async Task<object> RunEntry(string path, string entry, string args, string defines, bool dryRun, int timeoutMs)
         {
+            var cancellation = MCP.Server.RequestCancellation.EntryToken;
             var defineList = Defines(defines).ToList();
             var source = string.Concat(defineList.Select(d => "#define " + d + "\n")) + File.ReadAllText(path);
             if (ExecuteCodeSafetyPolicy.TryFindViolation(source, true, out var pattern, out var reason, out var alternative))
                 return Response.Error("SAFETY_CHECK_BLOCKED", new { pattern, reason, alternative });
 
-            var compilation = ScriptCompilerPipeline.Compile(source);
+            var compilation = ScriptCompilerPipeline.Compile(LoopGuardInjector.Inject(source));
+            // Check(...) hides from C# what a condition assigns and that a loop never ends, so a valid file can fail only when guarded.
+            // shortcut: such a file runs with no loop guard at all; a guard that keeps the compiler's analysis would lift this.
+            var unguarded = "";
+            if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
+            {
+                compilation = ScriptCompilerPipeline.Compile(source);
+                unguarded = " Its loops are unguarded, as the file does not compile with the loop check: one that never exits freezes the Editor.";
+            }
+
             if (compilation.Status != ScriptCompilationStatus.Success || compilation.Assembly == null)
                 return Response.Error("COMPILATION_FAILED", new { compiler = compilation.CompilerName, errors = compilation.Errors.Select(e => e.ToString()).ToArray(), message = compilation.Message });
 
@@ -175,33 +185,42 @@ namespace KitWright.Editor.Tools.Builtins
                 return entryError;
 
             if (dryRun)
-                return Response.Success("Compiled; nothing was run.", new { entry = method.DeclaringType.FullName + "." + method.Name, dry_run = true });
+                return Response.Success("Compiled; nothing was run." + unguarded, new { entry = method.DeclaringType.FullName + "." + method.Name, dry_run = true });
 
             if (!TryArguments(method, args, out var values, out var argError))
                 return argError;
 
             object result;
+            // Armed across the await too: a loop after the first await runs on the main thread just the same.
+            LoopBudgetGuard.Begin(ScriptExecutionFunctions.LoopBudgetFor(timeoutMs / 1000), cancellation);
             try
             {
-                result = method.Invoke(null, values);
-            }
-            catch (TargetInvocationException ex)
-            {
-                return RunFailed(ex.InnerException ?? ex);
-            }
+                try
+                {
+                    result = method.Invoke(null, values);
+                }
+                catch (TargetInvocationException ex)
+                {
+                    return RunFailed(ex.InnerException ?? ex);
+                }
 
-            if (result is Task task)
-            {
-                var finished = await Task.WhenAny(task, Task.Delay(Math.Max(1000, timeoutMs)));
-                if (finished != task)
-                    return Response.Error("RUN_TIMEOUT", new { timeout_ms = timeoutMs }, "The entry's task is still running detached.");
-                // A faulted non-generic Task has no Result to throw from, so it would otherwise read as a success.
-                if (task.IsFaulted)
-                    return RunFailed(task.Exception.GetBaseException());
-                if (task.IsCanceled)
-                    return RunFailed(new TaskCanceledException(task));
+                if (result is Task task)
+                {
+                    var finished = await Task.WhenAny(task, Task.Delay(Math.Max(1000, timeoutMs)));
+                    if (finished != task)
+                        return Response.Error("RUN_TIMEOUT", new { timeout_ms = timeoutMs }, "The entry's task is still running detached.");
+                    // A faulted non-generic Task has no Result to throw from, so it would otherwise read as a success.
+                    if (task.IsFaulted)
+                        return RunFailed(task.Exception.GetBaseException());
+                    if (task.IsCanceled)
+                        return RunFailed(new TaskCanceledException(task));
 
-                result = task.GetType().IsGenericType ? task.GetType().GetProperty("Result")?.GetValue(task) : null;
+                    result = task.GetType().IsGenericType ? task.GetType().GetProperty("Result")?.GetValue(task) : null;
+                }
+            }
+            finally
+            {
+                LoopBudgetGuard.End();
             }
 
             JToken resultToken;
@@ -218,7 +237,7 @@ namespace KitWright.Editor.Tools.Builtins
                     "The entry ran, but its return value could not be turned into JSON. Return a string or a plain object.");
             }
 
-            var ran = $"Ran {method.DeclaringType.Name}.{method.Name}.";
+            var ran = $"Ran {method.DeclaringType.Name}.{method.Name}." + unguarded;
             var warnings = compilation.Warnings
                 .Select(w => new ScriptCompilationError { line = w.line - defineList.Count, column = w.column, text = w.text, code = w.code })
                 .Where(w => w.line >= 1)
