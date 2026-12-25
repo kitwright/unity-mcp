@@ -153,6 +153,21 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("SCENE_EXISTS", SceneFunctions.CreateNewScene("Occupied", TestFolder).ToString());
         }
 
+        [TestCase("a?b", "Assets/")]
+        [TestCase("", "Assets/")]
+        [TestCase("KwNever", "Temp/__KitWrightSceneTests")]
+        [TestCase("KwNever", "Assets/../Temp")]
+        public void CreateNewScene_APathThatCannotBeSaved_LeavesTheOpenSceneAlone(string name, string folder)
+        {
+            var open = SceneManager.GetActiveScene();
+
+            // save_first=false: without the fix an unsaved scene stops the call before it is replaced.
+            var result = SceneFunctions.CreateNewScene(name, folder, save_first: false);
+
+            StringAssert.Contains("INVALID_PATH", result);
+            Assert.AreEqual(open, SceneManager.GetActiveScene());
+        }
+
         // OpenScene throws on such a file, after the open scenes were saved or lost their unsaved changes.
         [Test]
         public void OpenScene_OfAFileThatIsNoSceneIsRefusedFirst()

@@ -249,6 +249,9 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Closed scene: {scene}";
         }
 
+        // Spelled out: Path.GetInvalidFileNameChars holds little more than '/' outside Windows.
+        private static readonly char[] NotInASceneName = { '<', '>', ':', '"', '/', '\\', '|', '?', '*' };
+
         [Description("Create a new scene and save it. template 'default' adds a Main Camera and a Directional Light, 'empty' adds nothing. " +
                      "Modified scenes are saved first by default; pass discard_unsaved to drop them instead, or save_first=false to fail rather than write. " +
                      "additive opens it next to the open scenes, replacing nothing, so it skips that check.")]
@@ -269,7 +272,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return asFolder;
 
             var fullPath = System.IO.Path.Combine(save_path, name + ".unity").Replace('\\', '/');
-            PathSafety.ResolveProjectPath(fullPath);
+            var resolved = PathSafety.ResolveProjectPath(fullPath);
             var tooLong = AssetFunctions.LongNameError(fullPath);
             if (tooLong != null)
                 return tooLong;
@@ -280,6 +283,14 @@ namespace KitWright.Editor.Tools.Builtins
             if (System.IO.File.Exists(fullPath))
                 return ToolResultFormatter.Error("SCENE_EXISTS", new { path = fullPath },
                     "create_new_scene never overwrites. Open it with open_scene, or pick another name.");
+
+            // NewScene replaces the open scene, so a SaveScene that is bound to fail must be caught here.
+            var root = ApplicationPaths.ProjectRoot;
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(NotInASceneName) >= 0 ||
+                !(PathSafety.IsInsideDirectory(resolved, System.IO.Path.Combine(root, "Assets")) ||
+                  PathSafety.IsInsideDirectory(resolved, System.IO.Path.Combine(root, "Packages"))))
+                return ToolResultFormatter.Error("INVALID_PATH", new { path = fullPath },
+                    "The scene goes under Assets/ or Packages/, and its name is a plain file name without < > : \" / \\ | ? *");
 
             var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
             // Before the unsaved check, which may already have dropped changes.
