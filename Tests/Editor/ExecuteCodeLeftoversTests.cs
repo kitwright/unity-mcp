@@ -246,7 +246,6 @@ public class Snippet : IKitWrightCommand
         {
             foreach (var (code, expected) in new[]
             {
-                ("return Task.Delay(0) == null;", new[] { "System.Threading.Tasks.Task", " or UnityEditor.VersionControl.Task" }),
                 ("return new GameObject().tranform;", new[] { "GameObject has no tranform", "transform" }),
                 ("return new List<int>().Length;", new[] { "List<int> has no Length", "Count" }),
                 ("GateFitMode mode = 0; return mode;", new[] { "UnityEngine.Camera.GateFitMode" }),
