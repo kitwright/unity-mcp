@@ -710,7 +710,7 @@ namespace KitWright.Editor.MCP.Server
 
         private string BuildToolExposureSetting()
         {
-            var parts = new List<string> { _settings.MCPToolExportProfile ?? string.Empty };
+            var parts = new List<string> { _settings.MCPToolExportProfile ?? string.Empty, _settings.MCPCompactSchemaEnabled ? "compact" : "full-schema" };
             foreach (var profile in MCPToolExportPolicy.AllProfiles)
             {
                 var configured = _settings.IsProfileConfigured(profile);
