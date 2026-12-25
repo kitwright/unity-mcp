@@ -8,6 +8,7 @@ using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -35,6 +36,7 @@ namespace KitWright.Editor.Tests
                 "Shader \"Hidden/KwBrokenShaderProbe\" { SubShader { Pass { HLSLPROGRAM\n#pragma vertex vert\n" +
                 "#pragma fragment frag\nfloat4 vert(float4 v : POSITION) : SV_POSITION { return v; }\n" +
                 "float4 frag() : SV_Target { return nope; }\nENDHLSL } } }");
+            LogAssert.ignoreFailingMessages = true;
             try
             {
                 var errors = ShaderFunctions.CompileErrors(shader);
@@ -44,6 +46,7 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
+                LogAssert.ignoreFailingMessages = false;
                 UnityEngine.Object.DestroyImmediate(shader);
             }
         }

@@ -178,6 +178,7 @@ namespace KitWright.Editor.Tests
         // A real player build blocks the editor for a minute or more, so it only runs when asked for by name.
         [UnityTest]
         [Explicit("Builds a Windows player")]
+        [Timeout(660000)]
         public IEnumerator Build_RunsAStandalonePlayerBuildToCompletion()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor ||

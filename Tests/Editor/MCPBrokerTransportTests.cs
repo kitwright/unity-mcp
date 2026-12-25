@@ -2117,8 +2117,12 @@ namespace KitWright.Editor
 
         private static void DeleteTempRoot(string path)
         {
-            if (Directory.Exists(path))
-                Directory.Delete(path, true);
+            // On a busy machine Windows keeps the files of a broker that was just killed locked for a moment.
+            for (var attempt = 0; Directory.Exists(path); attempt++)
+            {
+                try { Directory.Delete(path, true); }
+                catch (Exception e) when (attempt < 50 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(100); }
+            }
         }
 
         [Test]

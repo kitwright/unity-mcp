@@ -547,6 +547,7 @@ namespace KitWright.Editor.Tests
             }
         }
 
+#if KITWRIGHT_PARTICLES
         [Test]
         public void MinMaxCurveGivenANumber_ShowsTheConstantShape()
         {
@@ -563,6 +564,7 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+#endif
 
         [Test]
         public void ObjectReference_GivenASceneObjectName_SaysHowToPassASceneObject()

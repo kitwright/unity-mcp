@@ -178,7 +178,7 @@ namespace KitWright.Editor.Tests
         public void ExecuteCodeFile_RunsAnEntryThatOnlyCompilesUnguarded()
         {
             var file = Folder + "/Pattern.cs";
-            File.WriteAllText(file, "public static class ParityPattern { public static int Go() { object o = 1; var t = 0; while (o is int n) { t += n; o = null; } return t; } }");
+            File.WriteAllText(file, "public static class ParityPattern { public static int Go() { var t = 0; for (; true;) if (++t == 1) return t; } }");
 
             var run = Success(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityPattern.Go").Result);
             Assert.AreEqual(1, (int)run["data"]["result"]);
