@@ -6,6 +6,7 @@ using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -30,7 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
             // which is why the transport's project pin is a hash of the path rather than the name.
             var projectPath = ApplicationPaths.ProjectRoot.Replace('\\', '/');
 
-            return Response.Success("Editor state", new
+            var state = JObject.FromObject(new
             {
                 projectName = Application.productName,
                 projectPath,
@@ -44,6 +45,11 @@ namespace KitWright.Editor.Tools.Builtins
                 timeScale = Time.timeScale,
                 unityVersion = Application.unityVersion
             });
+            // Two reads tell a running game from a standing one.
+            if (EditorApplication.isPlaying)
+                state["frameCount"] = Time.frameCount;
+
+            return Response.Success("Editor state", state);
         }
 
         // ----- Selection -----
