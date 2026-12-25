@@ -47,6 +47,38 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("INVALID_PARAM", InputInteractionFunctions.MapFromImage(-1, ref untouched));
         }
 
+#if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
+        [ExecuteAlways]
+        private sealed class MouseMessages : MonoBehaviour
+        {
+            public string Seen = string.Empty;
+            private void OnMouseDown() => Seen += "down ";
+            private void OnMouseUp() => Seen += "up ";
+            private void OnMouseUpAsButton() => Seen += "asButton";
+        }
+
+        [Test]
+        public void SendClickMessages_DoesWhatUnityDoesForEachButton()
+        {
+            var go = new GameObject("KwMouseMessages");
+            try
+            {
+                var messages = go.AddComponent<MouseMessages>();
+
+                StringAssert.Contains("left button only",
+                    InputInteractionFunctions.SendClickMessages(go, PointerEventData.InputButton.Right));
+                Assert.AreEqual(string.Empty, messages.Seen);
+
+                InputInteractionFunctions.SendClickMessages(go, PointerEventData.InputButton.Left);
+                Assert.AreEqual("down up asButton", messages.Seen);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+#endif
+
         [UnityTest]
         public IEnumerator TryClickUiDocument_PressesAButtonOfAPanelNoRaycasterKnows()
         {

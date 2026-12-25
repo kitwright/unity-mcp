@@ -63,7 +63,7 @@ namespace KitWright.Editor.Tools.Builtins
                     results.AppendLine(viewportMessage);
 
                 var hitUi = AppendUiClickResult(results, Mathf.RoundToInt(uiPosition.x), Mathf.RoundToInt(uiPosition.y), inputButton);
-                var hitObject = AppendPhysicsClickResult(results, viewportPosition);
+                var hitObject = AppendPhysicsClickResult(results, viewportPosition, inputButton);
 
                 var summary = FormattableString.Invariant($"Mouse {button} click at ({point.x:0.#}, {point.y:0.#}) -> UI({uiPosition.x:F1}, {uiPosition.y:F1}) viewport({viewportPosition.x:F3}, {viewportPosition.y:F3}):\n{results}");
                 return hitUi || hitObject
@@ -301,7 +301,8 @@ namespace KitWright.Editor.Tools.Builtins
                     graphic != null ? graphic.depth : -1);
         }
 
-        private static bool AppendPhysicsClickResult(StringBuilder results, Vector2 viewportPosition)
+        private static bool AppendPhysicsClickResult(StringBuilder results, Vector2 viewportPosition,
+            PointerEventData.InputButton inputButton)
         {
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
             var mainCamera = Camera.main;
@@ -319,12 +320,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            var name = target.name;
-            target.SendMessage("OnMouseDown", SendMessageOptions.DontRequireReceiver);
-            // OnMouseDown may destroy what was clicked.
-            if (target != null)
-                target.SendMessage("OnMouseUp", SendMessageOptions.DontRequireReceiver);
-            results.AppendLine($"  Physics raycast: OnMouseDown on '{name}'");
+            results.AppendLine("  Physics raycast: " + SendClickMessages(target, inputButton));
             return true;
 #else
             results.AppendLine("  Physics raycast: skipped (neither physics module is installed)");
@@ -333,6 +329,22 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
+        internal static string SendClickMessages(GameObject target, PointerEventData.InputButton inputButton)
+        {
+            var name = target.name;
+            if (inputButton != PointerEventData.InputButton.Left)
+                return $"'{name}' got no OnMouse message: Unity sends them for the left button only";
+
+            // Each handler may destroy what was clicked.
+            foreach (var message in new[] { "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton" })
+            {
+                if (target != null)
+                    target.SendMessage(message, SendMessageOptions.DontRequireReceiver);
+            }
+
+            return $"OnMouseDown on '{name}'";
+        }
+
         // Unity sends its mouse messages to 2D colliders too: the nearer of the two hits gets them.
         internal static GameObject PickMouseMessageTarget(Ray ray)
         {
