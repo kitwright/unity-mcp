@@ -292,11 +292,23 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 var preview = char.IsHighSurrogate(text[SpillPreviewChars - 1]) ? SpillPreviewChars - 1 : SpillPreviewChars;
+                var shown = text.Substring(0, preview);
+                var which = $"The first {preview} characters follow.";
+                if (limit == MaxInlineErrorChars)
+                {
+                    // An error envelope ends with its hint.
+                    var tail = text.Length - SpillPreviewChars;
+                    if (char.IsLowSurrogate(text[tail]))
+                        tail++;
+                    which = $"The first {preview} and last {text.Length - tail} characters follow.";
+                    shown += "\n\n[...]\n\n" + text.Substring(tail);
+                }
+
                 block["text"] =
                     $"This result is {text.Length} characters, over the {limit}-character inline limit, so all of it was written to {path}. " +
                     "Read that file with your own file tools (read_file returns only the start of a long file), " +
                     "or repeat the call with the tool's paging or max_* parameters for a smaller answer. " +
-                    $"The first {preview} characters follow.\n\n" + text.Substring(0, preview);
+                    which + "\n\n" + shown;
                 spilled = true;
             }
 
