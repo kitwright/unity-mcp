@@ -115,6 +115,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(fullPath);
+            if (dirtyStage != null) return dirtyStage;
+
             var directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 Directory.CreateDirectory(directory);

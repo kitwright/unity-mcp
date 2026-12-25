@@ -50,6 +50,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("PREFAB_EXISTS", new { path = fullPath },
                     "A prefab is already at this path. Pass overwrite=true to replace it, or choose another save_path.");
 
+            var dirtyStage = DirtyStageRefusal(fullPath);
+            if (dirtyStage != null) return dirtyStage;
+
             var directory = Path.GetDirectoryName(absolutePath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 Directory.CreateDirectory(directory);
@@ -199,9 +202,30 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Prefab stage saved: {stage.assetPath}");
         }
 
+        // Unity raises its own modal dialog when the asset of a modified stage is written, moved or deleted.
+        // A null path asks about any modified stage.
+        internal static string DirtyStageRefusal(string assetPath = null)
+        {
+            var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage == null || !stage.scene.isDirty)
+                return null;
+
+            if (assetPath != null)
+            {
+                var target = Path.GetFullPath(assetPath).TrimEnd('/', '\\');
+                var open = Path.GetFullPath(stage.assetPath);
+                if (!string.Equals(open, target, System.StringComparison.OrdinalIgnoreCase) &&
+                    !PathSafety.IsInsideDirectory(open, target))
+                    return null;
+            }
+
+            return ToolResultFormatter.Error("PREFAB_STAGE_DIRTY", new { open_stage = stage.assetPath },
+                "Call save_prefab_stage or close_prefab_stage(save=false) first.");
+        }
+
         // Null when the save failed. Saved even when the stage is not dirty: a script that assigns a field
         // without SetDirty does not dirty it, and that edit was silently lost.
-        private static string SaveStage(UnityEditor.SceneManagement.PrefabStage stage)
+        internal static string SaveStage(UnityEditor.SceneManagement.PrefabStage stage)
         {
             var wasDirty = stage.scene.isDirty;
             // Unity throws on a write to an immutable (package) prefab.
@@ -290,6 +314,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("PREFAB_EXISTS", new { variant_path },
                     "A prefab is already at variant_path. Pass overwrite=true to replace it, or choose another path.");
 
+            var dirtyStage = DirtyStageRefusal(variant_path);
+            if (dirtyStage != null) return dirtyStage;
+
             var basePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(base_prefab_path);
             if (basePrefab == null)
                 return Response.Error("PREFAB_NOT_FOUND", new { base_prefab_path });
@@ -333,6 +360,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (root != go)
                 return NotInstanceRoot(game_object_name, root);
+
+            var dirtyStage = DirtyStageRefusal(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root));
+            if (dirtyStage != null) return dirtyStage;
 
             PrefabUtility.ApplyPrefabInstance(root, InteractionMode.UserAction);
             return Response.Success($"Applied overrides from '{root.name}' to its source prefab");

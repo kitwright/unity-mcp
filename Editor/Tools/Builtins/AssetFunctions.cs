@@ -181,6 +181,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (!File.Exists(absolutePath) && !Directory.Exists(absolutePath))
                 return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { path });
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(normalized);
+            if (dirtyStage != null)
+                return dirtyStage;
+
             bool deleted = AssetDatabase.MoveAssetToTrash(normalized);
             if (!deleted)
             {
@@ -220,6 +224,10 @@ namespace KitWright.Editor.Tools.Builtins
                     "An asset is already at destination_path and a copy would replace it under a new GUID, breaking every reference to it. " +
                     "Pass overwrite=true to replace it, or choose another path.");
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(destination);
+            if (dirtyStage != null)
+                return dirtyStage;
+
             var dir = Path.GetDirectoryName(destinationAbsolute);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
@@ -243,6 +251,10 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (!File.Exists(sourceAbsolute) && !Directory.Exists(sourceAbsolute))
                 return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { source_path });
+
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(source);
+            if (dirtyStage != null)
+                return dirtyStage;
 
             var dir = destination.Substring(0, destination.LastIndexOf('/'));
             var blocked = FileInTheWayError(dir);

@@ -93,7 +93,8 @@ namespace KitWright.Editor.Tools.Builtins
                              content.Substring(firstIndex + old_text.Length);
             }
 
-            var syntaxError = CheckSyntaxRegression(path, content, newContent);
+            var syntaxError = CheckSyntaxRegression(path, content, newContent)
+                ?? PrefabFunctions.DirtyStageRefusal(fullPath);
             if (syntaxError != null) return syntaxError;
 
             AtomicFile.WriteAllText(fullPath, newContent);

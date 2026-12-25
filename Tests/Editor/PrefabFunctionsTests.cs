@@ -538,5 +538,59 @@ namespace KitWright.Editor.Tests
 
             AssetDatabase.CreateFolder(parent, name);
         }
+
+        [Test]
+        public void ADirtyPrefabStage_IsRefusedOrHandled_NeverLeftToUnitysDialog()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            const string folder = "Assets/__KitWrightDirtyStageTests";
+            const string prefabPath = folder + "/Open.prefab";
+            const string otherPath = folder + "/Other.prefab";
+            const string scenePath = folder + "/Extra.unity";
+
+            try
+            {
+                EnsureFolder(folder);
+                CreatePrefabAsset(prefabPath, "Open");
+                CreatePrefabAsset(otherPath, "Other");
+                Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), scenePath, true));
+
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                AddChildToCurrentStage("KwUnsaved");
+
+                var refused = new[]
+                {
+                    AssetFunctions.DeleteAsset(prefabPath),
+                    AssetFunctions.DeleteAsset(folder),
+                    AssetFunctions.MoveAsset(prefabPath, folder + "/Moved.prefab"),
+                    AssetFunctions.CopyAsset(otherPath, prefabPath, overwrite: true),
+                    Json(PrefabFunctions.CreatePrefabVariant(otherPath, prefabPath, overwrite: true)),
+                    Json(PrefabFunctions.CreatePrefab("KwUnsaved", prefabPath, overwrite: true)),
+                    Json(FileFunctions.WriteFile(prefabPath, "x", CodeFunctions.ComputeSha256(System.IO.File.ReadAllText(prefabPath))))
+                };
+                foreach (var answer in refused)
+                    Assert.That(answer, Does.Contain("PREFAB_STAGE_DIRTY"));
+
+                var unsaved = SceneFunctions.OpenScene(scenePath, additive: true, save_first: false);
+                Assert.That(unsaved, Does.Contain("SCENE_HAS_UNSAVED_CHANGES").And.Contain(prefabPath));
+                Assert.IsTrue(PrefabStageUtility.GetCurrentPrefabStage().scene.isDirty);
+
+                Assert.IsNull(SceneFunctions.UnsavedChangesError(false, true, stageOnly: true));
+                Assert.IsFalse(PrefabStageUtility.GetCurrentPrefabStage().scene.isDirty);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.Find("KwUnsaved"));
+
+                AddChildToCurrentStage("KwDropped");
+                Assert.IsNull(SceneFunctions.UnsavedChangesError(true, true, stageOnly: true));
+                Assert.IsNull(PrefabStageUtility.GetCurrentPrefabStage());
+                Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.Find("KwDropped"));
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
     }
 }

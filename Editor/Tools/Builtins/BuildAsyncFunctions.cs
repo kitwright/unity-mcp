@@ -111,6 +111,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (!confirm)
                 return Response.Error("CONFIRM_REQUIRED", plan, "A build blocks the editor for its whole duration. Pass confirm=true to run it, or dry_run=true to only validate.");
 
+            // BuildPlayer asks about a modified stage in a dialog of its own.
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal();
+            if (dirtyStage != null)
+                return dirtyStage;
+
             lock (Gate)
             {
                 status = "queued";

@@ -74,7 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         // A scene with a path failed to write, so offering to discard would lose what can still be saved.
         internal static string SaveFailedHint(bool hasPath) => hasPath
-            ? "Unity could not write the scene file (read-only or locked?); see get_console_logs. Nothing was discarded."
+            ? "Unity could not write the file (read-only or locked?); see get_console_logs. Nothing was discarded."
             : PathlessSceneHint;
 
         private const string DirtySceneHint =
@@ -82,11 +82,31 @@ namespace KitWright.Editor.Tools.Builtins
 
         // Never call SaveCurrentModifiedScenesIfUserWantsTo: its modal dialog blocks the editor
         // main loop, which stalls the MCP request pump until a human clicks a button.
-        internal static string UnsavedChangesError(bool discardUnsaved, bool saveFirst)
+        internal static string UnsavedChangesError(bool discardUnsaved, bool saveFirst, bool stageOnly = false)
         {
             var failed = new List<string>();
             var writeFailed = false;
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+
+            // Not one of the loaded scenes, and Unity asks about it in a dialog of its own, additive opens included.
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.scene.isDirty)
+            {
+                if (discardUnsaved)
+                {
+                    stage.ClearDirtiness();
+                    StageUtility.GoToMainStage();
+                }
+                // Saving a deleted prefab would bring it back under a new GUID.
+                else if (saveFirst && System.IO.File.Exists(stage.assetPath) && PrefabFunctions.SaveStage(stage) != null)
+                    stage.ClearDirtiness();
+                else
+                {
+                    failed.Add(stage.assetPath);
+                    writeFailed = true;
+                }
+            }
+
+            for (int i = 0; !stageOnly && i < SceneManager.sceneCount; i++)
             {
                 var s = SceneManager.GetSceneAt(i);
                 if (!s.isDirty)
@@ -135,15 +155,15 @@ namespace KitWright.Editor.Tools.Builtins
             if (EditorApplication.isPlaying)
                 return ToolResultFormatter.Error("EDIT_MODE_REQUIRED", new { path }, "Call exit_play_mode first.");
 
+            var blocked = UnsavedChangesError(discard_unsaved, save_first, stageOnly: additive);
+            if (blocked != null)
+                return blocked;
+
             if (additive)
             {
                 var added = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 return $"Loaded scene additively: {added.name} ({SceneManager.sceneCount} scene(s) open)";
             }
-
-            var blocked = UnsavedChangesError(discard_unsaved, save_first);
-            if (blocked != null)
-                return blocked;
 
             EditorSceneManager.OpenScene(path);
             return $"Opened scene: {path}";
@@ -255,7 +275,7 @@ namespace KitWright.Editor.Tools.Builtins
             var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
             // Before the unsaved check, which may already have dropped changes.
             var blocked = AssetFunctions.FileInTheWayError(folder)
-                ?? (additive ? null : UnsavedChangesError(discard_unsaved, save_first));
+                ?? UnsavedChangesError(discard_unsaved, save_first, stageOnly: additive);
             if (blocked != null)
                 return blocked;
 
