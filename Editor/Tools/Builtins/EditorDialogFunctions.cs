@@ -24,8 +24,13 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetEditorDialog()
         {
 #if UNITY_EDITOR_WIN
-            if (!Win32Dialogs.TryDescribeBlockingDialog(out var title, out var message, out var buttons))
+            if (!Win32Dialogs.TryDescribeBlockingDialog(out var title, out var message, out var buttons, out var progress))
                 return Response.Success("No modal dialog detected.", new { open = false });
+
+            if (progress)
+                return Response.Success($"Unity is showing a progress bar, '{title}': it is working, not asking.",
+                    new { open = true, title, message, buttons, progress },
+                    "Wait for it to finish. Its buttons cancel the operation: click one only if the user wants that.");
 
             return Response.Success($"Modal dialog '{title}' is blocking the editor.",
                 new { open = true, title, message, buttons },

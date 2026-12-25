@@ -145,6 +145,11 @@ namespace KitWright.Editor.Threading
                     return;
 
                 var dialog = Win32Dialogs.BlockingDialog();
+
+                // A progress bar is Unity working (an import, a build): the call's ceiling owns that wait.
+                if (dialog == null && Win32Dialogs.ProgressBarShowing())
+                    return;
+
                 if (!LooksBlocked(tcs.Task.IsCompleted, idle, WorkItemRunning, dialog != null, EditorBusyAtLastPump))
                     return;
 

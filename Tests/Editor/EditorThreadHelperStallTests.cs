@@ -257,6 +257,32 @@ namespace KitWright.Editor.Tests
                 "No modal is open while this test runs, so the probe must not name one.");
         }
 
+        // The watchdog told the user to dismiss the progress bar of their own build.
+        [Test]
+        public void AProgressBar_IsReportedAsWorkAndNotAsAQuestion()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor || Application.isBatchMode)
+                Assert.Ignore("Needs the native progress window of a Windows editor.");
+
+            try
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                bool showing;
+                do
+                {
+                    UnityEditor.EditorUtility.DisplayProgressBar("KitWright test", "progress probe", 0.5f);
+                    showing = Win32Dialogs.ProgressBarShowing();
+                } while (!showing && DateTime.UtcNow < deadline);
+
+                Assert.IsTrue(showing, "the progress window was not recognised");
+                Assert.IsNull(Win32Dialogs.BlockingDialog(), "a progress bar is not a dialog to answer");
+            }
+            finally
+            {
+                UnityEditor.EditorUtility.ClearProgressBar();
+            }
+        }
+
         [Test]
         public void DialogProbe_NeverSendsAWindowMessageWithoutATimeout()
         {

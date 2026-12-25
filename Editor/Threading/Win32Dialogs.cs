@@ -62,27 +62,59 @@ namespace KitWright.Editor.Threading
         private const uint ClickTimeoutMs = 5000;
 #endif
 
-        /// <summary>The blocking dialog's title and buttons, or null when nothing conclusive is visible.</summary>
+        /// <summary>
+        /// The blocking dialog's title and buttons, or null when nothing conclusive is visible.
+        /// A progress bar asks nothing, so it is not one.
+        /// </summary>
         public static string BlockingDialog()
         {
-            if (!TryDescribeBlockingDialog(out var title, out _, out var buttons))
+            if (!TryDescribeBlockingDialog(out var title, out _, out var buttons, out var progress) || progress)
                 return null;
 
             return buttons.Length == 0 ? title : $"{title} [buttons: {string.Join(" | ", buttons)}]";
         }
 
-        internal static bool TryDescribeBlockingDialog(out string title, out string message, out string[] buttons)
+        internal static bool TryDescribeBlockingDialog(
+            out string title, out string message, out string[] buttons, out bool progress)
         {
             message = null;
             buttons = Array.Empty<string>();
+            progress = false;
 
             var dialog = FindBlockingDialog(out title);
             if (dialog == IntPtr.Zero)
                 return false;
 
+            progress = HasProgressBar(dialog);
             message = BodyText(dialog);
             buttons = ButtonCaptions(dialog);
             return true;
+        }
+
+        /// <summary>
+        /// Whether Unity has a progress bar up. Its own method because the main window stays enabled
+        /// under some of them, and the pump stalls all the same.
+        /// </summary>
+        internal static bool ProgressBarShowing()
+        {
+            var showing = false;
+#if UNITY_EDITOR_WIN
+            try
+            {
+                var ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+                EnumWindows((hWnd, _) =>
+                {
+                    GetWindowThreadProcessId(hWnd, out var pid);
+                    showing = pid == ownPid && IsWindowVisible(hWnd) && HasProgressBar(hWnd);
+                    return !showing;
+                }, IntPtr.Zero);
+            }
+            catch
+            {
+                return false;
+            }
+#endif
+            return showing;
         }
 
         /// <summary>Clicks a button by caption. Returns null on success, or why it refused.</summary>
@@ -202,6 +234,19 @@ namespace KitWright.Editor.Threading
             return parts.Count == 0 ? null : string.Join("\n", parts);
         }
 
+        // Class names are read without a window message, so this answers while the editor thread is busy.
+        private static bool HasProgressBar(IntPtr window)
+        {
+            var found = false;
+            ForEachChild(window, child =>
+            {
+                found = IsWindowVisible(child) &&
+                        ClassOf(child).Equals("msctls_progress32", StringComparison.OrdinalIgnoreCase);
+                return !found;
+            });
+            return found;
+        }
+
         private static IntPtr FindButton(IntPtr dialog, string caption)
         {
             var match = IntPtr.Zero;
@@ -270,6 +315,7 @@ namespace KitWright.Editor.Threading
         }
 #else
         private static string BodyText(IntPtr dialog) => null;
+        private static bool HasProgressBar(IntPtr window) => false;
         private static string[] ButtonCaptions(IntPtr dialog) => Array.Empty<string>();
 #endif
     }
