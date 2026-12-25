@@ -326,6 +326,8 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 foreach (var sceneRoot in scene.GetRootGameObjects())
                 {
+                    // GetComponentsInChildren(false) still returns the object it is called on when that one is inactive.
+                    if (!includeInactive && !sceneRoot.activeSelf) continue;
                     foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(includeInactive))
                         yield return t.gameObject;
                 }
