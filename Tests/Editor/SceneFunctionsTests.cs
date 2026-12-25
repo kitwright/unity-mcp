@@ -188,6 +188,8 @@ namespace KitWright.Editor.Tests
         [TestCase("", "Assets/")]
         [TestCase("KwNever", "Temp/__KitWrightSceneTests")]
         [TestCase("KwNever", "Assets/../Temp")]
+        [TestCase("KwNever/", "Assets/")]
+        [TestCase("KwNever", "Packages/com.kitwright.nope")]
         public void CreateNewScene_APathThatCannotBeSaved_LeavesTheOpenSceneAlone(string name, string folder)
         {
             var open = SceneManager.GetActiveScene();
@@ -197,6 +199,13 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("INVALID_PATH", result);
             Assert.AreEqual(open, SceneManager.GetActiveScene());
+        }
+
+        [TestCase("Level", "Assets/Scenes/Level.unity")]
+        [TestCase("Sub/Level", "Assets/Scenes/Sub/Level.unity")]
+        public void CanSaveSceneAt_TakesANameThatAddsFolders(string name, string path)
+        {
+            Assert.IsTrue(SceneFunctions.CanSaveSceneAt(name, path, Path.GetFullPath(path)));
         }
 
         // OpenScene throws on such a file, after the open scenes were saved or lost their unsaved changes.

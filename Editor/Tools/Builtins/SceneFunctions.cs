@@ -253,7 +253,15 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // Spelled out: Path.GetInvalidFileNameChars holds little more than '/' outside Windows.
-        private static readonly char[] NotInASceneName = { '<', '>', ':', '"', '/', '\\', '|', '?', '*' };
+        private static readonly char[] NotInASceneName = { '<', '>', ':', '"', '|', '?', '*' };
+
+        // A name may add folders. A package is asked of Unity: a file: one is served from outside Packages/.
+        internal static bool CanSaveSceneAt(string name, string fullPath, string resolved) =>
+            name != null && name.IndexOfAny(NotInASceneName) < 0 &&
+            !string.IsNullOrWhiteSpace(System.IO.Path.GetFileName(name)) &&
+            (fullPath.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
+                ? MaterialFunctions.IsWritablePackageAsset(fullPath)
+                : PathSafety.IsInsideDirectory(resolved, System.IO.Path.Combine(ApplicationPaths.ProjectRoot, "Assets")));
 
         [Description("Create a new scene and save it. template 'default' adds a Main Camera and a Directional Light, 'empty' adds nothing. " +
                      "Modified scenes are saved first by default; pass discard_unsaved to drop them instead, or save_first=false to fail rather than write. " +
@@ -288,12 +296,9 @@ namespace KitWright.Editor.Tools.Builtins
                     "create_new_scene never overwrites. Open it with open_scene, or pick another name.");
 
             // NewScene replaces the open scene, so a SaveScene that is bound to fail must be caught here.
-            var root = ApplicationPaths.ProjectRoot;
-            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(NotInASceneName) >= 0 ||
-                !(PathSafety.IsInsideDirectory(resolved, System.IO.Path.Combine(root, "Assets")) ||
-                  PathSafety.IsInsideDirectory(resolved, System.IO.Path.Combine(root, "Packages"))))
+            if (!CanSaveSceneAt(name, fullPath, resolved))
                 return ToolResultFormatter.Error("INVALID_PATH", new { path = fullPath },
-                    "The scene goes under Assets/ or Packages/, and its name is a plain file name without < > : \" / \\ | ? *");
+                    "The scene goes under Assets/ or an editable package, and its name may not hold < > : \" | ? *");
 
             var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
             // Before the unsaved check, which may already have dropped changes.
