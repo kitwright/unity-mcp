@@ -690,7 +690,8 @@ namespace KitWright.Editor.Tools.Builtins
                 // Roslyn attempt repeated what "compiler" already says, on every compile error.
                 if (compilation.Attempts.Count > 1)
                     data["compiler_attempts"] = compilation.Attempts;
-                return Response.Error("COMPILATION_FAILED", data, CompileErrorHelp.Hint(source, compilation.Errors));
+                return Response.Error("COMPILATION_FAILED", data,
+                    WithCscTimeout(CompileErrorHelp.Hint(source, compilation.Errors), compilation.Attempts));
             }
 
             if (compilation.Status != ScriptCompilationStatus.Success || compilation.Assembly == null)
@@ -738,6 +739,11 @@ namespace KitWright.Editor.Tools.Builtins
                 LoopBudgetGuard.End();
             }
         }
+
+        internal static string WithCscTimeout(string hint, List<ScriptCompilerAttempt> attempts) =>
+            attempts?.Any(a => a.message != null && a.message.StartsWith(RoslynCscScriptCompiler.TimedOut, StringComparison.Ordinal)) == true
+                ? "csc, which knows the newest C#, timed out and these errors are from an older compiler: retry before changing the code. " + hint
+                : hint;
 
         private const int MaxUsingRounds = 3;
 

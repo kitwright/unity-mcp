@@ -276,6 +276,7 @@ namespace KitWright.Editor.Tools.Scripting
     {
         private const int DefaultTimeoutMilliseconds = 15000;
         private const int OutputDrainMilliseconds = 5000;
+        internal const string TimedOut = "Roslyn csc timed out";
 
         // A compile that was killed (editor closed mid-run, domain reload) never reaches its own cleanup.
         private static readonly TimeSpan StaleTempDirAge = TimeSpan.FromHours(1);
@@ -374,7 +375,7 @@ namespace KitWright.Editor.Tools.Scripting
                     {
                         try { process.Kill(); }
                         catch { }
-                        return ScriptCompilationResult.Unavailable(Name, $"Roslyn csc timed out after {_timeoutMilliseconds} ms.");
+                        return ScriptCompilationResult.Unavailable(Name, $"{TimedOut} after {_timeoutMilliseconds} ms.");
                     }
 
                     // The readers reach end-of-stream after the process has exited, not when it does: a

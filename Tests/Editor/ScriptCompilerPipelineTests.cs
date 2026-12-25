@@ -78,6 +78,18 @@ namespace KitWright.Editor.Tests
             StringAssert.StartsWith(System.IO.Path.Combine(project, "Temp"), RoslynCscScriptCompiler.CompileRoot);
         }
 
+        [Test]
+        public void ACompileError_AfterCscTimedOut_SaysToRetry()
+        {
+            var timedOut = new List<ScriptCompilerAttempt>
+            {
+                new ScriptCompilerAttempt { compiler = "Roslyn", message = RoslynCscScriptCompiler.TimedOut + " after 15000 ms." }
+            };
+
+            StringAssert.Contains("retry", ScriptExecutionFunctions.WithCscTimeout(null, timedOut));
+            Assert.AreEqual("hint", ScriptExecutionFunctions.WithCscTimeout("hint", new List<ScriptCompilerAttempt>()));
+        }
+
         private static InProcessRoslynScriptCompiler WarmInProcessCompiler()
         {
             var compiler = new InProcessRoslynScriptCompiler();
