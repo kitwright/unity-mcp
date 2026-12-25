@@ -112,6 +112,7 @@ namespace KitWright.Editor.Tests
                     StringAssert.Contains("force_refresh=false", content, path);
                     StringAssert.Contains("with `get_compilation_errors`", content, path);
                     StringAssert.Contains("`ping`", content, path);
+                    StringAssert.Contains("Safe Mode", content, path);
                     StringAssert.Contains("wait=true", content, path);
                     // A Cursor rule that is always applied costs sessions that never touch Unity.
                     StringAssert.DoesNotContain("alwaysApply: true", content, path);
