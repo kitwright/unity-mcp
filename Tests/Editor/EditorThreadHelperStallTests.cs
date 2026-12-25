@@ -325,6 +325,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public async Task ExpireCeilingAsync_FreesTheGateOfACallAnsweredEarlyOnlyOnceTheCeilingPasses()
+        {
+            using (var ceiling = new CancellationTokenSource())
+            {
+                var expiry = MCPServerService.ExpireCeilingAsync(ceiling, 50);
+                Assert.IsFalse(ceiling.IsCancellationRequested, "the tool may still be running");
+
+                await expiry;
+
+                Assert.IsTrue(ceiling.IsCancellationRequested, "a hung tool must not hold the gate for good");
+            }
+        }
+
+        [Test]
         public void FailBlockedCall_LeavesAFinishedCallAlone()
         {
             var tcs = new TaskCompletionSource<string>();

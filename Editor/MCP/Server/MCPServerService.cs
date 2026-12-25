@@ -458,10 +458,7 @@ namespace KitWright.Editor.MCP.Server
 
                         // The call may still be running: it keeps the mutation gate until it ends or the
                         // ceiling passes, so the client's next edit cannot land inside a batch's rollback.
-                        var left = ceilingMs - (int)clock.ElapsedMilliseconds;
-                        if (completed != editorThreadTask &&
-                            (left <= 0 || await Task.WhenAny(editorThreadTask, Task.Delay(left)) != editorThreadTask))
-                            ceilingCts.Cancel();
+                        await ExpireCeilingAsync(ceilingCts, ceilingMs - (int)clock.ElapsedMilliseconds);
                         return;
                     }
 
@@ -507,6 +504,9 @@ namespace KitWright.Editor.MCP.Server
                     if (notPumping != null)
                     {
                         sendResponse(notPumping);
+                        // Still set only for a call that had already started.
+                        if (!ceilingCts.IsCancellationRequested)
+                            await ExpireCeilingAsync(ceilingCts, ceilingMs - (int)clock.ElapsedMilliseconds);
                         return;
                     }
 
@@ -522,6 +522,15 @@ namespace KitWright.Editor.MCP.Server
                     Error = new MCPError { Code = -32603, Message = $"Internal error: {ex.Message}" }
                 });
             }
+        }
+
+        // For a call answered early. Its task says nothing about the tool, which may still be running, so
+        // only the clock frees its mutation gate; a tool that finished has dropped the registration.
+        internal static async Task ExpireCeilingAsync(CancellationTokenSource ceiling, int leftMs)
+        {
+            if (leftMs > 0)
+                await Task.Delay(leftMs);
+            ceiling.Cancel();
         }
 
         internal const string CancelledMessage =
