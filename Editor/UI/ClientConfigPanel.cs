@@ -364,7 +364,7 @@ namespace KitWright.Editor.MCP.Server
 
             var configText = ReadConfigText(target.ConfigPath);
 
-            var configured = ConfigHasOurEntry(configText);
+            var configured = ConfigHasOurEntry(configText, target.EffectiveRootKey);
             _configStatusLabel.text = configured ? "Configured ✓" : "Not configured ✕";
             _configStatusLabel.style.color = configured
                 ? MCPPalette.Ok
@@ -379,14 +379,14 @@ namespace KitWright.Editor.MCP.Server
             // client that merges the global file over the project one it is the only entry that
             // counts. The selected scope speaks first because its path is the one on screen; only
             // when it is clean does the other one get to, and then it names the file it means.
-            var problem = DescribeConfigProblem(configText, liveUrl);
+            var problem = DescribeConfigProblem(configText, liveUrl, target.EffectiveRootKey);
             var problemPath = problem == null ? null : target.ConfigPath;
 
             if (problem == null)
             {
                 var otherIsGlobal = target.ProjectScoped;
                 var otherPath = otherIsGlobal ? target.GlobalConfigPath : target.ProjectConfigPath;
-                var otherProblem = DescribeConfigProblem(ReadConfigText(otherPath), liveUrl);
+                var otherProblem = DescribeConfigProblem(ReadConfigText(otherPath), liveUrl, target.EffectiveRootKey);
 
                 if (otherProblem != null)
                 {
@@ -502,20 +502,42 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // The file existing said nothing: one holding other MCP servers and no entry of ours read as
-        // configured. The quoted key covers JSON, and the TOML finder the table spellings Codex accepts;
-        // the quotes keep a mention inside some other value from counting.
-        internal static bool ConfigHasOurEntry(string configText)
+        // configured. The quoted key covers text that is not JSON, and the TOML finder the table
+        // spellings Codex accepts.
+        internal static bool ConfigHasOurEntry(string configText, string rootKey = null)
         {
-            return !string.IsNullOrEmpty(configText) &&
-                   (configText.Contains($"\"{ServerEntryName}\"") ||
-                    TryFindMcpServerTable(configText, ServerEntryName, out _, out _));
+            if (string.IsNullOrEmpty(configText))
+                return false;
+
+            if (TryFindJsonEntry(configText, rootKey, out var entry))
+                return entry != null;
+
+            return configText.Contains($"\"{ServerEntryName}\"") ||
+                   TryFindMcpServerTable(configText, ServerEntryName, out _, out _);
+        }
+
+        // False when the text is not a JSON object. In one, only the entry under a servers key counts:
+        // ~/.claude.json also names this server, with other URLs, inside its "projects" map.
+        private static bool TryFindJsonEntry(string configText, string rootKey, out JObject entry)
+        {
+            entry = null;
+            if (!TryParseConfig(configText, out var root))
+                return false;
+
+            var rootKeys = rootKey == null ? new[] { "mcpServers", "servers", "mcp" } : new[] { rootKey };
+            entry = rootKeys.Select(key => (root[key] as JObject)?[ServerEntryName] as JObject)
+                .FirstOrDefault(found => found != null);
+            return true;
         }
 
         // Returns the problem without a marker; callers prefix "⚠ " and name the file.
-        internal static string DescribeConfigProblem(string configText, string liveUrl)
+        internal static string DescribeConfigProblem(string configText, string liveUrl, string rootKey = null)
         {
-            if (!ConfigHasOurEntry(configText) || string.IsNullOrEmpty(liveUrl))
+            if (!ConfigHasOurEntry(configText, rootKey) || string.IsNullOrEmpty(liveUrl))
                 return null;
+
+            if (TryFindJsonEntry(configText, rootKey, out var entry))
+                configText = entry.ToString(Formatting.None);
 
             if (configText.Contains(liveUrl))
                 return null;

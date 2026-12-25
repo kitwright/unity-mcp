@@ -173,6 +173,25 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ConfigStatus_IgnoresTheNameAndUrlsOutsideTheServersKey()
+        {
+            const string live = "http://127.0.0.1:8975/p/d156b7e9/";
+            const string elsewhere =
+                "\"projects\":{\"x\":{\"enabledMcpjsonServers\":[\"kitwright\"],\"mcpServers\":{\"kitwright\":" +
+                "{\"url\":\"" + live + "\"}}}}";
+
+            var none = "{\"mcpServers\":{}," + elsewhere + "}";
+            Assert.IsFalse(ClientConfigPanel.ConfigHasOurEntry(none));
+            Assert.IsNull(ClientConfigPanel.DescribeConfigProblem(none, live, "mcpServers"));
+
+            var stale = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:1/p/d156b7e9/\"}}," + elsewhere + "}";
+            Assert.IsNotNull(ClientConfigPanel.DescribeConfigProblem(stale, live, "mcpServers"),
+                "a live URL under another key does not fix our entry");
+
+            Assert.IsTrue(ClientConfigPanel.ConfigHasOurEntry("{\"servers\":{\"kitwright\":{}}}", "servers"));
+        }
+
+        [Test]
         public void MergeJsonConfig_KeepsForeignServers_AndRefusesCorruptFiles()
         {
             var entry = new Dictionary<string, object> { ["url"] = "http://127.0.0.1:8975/" };
