@@ -461,6 +461,15 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator BatchExecute_DryRunRefusesWhatTheRunRefuses()
+        {
+            var nested = BatchFunctions.BatchExecute("[{\"name\":\"batch_execute\",\"params\":{\"commands\":\"[]\"}}]", dry_run: true);
+            yield return WaitForTask(nested);
+
+            Assert.AreEqual("BATCH_NESTED", JObject.Parse(JsonConvert.SerializeObject(nested.Result))["code"].Value<string>());
+        }
+
+        [UnityTest]
         public IEnumerator BatchExecute_PassesDollarTextThroughUntouched()
         {
             var batch = BatchFunctions.BatchExecute(

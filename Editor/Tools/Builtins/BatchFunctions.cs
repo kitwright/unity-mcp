@@ -118,13 +118,38 @@ namespace KitWright.Editor.Tools.Builtins
                         "A command is {\"name\", \"params\": {..}} plus an optional \"id\"; put the tool's arguments in an object under params. Nothing ran.");
             }
 
+            // This runs its own invoker, so MCPExecutionBridge never sees the sub-commands:
+            // without this check a batch reaches tools that a direct call answers with
+            // TOOL_NOT_EXPOSED. Unknown names answer UNKNOWN_TOOL first, as a direct call does.
+            // The budget, the clock and the undo group are this batch's: an inner batch would
+            // hide its commands from the budget and start a clock of its own.
+            string Refusal(string name)
+            {
+                if (string.Equals(name, ToolRegistry.BatchToolName, System.StringComparison.OrdinalIgnoreCase))
+                    return ToolResultFormatter.Error("BATCH_NESTED", new { tool = name },
+                        "batch_execute cannot run inside batch_execute. Put the inner commands in this batch's own commands array (up to 100).");
+                if (ToolRegistry.GetMethod(name) == null && !ToolRegistry.IsManualTool(name))
+                    return MCPExecutionBridge.UnknownToolError(name);
+                return MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey)
+                    ? null
+                    : MCPExecutionBridge.WithheldToolError(
+                        name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings(), name));
+            }
+
             if (dryRun)
             {
                 var unknown = names.Select((n, at) => new { index = at, name = n })
                     .Where(c => string.IsNullOrEmpty(c.name) || (ToolRegistry.GetMethod(c.name) == null && !ToolRegistry.IsManualTool(c.name)))
                     .ToArray();
-                return unknown.Length > 0
-                    ? Response.Error("UNKNOWN_TOOL", new { commands = unknown }, "Every command needs a name naming a registered tool.")
+                if (unknown.Length > 0)
+                    return Response.Error("UNKNOWN_TOOL", new { commands = unknown }, "Every command needs a name naming a registered tool.");
+
+                var refused = names.Select((n, at) => new { index = at, name = n, refusal = Refusal(n) })
+                    .Where(c => c.refusal != null)
+                    .Select(c => new { c.index, c.name, result = JToken.Parse(c.refusal) })
+                    .ToArray();
+                return refused.Length > 0
+                    ? Response.Error(refused[0].result["code"]?.ToString(), new { commands = refused }, "The run would refuse these commands.")
                     : Response.Success($"{parsed.Count} command(s) are valid; nothing ran.", new { count = parsed.Count, dry_run = true });
             }
 
@@ -180,21 +205,7 @@ namespace KitWright.Editor.Tools.Builtins
                         continue;
                     }
 
-                    // This runs its own invoker, so MCPExecutionBridge never sees the sub-commands:
-                    // without this check a batch reaches tools that a direct call answers with
-                    // TOOL_NOT_EXPOSED. Unknown names answer UNKNOWN_TOOL first, as a direct call does.
-                    // The budget, the clock and the undo group are this batch's: an inner batch would
-                    // hide its commands from the budget and start a clock of its own.
-                    string refusal = null;
-                    if (string.Equals(name, ToolRegistry.BatchToolName, System.StringComparison.OrdinalIgnoreCase))
-                        refusal = ToolResultFormatter.Error("BATCH_NESTED", new { tool = name },
-                            "batch_execute cannot run inside batch_execute. Put the inner commands in this batch's own commands array (up to 100).");
-                    else if (ToolRegistry.GetMethod(name) == null && !ToolRegistry.IsManualTool(name))
-                        refusal = MCPExecutionBridge.UnknownToolError(name);
-                    else if (!MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey))
-                        refusal = MCPExecutionBridge.WithheldToolError(
-                            name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings(), name));
-
+                    var refusal = Refusal(name);
                     if (refusal != null)
                     {
                         results.Add(new { index = i, name, result = JToken.Parse(refusal) });
