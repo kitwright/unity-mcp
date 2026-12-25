@@ -1434,12 +1434,18 @@ namespace KitWright.Editor.MCP.Server
         private static string AddTomlTimeouts(string section)
         {
             var keys = ScanToml(section).Keys;
-            var headerEnd = section.IndexOf('\n') + 1;
-            var newline = headerEnd > 1 && section[headerEnd - 2] == '\r' ? "\r\n" : "\n";
+            var newline = section.Contains("\r\n") ? "\r\n" : "\n";
+            var urlEnd = section.IndexOf('\n', TomlUrlLine.Match(section).Index);
+            if (urlEnd < 0)
+            {
+                section += newline;
+                urlEnd = section.Length - 1;
+            }
+
             var missing = string.Concat(new[] { ("startup_timeout_sec", 60), ("tool_timeout_sec", 1800) }
                 .Where(timeout => !keys.Any(key => key.Key.Length == 1 && key.Key[0] == timeout.Item1))
                 .Select(timeout => $"{timeout.Item1} = {timeout.Item2}{newline}"));
-            return section.Insert(headerEnd, missing);
+            return section.Insert(urlEnd + 1, missing);
         }
 
         // Per-project entry name so configuring from two Unity editors does not overwrite each

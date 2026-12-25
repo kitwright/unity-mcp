@@ -934,7 +934,7 @@ namespace KitWright.Editor.Tests
             var kept = ClientConfigPanel.MergeTomlConfig(
                 "[mcp_servers.kitwright]\r\nurl = \"http://127.0.0.1:1/\"\r\ntool_timeout_sec = 90\r\n", url, "config.toml");
             StringAssert.Contains("tool_timeout_sec = 90\r\n", kept);
-            StringAssert.Contains("]\r\nstartup_timeout_sec = 60\r\nurl", kept);
+            StringAssert.Contains("/\"\r\nstartup_timeout_sec = 60\r\n", kept);
             Assert.AreEqual(1, Occurrences(kept, "tool_timeout_sec"));
         }
     }
