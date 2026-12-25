@@ -37,6 +37,23 @@ namespace KitWright.Editor.Tools.Helpers
             return resolved;
         }
 
+        /// For reads only. A registry package is listed as "Packages/<name>/..." while its files sit
+        /// under Library/PackageCache; a package resolved outside the project is still refused.
+        public static string ResolveReadPath(string path)
+        {
+            var resolved = ResolveProjectPath(path);
+            if (File.Exists(resolved) || Directory.Exists(resolved)) return resolved;
+
+            var assetPath = path.Replace('\\', '/');
+            if (!assetPath.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) return resolved;
+
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
+            if (package == null || assetPath.Length < package.assetPath.Length) return resolved;
+
+            var inside = assetPath.Substring(package.assetPath.Length).TrimStart('/');
+            return ResolveProjectPath(Path.Combine(package.resolvedPath, inside));
+        }
+
         /// Absolute path for an asset path written as "Assets/...". Checking the text alone is not
         /// enough: "Assets/../../x.png" starts with Assets/ and lands two directories outside the
         /// project, and a tool that writes before Unity imports writes it there.

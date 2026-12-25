@@ -23,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetScriptSha(
             [ToolParam("Path to the script file")] string path)
         {
-            var fullPath = PathSafety.ResolveProjectPath(path);
+            var fullPath = PathSafety.ResolveReadPath(path);
             if (!File.Exists(fullPath))
                 return Response.Error("SCRIPT_NOT_FOUND", new { path });
 
@@ -178,7 +178,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
             {
-                var fullPath = PathSafety.ResolveProjectPath(path);
+                var fullPath = PathSafety.ResolveReadPath(path);
                 if (!File.Exists(fullPath))
                     return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 

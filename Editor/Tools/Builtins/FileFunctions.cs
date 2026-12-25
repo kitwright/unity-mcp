@@ -23,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Path to the file, inside the project (relative to project root, or absolute); a path outside it is refused")] string path,
             [ToolParam("UTF-16 code unit (what .NET and JavaScript call a character) to start reading at, for a file longer than the read cap. Pass the next_offset a previous call reported (null means the end of the file). 0 starts at the beginning.", Required = false)] int offset = 0)
         {
-            var fullPath = PathSafety.ResolveProjectPath(path);
+            var fullPath = PathSafety.ResolveReadPath(path);
             if (Directory.Exists(fullPath))
                 return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory shows what is in it.");
 
@@ -94,6 +94,13 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
             var exists = File.Exists(fullPath);
+
+            // A read maps a registry package's path elsewhere; writing the literal one would edit nothing.
+            var served = exists ? fullPath : PathSafety.ResolveReadPath(path);
+            if (!string.Equals(served, fullPath, System.StringComparison.OrdinalIgnoreCase))
+                return ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = served },
+                    "Unity serves this package from 'resolved', not from this Packages/ path, so nothing was written. " +
+                    "A copy under Library/PackageCache is regenerated: embed the package under Packages/ to edit it.");
 
             if (exists)
             {
@@ -181,7 +188,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum files to return (1-1000). Default 200. Subdirectories are always listed in full.", Required = false)] int max = 200,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            var fullPath = PathSafety.ResolveProjectPath(path);
+            var fullPath = PathSafety.ResolveReadPath(path);
             if (!Directory.Exists(fullPath))
                 return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { path });
 
@@ -213,7 +220,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Path to check, inside the project; a path outside it is reported as not existing")] string path)
         {
             string fullPath;
-            try { fullPath = PathSafety.ResolveProjectPath(path); }
+            try { fullPath = PathSafety.ResolveReadPath(path); }
             catch (System.ArgumentException) { return "Does not exist (outside the project)"; }
 
             bool fileExists = File.Exists(fullPath);

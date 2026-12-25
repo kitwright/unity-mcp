@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using UnityEditor;
@@ -89,6 +90,44 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(3, Entries(FileFunctions.SearchFiles(FolderName + "/paged_*.txt")).Count);
             StringAssert.Contains("INVALID_PARAM", FileFunctions.SearchFiles("*/paged_*.txt", _folder));
             Assert.Catch<ArgumentException>(() => FileFunctions.SearchFiles("../../../*", _folder));
+        }
+
+        // A registry package's files are not under Packages/, though every listing names them there.
+        [Test]
+        public void ReadTools_OpenAPackagesPathOfARegistryPackage()
+        {
+            const string package = "Packages/com.unity.ext.nunit";
+            Assume.That(Directory.Exists(Path.Combine(ApplicationPaths.ProjectRoot, package)), Is.False,
+                "The package is embedded here, so there is nothing to map.");
+            Assume.That(UnityEditor.PackageManager.PackageInfo.FindForAssetPath(package + "/package.json"), Is.Not.Null);
+
+            var read = Newtonsoft.Json.JsonConvert.SerializeObject(FileFunctions.ReadFile(package + "/package.json"));
+
+            StringAssert.Contains("com.unity.ext.nunit", read);
+            StringAssert.DoesNotContain("FILE_NOT_FOUND", read);
+            Assert.AreEqual("File exists", FileFunctions.Exists(package + "/package.json"));
+            StringAssert.Contains("package.json", FileFunctions.ListDirectory(package));
+        }
+
+        [Test]
+        public void WriteFile_RefusesAPackagesPathOfARegistryPackage()
+        {
+            const string package = "Packages/com.unity.ext.nunit";
+            var literal = Path.Combine(ApplicationPaths.ProjectRoot, package);
+            Assume.That(Directory.Exists(literal), Is.False, "The package is embedded here, so a write lands in it.");
+            Assume.That(UnityEditor.PackageManager.PackageInfo.FindForAssetPath(package + "/package.json"), Is.Not.Null);
+
+            try
+            {
+                StringAssert.Contains("READ_ONLY_PACKAGE", FileFunctions.WriteFile(package + "/__kw.txt", "x"));
+                StringAssert.Contains("READ_ONLY_PACKAGE",
+                    FileFunctions.WriteFile(package + "/package.json", "x", new string('0', 64)));
+                Assert.IsFalse(Directory.Exists(literal), "A refused write must not create the folder.");
+            }
+            finally
+            {
+                if (Directory.Exists(literal)) Directory.Delete(literal, true);
+            }
         }
 
         private static List<string> Entries(string response) =>
