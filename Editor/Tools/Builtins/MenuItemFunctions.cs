@@ -270,10 +270,11 @@ namespace KitWright.Editor.Tools.Builtins
                      "Items that quit the editor, open or switch the project, or irreversibly clear PlayerPrefs or the saved window layout are always refused.")]
         public static object ExecuteMenuItem(
             [ToolParam("Full menu path, e.g. 'GameObject/2D Object/Sprite'. Omit to list the menu items.", Required = false)] string menu_path = "",
-            [ToolParam("Run a menu item that is known to open a modal dialog or file picker. Only with a human at the editor.", Required = false)] bool allow_modal = false)
+            [ToolParam("Run a menu item that is known to open a modal dialog or file picker. Only with a human at the editor.", Required = false)] bool allow_modal = false,
+            [ToolParam("Listing only: keep paths containing this text, any case.", Required = false)] string filter = null)
         {
             if (string.IsNullOrWhiteSpace(menu_path))
-                return ListMenuItems();
+                return ListMenuItems(filter);
 
             if (menu_path.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0)
                 return Response.Error("INVALID_PARAM", new { param = "menu_path", expected = "a menu path on one line, without tabs" });
@@ -314,7 +315,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static readonly string[] BuiltInMenuRoots = { "File", "Edit", "Assets", "GameObject", "Component", "Window", "Help" };
 
-        private static object ListMenuItems()
+        private static object ListMenuItems(string filter)
         {
             var method = typeof(Menu).GetMethod("GetMenuItems", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null,
                 new[] { typeof(string), typeof(bool), typeof(bool) }, null);
@@ -349,8 +350,12 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            var listed = items.Distinct().Take(2000).ToArray();
-            return Response.Success($"{listed.Length} menu item(s) listed (at most 2000).", new { items = listed, total = items.Count });
+            var matching = items.Distinct()
+                .Where(path => string.IsNullOrEmpty(filter) || path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToArray();
+            var listed = matching.Take(2000).ToArray();
+            var narrow = string.IsNullOrEmpty(filter) ? " Pass filter to list only the paths you need." : string.Empty;
+            return Response.Success($"{listed.Length} menu item(s) listed (at most 2000).{narrow}", new { items = listed, total = matching.Length });
         }
     }
 }

@@ -59,6 +59,19 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExecuteMenuItem_ListsOnlyThePathsMatchingTheFilter()
+        {
+            var all = Newtonsoft.Json.Linq.JObject.FromObject(MenuItemFunctions.ExecuteMenuItem());
+            var some = Newtonsoft.Json.Linq.JObject.FromObject(MenuItemFunctions.ExecuteMenuItem(filter: "sprite"));
+
+            var paths = some["data"]["items"].ToObject<string[]>();
+            Assert.IsNotEmpty(paths);
+            foreach (var path in paths)
+                StringAssert.Contains("sprite", path.ToLowerInvariant());
+            Assert.Less((int)some["data"]["total"], (int)all["data"]["total"]);
+        }
+
+        [Test]
         public void FileSave_IsRefusedOnlyWhileItWouldAskForAFileName()
         {
             var refusal = MenuItemFunctions.Refusal("File/Save", false, _ => true, () => true);
