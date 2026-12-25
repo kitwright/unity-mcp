@@ -23,6 +23,7 @@ namespace KitWright.Editor.Threading
 
         // Under the 30s most MCP clients allow, so our explanation beats their bare timeout.
         private const int StallProbeMs = 20_000;
+        private const int ReprobeMs = 5_000;
 
         // A slow tool keeps the pump ticking while it awaits; only a stalled pump means blocked.
         private const int PumpStaleMs = 5_000;
@@ -100,9 +101,9 @@ namespace KitWright.Editor.Threading
                   "can lose work (Save, Discard), the choice is the user's: ask them.";
 
             return $"EDITOR_NOT_PUMPING: the Unity editor loop has not ticked for {sinceLastPump.TotalSeconds:F0}s, " +
-                   $"so this call cannot run. {cause} " +
-                   "The call is dropped rather than left to run once the editor resumes, so a " +
-                   "retry applies it once - unless it had already started, which no cancellation stops.";
+                   $"so this call cannot finish now. {cause} " +
+                   "A call still queued is dropped; one already running carries on once the dialog is " +
+                   "answered, so check what it did before running it again.";
         }
 
         // Test seams: what a call reads about the loop as it arrives.
@@ -180,17 +181,25 @@ namespace KitWright.Editor.Threading
             _syncContext?.Post(static _ => EditorApplication.QueuePlayerLoopUpdate(), null);
         }
 
-        private static void FailIfEditorIsBlocked<T>(TaskCompletionSource<T> tcs, CancellationTokenSource queuedItem)
+        // A dialog can open after the first look, so look again until the call is answered.
+        private async Task FailIfEditorIsBlocked<T>(TaskCompletionSource<T> tcs, CancellationTokenSource queuedItem)
         {
             // An answered call stops its probe: an uncancelled 20 s timer kept every call's result,
             // a screenshot included, reachable for 20 s after the client already had it.
             var answered = new CancellationTokenSource();
-            tcs.Task.ContinueWith(static (_, state) => ((CancellationTokenSource)state).Cancel(), answered,
+            _ = tcs.Task.ContinueWith(static (_, state) => ((CancellationTokenSource)state).Cancel(), answered,
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            Task.Delay(StallProbeMs, answered.Token).ContinueWith(probe =>
+
+            for (var first = true; !_disposed; first = false)
             {
-                if (probe.IsCanceled)
+                try
+                {
+                    await Task.Delay(first ? StallProbeMs : ReprobeMs, answered.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
                     return;
+                }
 
                 var idle = SinceLastPump;
 
@@ -198,19 +207,28 @@ namespace KitWright.Editor.Threading
                 // message loop, so ask the free questions first: a finished request or a pump that
                 // ticked recently rules a block out on its own, whatever any dialog says.
                 if (!LooksBlocked(tcs.Task.IsCompleted, idle, WorkItemRunning, true, EditorBusyAtLastPump))
-                    return;
+                    continue;
 
                 var dialog = Win32Dialogs.BlockingDialog();
-
-                // A progress bar is Unity working (an import, a build): the call's ceiling owns that wait.
-                if (dialog == null && Win32Dialogs.ProgressBarShowing())
-                    return;
-
-                if (!LooksBlocked(tcs.Task.IsCompleted, idle, WorkItemRunning, dialog != null, EditorBusyAtLastPump))
-                    return;
+                if (!ProbeFails(first, tcs.Task.IsCompleted, idle, WorkItemRunning, dialog != null,
+                        dialog == null && Win32Dialogs.ProgressBarShowing(), EditorBusyAtLastPump))
+                    continue;
 
                 FailBlockedCall(tcs, idle, dialog, queuedItem);
-            }, TaskScheduler.Default);
+                return;
+            }
+        }
+
+        // A progress bar is Unity working, so the call's ceiling owns that wait. Only the first look
+        // may fail a call without a dialog in sight: a later one would fail an import that started late.
+        internal static bool ProbeFails(
+            bool firstProbe, bool alreadyCompleted, TimeSpan sinceLastPump, bool workItemRunning,
+            bool dialogOpen, bool progressBar, bool busyAtLastPump)
+        {
+            if (!dialogOpen && (progressBar || !firstProbe))
+                return false;
+
+            return LooksBlocked(alreadyCompleted, sinceLastPump, workItemRunning, dialogOpen, busyAtLastPump);
         }
 
         // Split out of the timer so a test can drive it without waiting StallProbeMs for the probe.
@@ -273,7 +291,7 @@ namespace KitWright.Editor.Threading
             var itemCts = new CancellationTokenSource();
             _funcQueue.Enqueue((() => func(), tcs, itemCts.Token));
             WakeEditorLoop();
-            FailIfEditorIsBlocked(outerTcs, itemCts);
+            _ = FailIfEditorIsBlocked(outerTcs, itemCts);
             return outerTcs.Task;
         }
 
@@ -357,7 +375,7 @@ namespace KitWright.Editor.Threading
             if (ctRegistration.HasValue)
                 outerTcs.Task.ContinueWith(_ => ctRegistration.Value.Dispose(), TaskContinuationOptions.ExecuteSynchronously);
 
-            FailIfEditorIsBlocked(outerTcs, itemCts);
+            _ = FailIfEditorIsBlocked(outerTcs, itemCts);
             return outerTcs.Task;
         }
 

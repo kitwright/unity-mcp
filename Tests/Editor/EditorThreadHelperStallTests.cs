@@ -65,6 +65,24 @@ namespace KitWright.Editor.Tests
                 "A dialog that was actually found owns the loop whatever the editor was doing.");
         }
 
+        // The watchdog looked once, at 20 s, so a dialog that opened later was never reported.
+        [Test]
+        public void LaterProbes_ReportOnlyADialogTheyCanSee()
+        {
+            var stale = TimeSpan.FromSeconds(30);
+
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(true, false, stale, false, false, false, false),
+                "the first look still reports a stall it cannot explain");
+            Assert.IsFalse(EditorThreadHelper.ProbeFails(false, false, stale, false, false, false, false),
+                "a later guess would fail an import that merely started late");
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(false, false, stale, true, true, false, false),
+                "a dialog that opened after the first look must be reported");
+            Assert.IsFalse(EditorThreadHelper.ProbeFails(true, false, stale, false, false, true, false),
+                "a progress bar is not a blocked editor");
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(true, false, stale, true, true, true, false),
+                "a question on top of a progress bar is still a question");
+        }
+
         [Test]
         public void WorkItemRunning_IsTrueInsideTheWorkItemAndFalseOutsideIt()
         {
@@ -127,6 +145,8 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("modal dialog", message);
             StringAssert.Contains("Scene(s) Have Been Modified", message);
             StringAssert.Contains("ask the user", message, "an agent told to dismiss the dialog itself polled the blocked editor instead");
+            StringAssert.Contains("check what it did", message,
+                "a later probe fails calls that are already running, and a blind retry applies them twice");
         }
 
         [Test]
