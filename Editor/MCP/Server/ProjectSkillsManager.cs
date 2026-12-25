@@ -1237,13 +1237,11 @@ $@"{ManagedMarker}
 
         internal static string BuildCursorRuleContent(SkillDefinition skill)
         {
-            var alwaysApply = skill.IsBuiltIn ? "true" : "false";
-
             if (!string.IsNullOrEmpty(skill.Body))
                 return
 $@"---
 description: {PackageSkillCatalog.YamlScalar(skill.Description)}
-alwaysApply: {alwaysApply}
+alwaysApply: false
 version: {skill.Version}
 ---
 {ManagedMarker}
@@ -1255,7 +1253,7 @@ version: {skill.Version}
             return
 $@"---
 description: {skill.Description}
-alwaysApply: {alwaysApply}
+alwaysApply: false
 version: {skill.Version}
 ---
 {ManagedMarker}
