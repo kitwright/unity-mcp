@@ -28,7 +28,7 @@ namespace KitWright.Editor.Tools.Builtins
         private const string PlayModeCompileStarted =
             "Unity started compiling the script changes while playing (Script Changes While Playing recompiles them). " +
             "Call wait_for_compilation before using new types. " +
-                       "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
+            "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
 
         [Description("Refresh and wait for script compilation; returns its errors or success. Use after editing scripts, " +
                      "before Play Mode.")]
@@ -176,6 +176,7 @@ namespace KitWright.Editor.Tools.Builtins
                 ExternalSyncRecoveryTracker.TryCompletePendingRecovery();
                 return "External changes imported. Unity started importing or recompiling and may reload the domain. " +
                        $"Refresh strategy: {refreshResult.BuildStrategySummary()}. " +
+                       "Call wait_for_compilation before using new types. " +
                        "If this request is interrupted, call get_reload_recovery_status for the final outcome.";
             }
 
