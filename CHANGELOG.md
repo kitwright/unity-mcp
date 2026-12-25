@@ -2,7 +2,35 @@
 
 ## [Unreleased]
 
+### Added
+- `execute_code` adds a `using` the snippet left out when only one namespace has the name, and says which in `added_usings`. For a wrong member or an ambiguous name the hint lists the real choices.
+- `execute_code` takes `await` and `using` lines in a bare body, and waits for the task a snippet returns.
+- The server tells a connecting client how to work with it: when to use `execute_code`, how to check compile errors, and how to reach tools the current profile hides.
+- A point read off a screenshot can be passed to the click, drag and touch tools as it is, with the new `image_width`; every screenshot says its own size and the screen's.
+- `get_scriptable_object` reads inside lists and structs (`descend`), filters by name and pages its results. `get_project_settings` and `get_animation_clip` filter and page too, and `execute_menu_item` filters the menu it lists.
+- Properties that are structs, lists of structs, Bounds, RectInt or BoundsInt can be set. Colors are also taken as `#RRGGBB` or names, vectors as `x,y,z`, `[x,y,z]` or `{"x":..}`, layer masks as layer names, and a mesh, clip or avatar by its model file's path.
+- An unknown tool, a wrong name, parent or child, and a wrong import setting come back with the closest names (`did_you_mean`).
+- `run_tests` runs parameterised cases by name, and takes a JSON array of names and the assembly names `list_tests` prints.
+- `create_canvas`, `create_button`, `create_text`, `create_image`, `create_ui_element` and `instantiate_prefab` return the new object's instanceId, name and path.
+
 ### Changed
+- `execute_code` answers a plain compile error (a wrong name, member, overload or conversion) from the in-process compiler, without starting csc for the same answer.
+- Tools that wait across editor frames, and calls that arrive while Unity is not the focused window, no longer wait for the unfocused Editor's next slow tick.
+- When a dialog blocks Unity, a tool call answers at once with the dialog's title, message and buttons; it took 20 seconds. A progress bar is no longer reported as such a dialog, and during `build` the answer says a build is running.
+- The `core` profile also has opening scenes, editing and placing prefabs, creating a Canvas, reading import settings, editing ScriptableObjects and cancelling a test run. `minimal` no longer lists the add-on's tools; `core` does.
+- The error of a hidden tool names the smallest profile that has it, not always `full`.
+- Clients that load tools on demand get `execute_code` and `get_editor_state` up front, and refresh their list when a tool's parameters or description change.
+- `run_tests` refuses to run while scripts have compile errors or are not compiled yet, and in Play Mode. It tested the old code and reported a pass.
+- `create_button`, `create_text` and `create_ui_element` create TextMeshPro objects when TMP Essential Resources are imported, and say when they fall back to the legacy Text.
+- `build` with `profile_name` uses the profile's platform, and refuses `target` or `scenes` beside it.
+- `add_constraint` keeps the object's pose when it activates, as the Inspector's Activate button does; it snapped the object onto the source.
+- The animation and timeline tools refuse a file with several clips (`AMBIGUOUS_CLIP`, with their names) until `clip_name` says which; they took the first.
+- `mark_addressable` keeps the group and address an asset has unless new ones are passed.
+- The screenshot tools do not replace a PNG under `Assets/` or `Packages/`. `apply_prefab_overrides` and `revert_prefab_overrides` refuse a child of a prefab instance; they acted on the whole instance. `create_material` and `set_camera_settings` refuse 0-255 colors.
+- `list_tests` lists 200 tests by default. `get_performance_snapshot` averages 30 frames and no longer gives the editor's repaint time as game FPS in Edit Mode.
+- `get_console_logs` shows the file and line of each error without the full stack traces.
+- Configure raises the tool call timeouts of Codex and Claude Code, so a long recompile, build or wait is not dropped by the client. Press Configure again to apply.
+- The MCP window asks before Reset or a profile switch discards a tool selection, and restarts the server after a Broker Mono Path is typed, not on every key.
 - Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
 - A tool call that takes longer than 10 s is answered as an event stream opened early and kept alive, when the client accepts one. Claude Code drops a call whose response headers have not come after 60 s ("The operation timed out"), so a long recompile or `execute_code` lost its result.
 - `execute_code` waits (up to 15 s) for the hot reload patch of the scripts saved just before it, and says so in `stale_code` when the running code still does not match the files.
@@ -47,6 +75,50 @@
 - When a modal dialog blocks the Editor, the error tells the agent to ask the user to close it instead of retrying.
 - Configure for Codex no longer adds a `[features]` table to a config that sets `features.x` or `features = {...}`; Codex refused the whole file.
 - The broker gets its token in an environment variable. It was a command line argument, which other users of the machine can list.
+
+Connection and recovery
+- A broker that is slow or stuck no longer makes the server move to another port and cut off every connected agent: it is waited for, and replaced on the same port if it stays silent. If the broker dies while the Editor is blocked, the server starts it again once the Editor is free.
+- A copied or cloned project no longer takes over or shuts down the original project's broker.
+- A broker that fails to start says why at once and names its log, and a running one no longer stops the deletion of the Library folder on Windows.
+- A call that waited its turn while Unity reloaded scripts runs after the reload, instead of getting another call's result or being reported as interrupted. A call cancelled while Unity compiles does not run afterwards.
+- After a reload interrupts `execute_code` or `batch_execute`, the message says whether it had run, and how many commands had. A call that times out behind another one says it did not run. Stopping the server answers the waiting calls.
+- Clients that send chunked requests, such as the C# MCP SDK, can connect. A request or result cut off in transit is no longer run or returned as if it were complete.
+
+`execute_code` and scripts
+- `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.
+- `execute_code` builds `record` types and `CallerArgumentExpression` with csc. The in-process compiler took them and gave other results.
+- `execute_code` no longer blocks `"...\n"` in a string as a path traversal, finds `Run()` in any class of the snippet, and keeps a variable declared in a loop condition assigned.
+- A runaway loop in an `execute_code_file` entry point is stopped instead of freezing the Editor, and its compile errors come with code and line.
+- `edit_script_members` finds methods with generic or tuple return types, no longer takes a call for a declaration (it could overwrite the wrong method), keeps code that shares a line with a method, and does not cut inside a lambda or a constructor initializer.
+- `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project. The file tools open `Packages/` paths of registry packages.
+- `fetch_docs` finds the pages of properties, fields and constructors, keeps the line breaks of code examples, and says when the network failed. `reflect_api` finds static members of a base class.
+
+Objects, prefabs and assets
+- Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
+- An inactive GameObject is found by name when no active one has it, and a path returned while a UI prefab is open in Prefab Mode resolves when it is passed back.
+- `get_hierarchy` shows the prefab open in Prefab Mode instead of the scene behind it. `close_prefab_stage` keeps edits a script made without marking the stage dirty.
+- `undo` and `redo` say which step they applied, and fail when there is none. Undo brings back the terrain painting that `paint_terrain_layer` replaced.
+- `create_asset`, the timeline and the Addressables tools save only the asset they changed, not the user's other unsaved ones.
+- `find_references` and `find_broken_references` no longer call a partial scan clean, and check sub-assets and assets with a missing script.
+- The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`).
+- `create_lod_group` keeps meshes already split across levels. `add_animator_transition` with an exit time waits for the whole clip. `get_mesh_info` finds the meshes on the children of a model.
+- `create_shader` and `get_shader_info` report the shader's compile errors. The volume tools warn when no camera renders post-processing.
+- Reading a component resource calls no property getter, so reading a TextMeshPro component no longer replaces its material with an instance.
+
+Screens and input
+- Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
+- `simulate_mouse_click` clicks UI Toolkit panels in scenes without an EventSystem and 2D colliders, and answers `NOTHING_AT_POINT` when it reaches nothing.
+- `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.
+- `execute_menu_item` no longer hangs on File/Save for a scene that was never saved. `wait_for` lets other calls run while it waits. Two drags on one mouse or finger no longer mix.
+
+Tests, build, settings
+- A test run that fails inside the Test Runner is reported as failed instead of staying "running". `switch_build_target_status` reports a refused switch, and `audit` a finished code scan.
+- `memory_take_full_snapshot` is no longer cut off at 170 seconds, a failed memory lookup is an error, and snapshot queries leave no watcher behind.
+- The MCP window no longer leaks its screenshot previews on every recompile, and its activity list no longer grows past the log's capacity.
+- Qwen Code, Kilo Code, Roo Code and the CodeBuddy CLI can connect: press Configure again. Delete the old `.kilocode/mcp.json` and the old entry in `.codebuddy/settings.json`, which hold the access token.
+- Configure leaves no Codex sub-table behind, does not rewrite a config that is already right, and keeps the file's line endings.
+- Configuring project skills for one client no longer deletes the files of clients this machine never enabled, and an interrupted sync cannot truncate them.
+- The in-editor updater keeps the package's dependency list, works when the folder was moved out of `Assets/unity-mcp`, and leaves no old script behind when it updates from 1.0.0. Updating a git install keeps a fork or SSH URL and reports Package Manager errors.
 
 ## [1.1.0] - 2026-12-08
 
