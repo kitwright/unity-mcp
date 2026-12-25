@@ -173,8 +173,8 @@ namespace KitWright.Editor.Tools.Builtins
             // would silently test nothing at all.
             if (MatchedNothing(job))
                 return Response.Error("NO_TESTS_MATCHED", job,
-                    "The filter matched no tests, so nothing ran. Each filter is a comma-separated string, " +
-                    "not a list, and test names must be fully qualified (Namespace.Class.Method).");
+                    "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
+                    "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests shows them.");
 
             return Response.Success($"Test job {job.Value<string>("status")}.", job);
         }
@@ -356,15 +356,58 @@ namespace KitWright.Editor.Tools.Builtins
         private static JToken JArrayOrNull(string[] values) =>
             values == null || values.Length == 0 ? (JToken)JValue.CreateNull() : new JArray(values);
 
-        private static string[] SplitList(string csv)
+        // A parameterised test name has commas of its own: Add(1,2), Parse("a,b"), Fixture<int,string>.
+        internal static string[] SplitList(string csv)
         {
-            var parts = csv.Split(',');
-            var list = new List<string>(parts.Length);
-            foreach (var p in parts)
+            var text = csv.Trim();
+            var list = new List<string>();
+
+            void Add(string item)
             {
-                var trimmed = p.Trim();
-                if (trimmed.Length > 0) list.Add(trimmed);
+                item = item.Trim();
+                if (item.Length > 0) list.Add(item);
             }
+
+            if (text.StartsWith("[", StringComparison.Ordinal))
+            {
+                try
+                {
+                    foreach (var item in JArray.Parse(text))
+                        Add(item.ToString());
+                    return list.ToArray();
+                }
+                catch (Newtonsoft.Json.JsonException)
+                {
+                    list.Clear();
+                }
+            }
+
+            int depth = 0, start = 0;
+            var quote = '\0';
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == '\\')
+                    i++;
+                else if (quote != '\0')
+                {
+                    if (c == quote) quote = '\0';
+                }
+                else if (c == '(' || c == '<')
+                    depth++;
+                else if ((c == ')' || c == '>') && depth > 0)
+                    depth--;
+                // Only inside arguments: an apostrophe in a custom test name must not swallow the list.
+                else if (depth > 0 && (c == '"' || c == '\''))
+                    quote = c;
+                else if (depth == 0 && c == ',')
+                {
+                    Add(text.Substring(start, i - start));
+                    start = i + 1;
+                }
+            }
+
+            Add(text.Substring(start));
             return list.ToArray();
         }
 

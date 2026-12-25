@@ -79,6 +79,16 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ACommaInsideATestsArgumentsDoesNotSplitItsName()
+        {
+            CollectionAssert.AreEqual(new[] { "A.Add(1,2)", "B.Parse(\"x),y\")", "C<int,string>.Run", "D.Plain" },
+                TestRunnerFunctions.SplitList("A.Add(1,2), B.Parse(\"x),y\"),C<int,string>.Run, D.Plain,"));
+            CollectionAssert.AreEqual(new[] { "don't", "other" }, TestRunnerFunctions.SplitList("don't, other"));
+            CollectionAssert.AreEqual(new[] { "A.Add(1,2)", "B" },
+                TestRunnerFunctions.SplitList("[\"A.Add(1,2)\", \"B\"]"));
+        }
+
+        [Test]
         public void AScriptThatIsNotPendingIsNotCountedAsUnknown()
         {
             var path = System.IO.Path.GetTempFileName();
