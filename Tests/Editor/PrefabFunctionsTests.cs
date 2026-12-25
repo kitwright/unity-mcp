@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEditor;
@@ -61,6 +62,40 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ByPath_InAUiPrefabStage_ResolvesTheReturnedPathAndThePrefabRootedOne()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpUiStagePathTests";
+            var prefabPath = tempFolder + "/KwUiStageRoot.prefab";
+            var source = new GameObject("KwUiStageRoot", typeof(RectTransform));
+            // A CanvasRenderer is what makes Prefab Mode add its canvas above the prefab.
+            new GameObject("KwUiStageKid", typeof(RectTransform), typeof(CanvasRenderer)).transform.SetParent(source.transform, false);
+
+            try
+            {
+                EnsureFolder(tempFolder);
+                PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                UnityEngine.Object.DestroyImmediate(source);
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                var kid = CurrentStageRoot().transform.GetChild(0).gameObject;
+                Assert.IsNotNull(kid.transform.parent.parent, "no environment canvas, the returned path is not the case under test");
+
+                Assert.AreSame(kid, ObjectsHelper.FindObject(ObjectsHelper.GetGameObjectPath(kid), ObjectsHelper.MethodByPath));
+                Assert.AreSame(kid, ObjectsHelper.FindObject("KwUiStageRoot/KwUiStageKid", ObjectsHelper.MethodByPath));
+            }
+            finally
+            {
+                if (source != null)
+                    UnityEngine.Object.DestroyImmediate(source);
                 CloseAnyPrefabStageDiscardingChanges();
                 if (AssetDatabase.IsValidFolder(tempFolder))
                     AssetDatabase.DeleteAsset(tempFolder);

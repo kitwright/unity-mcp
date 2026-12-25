@@ -174,37 +174,16 @@ namespace KitWright.Editor.Tools.Helpers
                         foreach (var scene in EnumerateLoadedScenes())
                         {
                             foreach (var sceneRoot in scene.GetRootGameObjects())
-                            {
-                                if (sceneRoot.name == target.Split('/')[0])
-                                {
-                                    var rest = target.Contains('/') ? target.Substring(target.IndexOf('/') + 1) : null;
-                                    if (rest == null)
-                                    {
-                                        results.Add(sceneRoot);
-                                    }
-                                    else
-                                    {
-                                        AddPathMatches(sceneRoot.transform, rest, results);
-                                    }
-                                }
-                            }
+                                AddRootedPathMatches(sceneRoot, target, results);
                         }
                         var prefabStage = PrefabStageUtility.GetCurrentPrefabStage();
                         if (prefabStage != null && prefabStage.prefabContentsRoot != null)
                         {
-                            var stageRoot = prefabStage.prefabContentsRoot;
-                            if (stageRoot.name == target.Split('/')[0])
-                            {
-                                var rest = target.Contains('/') ? target.Substring(target.IndexOf('/') + 1) : null;
-                                if (rest == null)
-                                {
-                                    results.Add(stageRoot);
-                                }
-                                else
-                                {
-                                    AddPathMatches(stageRoot.transform, rest, results);
-                                }
-                            }
+                            // A UI prefab sits under 'Canvas (Environment)', where the paths tools return start;
+                            // paths starting at the prefab's own root keep working.
+                            AddRootedPathMatches(prefabStage.prefabContentsRoot, target, results);
+                            foreach (var stageRoot in prefabStage.scene.GetRootGameObjects())
+                                AddRootedPathMatches(stageRoot, target, results);
                         }
                     }
                     break;
@@ -284,6 +263,18 @@ namespace KitWright.Editor.Tools.Helpers
                         .ToList());
 
             return distinct;
+        }
+
+        private static void AddRootedPathMatches(GameObject top, string path, List<GameObject> results)
+        {
+            var slash = path.IndexOf('/');
+            if (top.name != (slash < 0 ? path : path.Substring(0, slash)))
+                return;
+
+            if (slash < 0)
+                results.Add(top);
+            else
+                AddPathMatches(top.transform, path.Substring(slash + 1), results);
         }
 
         // Transform.Find follows only the first child of each name, so same-named siblings never
