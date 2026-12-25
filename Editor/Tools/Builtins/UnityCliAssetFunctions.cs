@@ -186,7 +186,8 @@ namespace KitWright.Editor.Tools.Builtins
             for (var i = 0; i < parsed.Count; i++)
             {
                 if (!(parsed[i] is JObject key) || !IsFinite(key["time"]) || !IsFinite(key["value"]))
-                    return Response.Error("INVALID_KEYFRAME", new { index = i }, "Each key needs a finite numeric time and value.");
+                    return Response.Error("INVALID_KEYFRAME", new { index = i },
+                        "Each key is an object with a finite numeric time and value, e.g. [{\"time\":0,\"value\":1}].");
 
                 explicitIn[i] = IsFinite(key["inTangent"]);
                 explicitOut[i] = IsFinite(key["outTangent"]);
@@ -208,8 +209,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (frames.Select(f => f.time).Distinct().Count() != frames.Length)
                 return Response.Error("INVALID_KEYFRAME", hint: "Key times must be distinct.");
 
+            var warning = UnknownPropertyWarning(componentType, property);
             if (dry_run)
-                return Response.Success("Validated; nothing was written.", new { keys = frames.Length, dry_run = true });
+                return Response.Success("Validated; nothing was written." + (warning == null ? "" : " Warning: " + warning),
+                    new { keys = frames.Length, dry_run = true, warning });
 
             var curve = new AnimationCurve(frames);
             if (linear)
@@ -228,8 +231,58 @@ namespace KitWright.Editor.Tools.Builtins
             AnimationUtility.SetEditorCurve(animation, binding, curve);
             EditorUtility.SetDirty(animation);
             AssetDatabase.SaveAssetIfDirty(animation);
-            return Response.Success($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s.",
-                new { clip = clipPath, property, keys = curve.length, length = animation.length });
+            return Response.Success($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s." +
+                                    (warning == null ? "" : " Warning: " + warning),
+                new { clip = clipPath, property, keys = curve.length, length = animation.length, warning });
+        }
+
+        // A warning, not a refusal: some properties only exist on an object set up a certain way.
+        private static string UnknownPropertyWarning(Type type, string property)
+        {
+            if (!typeof(Component).IsAssignableFrom(type) || property.StartsWith("material.", StringComparison.Ordinal) ||
+                property.StartsWith("blendShape.", StringComparison.Ordinal))
+                return null;
+
+            // Inactive, so no Awake or OnEnable of the type runs.
+            var probe = new GameObject("KitWrightCurveProbe") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                probe.SetActive(false);
+                if (probe.GetComponent(type) == null && (type.IsAbstract || probe.AddComponent(type) == null))
+                    return null;
+                if (AnimationUtility.GetEditorCurveValueType(probe, EditorCurveBinding.FloatCurve(string.Empty, type, property)) != null)
+                    return null;
+
+                var close = AnimationUtility.GetAnimatableBindings(probe, probe).Where(b => b.type == type)
+                    .Select(b => b.propertyName).OrderBy(n => Distance(n, property)).Take(5);
+                return $"Unity finds no property '{property}' on {type.Name}, so this curve may animate nothing. " +
+                       $"Close names: {string.Join(", ", close)}.";
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
+        }
+
+        // Levenshtein, ignoring case and the m_ of serialized names.
+        private static int Distance(string a, string b)
+        {
+            a = a.Replace("m_", "").ToLowerInvariant();
+            b = b.Replace("m_", "").ToLowerInvariant();
+            var row = Enumerable.Range(0, b.Length + 1).ToArray();
+            for (var i = 1; i <= a.Length; i++)
+            {
+                var diagonal = row[0];
+                row[0] = i;
+                for (var j = 1; j <= b.Length; j++)
+                {
+                    var above = row[j];
+                    row[j] = Math.Min(Math.Min(above, row[j - 1]) + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
+                    diagonal = above;
+                }
+            }
+
+            return row[b.Length];
         }
 #endif
 

@@ -274,6 +274,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnimationCurve_WarnsAboutAMisspelledPropertyAndShowsTheKeyShape()
+        {
+            var path = Folder + "/Typo.anim";
+            AssetDatabase.CreateAsset(new AnimationClip(), path);
+            const string keys = "[{\"time\":0,\"value\":0},{\"time\":1,\"value\":2}]";
+
+            var typo = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "localPositon.x", keys, dry_run: true));
+            StringAssert.Contains("m_LocalPosition.x", (string)typo["data"]["warning"]);
+            var right = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "m_LocalPosition.x", keys, dry_run: true));
+            Assert.IsTrue(string.IsNullOrEmpty((string)right["data"]["warning"]), right.ToString());
+            var pairs = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "m_LocalPosition.x", "[[0,1]]"));
+            StringAssert.Contains("\"time\"", (string)pairs["hint"]);
+        }
+
+        [Test]
         public void AnimationCurve_OmittedTangentsAreLinearByDefault_OrFlat()
         {
             var path = Folder + "/Shape.anim";
