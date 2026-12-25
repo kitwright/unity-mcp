@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using KitWright.Editor.Services;
@@ -110,11 +111,44 @@ namespace KitWright.Editor.Threading
         internal static SynchronizationContext CaptureIfMissing(SynchronizationContext captured) =>
             captured ?? SynchronizationContext.Current;
 
+        // Internal, but callable from any thread: it wakes the editor's own loop, where a posted
+        // callback only runs on the next tick (10 a second while Unity is unfocused).
+        // A field so a test can count the signals; null when this Unity has no such method.
+        internal Action Signal = FindSignalTick();
+
+        private static Action FindSignalTick()
+        {
+            try
+            {
+                return (Action)typeof(EditorApplication)
+                    .GetMethod("SignalTick", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                        null, Type.EmptyTypes, null)
+                    ?.CreateDelegate(typeof(Action));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void SignalEditorTick()
+        {
+            try
+            {
+                Signal?.Invoke();
+            }
+            catch
+            {
+                Signal = null; // the posted wake still works
+            }
+        }
+
         // QueuePlayerLoopUpdate is main-thread-only, so off-thread callers go through the
-        // captured sync context. Unfocused post-to-exec: ~154ms with this wake vs ~238ms without
-        // (Unity's MCP bridge probe).
+        // captured sync context.
         private void WakeEditorLoop()
         {
+            SignalEditorTick();
+
             if (IsMainThread)
             {
                 EditorApplication.QueuePlayerLoopUpdate();

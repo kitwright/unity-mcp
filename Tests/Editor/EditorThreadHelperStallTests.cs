@@ -350,6 +350,29 @@ namespace KitWright.Editor.Tests
                 "The editor is pumping while this test runs, so the watchdog must see it as healthy.");
         }
 
+        // A posted callback waits for the very tick it was meant to hurry, up to 100 ms unfocused.
+        [Test]
+        public void AnOffThreadCall_SignalsTheEditorFromItsOwnThread()
+        {
+            using (var helper = new EditorThreadHelper())
+            {
+                Assert.IsNotNull(helper.Signal, "EditorApplication.SignalTick was not found on this Unity.");
+
+                var signalThread = 0;
+                var callerThread = 0;
+                helper.Signal = () => signalThread = Thread.CurrentThread.ManagedThreadId;
+
+                Assert.IsTrue(Task.Run(() =>
+                {
+                    callerThread = Thread.CurrentThread.ManagedThreadId;
+                    helper.ExecuteOnEditorThreadAsync(() => 1);
+                }).Wait(TimeSpan.FromSeconds(5)));
+
+                Assert.AreEqual(callerThread, signalThread, "the signal must not wait for an editor tick");
+                helper.ProcessQueues();
+            }
+        }
+
         [Test]
         public void QueuedWork_RunsOnTheNextPump()
         {
