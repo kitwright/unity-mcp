@@ -227,6 +227,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void Resolve_TakesGenericsAsCSharpSpellsThem()
+        {
+            System.Type Of(string name) => ReflectionFunctions.Resolve(name, out _, out _);
+
+            Assert.AreEqual(typeof(System.Collections.Generic.List<int>), Of("List<int>"));
+            Assert.AreEqual(typeof(System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<float>>),
+                Of("Dictionary<string, List<float>>"));
+            Assert.AreEqual(typeof(System.Collections.Generic.Dictionary<,>), Of("Dictionary<,>"));
+        }
+
+        [Test]
         public void ReflectApi_OpenGenericDoesNotReflectMembers()
         {
             Assert.IsNotNull(ReflectionFunctions.ReflectApi("System.Collections.Generic.List`1"));

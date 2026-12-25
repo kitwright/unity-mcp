@@ -332,6 +332,10 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
 
             var query = name.Trim();
+            if (CSharpAliases.TryGetValue(query, out var aliased))
+                return aliased;
+            if (query.EndsWith(">", StringComparison.Ordinal) && query.IndexOf('<') > 0)
+                return ResolveGeneric(query, out matches, out ambiguous);
             EnsureIndex();
 
             if (s_byFullName.TryGetValue(query, out var exact))
@@ -366,6 +370,52 @@ namespace KitWright.Editor.Tools.Builtins
             // A scan of every loaded type: wait_for asks again on each poll and drops the list.
             if (suggest) matches = SimilarTypes(query);
             return null;
+        }
+
+        private static readonly Dictionary<string, Type> CSharpAliases = new Dictionary<string, Type>(StringComparer.Ordinal)
+        {
+            { "bool", typeof(bool) }, { "byte", typeof(byte) }, { "sbyte", typeof(sbyte) }, { "char", typeof(char) },
+            { "short", typeof(short) }, { "ushort", typeof(ushort) }, { "int", typeof(int) }, { "uint", typeof(uint) },
+            { "long", typeof(long) }, { "ulong", typeof(ulong) }, { "float", typeof(float) }, { "double", typeof(double) },
+            { "decimal", typeof(decimal) }, { "string", typeof(string) }, { "object", typeof(object) }
+        };
+
+        // "List<int>" as C# spells it; "Dictionary<,>" is the open definition.
+        private static Type ResolveGeneric(string query, out string[] matches, out bool ambiguous)
+        {
+            var open = query.IndexOf('<');
+            var arguments = new List<string>();
+            var depth = 0;
+            var start = open + 1;
+            for (var i = start; i < query.Length; i++)
+            {
+                var c = query[i];
+                if (c == '<' || c == '[') depth++;
+                else if ((c == '>' || c == ']') && i < query.Length - 1) depth--;
+                else if ((c == ',' && depth == 0) || i == query.Length - 1)
+                {
+                    arguments.Add(query.Substring(start, i - start).Trim());
+                    start = i + 1;
+                }
+            }
+
+            var definition = Resolve(query.Substring(0, open).Trim() + "`" + arguments.Count, out matches, out ambiguous);
+            if (definition == null || arguments.All(a => a.Length == 0))
+                return definition;
+
+            var types = new Type[arguments.Count];
+            for (var i = 0; i < types.Length; i++)
+            {
+                types[i] = Resolve(arguments[i], out var argumentMatches, out var argumentAmbiguous);
+                if (types[i] != null) continue;
+                matches = argumentMatches;
+                ambiguous = argumentAmbiguous;
+                return null;
+            }
+
+            matches = Array.Empty<string>();
+            try { return definition.MakeGenericType(types); }
+            catch (ArgumentException) { return null; }
         }
 
         private static bool IsUnityType(Type type) =>
