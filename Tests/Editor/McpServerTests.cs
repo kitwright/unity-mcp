@@ -316,6 +316,23 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void Instructions_DoNotPromiseThatAHandPickedFullListShowsEveryTool()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            settings.SetProfileTools("full", new[] { "set_tool_profile" });
+
+            var instructions = new MCPToolExporter(settings).BuildInstructions();
+
+            StringAssert.Contains("Tool Exposure", instructions);
+            StringAssert.DoesNotContain("lists them all", instructions);
+            StringAssert.DoesNotContain("set_tool_profile 'full'", instructions);
+
+            settings.MCPToolExportProfile = "core";
+            StringAssert.Contains("set_tool_profile 'full'", new MCPToolExporter(settings).BuildInstructions());
+        }
+
         private static List<Dictionary<string, object>> TextContent(string text) =>
             new List<Dictionary<string, object>> { new Dictionary<string, object> { ["type"] = "text", ["text"] = text } };
 
