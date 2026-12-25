@@ -652,7 +652,6 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     Assembly = compilation.Assembly,
                     Compiler = compilation.CompilerName,
-                    Attempts = compilation.Attempts,
                     Warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList()
                 });
             }
@@ -666,7 +665,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             public Assembly Assembly;
             public string Compiler;
-            public List<ScriptCompilerAttempt> Attempts;
             public List<ScriptCompilationError> Warnings;
 
             // Only what has something to say: a clean command's answer carried seven empty fields on every call.
@@ -706,15 +704,14 @@ namespace KitWright.Editor.Tools.Builtins
             if (commandType != null)
                 return ExecuteAsCommand(commandType, snippet);
 
-            // Legacy path: class with `static Run()`
-            var type = snippet.Assembly.GetType(className);
-            if (type == null)
-                return Response.Error("CLASS_NOT_FOUND",
-                    snippet.Data(("className", className), ("available", GetTypeNames(snippet.Assembly)), ("compiler_attempts", snippet.Attempts)));
-
-            var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+            // Legacy path: class with `static Run()`. The first class may be a helper, with Run() in a later one or in a namespace.
+            var method = GetLoadableTypes(snippet.Assembly).Prepend(snippet.Assembly.GetType(className))
+                .Select(t => t?.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null))
+                .FirstOrDefault(m => m != null && !m.ContainsGenericParameters);
             if (method == null)
-                return Response.Error("RUN_METHOD_NOT_FOUND", snippet.Data(("className", className)));
+                return Response.Error("RUN_METHOD_NOT_FOUND",
+                    snippet.Data(("available", GetLoadableTypes(snippet.Assembly).Select(t => t.FullName).ToList())),
+                    "Send a bare method body, a class with `public static object Run()`, or one that implements IKitWrightCommand.");
 
             object Answer(object returned) =>
                 Response.Success("Executed (legacy Run()).", snippet.Data(("result", DescribeReturnValue(returned))));
@@ -889,18 +886,6 @@ namespace KitWright.Editor.Tools.Builtins
             return errorCount == 0
                 ? "Command executed."
                 : $"[{errorCount} logged error{(errorCount == 1 ? "" : "s")}] Command executed. First error: {firstError}";
-        }
-
-        private static string[] GetTypeNames(Assembly assembly)
-        {
-            try
-            {
-                return Array.ConvertAll(assembly.GetTypes(), t => t.FullName);
-            }
-            catch
-            {
-                return new[] { "(unable to list types)" };
-            }
         }
 
         internal static string BuildCodeForCompilation(

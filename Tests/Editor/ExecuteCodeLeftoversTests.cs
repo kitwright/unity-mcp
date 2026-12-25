@@ -133,6 +133,18 @@ public class Snippet : IKitWrightCommand
         }
 
         [UnityTest]
+        public IEnumerator Run_IsFoundInAnyClassOfTheSnippet()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "public class Helper { public int Value = 7; }\nnamespace Mine { public static class Entry { public static object Run() => new Helper().Value; } }",
+                skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var answer = JObject.FromObject(task.Result);
+            Assert.AreEqual("7", (string)answer["data"]["result"], answer.ToString());
+        }
+
+        [UnityTest]
         public IEnumerator ACleanCommandsAnswer_HoldsNothingEmptyButWhatItReturned()
         {
             var task = ScriptExecutionFunctions.ExecuteCode(
