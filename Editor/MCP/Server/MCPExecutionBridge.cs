@@ -337,6 +337,7 @@ namespace KitWright.Editor.MCP.Server
                     {
                         if (ConsoleReadShowedErrors(toolName, functionCall.Parameters, resultText))
                             logs?.AbsorbErrors();
+                        logs?.AbsorbCompileErrorsIn(resultText);
                         resultText = AppendConsoleErrors(resultText, logs);
                     }
                     _interactionLog?.Add(toolName,

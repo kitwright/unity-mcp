@@ -103,6 +103,32 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CompileErrors_AreNotReportedTwice_NorAfterTheNextCompile()
+        {
+            using (var repository = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                void Log(string message) => receive.Invoke(repository, new object[] { message, string.Empty, LogType.Error });
+
+                repository.WatchErrors();
+                Log("Assets\\Kw (1)\\Foo.cs(12,5): error CS0246: The type 'A' could not be found");
+                Log("Assets\\Kw (1)\\Bar.cs(1,2): error CS0117: 'B' has no 'c'");
+                repository.AbsorbCompileErrorsIn("{\"issues\":\"- [Error] Assets\\\\Kw (1)\\\\Foo.cs(12,5): error CS0246: The type\"}");
+                StringAssert.Contains("1 new Console error since your previous call, first: Assets\\Kw (1)\\Bar.cs", repository.TakeNewErrors());
+
+                Log("Assets\\Kw (1)\\Foo.cs(12,5): error CS0246: The type 'A' could not be found");
+                Log("Game: Foo(1,2): something else");
+                repository.DropCompileErrors();
+                StringAssert.Contains("1 new Console error since your previous call, first: Game: Foo", repository.TakeNewErrors());
+
+                var left = repository.GetRecentLogs(count: 10);
+                StringAssert.DoesNotContain("error CS", left);
+                Assert.AreEqual(1, SessionErrors(left), left);
+            }
+        }
+
+        [Test]
         public void ConsoleRead_CountsAsShowingErrors_OnlyWhenItListsThem()
         {
             var console = new Dictionary<string, string> { ["source"] = "console" };

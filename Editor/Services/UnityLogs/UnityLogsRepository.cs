@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 
 namespace KitWright.Editor.Services.UnityLogs
@@ -54,6 +55,7 @@ namespace KitWright.Editor.Services.UnityLogs
             catch (ArgumentException) { }
             SessionState.EraseString(StateKey);
             AssemblyReloadEvents.beforeAssemblyReload += Persist;
+            CompilationPipeline.compilationStarted += HandleCompilationStarted;
             // Threaded, so a log raised while a modal owns the main thread still reaches subscribers.
             Application.logMessageReceivedThreaded += OnLogReceived;
         }
@@ -65,6 +67,7 @@ namespace KitWright.Editor.Services.UnityLogs
 
             _isListening = false;
             AssemblyReloadEvents.beforeAssemblyReload -= Persist;
+            CompilationPipeline.compilationStarted -= HandleCompilationStarted;
             Application.logMessageReceivedThreaded -= OnLogReceived;
         }
 
@@ -186,6 +189,43 @@ namespace KitWright.Editor.Services.UnityLogs
 
         private bool IsUnreported(LogEntry entry) =>
             entry.Seq > _errorMark && !entry.Shown && MatchesFilter(entry.Type, "error");
+
+        // "Foo.cs(12,5): error CS0246", without the folder: JSON escapes its separators.
+        private static readonly Regex CompileError = new Regex(@"^(?:[^\n]*[\\/])?([^\\/\n]+\(\d+,\d+\): error \w+)");
+
+        // The compile tools list these in their own answer.
+        internal void AbsorbCompileErrorsIn(string answer)
+        {
+            lock (_lock)
+            {
+                if (_unreportedErrors <= 0)
+                    return;
+
+                foreach (var entry in _logs)
+                {
+                    if (!IsUnreported(entry))
+                        continue;
+                    var error = CompileError.Match(entry.Message);
+                    if (!error.Success || !answer.Contains(error.Groups[1].Value))
+                        continue;
+                    entry.Shown = true;
+                    _unreportedErrors--;
+                }
+            }
+        }
+
+        // As the Console does: a compile logs again whatever is still wrong, so the errors of the one before are history.
+        internal void DropCompileErrors()
+        {
+            lock (_lock)
+            {
+                bool IsCompileError(LogEntry entry) => entry.Type == LogType.Error && CompileError.IsMatch(entry.Message);
+                _unreportedErrors -= _logs.FindAll(entry => IsUnreported(entry) && IsCompileError(entry)).Count;
+                _errorCount -= _logs.RemoveAll(IsCompileError);
+            }
+        }
+
+        private void HandleCompilationStarted(object context) => DropCompileErrors();
 
         private void MarkShown(List<(LogEntry entry, string body)> page)
         {
