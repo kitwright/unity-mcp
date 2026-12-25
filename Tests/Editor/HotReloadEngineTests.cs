@@ -1,5 +1,9 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
 using KitWright.HotReload.Editor;
 using NUnit.Framework;
 
@@ -58,5 +62,66 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(HotReloadEngine.OnlyIfServerAlive(null));
             Assert.AreEqual("", HotReloadEngine.OnlyIfServerAlive(""));
         }
+
+#if UNITY_EDITOR_WIN
+        [Test]
+        public void TheFolderWatchTellsWhatChangedBelowIt()
+        {
+            WatchedFolder((dir, seen) =>
+            {
+                var file = Path.Combine(dir, "sub", "é a.png");
+                File.WriteAllText(file, "1");
+                Assert.IsTrue(seen(file, true), "created");
+                File.WriteAllText(file, "22");
+                Assert.IsTrue(seen(file, false), "written");
+                var moved = Path.Combine(dir, "b.png");
+                File.Move(file, moved);
+                Assert.IsTrue(seen(moved, true), "renamed");
+                File.Delete(moved);
+                Assert.IsTrue(seen(moved, true), "deleted");
+            });
+        }
+
+        [Test]
+        public void TheFolderWatchSaysWhenItLostChanges()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                using (var watch = new WindowsFolderWatch(dir))
+                {
+                    var name = new string('n', 120);
+                    for (var i = 0; i < 2000; i++) File.WriteAllText(Path.Combine(dir, name + i), "");
+                    Assert.IsFalse(watch.Read((_, __, ___) => { }));
+
+                    var after = Path.Combine(dir, "after.txt");
+                    File.WriteAllText(after, "");
+                    var found = false;
+                    for (var clock = Stopwatch.StartNew(); !found && clock.ElapsedMilliseconds < 5000; Thread.Sleep(10))
+                        watch.Read((_, path, __) => found |= path == after);
+                    Assert.IsTrue(found, "It goes on watching after that.");
+                }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        private static void WatchedFolder(Action<string, Func<string, bool, bool>> test)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            Directory.CreateDirectory(Path.Combine(dir, "sub"));
+            try
+            {
+                using (var watch = new WindowsFolderWatch(dir))
+                    test(dir, (path, listChanged) =>
+                    {
+                        var found = false;
+                        for (var clock = Stopwatch.StartNew(); !found && clock.ElapsedMilliseconds < 5000; Thread.Sleep(10))
+                            Assert.IsTrue(watch.Read((root, changed, list) => found |= root == dir && changed == path && list == listChanged));
+                        return found;
+                    });
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+#endif
     }
 }

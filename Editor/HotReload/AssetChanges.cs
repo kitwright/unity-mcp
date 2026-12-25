@@ -3,9 +3,12 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using Debug = UnityEngine.Debug;
@@ -32,7 +35,7 @@ namespace KitWright.HotReload.Editor
         private static readonly ConcurrentDictionary<string, long> lastEvent = new ConcurrentDictionary<string, long>();
         // A script that appeared or vanished needs Unity to import it; an edit of one is the patch server's.
         private static readonly ConcurrentDictionary<string, bool> scriptListChanged = new ConcurrentDictionary<string, bool>();
-        private static readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        private static readonly List<IDisposable> watchers = new List<IDisposable>();
         // serverWatches: the patch server only sees Assets and the project's own Packages folder.
         private static readonly List<(string dir, string prefix, bool serverWatches)> roots = new List<(string, string, bool)>();
         private static bool started;
@@ -45,6 +48,10 @@ namespace KitWright.HotReload.Editor
         public static void Poll()
         {
             if (!started) Start();
+#if UNITY_EDITOR_WIN
+            foreach (var watcher in watchers)
+                if (!((WindowsFolderWatch)watcher).Read(Record)) lostEvents = true;
+#endif
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
             var now = Stopwatch.GetTimestamp();
@@ -107,6 +114,9 @@ namespace KitWright.HotReload.Editor
                 if (!Directory.Exists(dir)) continue;
                 try
                 {
+#if UNITY_EDITOR_WIN
+                    watchers.Add(new WindowsFolderWatch(dir));
+#else
                     var watcher = new FileSystemWatcher(dir)
                     {
                         IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
@@ -120,6 +130,7 @@ namespace KitWright.HotReload.Editor
                     watcher.Renamed += (_, e) => { Record(watched, e.OldFullPath, true); Record(watched, e.FullPath, true); };
                     watcher.EnableRaisingEvents = true;
                     watchers.Add(watcher);
+#endif
                 }
                 catch (Exception e)
                 {
@@ -217,4 +228,108 @@ namespace KitWright.HotReload.Editor
             return null;
         }
     }
+
+#if UNITY_EDITOR_WIN
+    /// <summary>
+    /// Changes under a folder, collected by Windows and read when asked, with no thread of its own. Mono's FileSystemWatcher
+    /// does not use that service: its thread lists every file under the folder over and over, hidden ones included, which
+    /// kept a whole CPU core busy in an idle Editor whose package folder held a node_modules.
+    /// </summary>
+    internal sealed unsafe class WindowsFolderWatch : IDisposable
+    {
+        private const int BufferBytes = 256 * 1024;
+        private const uint ListDirectory = 0x1, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000, Overlapped = 0x40000000;
+        private const uint NamesSizesAndWrites = 0x1 | 0x2 | 0x8 | 0x10;
+        private const int ErrorIoIncomplete = 996;
+        private const int ActionModified = 3;
+
+        private readonly string dir;
+        private readonly IntPtr handle;
+        private byte* buffer;
+        private NativeOverlapped* pending;
+        private bool listening;
+
+        public WindowsFolderWatch(string dir)
+        {
+            this.dir = dir;
+            handle = CreateFileW(dir, ListDirectory, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | Overlapped, IntPtr.Zero);
+            if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            buffer = (byte*)Marshal.AllocHGlobal(BufferBytes);
+            pending = (NativeOverlapped*)Marshal.AllocHGlobal(sizeof(NativeOverlapped));
+            Listen();
+            if (listening) return;
+            var error = Marshal.GetLastWin32Error();
+            Dispose();
+            throw new Win32Exception(error);
+        }
+
+        /// <summary>
+        /// Calls <paramref name="changed"/> with (watched folder, full path, whether the file appeared or vanished) for each
+        /// change since the last call. False when some changes are unknown: there were too many, or the folder itself has gone.
+        /// </summary>
+        public bool Read(Action<string, string, bool> changed)
+        {
+            var complete = true;
+            // Bounded: a folder that is written to without a pause must not keep the main thread here.
+            for (var turn = 0; listening && turn < 16; turn++)
+            {
+                var ended = GetOverlappedResult(handle, pending, out var bytes, false);
+                if (!ended && Marshal.GetLastWin32Error() == ErrorIoIncomplete) break;
+                if (ended && bytes > 0) Report(changed);
+                else complete = false;
+                Listen();
+            }
+            return complete;
+        }
+
+        private void Report(Action<string, string, bool> changed)
+        {
+            // Each record: offset of the next one, action, length of the name in bytes, the name.
+            for (var at = buffer; ; at += *(int*)at)
+            {
+                var name = new string((char*)(at + 12), 0, *(int*)(at + 8) / sizeof(char));
+                changed(dir, Path.Combine(dir, name), *(int*)(at + 4) != ActionModified);
+                if (*(int*)at == 0) return;
+            }
+        }
+
+        private void Listen()
+        {
+            *pending = default;
+            listening = ReadDirectoryChangesW(handle, buffer, BufferBytes, true, NamesSizesAndWrites, IntPtr.Zero, pending, IntPtr.Zero);
+        }
+
+        public void Dispose()
+        {
+            if (buffer == null) return;
+            // Windows writes into both blocks until the request has ended, so they are only freed after that.
+            if (listening)
+            {
+                CancelIoEx(handle, pending);
+                GetOverlappedResult(handle, pending, out _, true);
+            }
+            listening = false;
+            CloseHandle(handle);
+            Marshal.FreeHGlobal((IntPtr)buffer);
+            Marshal.FreeHGlobal((IntPtr)pending);
+            buffer = null;
+            pending = null;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool ReadDirectoryChangesW(IntPtr folder, byte* buffer, int size, bool subtree, uint filter, IntPtr bytes, NativeOverlapped* overlapped, IntPtr completion);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetOverlappedResult(IntPtr file, NativeOverlapped* overlapped, out int bytes, bool wait);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(IntPtr file, NativeOverlapped* overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+    }
+#endif
 }
