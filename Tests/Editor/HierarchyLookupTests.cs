@@ -88,6 +88,22 @@ namespace KitWright.Editor.Tests
             Refused("find_game_objects", "query", hidden.name, "max", "all");
         }
 
+        [Test]
+        public void AnActiveOnlySearch_LeavesOutASwitchedOffRootAndWhatIsUnderIt()
+        {
+            var name = Unique("KwTwin");
+            var off = Make(name);
+            var under = Make(Unique("KwUnderOff"), off.transform);
+            off.SetActive(false);
+            var on = Make(name, Make(Unique("KwOnParent")).transform);
+
+            var found = (JArray)Ok("find_game_objects", "query", name, "include_inactive", "False")["data"];
+            Assert.AreEqual(1, found.Count, found.ToString());
+            Assert.AreSame(on, ObjectsHelper.FindObject(name));
+            Assert.AreEqual(0, ((JArray)Ok("find_game_objects", "query", under.name, "include_inactive", "False")["data"]).Count);
+            Assert.AreEqual(2, ((JArray)Ok("find_game_objects", "query", name, "include_inactive", "True")["data"]).Count);
+        }
+
 #if KITWRIGHT_PHYSICS
         [Test]
         public void WriteProperties_ReflectionWriteSurvivesALaterSerializedWriteInTheSameCall()
