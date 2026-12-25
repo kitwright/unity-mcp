@@ -374,7 +374,7 @@ The current open-source package exposes four high-value capability layers:
 ## Built-in Tools
 
 <!-- tools-summary:start -->
-KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 53 of them).
+KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 64 of them).
 
 | Module | Tools | Module | Tools |
 |--------|-------|--------|-------|
