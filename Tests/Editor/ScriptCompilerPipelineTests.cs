@@ -70,6 +70,14 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("the real reason", result.Attempts[0].message);
         }
 
+        [Test]
+        public void Csc_CompilesInsideTheProject_NotInTheSharedTemp()
+        {
+            var project = System.IO.Path.GetDirectoryName(Application.dataPath);
+
+            StringAssert.StartsWith(System.IO.Path.Combine(project, "Temp"), RoslynCscScriptCompiler.CompileRoot);
+        }
+
         private static InProcessRoslynScriptCompiler WarmInProcessCompiler()
         {
             var compiler = new InProcessRoslynScriptCompiler();

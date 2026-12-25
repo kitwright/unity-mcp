@@ -281,6 +281,10 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly TimeSpan StaleTempDirAge = TimeSpan.FromHours(1);
         private static int _sweptStaleTempDirs;
 
+        // Not the system temp: on Linux that is /tmp, where another user can own a fixed folder name and swap the
+        // assembly before it is loaded. The names are short for the Windows path limit.
+        internal static string CompileRoot => Path.Combine(Services.ApplicationPaths.ProjectRoot, "Temp", "KwExec");
+
         private readonly string _compilerHostPathOverride;
         private readonly string _cscPathOverride;
         private readonly string _monoLibRootOverride;
@@ -305,11 +309,11 @@ namespace KitWright.Editor.Tools.Scripting
             if (!TryResolveToolchain(out var compilerHostPath, out var cscPath, out var monoLibRoot, out var toolchainError))
                 return ScriptCompilationResult.Unavailable(Name, toolchainError);
 
-            var compileRoot = Path.Combine(Path.GetTempPath(), "KitWrightExecuteCode");
+            var compileRoot = CompileRoot;
             if (System.Threading.Interlocked.Exchange(ref _sweptStaleTempDirs, 1) == 0)
                 Helpers.Housekeeping.DeleteStaleDirectories(compileRoot, StaleTempDirAge);
 
-            var tempRoot = Path.Combine(compileRoot, Guid.NewGuid().ToString("N"));
+            var tempRoot = Path.Combine(compileRoot, Guid.NewGuid().ToString("N").Substring(0, 12));
             Directory.CreateDirectory(tempRoot);
 
             try

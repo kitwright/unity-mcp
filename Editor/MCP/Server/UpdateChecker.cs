@@ -289,7 +289,7 @@ namespace KitWright.Editor.MCP.Server
                 throw new InvalidOperationException("The latest release does not contain a downloadable .unitypackage asset.");
             }
 
-            var tempDirectory = Path.Combine(Path.GetTempPath(), "KitWrightMCP");
+            var tempDirectory = Path.Combine(Services.ApplicationPaths.ProjectRoot, "Temp", "KitWrightMCP");
             Directory.CreateDirectory(tempDirectory);
 
             var safeFileName = SanitizeFileName(string.IsNullOrEmpty(primaryAsset.name)
