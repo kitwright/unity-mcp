@@ -90,6 +90,21 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("hint", ScriptExecutionFunctions.WithCscTimeout("hint", new List<ScriptCompilerAttempt>()));
         }
 
+        [Test]
+        public void Csc_ARuntimeError_NamesItsLine()
+        {
+            var result = new RoslynCscScriptCompiler().Compile(
+                "public static class CscThrows {\n public static void Run() {\n  throw new System.Exception(); } }");
+            if (result.Status == ScriptCompilationStatus.Unavailable)
+                Assert.Ignore(result.Message);
+
+            var thrown = Assert.Throws<System.Reflection.TargetInvocationException>(
+                () => result.Assembly.GetType("CscThrows").GetMethod("Run").Invoke(null, null));
+            var placement = ScriptExecutionFunctions.SnippetPlacement.Of("a\nb\nc", "a\nb\nc");
+
+            StringAssert.Contains(" in snippet:3", placement.ToSnippetStack(thrown.InnerException.StackTrace));
+        }
+
         private static InProcessRoslynScriptCompiler WarmInProcessCompiler()
         {
             var compiler = new InProcessRoslynScriptCompiler();

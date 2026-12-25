@@ -464,7 +464,8 @@ namespace KitWright.Editor.Tools.Scripting
             sb.AppendLine("-langversion:preview");
             sb.AppendLine("-nostdlib");
             sb.AppendLine("-optimize-");
-            sb.AppendLine("-debug-");
+            // A runtime stack then names the line.
+            sb.AppendLine("-debug:embedded");
             sb.AppendLine("-unsafe-");
             // Without these a snippet's #if UNITY_EDITOR block is silently left out.
             sb.AppendLine("-define:" + string.Join(";", UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines));

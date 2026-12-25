@@ -36,7 +36,7 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(replay.GetCustomAttribute<ToolParamAttribute>().Required, name);
         }
 
-        // The wrapper's own "return null;" after a body ending in return is unreachable (CS0162); that line is
+        // The wrapper's own trailing return after a body ending in return is unreachable (CS0162); that line is
         // not the caller's, so only the snippet's own warning may come back.
         [UnityTest]
         public IEnumerator Warnings_PointAtTheSnippetLine_AndOnlyTheSnippets()

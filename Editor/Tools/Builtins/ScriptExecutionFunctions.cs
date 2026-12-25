@@ -1152,7 +1152,8 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var linesBefore = _linesBefore;
                 var snippetLines = _snippetLines;
-                return Regex.Replace(stack, @" in snippet:(\d+)", match =>
+                // In-process Roslyn names the source "snippet"; csc names the file it read.
+                return Regex.Replace(stack, @" in (?:snippet|[^\r\n]*?[\\/]Snippet\.cs):(\d+)", match =>
                 {
                     var line = int.Parse(match.Groups[1].Value) - linesBefore;
                     return line >= 1 && line <= snippetLines ? $" in snippet:{line}" : string.Empty;
