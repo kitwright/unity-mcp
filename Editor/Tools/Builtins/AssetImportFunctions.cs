@@ -233,42 +233,47 @@ namespace KitWright.Editor.Tools.Builtins
                 var name = property.Name;
                 var token = property.Value;
                 var valid = false;
+                string expected = null;
+                string fields;
 
                 if (importer is TextureImporter)
                 {
+                    fields = "maxTextureSize, textureCompression, filterMode, wrapMode, sRGBTexture, mipmapEnabled, isReadable";
                     switch (name)
                     {
-                        case "maxTextureSize": valid = IsWholeNumber(token) && TryGetInt(token, out var size) && IsValidMaxTextureSize(size); break;
-                        case "textureCompression": valid = TryParseEnum<TextureImporterCompression>(token, out _); break;
-                        case "filterMode": valid = TryParseEnum<FilterMode>(token, out _); break;
-                        case "wrapMode": valid = TryParseEnum<TextureWrapMode>(token, out _); break;
+                        case "maxTextureSize": expected = "a power of two from 32 to 16384"; valid = IsWholeNumber(token) && TryGetInt(token, out var size) && IsValidMaxTextureSize(size); break;
+                        case "textureCompression": expected = OneOf<TextureImporterCompression>(); valid = TryParseEnum<TextureImporterCompression>(token, out _); break;
+                        case "filterMode": expected = OneOf<FilterMode>(); valid = TryParseEnum<FilterMode>(token, out _); break;
+                        case "wrapMode": expected = OneOf<TextureWrapMode>(); valid = TryParseEnum<TextureWrapMode>(token, out _); break;
                         case "sRGBTexture":
                         case "mipmapEnabled":
-                        case "isReadable": valid = TryGetBool(token, out _); break;
+                        case "isReadable": expected = "true or false"; valid = TryGetBool(token, out _); break;
                     }
                 }
 #if KITWRIGHT_AUDIO
                 else if (importer is AudioImporter)
                 {
+                    fields = "forceToMono, preloadAudioData, loadInBackground, loadType, compressionFormat, quality";
                     switch (name)
                     {
                         case "forceToMono":
                         case "preloadAudioData":
-                        case "loadInBackground": valid = TryGetBool(token, out _); break;
-                        case "loadType": valid = TryParseEnum<AudioClipLoadType>(token, out _); break;
-                        case "compressionFormat": valid = TryParseEnum<AudioCompressionFormat>(token, out _); break;
-                        case "quality": valid = TryGetFloat(token, out var quality) && quality >= 0f && quality <= 1f; break;
+                        case "loadInBackground": expected = "true or false"; valid = TryGetBool(token, out _); break;
+                        case "loadType": expected = OneOf<AudioClipLoadType>(); valid = TryParseEnum<AudioClipLoadType>(token, out _); break;
+                        case "compressionFormat": expected = OneOf<AudioCompressionFormat>(); valid = TryParseEnum<AudioCompressionFormat>(token, out _); break;
+                        case "quality": expected = "a number from 0 to 1"; valid = TryGetFloat(token, out var quality) && quality >= 0f && quality <= 1f; break;
                     }
                 }
 #endif
                 else if (importer is ModelImporter)
                 {
+                    fields = "globalScale, isReadable, meshCompression, importBlendShapes";
                     switch (name)
                     {
-                        case "globalScale": valid = TryGetFloat(token, out var scale) && scale > 0f; break;
+                        case "globalScale": expected = "a number above 0"; valid = TryGetFloat(token, out var scale) && scale > 0f; break;
                         case "isReadable":
-                        case "importBlendShapes": valid = TryGetBool(token, out _); break;
-                        case "meshCompression": valid = TryParseEnum<ModelImporterMeshCompression>(token, out _); break;
+                        case "importBlendShapes": expected = "true or false"; valid = TryGetBool(token, out _); break;
+                        case "meshCompression": expected = OneOf<ModelImporterMeshCompression>(); valid = TryParseEnum<ModelImporterMeshCompression>(token, out _); break;
                     }
                 }
                 else
@@ -278,11 +283,15 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 if (!valid)
-                    errors.Add($"{name}: unknown field or invalid value '{token}'");
+                    errors.Add(expected == null
+                        ? $"{name}: unknown field. Fields for {importer.GetType().Name}: {fields}"
+                        : $"{name}: invalid value '{token}'. Expected {expected}");
             }
 
             return errors;
         }
+
+        private static string OneOf<T>() where T : struct, Enum => "one of " + string.Join(", ", Enum.GetNames(typeof(T)));
 
         internal static bool IsValidMaxTextureSize(int size) =>
             size >= 32 && size <= 16384 && (size & (size - 1)) == 0;
