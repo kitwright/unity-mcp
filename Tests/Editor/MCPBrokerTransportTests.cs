@@ -929,6 +929,50 @@ namespace KitWright.Editor
             }
         });
 
+        // A domain reload between dispatch and answer: parallel calls must not come back last to first.
+        [UnityTest]
+        public IEnumerator BrokerTransport_RedeliversCallsInTheOrderTheyArrived()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+            var names = new[] { "first", "second", "third" };
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
+                Func<string, Task<string>> pull = session => SendRawForReplyAsync(port,
+                    "GET " + MCPBrokerProtocol.PullPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                    MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
+                    MCPBrokerProtocol.SessionHeader + ": " + session + "\r\n\r\n");
+
+                foreach (var name in names)
+                {
+                    var dispatched = pull("old");
+                    yield return new WaitForSecondsRealtime(0.3f);
+                    _ = SendToolCallAsync(port, name);
+                    yield return WaitForTask(dispatched);
+                    StringAssert.Contains("\"name\":\"" + name + "\"", dispatched.Result);
+                }
+
+                foreach (var name in names)
+                {
+                    var redelivered = pull("new");
+                    yield return WaitForTask(redelivered);
+                    StringAssert.Contains("\"name\":\"" + name + "\"", redelivered.Result);
+                }
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
         private static void SendRawAndLeave(int port, string request)
         {
             using (var client = new TcpClient())

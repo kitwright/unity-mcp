@@ -585,6 +585,7 @@ namespace KitWright.UnityMcp.Broker
                     WaitingPull = null;
                 }
 
+                var requeued = new List<long>();
                 foreach (var item in Pending)
                 {
                     var pending = item.Value;
@@ -594,8 +595,9 @@ namespace KitWright.UnityMcp.Broker
                     pending.ActiveSession = null;
                     pending.Redelivered = true;
                     if (!Queue.Contains(item.Key))
-                        Queue.Insert(0, item.Key);
+                        requeued.Add(item.Key);
                 }
+                Requeue(requeued);
 
                 var unavailable = new List<long>();
                 foreach (var item in Pending)
@@ -723,6 +725,7 @@ namespace KitWright.UnityMcp.Broker
 
         private static void RequeueRequestsOwnedByDeadSession(string session)
         {
+            var requeued = new List<long>();
             foreach (var item in Pending)
             {
                 var pending = item.Value;
@@ -736,10 +739,18 @@ namespace KitWright.UnityMcp.Broker
                 {
                     pending.ActiveSession = null;
                     pending.Redelivered = true;
-                    Queue.Insert(0, item.Key);
+                    requeued.Add(item.Key);
                     Log("#" + item.Key + " requeued for new Unity session");
                 }
             }
+            Requeue(requeued);
+        }
+
+        // Back at the head in arrival order: ids count up, and a dictionary keeps no order of its own.
+        private static void Requeue(List<long> ids)
+        {
+            ids.Sort();
+            Queue.InsertRange(0, ids);
         }
 
         private static void TryDispatch()
