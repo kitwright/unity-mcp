@@ -513,7 +513,12 @@ namespace KitWright.Editor.Tools.Builtins
                         break;
                     }
 
-                    result[TextOf(entry.Key)] = Read(entry.Value);
+                    // Two keys can print alike (same-named objects), and setting one again would drop an entry.
+                    var text = TextOf(entry.Key);
+                    var key = text;
+                    for (var n = 2; result.Property(key) != null; n++)
+                        key = $"{text} #{n}";
+                    result[key] = Read(entry.Value);
                 }
 
                 return result;

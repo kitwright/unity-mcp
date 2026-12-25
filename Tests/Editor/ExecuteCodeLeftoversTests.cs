@@ -247,6 +247,19 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual(0, data["returnValue"].Count());
         }
 
+        [UnityTest]
+        public IEnumerator ReturnedKeysThatPrintAlike_AreAllKept()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(
+                "return new System.Collections.Generic.Dictionary<System.Text.StringBuilder, int> " +
+                "{ { new System.Text.StringBuilder(\"a\"), 1 }, { new System.Text.StringBuilder(\"a\"), 2 } };",
+                skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var result = (JObject)JObject.FromObject(task.Result)["data"]["result"];
+            CollectionAssert.AreEquivalent(new[] { "a", "a #2" }, result.Properties().Select(p => p.Name), result.ToString());
+        }
+
         private static Task<object> Finish(Task<object> work, double limitSeconds, double loopBudgetSeconds) =>
             ScriptExecutionFunctions.FinishAsync(
                 new ScriptExecutionFunctions.PendingRun { Work = work, Answer = value => value, Fail = ex => ex },
