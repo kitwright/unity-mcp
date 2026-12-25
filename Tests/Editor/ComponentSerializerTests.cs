@@ -1099,5 +1099,26 @@ namespace KitWright.Editor.Tests
     {
         public int number;
         public string label;
+
+        [Test]
+        public void WriteProperties_TakesAColorStringForAPropertyName()
+        {
+            var go = new GameObject("KwColorText");
+            try
+            {
+                var light = go.AddComponent<Light>();
+
+                var results = ComponentSerializer.WriteProperties(light, new JObject { ["color"] = "#00FFFF" });
+
+                Assert.IsTrue(results[0].Success, results[0].Error);
+                Assert.AreEqual(Color.cyan, light.color);
+                results = ComponentSerializer.WriteProperties(light, new JObject { ["color"] = "nope" });
+                StringAssert.Contains("color name", results[0].Error);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }

@@ -890,6 +890,13 @@ namespace KitWright.Editor.Tools.Helpers
                         "for a scene object pass {\"fileID\": instanceId}.");
                 }
             }
+            if ((targetType == typeof(Color) || targetType == typeof(Color32)) && token.Type == JTokenType.String &&
+                !string.IsNullOrWhiteSpace(token.ToString()))
+            {
+                if (!ValueConverter.TryParseColor(token.ToString(), default, out var color, out var colorError))
+                    throw new ArgumentException(colorError);
+                return targetType == typeof(Color32) ? (object)(Color32)color : color;
+            }
             if (token is JObject members)
             {
                 if (targetType == typeof(Color)) return ToColor(members);
