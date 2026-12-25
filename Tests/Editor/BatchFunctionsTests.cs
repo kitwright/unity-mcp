@@ -520,6 +520,10 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(error["success"].Value<bool>(), "an envelope is passed through, not wrapped");
             Assert.AreEqual("NOPE", error["code"].Value<string>());
 
+            // The shape Documentation~/index.md gives custom tools, whose assembly cannot see Response.
+            var custom = FunctionInvoker.SerializeResult(new { success = false, code = "MY_CODE", error = "no" });
+            Assert.IsTrue(KitWright.Editor.Tools.Helpers.ToolResultFormatter.IsError(custom));
+
             var voidTask = FunctionInvoker.NormalizeResultAsync(FinishesWithNothing(), typeof(Task));
             Assert.IsTrue(voidTask.IsCompleted);
             Assert.IsTrue(JObject.Parse(voidTask.Result)["success"].Value<bool>(),

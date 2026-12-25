@@ -33,7 +33,7 @@ KitWright MCP for Unity is an open-source MCP server for the Unity Editor.
 
 ## Custom Tools
 
-Add a public static class marked with `[ToolProvider("CategoryName")]`, then expose `public static` methods with `[ToolParam]` metadata. Method return types may be `string` (legacy text response) or any object — non-string returns are serialized to JSON via Newtonsoft. Use `KitWright.Editor.Tools.Helpers.Response.Success/Error` for the structured envelope. Tool names are exported in snake_case automatically.
+Add a public static class marked with `[ToolProvider("CategoryName")]`, then expose `public static` methods with `[ToolParam]` metadata. Method return types may be `string` (legacy text response) or any object — non-string returns are serialized to JSON via Newtonsoft. For a failure, return an object with a bool `success`, for example `new { success = false, code = "MY_CODE", error = "what to do next" }`; it is passed through as the envelope. Tool names are exported in snake_case automatically.
 
 `execute_code` runs its safety checks by default. They block obvious destructive snippets, broad `System.IO` writes, raw file streams, and absolute/user/system/traversal paths before compilation. This catches accidents, not intent: `safety_checks` is a tool argument, so any client that can call `execute_code` can pass `safety_checks=false` and skip both the source blocklist and the compiled-assembly guard. It is neither a sandbox nor a security boundary; to keep an agent from passing `safety_checks=false`, require approval for `execute_code` in your MCP client.
 
