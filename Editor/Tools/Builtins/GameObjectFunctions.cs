@@ -412,12 +412,12 @@ namespace KitWright.Editor.Tools.Builtins
         public static object FindGameObjects(
             [ToolParam("Search query (id, name, path, tag name, layer name/index, or component type)")] string query,
             [ToolParam("Search method: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include inactive objects", Required = false)] string include_inactive = null,
+            [ToolParam("Include inactive objects", Required = false)] bool? include_inactive = null,
             [ToolParam("Limit results to children of this GameObject identifier (used with find_method=by_*)", Required = false)] string in_parent = null,
-            [ToolParam("Maximum results to return (default 50)", Required = false)] string max = "50",
+            [ToolParam("Maximum results to return (default 50)", Required = false)] int? max = null,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            bool inactive = include_inactive == "true" || include_inactive == "1";
+            var inactive = include_inactive == true;
             GameObject root = null;
             if (!string.IsNullOrEmpty(in_parent))
             {
@@ -429,8 +429,7 @@ namespace KitWright.Editor.Tools.Builtins
             var matches = ObjectsHelper.FindObjects(query, find_method, findAll: true,
                 searchInactive: inactive, searchInChildren: root != null, root: root);
 
-            int.TryParse(max, out var cap);
-            if (cap <= 0) cap = 50;
+            var cap = max > 0 ? max.Value : 50;
             var total = matches.Count;
             var page = Paging.Page(matches, cursor, cap);
             var nextCursor = Paging.Next(cursor, page.Count, total);
@@ -454,15 +453,14 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetGameObjectInfo(
             [ToolParam("Identifier of the GameObject")] string target,
             [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include immediate children list", Required = false)] string include_children = null)
+            [ToolParam("Include immediate children list", Required = false)] bool? include_children = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method, searchInactive: true);
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            bool kids = include_children == "true" || include_children == "1";
             return Response.Success($"GameObject '{go.name}'.",
-                GameObjectSerializer.Describe(go, includeComponents: true, includeChildren: kids));
+                GameObjectSerializer.Describe(go, includeComponents: true, includeChildren: include_children == true));
         }
 
     }

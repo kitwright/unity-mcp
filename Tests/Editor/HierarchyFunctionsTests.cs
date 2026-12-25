@@ -751,7 +751,7 @@ namespace KitWright.Editor.Tests
 
                 StringAssert.Contains("Found 0 object(s).", result.Value<string>("message"));
                 StringAssert.Contains("1 inactive match(es) hidden", result.Value<string>("message"));
-                Assert.IsNull(JObject.FromObject(GameObjectFunctions.FindGameObjects(hidden.name, include_inactive: "true"))["data"][0]["components"],
+                Assert.IsNull(JObject.FromObject(GameObjectFunctions.FindGameObjects(hidden.name, include_inactive: true))["data"][0]["components"],
                     "a listed match carries no null components key");
             }
             finally
@@ -811,8 +811,8 @@ namespace KitWright.Editor.Tests
                 first = new GameObject(name);
                 second = new GameObject(name);
 
-                var page1 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: "1"));
-                var page2 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: "1", cursor: 1));
+                var page1 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: 1));
+                var page2 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: 1, cursor: 1));
 
                 StringAssert.Contains("Found 2 object(s).", page1.Value<string>("message"));
                 StringAssert.Contains("Showing 1-1 of 2; pass cursor=1", page1.Value<string>("message"));

@@ -61,6 +61,30 @@ namespace KitWright.Editor.Tests
             Assert.IsNotEmpty((string)answer["hint"]);
         }
 
+        [Test]
+        public void GetGameObjectInfo_ListsComponentsAndChildrenAndRefusesAMissingName()
+        {
+            var parent = Make(Unique("KwInfo"), null, typeof(Camera));
+            var child = Make(Unique("KwInfoChild"), parent.transform);
+
+            var answer = Ok("get_game_object_info", "target", parent.name, "include_children", "True").ToString();
+
+            StringAssert.Contains("Camera", answer);
+            StringAssert.Contains(child.name, answer);
+            Refused("get_game_object_info", "target", Unique("KwNoSuchObject"));
+        }
+
+        [Test]
+        public void FindGameObjects_ReadsFlagsInAnyCaseAndRefusesAnUnreadableValue()
+        {
+            var hidden = Make(Unique("KwFlagKid"), Make(Unique("KwFlagParent")).transform);
+            hidden.SetActive(false);
+
+            Assert.AreEqual(1, ((JArray)Ok("find_game_objects", "query", hidden.name, "include_inactive", "True")["data"]).Count);
+            Refused("find_game_objects", "query", hidden.name, "include_inactive", "maybe");
+            Refused("find_game_objects", "query", hidden.name, "max", "all");
+        }
+
 #if KITWRIGHT_PHYSICS
         [Test]
         public void WriteProperties_ReflectionWriteSurvivesALaterSerializedWriteInTheSameCall()
