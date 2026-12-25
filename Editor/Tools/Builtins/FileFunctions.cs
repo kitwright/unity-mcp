@@ -21,7 +21,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Path inside the project, relative or absolute")] string path,
             [ToolParam("UTF-16 character to start at: a previous next_offset (null = end). Default 0.", Required = false)] int offset = 0)
         {
-            var fullPath = PathSafety.ResolveReadPath(path);
+            var fullPath = PathSafety.ResolveProjectPath(path);
             if (Directory.Exists(fullPath))
                 return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory shows what is in it.");
 
@@ -91,12 +91,10 @@ namespace KitWright.Editor.Tools.Builtins
             string expected_sha256 = null)
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
-            var exists = File.Exists(fullPath);
-
-            var refusal = exists ? null : ReadOnlyPackageRefusal(path, fullPath);
+            var refusal = ReadOnlyPackageRefusal(path, fullPath);
             if (refusal != null) return refusal;
 
-            if (exists)
+            if (File.Exists(fullPath))
             {
                 if (string.IsNullOrEmpty(expected_sha256))
                     return ToolResultFormatter.Error("SHA_REQUIRED", new { path },
@@ -126,16 +124,13 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Written {content.Length} chars to {path} (sha256: {CodeFunctions.ComputeSha256(content)})";
         }
 
-        // A read maps a registry package's path elsewhere; writing the literal one would edit nothing.
-        internal static string ReadOnlyPackageRefusal(string path, string fullPath)
-        {
-            var served = PathSafety.ResolveReadPath(path);
-            return string.Equals(served, fullPath, System.StringComparison.OrdinalIgnoreCase)
-                ? null
-                : ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = served },
-                    "Unity serves this package from 'resolved', not from this Packages/ path, so nothing was written. " +
-                    "A copy under Library/PackageCache is regenerated: embed the package under Packages/ to edit it.");
-        }
+        // An edit there compiles, and is gone when the Package Manager next restores the package.
+        internal static string ReadOnlyPackageRefusal(string path, string fullPath) =>
+            PathSafety.IsInsideDirectory(fullPath, Path.Combine(ApplicationPaths.ProjectRoot, "Library", "PackageCache"))
+                ? ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = fullPath },
+                    "This is the Package Manager's cached copy, which it restores, so nothing was written. " +
+                    "Embed the package under Packages/ to edit it.")
+                : null;
 
         [Description("Search for files by name pattern in the project. A page cut short by max reports a " +
                      "next_cursor to pass back as cursor for the rest.")]
@@ -197,7 +192,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum files to return (1-1000). Default 200. Subdirectories are always listed in full.", Required = false)] int max = 200,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            var fullPath = PathSafety.ResolveReadPath(path);
+            var fullPath = PathSafety.ResolveProjectPath(path);
             if (!Directory.Exists(fullPath))
                 return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { path });
 
@@ -229,7 +224,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Path to check, inside the project; a path outside it is reported as not existing")] string path)
         {
             string fullPath;
-            try { fullPath = PathSafety.ResolveReadPath(path); }
+            try { fullPath = PathSafety.ResolveProjectPath(path); }
             catch (System.ArgumentException) { return "Does not exist (outside the project)"; }
 
             bool fileExists = File.Exists(fullPath);

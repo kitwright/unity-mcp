@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 
@@ -98,46 +99,112 @@ namespace KitWright.Editor.Tests
             Assert.Catch<ArgumentException>(() => FileFunctions.SearchFiles("../../../*", _folder));
         }
 
-        // A registry package's files are not under Packages/, though every listing names them there.
+        // find_assets and every listing name a registry package's files under Packages/; they are in Library/PackageCache.
         [Test]
         public void ReadTools_OpenAPackagesPathOfARegistryPackage()
         {
-            const string package = "Packages/com.unity.ext.nunit";
-            Assume.That(Directory.Exists(Path.Combine(ApplicationPaths.ProjectRoot, package)), Is.False,
-                "The package is embedded here, so there is nothing to map.");
-            Assume.That(UnityEditor.PackageManager.PackageInfo.FindForAssetPath(package + "/package.json"), Is.Not.Null);
+            var package = RegistryPackage();
+            var path = package.assetPath + "/package.json";
 
-            var read = Newtonsoft.Json.JsonConvert.SerializeObject(FileFunctions.ReadFile(package + "/package.json"));
+            var read = Newtonsoft.Json.JsonConvert.SerializeObject(FileFunctions.ReadFile(path));
 
-            StringAssert.Contains("com.unity.ext.nunit", read);
+            StringAssert.Contains(package.name, read);
             StringAssert.DoesNotContain("FILE_NOT_FOUND", read);
-            Assert.AreEqual("File exists", FileFunctions.Exists(package + "/package.json"));
-            StringAssert.Contains("package.json", FileFunctions.ListDirectory(package));
+            Assert.AreEqual("File exists", FileFunctions.Exists(path));
+            StringAssert.Contains("package.json", FileFunctions.ListDirectory(package.assetPath));
+            Assert.AreEqual(Path.GetFullPath(Path.Combine(package.resolvedPath, "package.json")), PathSafety.ResolveProjectPath(path));
         }
 
+        // The edit compiled and answered success, then was gone when the Package Manager restored the package.
         [Test]
-        public void WriteFile_RefusesAPackagesPathOfARegistryPackage()
+        public void WriteTools_RefuseARegistryPackagesCachedCopy()
         {
-            const string package = "Packages/com.unity.ext.nunit";
-            var literal = Path.Combine(ApplicationPaths.ProjectRoot, package);
-            Assume.That(Directory.Exists(literal), Is.False, "The package is embedded here, so a write lands in it.");
-            Assume.That(UnityEditor.PackageManager.PackageInfo.FindForAssetPath(package + "/package.json"), Is.Not.Null);
+            var package = RegistryPackage();
+            var manifest = Path.Combine(package.resolvedPath, "package.json");
+            var created = Path.Combine(package.resolvedPath, "__kw.txt");
+            var before = File.ReadAllText(manifest);
 
             try
             {
-                StringAssert.Contains("READ_ONLY_PACKAGE", FileFunctions.WriteFile(package + "/__kw.txt", "x"));
-                StringAssert.Contains("READ_ONLY_PACKAGE",
-                    FileFunctions.WriteFile(package + "/package.json", "x", new string('0', 64)));
-                // package.json is not on disk under Packages/, so the script tools cannot find it either.
-                StringAssert.Contains("READ_ONLY_PACKAGE", CodeFunctions.PatchScript(package + "/package.json", "a", "b"));
-                StringAssert.Contains("READ_ONLY_PACKAGE", CodeFunctions.EditScriptMembers(package + "/package.json", "[]"));
-                Assert.IsFalse(Directory.Exists(literal), "A refused write must not create the folder.");
+                foreach (var folder in new[] { package.assetPath, "packages/" + package.name, package.resolvedPath })
+                {
+                    StringAssert.Contains("READ_ONLY_PACKAGE", FileFunctions.WriteFile(folder + "/__kw.txt", "x"), folder);
+                    StringAssert.Contains("READ_ONLY_PACKAGE",
+                        FileFunctions.WriteFile(folder + "/package.json", "x", CodeFunctions.ComputeSha256(before)), folder);
+                    StringAssert.Contains("READ_ONLY_PACKAGE",
+                        CodeFunctions.PatchScript(folder + "/package.json", "\"name\"", "\"nome\""), folder);
+                    StringAssert.Contains("READ_ONLY_PACKAGE",
+                        CodeFunctions.EditScriptMembers(folder + "/package.json", "[]"), folder);
+                }
+
+                Assert.AreEqual(before, File.ReadAllText(manifest));
+                Assert.IsFalse(File.Exists(created));
             }
             finally
             {
-                if (Directory.Exists(literal)) Directory.Delete(literal, true);
+                File.Delete(created);
             }
         }
+
+        [Test]
+        public void AsmdefTools_ReadARegistryPackagesAsmdefAndRefuseToEditIt()
+        {
+            var path = AssetDatabase.FindAssets("t:AssemblyDefinitionAsset", new[] { "Packages" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .First(p => PathSafety.IsInsideDirectory(Path.GetFullPath(p), PackageCache));
+            var before = File.ReadAllText(Path.GetFullPath(path));
+
+            StringAssert.Contains("\"success\":true", Json(AssemblyDefinitionFunctions.GetAssemblyDefInfo(path)));
+            foreach (var answer in new[]
+                     {
+                         AssemblyDefinitionFunctions.AddAssemblyReferences(path, "KwNoSuchAssembly"),
+                         AssemblyDefinitionFunctions.RemoveAssemblyReferences(path, "KwNoSuchAssembly"),
+                         AssemblyDefinitionFunctions.SetAssemblyPlatforms(path, "Editor"),
+                         AssemblyDefinitionFunctions.UpdateAssemblyDefSettings(path, allow_unsafe_code: true)
+                     })
+                StringAssert.Contains("READ_ONLY_PACKAGE", Json(answer));
+
+            Assert.AreEqual(before, File.ReadAllText(Path.GetFullPath(path)));
+        }
+
+        // CI embeds this package in its project; a developer's project has it as a file: package outside the project.
+        [Test]
+        public void WriteFile_ReachesAnEmbeddedPackageAndNoFolderOutsideTheProject()
+        {
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(FileFunctions).Assembly);
+            var path = package.assetPath + "/__kw.txt";
+            var file = Path.Combine(package.resolvedPath, "__kw.txt");
+
+            try
+            {
+                if (package.source != UnityEditor.PackageManager.PackageSource.Embedded)
+                {
+                    Assert.Throws<PathOutsideProjectException>(() => FileFunctions.WriteFile(path, "x"));
+                    Assert.IsFalse(File.Exists(file));
+                    return;
+                }
+
+                StringAssert.StartsWith("Written 1 chars", FileFunctions.WriteFile(path, "x"));
+                StringAssert.StartsWith("Patched script", CodeFunctions.PatchScript(path, "x", "y"));
+                Assert.AreEqual("y", File.ReadAllText(file));
+            }
+            finally
+            {
+                File.Delete(file);
+                File.Delete(file + ".meta");
+            }
+        }
+
+        private static string PackageCache => Path.Combine(ApplicationPaths.ProjectRoot, "Library", "PackageCache");
+
+        private static UnityEditor.PackageManager.PackageInfo RegistryPackage()
+        {
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/com.unity.ext.nunit");
+            Assert.IsTrue(PathSafety.IsInsideDirectory(package.resolvedPath, PackageCache), package.resolvedPath);
+            return package;
+        }
+
+        private static string Json(object answer) => answer as string ?? Newtonsoft.Json.JsonConvert.SerializeObject(answer);
 
         private static List<string> Entries(string response) =>
             response.Split('\n')

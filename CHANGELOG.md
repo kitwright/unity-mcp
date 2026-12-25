@@ -116,10 +116,10 @@ Connection and recovery
 - `execute_code` takes a bare `return;` and a plain `Task`. For a type declared among statements or a positional record it says what to write instead.
 - A runtime error in `execute_code` names the exception, its inner causes and the line of the snippet, in about half the text. Compiler messages come in English on every system.
 - `execute_code` says when scripts have compile errors, so that the code running is the last build that compiled.
-- `patch_script` and `edit_script_members` say that a file of a registry package is read only, instead of not found.
+- `write_file`, `patch_script`, `edit_script_members` and the `.asmdef` tools refuse to edit a package in the Package Manager's cache (`READ_ONLY_PACKAGE`). The edit was reported as done, and was gone the next time the cache was restored.
 - A runaway loop in an `execute_code_file` entry point is stopped instead of freezing the Editor, and its compile errors come with code and line.
 - `edit_script_members` finds methods with generic or tuple return types, no longer takes a call for a declaration (it could overwrite the wrong method), keeps code that shares a line with a method, and does not cut inside a lambda or a constructor initializer.
-- `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project. The file tools open `Packages/` paths of registry packages.
+- `search_files` returns project paths without `.meta` duplicates, accepts `**/*.cs` and refuses a pattern that leaves the project.
 - `fetch_docs` finds the pages of properties, fields and constructors, keeps the line breaks of code examples, and says when the network failed. `reflect_api` finds static members of a base class and takes `List<int>` and `int` as C# writes them.
 - `execute_code` gives the instance id of a Unity object it returns, and no longer prints the whole text of a returned TextAsset.
 - `execute_code` compiles snippets that use `Span<T>` again (CS0433). A runtime error names its line whichever compiler built the snippet, and its stack ends at the snippet.

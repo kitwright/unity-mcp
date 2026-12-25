@@ -83,7 +83,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetAssemblyDefInfo(
             [ToolParam("Asset path of the .asmdef file")] string path)
         {
-            var obj = LoadAsmdef(path, out var error);
+            var obj = LoadAsmdef(path, out var error, toEdit: false);
             if (obj == null) return error;
             return Response.Success($"Assembly definition '{obj["name"]}'.", new
             {
@@ -101,7 +101,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("List all Assembly Definition files, optionally scoped to a folder and including Packages/. " +
-                     "editable is false for an asmdef in a package that is not embedded in the project (a file: or registry package), which the other assembly definition tools cannot read or change.")]
+                     "editable is false for an asmdef in a package that is not embedded in the project (a file: or registry package), which the other assembly definition tools cannot change.")]
         [ReadOnlyTool]
         public static object ListAssemblyDefs(
             [ToolParam("Folder to search in (default 'Assets')", Required = false)] string folder = "Assets",
@@ -343,12 +343,12 @@ namespace KitWright.Editor.Tools.Builtins
             return parts.Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
         }
 
-        private static JObject LoadAsmdef(string path, out object error)
+        private static JObject LoadAsmdef(string path, out object error, bool toEdit = true)
         {
             error = null;
             string full = null;
-            // The project root rather than Assets/: the asmdef of an embedded package under Packages/ lives inside
-            // the project, so it can be edited. A file: or registry package lives outside it and PathSafety refuses it.
+            // The project root rather than Assets/: an embedded package's asmdef can be edited, and a registry
+            // package's read. Most file: packages live outside the project and PathSafety refuses them.
             if (!string.IsNullOrEmpty(path))
             {
                 try { full = PathSafety.ResolveProjectPath(path); }
@@ -360,9 +360,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
             if (full == null || !path.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
             {
-                error = Response.Error("ASMDEF_NOT_FOUND", new { path }, NotEmbeddedHint(path, PackageSourceOf(path)));
+                error = Response.Error("ASMDEF_NOT_FOUND", new { path });
                 return null;
             }
+            if (toEdit && (error = FileFunctions.ReadOnlyPackageRefusal(path, full)) != null) return null;
             try { return JsonParse.Object(File.ReadAllText(full)); }
             catch (Exception e) { error = Response.Error("ASMDEF_PARSE_FAILED", new { path, message = e.Message }); return null; }
         }
@@ -380,7 +381,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string NotEmbeddedHint(string path, UnityEditor.PackageManager.PackageSource? source) =>
             source == null || IsEditableLocation(path, source)
                 ? null
-                : $"'{path}' is in a package that is not embedded in the project (a file: or registry package lives outside it), " +
+                : $"'{path}' is in a package that is not embedded in the project (a file: package lives outside it), " +
                   "so this tool can neither read nor edit its asmdef. Embed the package under Packages/, or work on the files at the package's own location.";
 
         private static JObject TryParse(string path)

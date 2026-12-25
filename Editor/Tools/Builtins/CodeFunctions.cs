@@ -23,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetScriptSha(
             [ToolParam("Path to the script file")] string path)
         {
-            var fullPath = PathSafety.ResolveReadPath(path);
+            var fullPath = PathSafety.ResolveProjectPath(path);
             if (!File.Exists(fullPath))
                 return Response.Error("SCRIPT_NOT_FOUND", new { path });
 
@@ -56,9 +56,9 @@ namespace KitWright.Editor.Tools.Builtins
                     "old_text must be the exact, non-empty text to replace; use write_file to rewrite the whole file.");
 
             var fullPath = PathSafety.ResolveProjectPath(path);
-            if (!File.Exists(fullPath))
-                return FileFunctions.ReadOnlyPackageRefusal(path, fullPath) ??
-                       ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
+            var refusal = FileFunctions.ReadOnlyPackageRefusal(path, fullPath);
+            if (refusal != null) return refusal;
+            if (!File.Exists(fullPath)) return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
             if (!AtomicFile.TryReadUtf8(fullPath, out var content)) return NotUtf8(path);
 
@@ -126,9 +126,9 @@ namespace KitWright.Editor.Tools.Builtins
             string expected_sha256 = null)
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
-            if (!File.Exists(fullPath))
-                return FileFunctions.ReadOnlyPackageRefusal(path, fullPath) ??
-                       ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
+            var refusal = FileFunctions.ReadOnlyPackageRefusal(path, fullPath);
+            if (refusal != null) return refusal;
+            if (!File.Exists(fullPath)) return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
             List<CSharpMemberEditor.MemberEdit> parsed;
             try
@@ -180,7 +180,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
             {
-                var fullPath = PathSafety.ResolveReadPath(path);
+                var fullPath = PathSafety.ResolveProjectPath(path);
                 if (!File.Exists(fullPath))
                     return ToolResultFormatter.Error("SCRIPT_NOT_FOUND", new { path });
 
