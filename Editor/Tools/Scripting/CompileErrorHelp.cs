@@ -15,7 +15,7 @@ namespace KitWright.Editor.Tools.Scripting
     internal static class CompileErrorHelp
     {
         private const int MaxHints = 3;
-        private const int MaxMembers = 40;
+        private const int MaxMembers = 15;
         private const int MaxNestedTypes = 5;
 
         private const string CommandShape =
