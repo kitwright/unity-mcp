@@ -400,7 +400,7 @@ namespace KitWright.Editor.Tools
             var bestDistance = 3;
             foreach (var name in accepted)
             {
-                var distance = EditDistance(key, name);
+                var distance = ObjectsHelper.EditDistance(key, name);
                 if (distance < bestDistance && distance < key.Length)
                 {
                     best = name;
@@ -409,27 +409,6 @@ namespace KitWright.Editor.Tools
             }
 
             return best;
-        }
-
-        private static int EditDistance(string a, string b)
-        {
-            var row = new int[b.Length + 1];
-            for (int j = 0; j <= b.Length; j++)
-                row[j] = j;
-
-            for (int i = 1; i <= a.Length; i++)
-            {
-                var diagonal = row[0];
-                row[0] = i;
-                for (int j = 1; j <= b.Length; j++)
-                {
-                    var above = row[j];
-                    row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
-                    diagonal = above;
-                }
-            }
-
-            return row[b.Length];
         }
 
         private object[] BuildArguments(MethodInfo method, Dictionary<string, string> parameters)

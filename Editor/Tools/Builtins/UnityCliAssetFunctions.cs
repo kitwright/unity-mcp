@@ -254,7 +254,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return null;
 
                 var close = AnimationUtility.GetAnimatableBindings(probe, probe).Where(b => b.type == type)
-                    .Select(b => b.propertyName).OrderBy(n => Distance(n, property)).Take(5);
+                    .Select(b => b.propertyName).OrderBy(n => ObjectsHelper.EditDistance(Comparable(n), Comparable(property))).Take(5);
                 return $"Unity finds no property '{property}' on {type.Name}, so this curve may animate nothing. " +
                        $"Close names: {string.Join(", ", close)}.";
             }
@@ -264,26 +264,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Levenshtein, ignoring case and the m_ of serialized names.
-        private static int Distance(string a, string b)
-        {
-            a = a.Replace("m_", "").ToLowerInvariant();
-            b = b.Replace("m_", "").ToLowerInvariant();
-            var row = Enumerable.Range(0, b.Length + 1).ToArray();
-            for (var i = 1; i <= a.Length; i++)
-            {
-                var diagonal = row[0];
-                row[0] = i;
-                for (var j = 1; j <= b.Length; j++)
-                {
-                    var above = row[j];
-                    row[j] = Math.Min(Math.Min(above, row[j - 1]) + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
-                    diagonal = above;
-                }
-            }
-
-            return row[b.Length];
-        }
+        private static string Comparable(string propertyName) => propertyName.Replace("m_", "").ToLowerInvariant();
 #endif
 
         [Description("Run a Unity Search query and return the results, e.g. 't:Material', 'p: my asset', 'h: Main Camera'.")]
