@@ -318,7 +318,7 @@ namespace KitWright.Editor.MCP.Server
         {
             var sb = new StringBuilder();
             sb.AppendLine("GameObject: " + node.name);
-            sb.AppendLine("Path: " + GetHierarchyPath(node));
+            sb.AppendLine("Path: " + ObjectsHelper.GetGameObjectPath(node.gameObject));
             sb.AppendLine("Active: " + node.gameObject.activeInHierarchy);
             sb.AppendLine("Position: " + node.position);
             sb.AppendLine("Rotation: " + node.eulerAngles);
@@ -361,7 +361,7 @@ namespace KitWright.Editor.MCP.Server
             var sb = new StringBuilder();
             sb.AppendLine("Component: " + component.GetType().Name);
             sb.AppendLine("GameObject: " + gameObject.name);
-            sb.AppendLine("Path: " + GetHierarchyPath(gameObject.transform));
+            sb.AppendLine("Path: " + ObjectsHelper.GetGameObjectPath(gameObject));
             sb.AppendLine();
 
             // Serialized data only: a public getter such as TMP_Text.fontMaterial creates an instance
@@ -373,19 +373,6 @@ namespace KitWright.Editor.MCP.Server
                 sb.AppendLine($"... ({total - properties.Count} more; use get_component_properties)");
 
             return sb.ToString().Trim();
-        }
-
-        private static string GetHierarchyPath(Transform transform)
-        {
-            var parts = new List<string>();
-            var current = transform;
-            while (current != null)
-            {
-                parts.Insert(0, current.name);
-                current = current.parent;
-            }
-
-            return string.Join("/", parts);
         }
 
         private static string GetComponentSummary(GameObject gameObject)
