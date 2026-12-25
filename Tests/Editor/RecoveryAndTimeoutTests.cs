@@ -458,13 +458,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void BrokerRedelivery_OfAReadOnlyToolThatIsNotReplaySafeAnswersTheReadOnlyStub()
+        public void BrokerRedelivery_RunsABuiltInReadOnlyToolAgain()
         {
             Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("get_lighting_settings")), "tool is no longer read-only");
-            Assume.That(ToolRegistry.IsReplaySafe("get_lighting_settings"), Is.False, "tool became replay-safe");
+
+            Assert.IsNull(MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("get_lighting_settings")));
+        }
+
+        [Test]
+        public void BrokerRedelivery_OfAProjectsReadOnlyToolAnswersTheReadOnlyStub()
+        {
+            Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("custom_tool_exposure_probe")), "tool is no longer read-only");
             DomainReloadHandler.GetLastRecoveryInfo(consume: true);
 
-            var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("get_lighting_settings"));
+            var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("custom_tool_exposure_probe"));
 
             Assert.NotNull(response);
             var text = JsonConvert.SerializeObject(response.Result);

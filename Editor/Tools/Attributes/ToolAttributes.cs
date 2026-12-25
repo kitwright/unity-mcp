@@ -59,7 +59,7 @@ namespace KitWright.Editor.Tools
     public class ReadOnlyToolAttribute : Attribute { }
 
     /// Broker redelivery after a domain reload runs this tool again instead of answering "interrupted".
-    /// Not implied by [ReadOnlyTool].
+    /// The package's own [ReadOnlyTool] tools do so without it; a project's tool has to say so itself.
     [AttributeUsage(AttributeTargets.Method)]
     public class ReplaySafeToolAttribute : Attribute { }
 
