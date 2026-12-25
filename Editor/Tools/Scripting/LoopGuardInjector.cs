@@ -15,6 +15,7 @@ namespace KitWright.Editor.Tools.Scripting
     /// Only the condition expression is rewritten -- never a loop body -- so a braced body and a
     /// single-statement body need no different treatment and the snippet's structure is untouched.
     /// foreach has no condition to wrap and is left alone; an endless iterator still hangs.
+    /// <see cref="GuardRecursion"/> does the same for bodies that can recurse.
     /// The scanner tracks strings, chars and comments so a `while` inside a literal is not rewritten.
     /// </remarks>
     internal static class LoopGuardInjector
@@ -63,6 +64,149 @@ namespace KitWright.Editor.Tools.Scripting
             var builder = new StringBuilder(source);
             foreach (var (offset, text) in insertions) builder.Insert(offset, text);
             return builder.ToString();
+        }
+
+        private const string Guard = "global::KitWright.Editor.Tools.Scripting.LoopBudgetGuard.";
+
+        private static readonly HashSet<string> NotAName = new HashSet<string>
+        {
+            "if", "for", "foreach", "while", "switch", "using", "lock", "catch", "fixed", "when", "new",
+            "is", "and", "or", "not", "case", "return", "in", "await", "else", "throw", "async", "static"
+        };
+
+        /// <summary>
+        /// Puts a stack check at the start of every body that can recurse. Found by text, so the result may not
+        /// compile: the caller then compiles the source without it. Adds no line.
+        /// </summary>
+        public static string GuardRecursion(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return source;
+
+            var tokens = Tokenize(source);
+            var edits = new List<(int Offset, int Length, string Text)>();
+            string At(int i) => i >= 0 && i < tokens.Count ? tokens[i].Text : "";
+            bool IsName(string t) => t.Length > 0 && IsIdentifierStart(t[0]) && !NotAName.Contains(t);
+            bool IsType(string t) => IsName(t) || t == ">" || t == "]" || t == "?" || t == "*" || t == ")";
+            bool StartsMember(int i) => At(i) is var t && (t == "{" || t == "}" || t == ";" || t == "private" ||
+                                                           t == "protected" || t == "internal");
+            bool IsAccessor(int i) => (At(i) == "get" || At(i) == "set" || At(i) == "init") && StartsMember(i - 1);
+
+            // The '(' that the ')' at i closes, or -1.
+            int Open(int i)
+            {
+                for (var depth = 0; i >= 0; i--)
+                {
+                    if (At(i) == ")") depth++;
+                    else if (At(i) == "(" && --depth == 0) return i;
+                }
+                return -1;
+            }
+
+            // The name in front of a parameter list, over its type arguments.
+            int NameBefore(int open)
+            {
+                var i = open - 1;
+                if (At(i) != ">") return i;
+                for (var depth = 0; i >= 0; i--)
+                {
+                    if (At(i) == ">") depth++;
+                    else if (At(i) == "<" && --depth == 0) return i - 1;
+                }
+                return -1;
+            }
+
+            // The token that ends the expression starting at i.
+            int EndOf(int i)
+            {
+                for (var depth = 0; i < tokens.Count; i++)
+                {
+                    var t = At(i);
+                    if (t == "(" || t == "[" || t == "{") depth++;
+                    else if (depth == 0 && (t == ";" || t == "," || t == ")" || t == "]" || t == "}")) return i;
+                    else if (t == ")" || t == "]" || t == "}") depth--;
+                }
+                return -1;
+            }
+
+            void Enter(int brace) => edits.Add((tokens[brace].Offset + 1, 0, Guard + "EnterBody();"));
+
+            for (var k = 1; k < tokens.Count; k++)
+            {
+                if (At(k) == "{")
+                {
+                    if (At(k - 1) == "=>" || IsAccessor(k - 1)) Enter(k);
+                    else if (At(k - 1) == ")")
+                    {
+                        var name = NameBefore(Open(k - 1));
+                        var qualified = name;
+                        while (At(qualified - 1) == ".") qualified -= 2;
+                        if (IsName(At(name)) && At(qualified - 1) != "new") Enter(k);
+                    }
+                    continue;
+                }
+
+                if (At(k) != "=>" || At(k + 1) == "{" || At(k + 1) == "throw") continue;
+                var end = EndOf(k + 1);
+                if (end < 0) continue;
+
+                var open = At(k - 1) == ")" ? Open(k - 1) : -1;
+                var member = open >= 0 ? NameBefore(open) : k - 1;
+                var property = open < 0 && !IsAccessor(k - 1);
+                if (At(end) == ";" && (IsAccessor(k - 1) || (IsName(At(member)) && IsType(At(member - 1)))))
+                {
+                    var returns = At(k - 1) != "set" && At(k - 1) != "init" && At(member - 1) != "void" &&
+                                  !(At(member - 1) == "Task" && !property);
+                    var head = "{ " + (property ? "get { " : "") + Guard + "EnterBody(); " + (returns ? "return " : "");
+                    edits.Add((tokens[k].Offset, 2, head));
+                    edits.Add((tokens[end].Offset + 1, 0, property ? " } }" : " }"));
+                    continue;
+                }
+
+                // A lambda's return type is unknown here, so only one that calls itself by the name it is assigned to.
+                var before = (open >= 0 ? open : k - 1) - 1;
+                if (At(before) == "async" || At(before) == "static") before--;
+                if (At(before) != "=" || !IsName(At(before - 1))) continue;
+                for (var i = k + 1; i < end; i++)
+                {
+                    if (At(i) != At(before - 1) || At(i + 1) != "(") continue;
+                    edits.Add((tokens[k + 1].Offset, 0, Guard + "Deeper().Of("));
+                    edits.Add((tokens[end].Offset, 0, ")"));
+                    break;
+                }
+            }
+
+            if (edits.Count == 0) return source;
+
+            edits.Sort((a, b) => b.Offset.CompareTo(a.Offset));
+            var builder = new StringBuilder(source);
+            foreach (var (offset, length, text) in edits) builder.Remove(offset, length).Insert(offset, text);
+            return builder.ToString();
+        }
+
+        // Words and punctuation outside comments and literals; "=>" is one token.
+        private static List<(string Text, int Offset)> Tokenize(string source)
+        {
+            var tokens = new List<(string, int)>();
+            for (var i = 0; i < source.Length;)
+            {
+                var start = i;
+                if (TrySkipTrivia(source, ref i))
+                {
+                    // A literal is a value, a comment is nothing.
+                    if (source[start] != '/') tokens.Add(("\"\"", start));
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(source[i])) { i++; continue; }
+
+                if (IsIdentifierPart(source[i]))
+                    while (i < source.Length && IsIdentifierPart(source[i])) i++;
+                else
+                    i += source[i] == '=' && i + 1 < source.Length && source[i + 1] == '>' ? 2 : 1;
+                tokens.Add((source.Substring(start, i - start), start));
+            }
+
+            return tokens;
         }
 
         private static void WrapForCondition(string source, List<(int, string)> insertions, int open, int close)

@@ -94,6 +94,19 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(ScriptExecutionFunctions.CutBelowSnippet(below.TrimStart('\n'), new[] { "W" }));
         }
 
+        [TestCase(31, 31)]
+        [TestCase(500, 31)]
+        public void ALongRuntimeStack_KeepsItsEnds(int frames, int expected)
+        {
+            var stack = string.Join("\n", Enumerable.Range(0, frames).Select(i => "at W.R () " + i));
+
+            var lines = ScriptExecutionFunctions.CutBelowSnippet(stack, new[] { "W" }).Split('\n');
+
+            Assert.AreEqual(expected, lines.Length);
+            Assert.AreEqual("at W.R () 0", lines[0]);
+            Assert.AreEqual("at W.R () " + (frames - 1), lines[lines.Length - 1]);
+        }
+
         [Test]
         public void RuntimeStack_NamesTheSnippetsOwnLine()
         {

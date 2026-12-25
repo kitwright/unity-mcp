@@ -228,7 +228,7 @@ namespace KitWright.Editor.Tools.Builtins
                                            ".+[".IndexOf(at[frame.Length]) >= 0);
             });
             if (last >= 0)
-                return string.Join("\n", lines.Take(last + 1)).TrimEnd();
+                return JoinFrames(lines.Take(last + 1).ToList());
 
             // A returned task can fault without one snippet frame; what is left then is how its result was read.
             var own = Array.FindIndex(lines, line => line.Contains("System.Reflection.RuntimeMethodInfo.InternalInvoke") ||
@@ -236,6 +236,20 @@ namespace KitWright.Editor.Tools.Builtins
             if (own < 0)
                 return stack;
             return own == 0 ? null : string.Join("\n", lines.Take(own)).TrimEnd();
+        }
+
+        // A recursion's thousands of frames all say the same.
+        private static string JoinFrames(List<string> lines)
+        {
+            const int head = 20, tail = 10;
+            if (lines.Count > head + tail + 1)
+            {
+                var cut = lines.Count - head - tail;
+                lines.RemoveRange(head, cut);
+                lines.Insert(head, $"  ... {cut} more frames ...");
+            }
+
+            return string.Join("\n", lines).TrimEnd();
         }
 
         private static string SnippetStack(Exception exception, Assembly snippet) =>
@@ -713,7 +727,14 @@ namespace KitWright.Editor.Tools.Builtins
             System.Threading.CancellationToken cancellation = default)
         {
             var source = LoopGuardInjector.Inject(code);
-            var compilation = CompileAddingUsings(ref source, ref placement, out var addedUsings);
+            var guarded = LoopGuardInjector.GuardRecursion(source);
+            var guardedPlacement = placement;
+            var compilation = CompileAddingUsings(ref guarded, ref guardedPlacement, out var addedUsings);
+            if (compilation.Status == ScriptCompilationStatus.Success)
+                placement = guardedPlacement;
+            else
+                // The errors must be the snippet's own, and a snippet the recursion check breaks still runs.
+                compilation = CompileAddingUsings(ref source, ref placement, out addedUsings);
             if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
             {
                 var data = new Dictionary<string, object>

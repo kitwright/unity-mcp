@@ -169,7 +169,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (ExecuteCodeSafetyPolicy.TryFindViolation(source, true, out var pattern, out var reason, out var alternative))
                 return Response.Error("SAFETY_CHECK_BLOCKED", new { pattern, reason, alternative });
 
-            var compilation = ScriptCompilerPipeline.Compile(LoopGuardInjector.Inject(source));
+            var looped = LoopGuardInjector.Inject(source);
+            var compilation = ScriptCompilerPipeline.Compile(LoopGuardInjector.GuardRecursion(looped));
+            if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
+                compilation = ScriptCompilerPipeline.Compile(looped);
             // Check(...) hides from C# what a condition assigns and that a loop never ends, so a valid file can fail only when guarded.
             // shortcut: such a file runs with no loop guard at all; a guard that keeps the compiler's analysis would lift this.
             var unguarded = "";

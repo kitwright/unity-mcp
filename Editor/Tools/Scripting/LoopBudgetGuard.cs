@@ -2,6 +2,8 @@
 
 using System;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace KitWright.Editor.Tools.Scripting
@@ -15,8 +17,7 @@ namespace KitWright.Editor.Tools.Scripting
     /// A snippet runs on the main thread through reflection, and .NET Core has no Thread.Abort:
     /// once a loop stops yielding, nothing outside it can regain control and the editor has to be
     /// killed, losing every unsaved scene. Throwing from inside the loop is the only exit that
-    /// unwinds normally. Recursion (StackOverflowException) and blocking waits have no condition to
-    /// wrap and are still unreachable from here.
+    /// unwinds normally. Blocking waits have no condition to wrap and are still unreachable from here.
     /// </remarks>
     public static class LoopBudgetGuard
     {
@@ -35,6 +36,7 @@ namespace KitWright.Editor.Tools.Scripting
         private static int _sinceLastCheck;
         private static TimeSpan _budget;
         private static CancellationToken _cancellation;
+        private static int _bodies;
 
         internal static void Begin(TimeSpan budget, CancellationToken cancellation = default)
         {
@@ -49,6 +51,57 @@ namespace KitWright.Editor.Tools.Scripting
         {
             _deadlineTimestamp = 0;
             _cancellation = default;
+        }
+
+        /// <summary>
+        /// Throws while there is still stack to unwind on. A stack overflow inside an allocation or a Unity call
+        /// ends the Editor, and Mono keeps about half the stack in reserve here, so every 16th body is enough.
+        /// Called by injected code, not by hand.
+        /// </summary>
+        public static void EnterBody()
+        {
+            if ((++_bodies & 15) != 0) return;
+
+            try
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                throw new InsufficientExecutionStackException(
+                    $"The snippet was stopped in '{Caller()}': recursion too deep, about to overflow the stack and end the Editor. " +
+                    "Check the recursion's exit condition, or walk with a Stack<T> or Queue<T>. Changes made before the stop are still in place.");
+            }
+        }
+
+        /// <summary><see cref="EnterBody"/> in front of an expression: C# evaluates this before the argument of Of.</summary>
+        public static Gate Deeper()
+        {
+            EnterBody();
+            return default;
+        }
+
+        public struct Gate
+        {
+            public T Of<T>(T value) => value;
+        }
+
+        private static string Caller()
+        {
+            foreach (var frame in new StackTrace().GetFrames())
+            {
+                var method = frame.GetMethod();
+                if (method.DeclaringType == typeof(LoopBudgetGuard)) continue;
+
+                // <Execute>g__Walk|0_0, <Execute>b__0 and an iterator's <Walk>d__1.MoveNext are compiler names.
+                var full = method.DeclaringType?.Name + "." + method.Name;
+                var named = Regex.Match(full, @"g__(\w+)\||<(\w+)>d__");
+                if (named.Success) return named.Groups[1].Value + named.Groups[2].Value;
+                var lambda = Regex.Match(method.Name, @"<(\w+)>b__");
+                return lambda.Success ? "a lambda in " + lambda.Groups[1].Value : Regex.Replace(method.Name, "^[gs]et_", "");
+            }
+
+            return "?";
         }
 
         /// <summary>
