@@ -37,7 +37,8 @@ namespace KitWright.Editor.Tools.Builtins
                      "while preserving the in-memory compilation/execution flow, then runs the compiled assembly on the editor thread. " +
                      "Three templates are supported:\n" +
                      "  1) Shortest: a bare method body, no class — the common usings (UnityEngine, UnityEditor, System.Linq, " +
-                     "SceneManagement, ...) are added for you, and `return <anything>` becomes the response message.\n" +
+                     "SceneManagement, ...) are added for you, `await` works, and `return <anything>` becomes the response message " +
+                     "(a returned task is waited for).\n" +
                      "  2) Recommended for edits: implement IKitWrightCommand on a class — receives an ExecutionContext (ctx) " +
                      "with RegisterObjectCreation/RegisterObjectModification/DestroyObject (auto-Undo + tracked) and " +
                      "Log/LogWarning/LogError (returned in the response). When a snippet mutates a scene object or asset, " +
@@ -65,6 +66,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("If true, skip the pre-compile AssetDatabase.Refresh + wait-for-ready. Use only when the editor is already up to date -- e.g. a read-only inspection snippet. The default refresh can trigger an import/domain reload (from your own OR another actor's pending changes in a shared editor), which is why it is skipped automatically while Play Mode runs. When skipped, external file edits made since the last compile are NOT picked up.", Required = false)] bool skip_refresh = false,
             [ToolParam("Seconds the snippet may run, for work that legitimately outlasts the ~170 s call ceiling (up to 1680). Raises the call ceiling to this plus 120 s and the budget for the snippet's loops from 20 s to this, so a runaway loop is stopped only after this long. 0 (default) keeps both ordinary limits; a value never narrows them.", Required = false)] int timeout_seconds = 0)
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var cancellation = MCP.Server.RequestCancellation.EntryToken;
             var effectiveSafetyChecks = safety_checks ?? ResolveSafetyChecksDefault();
             if (effectiveSafetyChecks)
@@ -124,9 +126,12 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
+                var loopBudget = LoopBudgetFor(timeout_seconds);
                 var result = RunInSingleUndoGroup(UndoGroupName(code),
                     () => CompileAndExecute(fullCode, actualClassName, effectiveSafetyChecks, SnippetPlacement.Of(code, fullCode),
-                        LoopBudgetFor(timeout_seconds), cancellation));
+                        loopBudget, cancellation));
+                if (result is PendingRun pending)
+                    result = await FinishAsync(pending, TaskLimitFor(timeout_seconds, clock.Elapsed), loopBudget, cancellation);
                 AppendHistory(code, IsSuccess(result), SummarizeResult(result));
                 return staleCode == null ? result : WithStaleCode(result, staleCode);
             }
@@ -684,19 +689,112 @@ namespace KitWright.Editor.Tools.Builtins
             if (method == null)
                 return Response.Error("RUN_METHOD_NOT_FOUND", new { className, compiler = compilerName });
 
-            try
+            object Answer(object returned)
             {
-                var result = DescribeReturnValue(method.Invoke(null, null));
+                var result = DescribeReturnValue(returned);
                 return Response.Success("Executed (legacy Run()).", warnings.Count == 0
                     ? (object)new { result, compiler = compilerName }
                     : new { result, compiler = compilerName, warnings = Capped(warnings), warning_count = warnings.Count });
             }
-            catch (TargetInvocationException ex)
+
+            object Fail(Exception ex)
             {
-                var inner = ex.InnerException ?? ex;
+                var inner = UnwrapTargetInvocationException(ex);
                 return Response.Error("RUNTIME_ERROR",
                     new { message = inner.Message, stack = inner.StackTrace, compiler = compilerName });
             }
+
+            // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
+            try
+            {
+                return AnswerOrWait(method.Invoke(null, null), Answer, Fail);
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        /// <summary>A snippet whose work goes on after it returned: what to wait for, and how to answer then.</summary>
+        internal sealed class PendingRun
+        {
+            public Task<object> Work;
+            public Func<object, object> Answer;
+            public Func<Exception, object> Fail;
+        }
+
+        private static object AnswerOrWait(object returned, Func<object, object> answer, Func<Exception, object> fail)
+        {
+            var work = AsTask(returned);
+            return work == null ? answer(returned) : new PendingRun { Work = work, Answer = answer, Fail = fail };
+        }
+
+        // Task, ValueTask, Awaitable and UniTask are all awaited through this shape; null for anything else.
+        private static Task<object> AsTask(object returned)
+        {
+            var awaiter = returned?.GetType().GetMethod("GetAwaiter", Type.EmptyTypes)?.Invoke(returned, null);
+            if (!(awaiter is INotifyCompletion notifier))
+                return null;
+
+            var completion = new TaskCompletionSource<object>();
+            void Complete()
+            {
+                try
+                {
+                    var result = awaiter.GetType().GetMethod("GetResult", Type.EmptyTypes).Invoke(awaiter, null);
+                    // What an `async Task` method hands back through its Task<VoidTaskResult>.
+                    completion.TrySetResult(result?.GetType().Name == "VoidTaskResult" ? null : result);
+                }
+                catch (Exception ex)
+                {
+                    completion.TrySetException(UnwrapTargetInvocationException(ex));
+                }
+            }
+
+            if ((bool)awaiter.GetType().GetProperty("IsCompleted").GetValue(awaiter))
+                Complete();
+            else
+                notifier.OnCompleted(Complete);
+            return completion.Task;
+        }
+
+        // Awaited, never read: the task's own continuations need the main thread that reading its Result would hold.
+        internal static async Task<object> FinishAsync(PendingRun run, TimeSpan limit, TimeSpan loopBudget,
+            System.Threading.CancellationToken cancellation)
+        {
+            // Again on every editor update: a loop that awaits may go on, one that holds the editor still runs into its budget.
+            void RenewLoopBudget() => LoopBudgetGuard.Begin(loopBudget, cancellation);
+            RenewLoopBudget();
+            EditorApplication.update += RenewLoopBudget;
+            try
+            {
+                using (var timer = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+                {
+                    var finished = await Task.WhenAny(run.Work, Task.Delay(limit, timer.Token));
+                    timer.Cancel();
+                    if (finished != run.Work)
+                        return Response.Error("RUN_TIMEOUT", new { waited_seconds = (int)limit.TotalSeconds },
+                            "The snippet's task has not finished and goes on in the editor. Pass timeout_seconds for work that takes longer.");
+                }
+
+                return run.Answer(await run.Work);
+            }
+            catch (Exception ex)
+            {
+                return run.Fail(ex);
+            }
+            finally
+            {
+                EditorApplication.update -= RenewLoopBudget;
+                LoopBudgetGuard.End();
+            }
+        }
+
+        // Up to the call ceiling but not over it, so the caller hears that the task goes on instead of a bare timeout.
+        internal static TimeSpan TaskLimitFor(int timeoutSeconds, TimeSpan elapsed)
+        {
+            var left = MCP.Server.MCPServerService.ToolCallTimeoutMs / 1000 - 10 - elapsed.TotalSeconds;
+            return TimeSpan.FromSeconds(Math.Max(1, Math.Max(left, ToolRegistry.ClampExecuteCodeTimeout(timeoutSeconds))));
         }
 
         private static object ExecuteAsCommand(Type commandType, string compilerName, List<ScriptCompilationError> warnings)
@@ -710,16 +808,46 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var ctx = new ExecutionContext();
-            try
+
+            object Answer(object returned)
             {
-                instance.Execute(ctx);
+                var returnValue = DescribeCommandValue(returned);
+                var message = DescribeCommandOutcome(ctx.Logs, out var loggedErrors, out var firstError);
+                // Two shapes so a clean snippet's answer does not grow a warnings field on every call.
+                return Response.Success(message, warnings.Count == 0
+                    ? (object)new
+                    {
+                        compiler = compilerName,
+                        logged_error_count = loggedErrors,
+                        first_logged_error = firstError,
+                        logs = ctx.Logs,
+                        created = ctx.CreatedInstanceIds,
+                        modified = ctx.ModifiedInstanceIds,
+                        destroyed = ctx.DestroyedInstanceIds,
+                        returnValue
+                    }
+                    : new
+                    {
+                        compiler = compilerName,
+                        logged_error_count = loggedErrors,
+                        first_logged_error = firstError,
+                        logs = ctx.Logs,
+                        created = ctx.CreatedInstanceIds,
+                        modified = ctx.ModifiedInstanceIds,
+                        destroyed = ctx.DestroyedInstanceIds,
+                        returnValue,
+                        warnings = Capped(warnings),
+                        warning_count = warnings.Count
+                    });
             }
-            catch (Exception ex)
+
+            object Fail(Exception ex)
             {
+                var inner = UnwrapTargetInvocationException(ex);
                 return Response.Error("COMMAND_RUNTIME_ERROR", new
                 {
-                    message = ex.Message,
-                    stack = ex.StackTrace,
+                    message = inner.Message,
+                    stack = inner.StackTrace,
                     compiler = compilerName,
                     logs = ctx.Logs,
                     created = ctx.CreatedInstanceIds,
@@ -728,33 +856,15 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            var message = DescribeCommandOutcome(ctx.Logs, out var loggedErrors, out var firstError);
-            // Two shapes so a clean snippet's answer does not grow a warnings field on every call.
-            return Response.Success(message, warnings.Count == 0
-                ? (object)new
-                {
-                    compiler = compilerName,
-                    logged_error_count = loggedErrors,
-                    first_logged_error = firstError,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds,
-                    returnValue = ctx.ReturnValue
-                }
-                : new
-                {
-                    compiler = compilerName,
-                    logged_error_count = loggedErrors,
-                    first_logged_error = firstError,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds,
-                    returnValue = ctx.ReturnValue,
-                    warnings = Capped(warnings),
-                    warning_count = warnings.Count
-                });
+            try
+            {
+                instance.Execute(ctx);
+                return AnswerOrWait(ctx.ReturnValue, Answer, Fail);
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
         }
 
         private const int MaxWarnings = 20;
@@ -875,6 +985,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static string WrapCode(string code, string className, string projectUsings)
         {
+            var awaits = Regex.IsMatch(CommentsAndLiterals.Replace(code ?? string.Empty, " "), @"\bawait\b");
             return $@"using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -890,7 +1001,7 @@ using {KitWrightScriptingNamespace};
 {projectUsings}
 public static class {className}
 {{
-    public static object Run()
+    public static {(awaits ? "async System.Threading.Tasks.Task<object>" : "object")} Run()
     {{
         {code}
         return null;

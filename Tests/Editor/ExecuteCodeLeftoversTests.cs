@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -55,6 +56,110 @@ namespace KitWright.Editor.Tests
             yield return WaitForTask(task);
 
             Assert.IsNull(JObject.FromObject(task.Result)["data"]["warnings"]);
+        }
+
+        // Before, the answer was the type name of the task, sent while the work was still going on.
+        [UnityTest]
+        public IEnumerator AnAwaitingSnippet_AnswersWithWhatItReturnsAtTheEnd()
+        {
+            foreach (var code in new[]
+            {
+                "await System.Threading.Tasks.Task.Delay(20);\nreturn 40 + 2;",
+                "public class Snippet { public static async System.Threading.Tasks.Task<int> Run() { await System.Threading.Tasks.Task.Yield(); return 42; } }",
+                "public class Snippet { public static System.Threading.Tasks.ValueTask<int> Run() => new System.Threading.Tasks.ValueTask<int>(42); }"
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual("42", (string)answer["data"]["result"], answer.ToString());
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASnippet_ThatThrowsAfterRunReturned_IsARuntimeError()
+        {
+            foreach (var code in new[]
+            {
+                "await System.Threading.Tasks.Task.Yield();\nthrow new InvalidOperationException(\"too late\");",
+                "return new[] { 0 }.Select(x => x == 0 ? throw new InvalidOperationException(\"too late\") : x);"
+            })
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual("RUNTIME_ERROR", (string)answer["code"], answer.ToString());
+                Assert.AreEqual("too late", (string)answer["data"]["message"]);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ACommandsTask_IsWaitedForToo()
+        {
+            var task = ScriptExecutionFunctions.ExecuteCode(@"
+public class Snippet : IKitWrightCommand
+{
+    public void Execute(ExecutionContext ctx) => ctx.ReturnValue = Work(ctx);
+    static async System.Threading.Tasks.Task Work(ExecutionContext ctx) { await System.Threading.Tasks.Task.Yield(); ctx.Log(""after the await""); }
+}", skip_refresh: true);
+            yield return WaitForTask(task);
+
+            var data = JObject.FromObject(task.Result)["data"];
+            Assert.AreEqual("after the await", (string)data["logs"].Single()["Message"]);
+            Assert.AreEqual(JTokenType.Null, data["returnValue"].Type);
+        }
+
+        private static Task<object> Finish(Task<object> work, double limitSeconds, double loopBudgetSeconds) =>
+            ScriptExecutionFunctions.FinishAsync(
+                new ScriptExecutionFunctions.PendingRun { Work = work, Answer = value => value, Fail = ex => ex },
+                TimeSpan.FromSeconds(limitSeconds), TimeSpan.FromSeconds(loopBudgetSeconds), default);
+
+        [UnityTest]
+        public IEnumerator AnAwaitingSnippet_ThatDoesNotFinish_IsAnsweredBeforeTheCallIsCutOff()
+        {
+            var task = Finish(new TaskCompletionSource<object>().Task, 0.05, 1);
+            yield return WaitForTask(task);
+            Assert.AreEqual("RUN_TIMEOUT", (string)JObject.FromObject(task.Result)["code"]);
+
+            double Limit(int timeoutSeconds, int elapsedSeconds) =>
+                ScriptExecutionFunctions.TaskLimitFor(timeoutSeconds, TimeSpan.FromSeconds(elapsedSeconds)).TotalSeconds;
+            Assert.AreEqual(160, Limit(0, 0));
+            Assert.AreEqual(60, Limit(30, 100));
+            Assert.AreEqual(600, Limit(600, 100));
+            Assert.AreEqual(1, Limit(0, 300));
+        }
+
+        [UnityTest]
+        public IEnumerator TheLoopBudget_LetsALoopThatAwaitsGoOn_AndStopsOneThatDoesNot()
+        {
+            async Task<object> Polls()
+            {
+                for (var turn = 0; turn < 12; turn++)
+                {
+                    await Task.Delay(100);
+                    for (var i = 0; i < 300; i++)
+                        LoopBudgetGuard.Check(true);
+                }
+
+                return "polled";
+            }
+
+            async Task<object> Spins()
+            {
+                await Task.Yield();
+                while (LoopBudgetGuard.Check(true)) { }
+                return null;
+            }
+
+            var polling = Finish(Polls(), 60, 1);
+            yield return WaitForTask(polling);
+            Assert.AreEqual("polled", polling.Result);
+
+            var spinning = Finish(Spins(), 60, 0.05);
+            yield return WaitForTask(spinning);
+            Assert.IsInstanceOf<TimeoutException>(spinning.Result);
         }
 
         private static IEnumerator WaitForTask(Task task, float timeoutSeconds = 30f)
