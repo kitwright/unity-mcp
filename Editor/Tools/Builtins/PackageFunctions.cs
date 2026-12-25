@@ -119,8 +119,8 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success("Started resolving the packages. Poll package_status.", new { requestedUtc = resolveRequestedUtc.Value.ToString("o") });
         }
 
-        [Description("Status of the last install_package or remove_package: idle, in_progress, completed or failed, with the installed " +
-                     "package or the error. Use it when one of them answered that it was still running after 20s. A domain reload " +
+        [Description("Status of the last install_package, remove_package or package_resolve: idle, in_progress, completed, failed or " +
+                     "no_change_seen (a resolve), with the installed package or the error. Use it when one of them answered that it was still running after 20s. A domain reload " +
                      "forgets the request, and installing or removing usually causes one: then it reads idle, and list_packages " +
                      "shows whether the manifest changed.")]
         [ReadOnlyTool]
