@@ -171,7 +171,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (mapError != null)
                     return mapError;
 
-                InputState.Change(mouse.position, from);
                 QueueState(mouse, from, (control, 1f));
 
                 for (int i = 1; i <= steps; i++)

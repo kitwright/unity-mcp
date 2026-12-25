@@ -407,6 +407,55 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
+        // What uGUI's input module does: it knows the pointer only from the point action. A component, because a
+        // lambda over a test method's local is lost in the domain reload of EnterPlayMode.
+        private sealed class PointerActions : MonoBehaviour
+        {
+            public readonly List<Vector2> Presses = new List<Vector2>();
+            private InputAction point, press;
+            private Vector2 pointed;
+
+            private void OnEnable()
+            {
+                point = new InputAction(type: InputActionType.PassThrough, binding: "<Mouse>/position");
+                press = new InputAction(type: InputActionType.Button, binding: "<Mouse>/leftButton");
+                point.performed += context => pointed = context.ReadValue<Vector2>();
+                point.Enable();
+                press.Enable();
+            }
+
+            private void OnDisable()
+            {
+                point.Dispose();
+                press.Dispose();
+            }
+
+            private void Update()
+            {
+                if (press.WasPressedThisFrame())
+                    Presses.Add(pointed);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SimulateMouseDrag_TellsActionsWhereThePressIs()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+            var actions = new GameObject("KwPointerActions").AddComponent<PointerActions>();
+
+            var first = InputSimulationFunctions.SimulateMouseDrag(100, 50, 160, 90, 0.2f);
+            while (!first.IsCompleted)
+                yield return null;
+            var second = InputSimulationFunctions.SimulateMouseDrag(400, 50, 460, 90, 0.2f);
+            while (!second.IsCompleted)
+                yield return null;
+
+            CollectionAssert.AreEqual(new[] { new Vector2(100, 50), new Vector2(400, 50) }, actions.Presses);
+
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator SimulateMouseDrag_TwoAtOnceRunOneAfterTheOther()
         {
@@ -421,7 +470,10 @@ namespace KitWright.Editor.Tests
             foreach (var step in Frames(1))
                 yield return step;
 
-            var presses = sampler.MouseDown.Where((down, i) => down && (i == 0 || !sampler.MouseDown[i - 1])).Count();
+            var presses = 0;
+            for (var i = 0; i < sampler.MouseDown.Count; i++)
+                if (sampler.MouseDown[i] && (i == 0 || !sampler.MouseDown[i - 1]))
+                    presses++;
             Assert.AreEqual(2, presses, "each gesture has its own press and release");
 
             yield return new ExitPlayMode();
