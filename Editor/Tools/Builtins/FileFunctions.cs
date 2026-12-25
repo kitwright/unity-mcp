@@ -74,7 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
             },
             (nextOffset.HasValue ? $"Pass offset={nextOffset} for the next part. " : "That is the end of the file. ") +
             "No sha256 is issued for a partial read, so write_file will refuse a whole-file rewrite. " +
-            "Use patch_script or edit_script_members to change part of it.");
+            "Use patch_script or edit_script_members (extended profile) to change part of it.");
         }
 
         [Description("Write content to a file (a script, a shader, any text file), creating it or overwriting it whole. " +
@@ -102,7 +102,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("SHA_REQUIRED", new { path },
                         "This file already exists and write_file replaces it whole. Call read_file and pass its " +
                         "sha256 as expected_sha256, so an edit made since you read it is not discarded. If read_file " +
-                        "reported the file as truncated, use patch_script or edit_script_members instead.");
+                        "reported the file as truncated, use patch_script or edit_script_members (extended profile) instead.");
 
                 if (!AtomicFile.TryReadUtf8(fullPath, out var original)) return CodeFunctions.NotUtf8(path);
 
