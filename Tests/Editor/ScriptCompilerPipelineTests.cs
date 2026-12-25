@@ -606,7 +606,8 @@ public class CommandSyntax : IKitWrightCommand
                 data.Next = data;
 
                 Assert.AreEqual(
-                    "{\"Count\":2,\"Where\":\"" + go.transform + "\",\"Next\":\"named\",\"Broken\":\"<InvalidOperationException: no value yet>\"}",
+                    "{\"Count\":2,\"Where\":\"" + go.transform + " instanceId=" +
+                    KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(go.transform) + "\",\"Next\":\"named\",\"Broken\":\"<InvalidOperationException: no value yet>\"}",
                     Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeCommandValue(data)));
                 Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeCommandValue(Vector3.one).ToString());
                 Assert.AreEqual(3, ScriptExecutionFunctions.DescribeCommandValue(3));

@@ -90,9 +90,18 @@ namespace KitWright.Editor.Tests
             subject.transform.SetParent(parent.transform);
             parent.SetActive(false);
 
-            var answer = Ok("set_active", "target", KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(subject), "active", "true", "find_method", "by_id");
+            try
+            {
+                var answer = Ok("set_active", "target", KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(subject),
+                    "active", "true", "find_method", "by_id");
 
-            StringAssert.Contains("inactive in the hierarchy", answer.ToString());
+                StringAssert.Contains("inactive in the hierarchy", answer.ToString());
+            }
+            finally
+            {
+                // TearDown finds by name, which misses anything under an inactive parent.
+                Object.DestroyImmediate(parent);
+            }
         }
 
         [Test]
