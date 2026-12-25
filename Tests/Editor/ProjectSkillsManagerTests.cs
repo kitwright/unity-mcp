@@ -103,6 +103,35 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // A tool outside the default profile answers TOOL_NOT_EXPOSED, whose hint loads the whole catalog.
+        [Test]
+        public void ApplyConfiguration_GuidanceReadsEditorStateWithCoreToolsOnly()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex", "claude", "cursor" });
+
+                foreach (var path in new[]
+                {
+                    ProjectSkillsManager.GetCodexAgentsPath(projectRoot),
+                    ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot),
+                    Path.Combine(ProjectSkillsManager.GetCursorRulesPath(projectRoot), "kitwright-unity-mcp-workflow.mdc")
+                })
+                {
+                    var line = File.ReadAllLines(path).Single(text =>
+                        text.Contains("Read editor state through") || text.Contains("Inspect editor-level state"));
+                    foreach (Match match in Regex.Matches(line, "`([a-z]+(?:_[a-z]+)+)`"))
+                        CollectionAssert.Contains(MCPToolExportPolicy.DefaultCoreTools, match.Groups[1].Value, path);
+                }
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
         // Skill and instruction files are meant to be committed, and the access token is what keeps
         // other processes out of the editor.
         [Test]
