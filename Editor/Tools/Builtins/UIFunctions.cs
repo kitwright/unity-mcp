@@ -598,7 +598,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Screen X in pixels.")] float x,
             [ToolParam("Screen Y in pixels.")] float y,
             [ToolParam("x,y are 0-1 of the screen. Default false.", Required = false)] bool normalized = false,
-            [ToolParam("bottom_left (default) or top_left (as in screenshots).", Required = false)] string origin = "bottom_left",
+            [ToolParam("bottom_left (default) or top_left (y down). Downscaled screenshot pixels are not screen pixels: divide " +
+                       "by the image size and set normalized.", Required = false)] string origin = "bottom_left",
             [ToolParam("1-100, default 20.", Required = false)] int max_results = 20)
         {
             if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y))
