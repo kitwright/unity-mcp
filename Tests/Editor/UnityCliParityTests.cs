@@ -87,7 +87,7 @@ namespace KitWright.Editor.Tests
             Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":1.5}", dry_run: true), "INVALID_PARAM");
             var asText = UnityCliSettingsFunctions.SetBuildSettings("{\"developmentBuild\":\"true\"}", dry_run: true);
             Error(asText, "INVALID_PARAM");
-            StringAssert.Contains("boolean", Json(asText).Value<string>("message") ?? Json(asText).ToString());
+            StringAssert.Contains("boolean", Json(asText).Value<string>("hint"));
             Error(UnityCliSettingsFunctions.SetTagsLayers("{\"addTags\":\"KwTag\"}", dry_run: true), "INVALID_PARAM");
         }
 
