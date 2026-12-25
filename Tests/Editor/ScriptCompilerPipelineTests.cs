@@ -446,6 +446,59 @@ public class CommandSyntax : IKitWrightCommand
             }
         }
 
+        private sealed class NamedData
+        {
+            public int Count = 2;
+            public Transform Where;
+            public NamedData Next;
+            public int Broken => throw new InvalidOperationException("no value yet");
+            public override string ToString() => "named";
+        }
+
+        [Test]
+        public void DescribeReturnValue_ReadsTheValuesInsideAnonymousTypesTuplesAndPairs()
+        {
+            string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeReturnValue(value));
+
+            Assert.AreEqual("{\"names\":[\"a\"],\"n\":1}", Json(new { names = new System.Collections.Generic.List<string> { "a" }, n = 1 }));
+            Assert.AreEqual("[1,[\"a\"]]", Json((1, new[] { "a" })));
+            Assert.AreEqual("[[\"a\",1]]", Json(new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1 }.ToList()));
+            Assert.AreEqual("{\"x\":{\"y\":1}}", Json(Newtonsoft.Json.Linq.JObject.Parse("{\"x\":{\"y\":1}}")));
+            Assert.AreEqual("\"named\"", Json(new NamedData()));
+        }
+
+        [Test]
+        public void DescribeReturnValue_NeverWaitsForATask()
+        {
+            var unfinished = new TaskCompletionSource<int>().Task;
+
+            var reading = Task.Run(() => ScriptExecutionFunctions.DescribeReturnValue(new { unfinished }));
+
+            Assert.IsTrue(reading.Wait(5000), "reading the Result of an unfinished task holds the editor for good");
+        }
+
+        [Test]
+        public void DescribeCommandValue_ReadsPastUnityObjectsBrokenGettersAndCycles()
+        {
+            var go = new GameObject("CommandValue");
+            try
+            {
+                var data = new NamedData { Where = go.transform };
+                data.Next = data;
+
+                Assert.AreEqual(
+                    "{\"Count\":2,\"Where\":\"" + go.transform + "\",\"Next\":\"named\",\"Broken\":\"<InvalidOperationException: no value yet>\"}",
+                    Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeCommandValue(data)));
+                Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeCommandValue(Vector3.one).ToString());
+                Assert.AreEqual(3, ScriptExecutionFunctions.DescribeCommandValue(3));
+                Assert.IsNull(ScriptExecutionFunctions.DescribeCommandValue(null));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void WithStaleCode_KeepsTheAnswerAndSaysWhatTheSnippetDidNotSee()
         {

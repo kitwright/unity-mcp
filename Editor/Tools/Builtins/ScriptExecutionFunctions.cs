@@ -1,11 +1,14 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -428,6 +431,8 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private const int MaxReturnedItems = 1000;
+        private const int MaxReturnedValues = 10000;
+        private const int MaxReturnedDepth = 8;
 
         /// <summary>
         /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
@@ -438,70 +443,146 @@ namespace KitWright.Editor.Tools.Builtins
             if (value == null)
                 return "OK";
 
-            try
-            {
-                var token = ToToken(value, 0);
-                if (token.Type == JTokenType.Object || token.Type == JTokenType.Array)
-                    return token;
-
-                // A returned number is read by a program, where "1,5" is two numbers.
-                return value is IFormattable number
-                    ? number.ToString(null, System.Globalization.CultureInfo.InvariantCulture)
-                    : value.ToString();
-            }
-            catch (Exception)
-            {
-                return value.ToString();
-            }
+            var token = new ReturnValueReader(ownTextFirst: true).Read(value);
+            return token is JContainer ? token : (object)TextOf(value);
         }
 
-        private static JToken ToToken(object value, int depth)
-        {
-            if (value == null)
-                return JValue.CreateNull();
-            if (value is string || value is decimal || value.GetType().IsPrimitive)
-                return new JValue(value);
-            if (value is UnityEngine.Object || value is JToken || depth > 8)
-                return value.ToString();
+        // ctx.ReturnValue has always come back as JSON, so a snippet's own type keeps its members even when it overrides ToString.
+        internal static object DescribeCommandValue(object value) =>
+            value == null || value is string || value.GetType().IsPrimitive
+                ? value
+                : new ReturnValueReader(ownTextFirst: false).Read(value);
 
-            if (value is System.Collections.IDictionary map)
+        // Invariant: on a comma-decimal system 1.5 otherwise reads "1,5".
+        private static string TextOf(object value) =>
+            value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
+
+        /// <summary>
+        /// Reads a returned object into JSON. Not Json.NET's own walk: that one follows a Unity object into the whole
+        /// scene, blocks the editor on the Result of an unfinished task, and gives up on the first getter that throws.
+        /// </summary>
+        private sealed class ReturnValueReader
+        {
+            private readonly bool _ownTextFirst;
+            private readonly List<object> _parents = new List<object>();
+            private int _values;
+
+            public ReturnValueReader(bool ownTextFirst)
+            {
+                _ownTextFirst = ownTextFirst;
+            }
+
+            public JToken Read(object value)
+            {
+                _values++;
+                if (value == null)
+                    return JValue.CreateNull();
+                if (value is JToken json)
+                    return json is JProperty ? new JObject(json) : json;
+
+                var type = value.GetType();
+                if (value is string || value is decimal || (type.IsPrimitive && type != typeof(IntPtr) && type != typeof(UIntPtr)))
+                    return new JValue(value);
+                if (value is UnityEngine.Object || value is SerializedProperty || value is Delegate || value is Task || type.IsEnum ||
+                    _parents.Count > MaxReturnedDepth || _parents.Any(parent => ReferenceEquals(parent, value)))
+                    return TextOf(value);
+
+                _parents.Add(value);
+                try
+                {
+                    if (value is IDictionary map)
+                        return ReadMap(map);
+                    if (value is ITuple tuple)
+                        return ReadItems(Enumerable.Range(0, tuple.Length).Select(i => tuple[i]));
+                    if (value is IEnumerable items)
+                        return ReadItems(items);
+                    if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                        return ReadItems(new[] { type.GetProperty("Key").GetValue(value), type.GetProperty("Value").GetValue(value) });
+
+                    return HasOwnText(value, type) ? TextOf(value) : ReadMembers(value, type);
+                }
+                finally
+                {
+                    _parents.RemoveAt(_parents.Count - 1);
+                }
+            }
+
+            private JToken ReadMap(IDictionary map)
             {
                 var result = new JObject();
-                foreach (System.Collections.DictionaryEntry entry in map)
+                foreach (DictionaryEntry entry in map)
                 {
-                    if (result.Count == MaxReturnedItems)
+                    if (result.Count == MaxReturnedItems || _values >= MaxReturnedValues)
                     {
-                        result["…"] = $"{map.Count - MaxReturnedItems} more";
+                        result["…"] = $"{map.Count - result.Count} more";
                         break;
                     }
 
-                    result[entry.Key.ToString()] = ToToken(entry.Value, depth + 1);
+                    result[TextOf(entry.Key)] = Read(entry.Value);
                 }
 
                 return result;
             }
 
-            if (value is System.Collections.IEnumerable items)
+            private JToken ReadItems(IEnumerable items)
             {
                 var result = new JArray();
                 foreach (var item in items)
                 {
-                    if (result.Count == MaxReturnedItems)
+                    if (result.Count == MaxReturnedItems || _values >= MaxReturnedValues)
                     {
-                        result.Add($"… cut at {MaxReturnedItems} items");
+                        result.Add($"… cut at {result.Count} items");
                         break;
                     }
 
-                    result.Add(ToToken(item, depth + 1));
+                    result.Add(Read(item));
                 }
 
                 return result;
             }
 
-            var text = value.ToString();
-            return text == value.GetType().ToString()
-                ? JToken.FromObject(value, JsonSerializer.Create(new JsonSerializerSettings { ReferenceLoopHandling = ReferenceLoopHandling.Ignore }))
-                : text;
+            private bool HasOwnText(object value, Type type)
+            {
+                // The generated ToString of an anonymous type prints the type names of the lists in it.
+                if (type.Name.Contains("Anon") && type.IsDefined(typeof(CompilerGeneratedAttribute), false))
+                    return false;
+
+                var ns = type.Namespace ?? string.Empty;
+                return (_ownTextFirst || ns.StartsWith("System", StringComparison.Ordinal) || ns.StartsWith("Unity", StringComparison.Ordinal)) &&
+                       TextOf(value) != type.ToString();
+            }
+
+            private JToken ReadMembers(object value, Type type)
+            {
+                var result = new JObject();
+                foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                    ReadMember(result, field, () => field.GetValue(value));
+                foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (property.GetGetMethod() != null && property.GetIndexParameters().Length == 0)
+                        ReadMember(result, property, () => property.GetValue(value));
+                }
+
+                if (_values >= MaxReturnedValues)
+                    result["…"] = $"cut at {MaxReturnedValues} values";
+                return result.Count > 0 ? result : (JToken)TextOf(value);
+            }
+
+            private void ReadMember(JObject result, MemberInfo member, Func<object> read)
+            {
+                if (_values >= MaxReturnedValues || member.IsDefined(typeof(ObsoleteAttribute), true))
+                    return;
+
+                try
+                {
+                    result[member.Name] = Read(read());
+                }
+                catch (Exception ex)
+                {
+                    var root = UnwrapTargetInvocationException(ex);
+                    result[member.Name] = $"<{root.GetType().Name}: {root.Message}>";
+                }
+            }
         }
 
         internal static TimeSpan LoopBudgetFor(int timeoutSeconds)
