@@ -160,6 +160,19 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("JOB_NOT_FOUND", new { job_id, activeJobId = storedId, hint = "Only the most recent run is tracked." });
 
             job = await WaitWhileRunningAsync(job, Mathf.Clamp(wait_seconds, 0, 25), LoadJob);
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (IsLeavingPlayMode(job, EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (waited.Elapsed.TotalSeconds >= Mathf.Clamp(wait_seconds, 0, 25))
+                {
+                    job["status"] = "running";
+                    break;
+                }
+
+                await Task.Delay(100);
+                job = LoadJob() ?? job;
+            }
+
             AnnotateIfPossiblyStuck(job);
             // A filter that matches nothing still finishes as Passed, which reads as a green run to
             // anything that only looks at resultState - a misspelt name or the wrong list separator
@@ -359,6 +372,10 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
+        // RunFinished fires before the runner has left Play Mode, and a finished job invites the next call.
+        internal static bool IsLeavingPlayMode(JObject job, bool playingOrWillChange) =>
+            playingOrWillChange && job.Value<bool?>("leavingPlayMode") == true;
+
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
@@ -464,6 +481,16 @@ namespace KitWright.Editor.Tools.Builtins
             Api.hideFlags = HideFlags.HideAndDontSave;
             Api.RegisterCallbacks(new Callbacks());
             AssemblyReloadEvents.beforeAssemblyReload += TestRunnerFunctions.WakeJobWaiters;
+            EditorApplication.playModeStateChanged += ForgetLeavingPlayMode;
+        }
+
+        // Cleared once out, so a Play Mode entered later does not turn the finished job back into a running one.
+        private static void ForgetLeavingPlayMode(PlayModeStateChange change)
+        {
+            if (change != PlayModeStateChange.EnteredEditMode) return;
+            var job = TestRunnerFunctions.LoadJob();
+            if (job != null && job.Remove("leavingPlayMode"))
+                TestRunnerFunctions.SaveJob(job);
         }
 
         private sealed class Callbacks : IErrorCallbacks
@@ -530,6 +557,8 @@ namespace KitWright.Editor.Tools.Builtins
                 CollectFailures(result, failures, maxFailures: 20);
 
                 job["status"] = "finished";
+                if (job.Value<string>("mode") == nameof(TestMode.PlayMode))
+                    job["leavingPlayMode"] = true;
                 job["finishedAt"] = TestRunnerFunctions.FormatTimestamp(DateTime.Now);
                 job["lastActivityAt"] = job["finishedAt"];
                 job.Remove("currentTest");

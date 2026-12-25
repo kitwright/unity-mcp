@@ -162,6 +162,17 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : other", setUp));
         }
 
+        [Test]
+        public void APlayModeRunIsNotOverUntilPlayModeIsLeft()
+        {
+            var job = Job("finished", hasFilters: false, totalTests: 1);
+            Assert.IsFalse(TestRunnerFunctions.IsLeavingPlayMode(job, true), "an EditMode job, or one already left");
+
+            job["leavingPlayMode"] = true;
+            Assert.IsTrue(TestRunnerFunctions.IsLeavingPlayMode(job, true));
+            Assert.IsFalse(TestRunnerFunctions.IsLeavingPlayMode(job, false));
+        }
+
         // get_test_job answered "running" at once, so agents polled it about twice per run. It waits
         // for the run now - and has to answer the moment the run ends, not when its wait runs out.
         // The jobs are handed in rather than saved: the real job slot belongs to whatever run is
