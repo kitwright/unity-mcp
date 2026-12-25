@@ -4,10 +4,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using KitWright.Editor.MCP.Server;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -189,6 +192,28 @@ namespace KitWright.Editor.Tests
                 "a live URL under another key does not fix our entry");
 
             Assert.IsTrue(ClientConfigPanel.ConfigHasOurEntry("{\"servers\":{\"kitwright\":{}}}", "servers"));
+        }
+
+        [Test]
+        public void RewriteJson_WarnsAboutAForeignEntryOncePerSession()
+        {
+            InTempDir(dir =>
+            {
+                var path = Path.Combine(dir, "global.json");
+                const string foreign = "http://127.0.0.1:8766/p/deadbeef/";
+                File.WriteAllText(path, "{\"mcpServers\":{\"kitwright\":{\"url\":\"" + foreign + "\"}}}");
+                try
+                {
+                    LogAssert.Expect(LogType.Warning, new Regex("pinned to a different project"));
+                    for (var sweep = 0; sweep < 2; sweep++)
+                        MCPClientConfigAutoRewrite.RewriteJson(path, "mcpServers", "kitwright", "http://127.0.0.1:8765/", true);
+                    LogAssert.NoUnexpectedReceived();
+                }
+                finally
+                {
+                    SessionState.EraseBool("KitWright.MCP.ConfigWarned." + path + "|" + foreign);
+                }
+            });
         }
 
         [Test]

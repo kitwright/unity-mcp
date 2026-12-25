@@ -84,6 +84,7 @@ namespace KitWright.Editor.MCP.Server
             // The .bak Configure leaves next to a config holds the URL it replaced, token included.
             var carriers = TokenCarrierCandidates()
                 .Where(path => Carries(path, token))
+                .Where(path => FirstThisSession("committable|" + path))
                 .ToList();
 
             if (carriers.Count > 0)
@@ -222,10 +223,24 @@ namespace KitWright.Editor.MCP.Server
         // indistinguishable from a bug, so name the file and the way out.
         private static void WarnLeftAlone(string configPath, string existingUrl)
         {
+            if (!FirstThisSession(configPath + "|" + ServerToken.Redact(existingUrl)))
+                return;
+
             Debug.LogWarning(
                 $"[KitWright MCP Server] Left the '{ClientConfigPanel.ServerEntryName}' entry in '{configPath}' alone: " +
                 $"'{ServerToken.Redact(existingUrl)}' is pinned to a different project. If this project moved, press Configure to claim " +
                 "the entry for its current path.");
+        }
+
+        // Every domain reload restarts the server and sweeps again; SessionState outlives the reload.
+        internal static bool FirstThisSession(string warning)
+        {
+            var key = "KitWright.MCP.ConfigWarned." + warning;
+            if (SessionState.GetBool(key, false))
+                return false;
+
+            SessionState.SetBool(key, true);
+            return true;
         }
 
         private static bool TargetsAnotherProject(string url)
