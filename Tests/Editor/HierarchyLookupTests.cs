@@ -7,6 +7,9 @@ using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -338,5 +341,31 @@ namespace KitWright.Editor.Tests
             }
         }
 #endif
+
+        [Test]
+        public void AmbiguousAcrossAPrefabStageAndTheScene_TheCandidatesSayWhichIsWhich()
+        {
+            var name = Unique("KwStaged");
+            var path = "Assets/" + name + ".prefab";
+            var go = Make(name);
+            PrefabUtility.SaveAsPrefabAsset(go, path);
+            try
+            {
+                PrefabStageUtility.OpenPrefab(path);
+
+                var ambiguous = Assert.Throws<AmbiguousTargetException>(() => ObjectsHelper.FindObject(name));
+                var candidates = JsonConvert.SerializeObject(ambiguous.Candidates);
+
+                StringAssert.Contains("prefab stage " + path, candidates);
+                StringAssert.Contains("\"scene\":\"" + SceneName(go) + "\"", candidates);
+            }
+            finally
+            {
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        private static string SceneName(GameObject go) => go.scene.name.Length == 0 ? "Untitled" : go.scene.name;
     }
 }

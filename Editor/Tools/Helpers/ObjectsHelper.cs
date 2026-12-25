@@ -250,16 +250,34 @@ namespace KitWright.Editor.Tools.Helpers
                 distinct.RemoveAll(go => !go.activeInHierarchy && stage.IsPartOfPrefabContents(go));
 
             if (!findAll && distinct.Count > 1)
+            {
+                // The same path in a scene and in the open prefab stage reads alike without this.
+                var differ = distinct.Select(go => go.scene).Distinct().Count() > 1;
                 throw new AmbiguousTargetException(target, distinct.Count,
                     distinct.Take(MaxCandidates)
-                        .Select(go => (object)new
+                        .Select(go =>
                         {
-                            id = ObjectIdCodec.GetSerializableId(go),
-                            path = GetGameObjectPath(go)
+                            var candidate = new Dictionary<string, object>
+                            {
+                                ["id"] = ObjectIdCodec.GetSerializableId(go),
+                                ["path"] = GetGameObjectPath(go)
+                            };
+                            if (differ)
+                                candidate["scene"] = DescribeScene(go.scene);
+                            return (object)candidate;
                         })
                         .ToList());
+            }
 
             return distinct;
+        }
+
+        private static string DescribeScene(Scene scene)
+        {
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && scene == stage.scene)
+                return "prefab stage " + stage.assetPath;
+            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
         }
 
         private static void AddRootedPathMatches(GameObject top, string path, List<GameObject> results)
