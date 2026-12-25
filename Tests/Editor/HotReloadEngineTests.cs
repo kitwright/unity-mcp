@@ -131,6 +131,35 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void TheLinkedFoldersBelowAWatchedOneAreFound()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            var link = Path.Combine(dir, "sub", "link");
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(dir, "sub"));
+                Directory.CreateDirectory(Path.Combine(dir, "target~"));
+                var mklink = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{Path.Combine(dir, "target~")}\"")
+                    { UseShellExecute = false, CreateNoWindow = true };
+                using (var process = Process.Start(mklink)) process.WaitForExit();
+                CollectionAssert.AreEqual(new[] { link }, WindowsFolderWatch.LinkedFolders(dir));
+
+
+                // The limit holds inside one folder too.
+                mklink.Arguments = $"/c for /l %i in (1,1,40) do @mklink /J \"{link}%i\" \"{Path.Combine(dir, "target~")}\"";
+                using (var process = Process.Start(mklink)) process.WaitForExit();
+                Assert.AreEqual(32, WindowsFolderWatch.LinkedFolders(dir).Count);
+            }
+            finally
+            {
+                // The links first: a recursive delete must not go through it.
+                if (Directory.Exists(Path.Combine(dir, "sub")))
+                    foreach (var child in Directory.GetDirectories(Path.Combine(dir, "sub"))) Directory.Delete(child);
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
         public void TheFolderWatchWorksOnANetworkShare()
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;

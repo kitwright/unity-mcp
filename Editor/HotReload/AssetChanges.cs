@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using Debug = UnityEngine.Debug;
@@ -39,6 +40,9 @@ namespace KitWright.HotReload.Editor
         // serverWatches: the patch server only sees Assets and the project's own Packages folder.
         private static readonly List<(string dir, string prefix, bool serverWatches)> roots = new List<(string, string, bool)>();
         private static bool started;
+#if UNITY_EDITOR_WIN
+        private static Task<List<string>> linked;
+#endif
 
         // A file that vanished is only deleted from the asset database once it stays away: tools that save by deleting
         // and writing again, slowly, would otherwise cost the asset its .meta and every reference to it.
@@ -49,6 +53,12 @@ namespace KitWright.HotReload.Editor
         {
             if (!started) Start();
 #if UNITY_EDITOR_WIN
+            if (linked != null && linked.IsCompleted)
+            {
+                var found = linked;
+                linked = null;
+                foreach (var dir in found.Result) Watch(dir);
+            }
             foreach (var watcher in watchers)
                 if (!((WindowsFolderWatch)watcher).Read(Record)) lostEvents = true;
 #endif
@@ -109,39 +119,45 @@ namespace KitWright.HotReload.Editor
                 Debug.LogWarning("[KitWright Hot Reload] Could not list the packages whose files are watched: " + e.Message);
             }
 
-            foreach (var dir in roots.Select(r => r.dir).Distinct())
-            {
-                if (!Directory.Exists(dir)) continue;
-                try
-                {
+            var dirs = roots.Select(r => r.dir).Distinct().Where(Directory.Exists).ToList();
+            foreach (var dir in dirs) Watch(dir);
 #if UNITY_EDITOR_WIN
-                    watchers.Add(new WindowsFolderWatch(dir));
-#else
-                    var watcher = new FileSystemWatcher(dir)
-                    {
-                        IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
-                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                    };
-                    watcher.Error += (_, __) => lostEvents = true;
-                    var watched = dir;
-                    watcher.Changed += (_, e) => Record(watched, e.FullPath, false);
-                    watcher.Created += (_, e) => Record(watched, e.FullPath, true);
-                    watcher.Deleted += (_, e) => Record(watched, e.FullPath, true);
-                    watcher.Renamed += (_, e) => { Record(watched, e.OldFullPath, true); Record(watched, e.FullPath, true); };
-                    watcher.EnableRaisingEvents = true;
-                    watchers.Add(watcher);
+            // Off the main thread: listing every folder of a large project takes most of a second.
+            linked = Task.Run(() => dirs.SelectMany(WindowsFolderWatch.LinkedFolders).ToList());
 #endif
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning($"[KitWright Hot Reload] Not watching {dir} for asset changes: {e.Message}");
-                }
-            }
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
                 foreach (var watcher in watchers) watcher.Dispose();
                 watchers.Clear();
             };
+        }
+
+        private static void Watch(string dir)
+        {
+            try
+            {
+#if UNITY_EDITOR_WIN
+                watchers.Add(new WindowsFolderWatch(dir));
+#else
+                var watcher = new FileSystemWatcher(dir)
+                {
+                    IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
+                };
+                watcher.Error += (_, __) => lostEvents = true;
+                var watched = dir;
+                watcher.Changed += (_, e) => Record(watched, e.FullPath, false);
+                watcher.Created += (_, e) => Record(watched, e.FullPath, true);
+                watcher.Deleted += (_, e) => Record(watched, e.FullPath, true);
+                watcher.Renamed += (_, e) => { Record(watched, e.OldFullPath, true); Record(watched, e.FullPath, true); };
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(watcher);
+#endif
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[KitWright Hot Reload] Not watching {dir} for asset changes: {e.Message}");
+            }
         }
 
         private static void Record(string root, string fullPath, bool listChanged)
@@ -157,8 +173,11 @@ namespace KitWright.HotReload.Editor
         {
             var relative = fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? fullPath.Substring(root.Length) : fullPath;
             return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Any(part => part.Length > 0 && (part[0] == '.' || part[0] == '~' || part[part.Length - 1] == '~'));
+                .Any(IsHiddenName);
         }
+
+        internal static bool IsHiddenName(string part) =>
+            part.Length > 0 && (part[0] == '.' || part[0] == '~' || part[part.Length - 1] == '~');
 
         private static void Apply(string fullPath, long now)
         {
@@ -263,6 +282,31 @@ namespace KitWright.HotReload.Editor
             var error = Marshal.GetLastWin32Error();
             Dispose();
             throw new Win32Exception(error);
+        }
+
+        /// <summary>
+        /// The junctions and symbolic links below a folder. Windows reports nothing from behind one, so each needs its own watch.
+        /// </summary>
+        public static List<string> LinkedFolders(string root)
+        {
+            // shortcut: links inside a link's target are not looked for, and 32 bounds what the buffers take.
+            var links = new List<string>();
+            var folders = new Stack<DirectoryInfo>();
+            folders.Push(new DirectoryInfo(root));
+            while (folders.Count > 0 && links.Count < 32)
+            {
+                try
+                {
+                    foreach (var child in folders.Pop().EnumerateDirectories())
+                    {
+                        if (AssetChanges.IsHiddenName(child.Name)) continue;
+                        if ((child.Attributes & FileAttributes.ReparsePoint) == 0) folders.Push(child);
+                        else if (links.Count < 32) links.Add(child.FullName);
+                    }
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+            return links;
         }
 
         /// <summary>
