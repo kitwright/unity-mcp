@@ -117,6 +117,24 @@ namespace KitWright.Editor.Tests
         }
 #endif
 
+#if KITWRIGHT_ANIMATION
+        // Evaluation happens on a later frame, so the captured offset and rest are what a synchronous test can see.
+        [Test]
+        public void AddConstraintKeepsThePoseByCapturingOffsetAndRest()
+        {
+            var placed = new Vector3(1f, 2f, 3f);
+            subject.transform.position = placed;
+
+            Ok("add_constraint", "target", Subject, "type", "position", "source", Source);
+
+            var constraint = subject.GetComponent<PositionConstraint>();
+            Assert.AreEqual(placed, constraint.translationAtRest);
+            Assert.AreEqual(placed, constraint.translationOffset);
+            Assert.IsTrue(constraint.constraintActive);
+            Assert.IsTrue(constraint.locked);
+        }
+#endif
+
 #if KITWRIGHT_AI
         [Test]
         public void ClearingTheSceneNavMeshLeavesNothingForTheReaderToFind()

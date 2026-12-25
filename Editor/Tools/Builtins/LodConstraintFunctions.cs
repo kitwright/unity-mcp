@@ -101,7 +101,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Target GameObject name, hierarchy path, or instance ID")] string target,
             [ToolParam("Constraint type: position, rotation, scale, aim, lookat, parent")] string type,
             [ToolParam("Source GameObject to drive the constraint", Required = false)] string source = null,
-            [ToolParam("Activate (and lock) the constraint immediately", Required = false)] bool activate = true)
+            [ToolParam("Activate and lock now; the object keeps its current pose", Required = false)] bool activate = true)
         {
             var go = ObjectsHelper.FindTarget(target);
             if (go == null) return ObjectsHelper.NotFound("target", target);
@@ -120,6 +120,14 @@ namespace KitWright.Editor.Tools.Builtins
                 sourceTransform = src.transform;
             }
 
+            // Setting constraintActive alone leaves offsets and rest at zero, which snaps the object onto its source.
+            // The Inspector's Activate button goes through this internal interface to capture them first.
+            var preserveOffset = componentType.GetInterface("UnityEngine.Animations.IConstraintInternal")
+                ?.GetMethod("ActivateAndPreserveOffset");
+            if (activate && preserveOffset == null)
+                return Response.Error("CONSTRAINT_ACTIVATE_UNAVAILABLE", new { type },
+                    "This Unity version cannot activate without moving the object. Pass activate=false, then press Activate in the Inspector.");
+
             var existing = go.GetComponent(componentType);
             var component = existing != null ? existing : Undo.AddComponent(go, componentType);
             var constraint = (IConstraint)component;
@@ -132,6 +140,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (activate)
             {
+                Undo.RegisterCompleteObjectUndo(component, "Activate constraint");
+                preserveOffset.Invoke(component, null);
                 constraint.locked = true;
                 constraint.constraintActive = true;
             }
