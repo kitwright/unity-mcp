@@ -135,6 +135,25 @@ namespace KitWright.Editor.Tests
             AssertError(EditorDialogFunctions.GetEditorDialog(), "PLATFORM_UNSUPPORTED");
 #endif
 
+        [UnityTest]
+        public IEnumerator WaitFor_EndsWhenPlayModeDoesUnderASceneObject()
+        {
+            yield return new EnterPlayMode();
+            new GameObject("KwWaitInPlay");
+            var wait = WaitFunctions.WaitFor("name", "equals", "never", target: "KwWaitInPlay",
+                timeout_seconds: 60, tolerate_missing: true);
+            yield return null;
+            yield return new ExitPlayMode();
+
+            var giveUp = EditorApplication.timeSinceStartup + 10;
+            while (!wait.IsCompleted && EditorApplication.timeSinceStartup < giveUp)
+                yield return null;
+
+            Assert.IsTrue(wait.IsCompleted, "the wait kept polling after Play Mode had ended");
+            AssertError(wait.Result, "WAIT_FAILED");
+            StringAssert.Contains("Play Mode ended", Json(wait.Result).ToString());
+        }
+
         [Test]
         public void WaitFor_KeepsTheTargetItFoundUntilItStopsBeingThatObject()
         {

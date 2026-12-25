@@ -35,6 +35,7 @@ namespace KitWright.Editor.Tools.Builtins
             public GameObject Found;
             public Type StaticType;
             public int MemberStart;
+            public bool ReadsSceneObject;
         }
 
         private sealed class WaitJob
@@ -150,12 +151,22 @@ namespace KitWright.Editor.Tools.Builtins
             var deadline = DateTime.UtcNow.AddSeconds(spec.TimeoutSeconds);
             object initial = null;
             var hasInitial = false;
+            var startedPlaying = EditorApplication.isPlaying;
+            spec.ReadsSceneObject = spec.Target != null;
 
             try
             {
                 while (true)
                 {
                     job.Cancel.Token.ThrowIfCancellationRequested();
+                    // Outside Play Mode that name finds another object, or none. A static path reads the same in both.
+                    if (startedPlaying && spec.ReadsSceneObject && !EditorApplication.isPlaying)
+                    {
+                        job.State = "error";
+                        job.Detail = "Play Mode ended, so the scene object waited on stopped running; value is the last one read.";
+                        return;
+                    }
+
                     job.Polls++;
 
                     if (TryRead(spec, out var current, out var error, out var missing))
@@ -246,6 +257,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 current = found[0];
+                spec.ReadsSceneObject = current is Component || current is GameObject;
             }
             else
             {
