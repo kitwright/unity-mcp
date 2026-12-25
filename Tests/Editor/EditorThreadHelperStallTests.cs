@@ -83,9 +83,23 @@ namespace KitWright.Editor.Tests
                 "a question on top of a progress bar is still a question");
         }
 
+        // Run through run_tests, the suite itself sits under tool calls that are still counted.
+        private sealed class NoOtherWorkItems : IDisposable
+        {
+            private static readonly System.Reflection.FieldInfo Depth = typeof(EditorThreadHelper).GetField(
+                "s_workItemDepth", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+            private readonly int _others = (int)Depth.GetValue(null);
+
+            public NoOtherWorkItems() => Depth.SetValue(null, 0);
+
+            public void Dispose() => Depth.SetValue(null, (int)Depth.GetValue(null) + _others);
+        }
+
         [Test]
         public void WorkItemRunning_IsTrueInsideTheWorkItemAndFalseOutsideIt()
         {
+            using var alone = new NoOtherWorkItems();
             Assert.IsFalse(EditorThreadHelper.WorkItemRunning, "Nothing is mid-flight before the pump.");
 
             PumpOnce(cancelBeforePump: false, out var sawWorkItemRunning);
@@ -101,6 +115,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void WorkItemRunning_StaysTrueWhileAnAsyncToolIsStillAwaiting()
         {
+            using var alone = new NoOtherWorkItems();
             using (var helper = new EditorThreadHelper())
             {
                 var gate = new TaskCompletionSource<bool>();
