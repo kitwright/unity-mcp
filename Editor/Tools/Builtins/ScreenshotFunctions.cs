@@ -1,9 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.IO;
+using System.Reflection;
 
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
+using UnityEditor;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -177,6 +179,34 @@ namespace KitWright.Editor.Tools.Builtins
 
             path = normalizedPath;
             return true;
+        }
+
+        // A view draws only while its tab is selected, so a hidden one still holds an old frame.
+        // Selects it for one synchronous repaint and gives the tab back.
+        internal static bool TryRepaintNow(EditorWindow window)
+        {
+            const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var repaint = typeof(EditorWindow).GetMethod("RepaintImmediately", Instance, null, Type.EmptyTypes, null);
+            var host = window == null ? null : typeof(EditorWindow).GetField("m_Parent", Instance)?.GetValue(window);
+            if (repaint == null || host == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return false;
+
+            var selected = host.GetType().GetProperty("actualView", Instance)?.GetValue(host) as EditorWindow;
+            try
+            {
+                window.ShowTab();
+                repaint.Invoke(window, null);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                if (selected != null && selected != window)
+                    selected.ShowTab();
+            }
         }
 
         private static string CaptureTexture(Texture sourceTexture, int width, int height, Rect? safeAreaOverlay,

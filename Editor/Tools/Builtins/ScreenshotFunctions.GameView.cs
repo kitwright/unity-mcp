@@ -38,9 +38,14 @@ namespace KitWright.Editor.Tools.Builtins
                 height = Mathf.Max(64, Mathf.RoundToInt(height * scale));
             }
 
-            var playModePng = TryCapturePlayModeViewPngBytes(width, height);
+            var playModePng = TryCapturePlayModeViewPngBytes(width, height, out var repainted);
             if (playModePng != null)
-                return FinishCapture(playModePng, save_to_file, output_path, "game-view", ScreenNote(width, height));
+            {
+                var note = ScreenNote(width, height);
+                if (!repainted)
+                    note += " The Game view could not be repainted, so this frame may be old.";
+                return FinishCapture(playModePng, save_to_file, output_path, "game-view", note);
+            }
 
             var camera = Camera.main;
             if (camera == null)
@@ -134,9 +139,10 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        private static byte[] TryCapturePlayModeViewPngBytes(int width, int height)
+        private static byte[] TryCapturePlayModeViewPngBytes(int width, int height, out bool repainted)
         {
             Texture2D screenshot = null;
+            repainted = false;
 
             try
             {
@@ -147,6 +153,8 @@ namespace KitWright.Editor.Tools.Builtins
                 var playModeView = getMainPlayModeView?.Invoke(null, null);
                 if (playModeView == null)
                     return null;
+
+                repainted = TryRepaintNow(playModeView as UnityEditor.EditorWindow);
 
                 var renderTextureField = playModeView.GetType().GetField(
                     "m_RenderTexture",

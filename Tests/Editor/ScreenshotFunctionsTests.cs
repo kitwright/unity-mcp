@@ -402,6 +402,38 @@ namespace KitWright.Editor.Tests
             AssertPreviewTextureMemberExists(GetMemberType(deviceViewMember));
         }
 
+        private sealed class PaintCounterWindow : UnityEditor.EditorWindow
+        {
+            public int Paints;
+
+            private void OnGUI()
+            {
+                if (Event.current.type == EventType.Repaint)
+                    Paints++;
+            }
+        }
+
+        [Test]
+        public void TryRepaintNow_DrawsBeforeItReturns()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("No graphics device: nothing paints.");
+
+            var window = ScriptableObject.CreateInstance<PaintCounterWindow>();
+            try
+            {
+                window.Show();
+                var before = window.Paints;
+
+                Assert.IsTrue(ScreenshotFunctions.TryRepaintNow(window));
+                Assert.Greater(window.Paints, before, "A capture reads the frame in the same tick.");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         private static void Fill(Texture2D texture, Color color)
         {
             for (var y = 0; y < texture.height; y++)

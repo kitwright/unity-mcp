@@ -51,6 +51,7 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
+            TryRepaintNow(simulatorWindow as EditorWindow);
             var sourceTexture = GetPropertyOrField<Texture>(deviceView, "PreviewTexture");
             if ((sourceTexture == null || sourceTexture.width <= 0 || sourceTexture.height <= 0) && !string.IsNullOrWhiteSpace(device_name))
             {
