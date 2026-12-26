@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
@@ -69,6 +70,22 @@ namespace KitWright.Editor.Tests
             AssetFunctions.CreateMaterial(name, "0,1,0,1", "Sprites/Default", _folder + "/", overwrite: true);
             Assert.AreNotEqual(3123, AssetDatabase.LoadAssetAtPath<Material>(path).renderQueue,
                 "overwrite=true still has to replace it.");
+        }
+
+        // A file pulled from version control before the Editor refreshes, or one left in conflict, loads as no
+        // Material and is still the user's.
+        [Test]
+        public void CreateMaterial_RefusesToReplaceAFileUnityHasNotLoaded()
+        {
+            var name = "KwUnimported_" + Guid.NewGuid().ToString("N");
+            var path = _folder + "/" + name + ".mat";
+            const string theirs = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n";
+            File.WriteAllText(path, theirs);
+
+            var refused = AssetFunctions.CreateMaterial(name, "0,1,0,1", "Sprites/Default", _folder);
+
+            StringAssert.Contains("MATERIAL_EXISTS", refused);
+            Assert.AreEqual(theirs, File.ReadAllText(path));
         }
 
         [Test]

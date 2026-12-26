@@ -89,7 +89,7 @@ namespace KitWright.Editor.Tools.Builtins
             // CreateAsset over an existing path REPLACES the asset's contents but keeps its GUID, so
             // every prefab and scene referencing that material silently gets this new one instead.
             // Refusing is recoverable; a reset material across a project is not.
-            if (!overwrite && AssetDatabase.LoadAssetAtPath<Material>(fullPath) != null)
+            if (!overwrite && File.Exists(materialAbsolute))
             {
                 UnityEngine.Object.DestroyImmediate(material);
                 return ToolResultFormatter.Error("MATERIAL_EXISTS", new { path = fullPath },
