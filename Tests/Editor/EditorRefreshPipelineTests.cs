@@ -262,10 +262,10 @@ namespace KitWright.Editor.Tests
             string knownResource = null, editedResource = null;
             WithAPendingScript(script => AfterAFailedCompileOf(script, () =>
             {
-                known = CompilationFunctions.GetCompilationErrors();
+                known = CompilationFunctions.GetCompilationErrors(wait_seconds: 0);
                 knownResource = Resource();
                 File.SetLastWriteTimeUtc(script, DateTime.UtcNow.AddMinutes(1));
-                edited = CompilationFunctions.GetCompilationErrors();
+                edited = CompilationFunctions.GetCompilationErrors(wait_seconds: 0);
                 editedResource = Resource();
             }));
 

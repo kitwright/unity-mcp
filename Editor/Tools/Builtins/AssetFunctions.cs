@@ -201,7 +201,8 @@ namespace KitWright.Editor.Tools.Builtins
                 AssetDatabase.ImportAsset(normalized, ImportAssetOptions.ForceSynchronousImport);
                 deleted = AssetDatabase.MoveAssetToTrash(normalized);
             }
-            return deleted ? $"Moved asset to OS trash: {normalized}" + (closed ? " (closed its Prefab Mode)" : "") : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path });
+            return deleted ? $"Moved asset to OS trash: {normalized}" + (closed ? " (closed its Prefab Mode)" : "") : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path },
+                "Unity could not move it to the OS trash. For a folder, delete the assets in it one by one.");
         }
 
         [Description("Copy an asset to a new location. Refuses to replace an existing asset unless overwrite=true.")]

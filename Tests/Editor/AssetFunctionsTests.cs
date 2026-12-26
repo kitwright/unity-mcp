@@ -278,7 +278,8 @@ namespace KitWright.Editor.Tests
             UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(path);
             try
             {
-                var result = AssetFunctions.DeleteAsset(_folder);
+                // Unity on Linux moves the prefab to the trash, but not the folder around it.
+                var result = AssetFunctions.DeleteAsset(Application.platform == RuntimePlatform.LinuxEditor ? path : _folder);
 
                 StringAssert.Contains("closed its Prefab Mode", result);
                 Assert.IsNull(UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage());
