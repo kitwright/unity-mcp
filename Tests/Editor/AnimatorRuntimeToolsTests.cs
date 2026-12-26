@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 #if KITWRIGHT_ANIMATION
+using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using UnityEditor;
@@ -64,6 +65,14 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("CHILD_HAS_ANIMATOR", refusal);
             StringAssert.Contains("KwModel", refusal);
             Assert.IsNull(subject.GetComponent<Animator>());
+
+            var state = ServerJson.ObjectFrom(AnimationFunctions.GetAnimatorState(Subject));
+            Assert.AreEqual("NO_ANIMATOR_ON_TARGET", (string)state["code"]);
+            Assert.AreEqual("KwModel", (string)state["data"]["children"][0]["name"]);
+
+            for (var i = 0; i < 8; i++)
+                new GameObject("KwCrowd", typeof(Animator)).transform.SetParent(subject.transform);
+            Assert.AreEqual(5, ServerJson.ObjectFrom(AnimationFunctions.GetAnimatorState(Subject))["data"]["children"].Count());
 
             AnimationFunctions.AssignAnimator(Subject + "/KwModel", ControllerPath);
             Assert.IsNotNull(child.GetComponent<Animator>().runtimeAnimatorController);
