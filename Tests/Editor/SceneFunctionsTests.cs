@@ -106,6 +106,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AssetsRefreshMenuItem_IsRefusedWhileAModifiedSceneChangedOnDisk()
+        {
+            var path = DiskFolder + "/Dirty.unity";
+            var scene = OpenFromDisk(path);
+            try
+            {
+                EditorSceneManager.MarkSceneDirty(scene);
+                WriteScene(path, "AfterOutsideEdit");
+
+                StringAssert.Contains("SCENE_CHANGED_ON_DISK", MenuItemFunctions.ExecuteMenuItem("assets/refresh") as string);
+            }
+            finally { CloseAndDelete(path); }
+        }
+
+        [Test]
         public void SavingFirst_DoesNotWriteOverAFileChangedOnDisk_UntilTheSceneIsSavedOnPurpose()
         {
             var path = DiskFolder + "/Pulled.unity";

@@ -276,6 +276,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (refusal != null)
                 return refusal;
 
+            // This refresh raises the dialog about a changed open scene as well.
+            if (string.Equals(NormalizeMenuPath(menu_path), "Assets/Refresh", StringComparison.OrdinalIgnoreCase) &&
+                OpenFileSync.Sync(out _) is string changedOnDisk)
+                return changedOnDisk;
+
             try
             {
                 var startedAt = DateTime.UtcNow;
