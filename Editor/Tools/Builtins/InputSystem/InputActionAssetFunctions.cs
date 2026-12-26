@@ -71,7 +71,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(action_name))
                 return Response.Error("INVALID_ARGUMENT", new { action_name });
 
-            var actionType = ResolveActionType(type);
+            var resolved = ResolveActionType(type);
+            if (resolved == null)
+                return Response.Error("INVALID_ARGUMENT", new { type }, "type is button, value or passthrough.");
+            var actionType = resolved.Value;
 
             return WithAsset(path, asset =>
             {
@@ -120,9 +123,20 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(composite_type))
                 return Response.Error("INVALID_ARGUMENT", new { composite_type });
 
+            var composite = InputSystem.TryGetBindingComposite(composite_type.Split('(')[0].Trim());
+            if (composite == null)
+                return Response.Error("INVALID_ARGUMENT", new { composite_type },
+                    "No such composite. Use '2DVector', '1DAxis', '3DVector', 'OneModifier' or a registered one.");
+
             var parsed = ParseCompositeParts(parts);
-            if (parsed.Count == 0)
+            if (parsed.Count == 0 || parsed.Count != parts.Split(';').Count(chunk => chunk.Trim().Length > 0))
                 return Response.Error("INVALID_COMPOSITE_PARTS", new { parts, hint = "Use 'Up=<Keyboard>/w;Down=<Keyboard>/s'" });
+
+            // A part is an int field of the composite; any other name fails only when the action is enabled.
+            var names = composite.GetFields().Where(f => f.FieldType == typeof(int)).Select(f => f.Name).ToArray();
+            if (parsed.Any(p => !names.Contains(p.Key, StringComparer.OrdinalIgnoreCase)))
+                return Response.Error("INVALID_COMPOSITE_PARTS", new { parts },
+                    $"The parts of {composite_type} are {string.Join(", ", names)}.");
 
             return WithAsset(path, asset =>
             {
@@ -170,13 +184,16 @@ namespace KitWright.Editor.Tools.Builtins
                 && path.EndsWith(".inputactions", StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static InputActionType ResolveActionType(string type)
+        internal static InputActionType? ResolveActionType(string type)
         {
             switch (type?.Trim().ToLowerInvariant())
             {
+                case null:
+                case "":
+                case "button": return InputActionType.Button;
                 case "value": return InputActionType.Value;
                 case "passthrough": return InputActionType.PassThrough;
-                default: return InputActionType.Button;
+                default: return null;
             }
         }
 

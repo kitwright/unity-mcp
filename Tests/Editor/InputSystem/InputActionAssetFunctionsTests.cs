@@ -33,10 +33,13 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void ResolveActionType_UnknownDefaultsButton()
+        public void ResolveActionType_OnlyAnOmittedTypeDefaultsToButton()
         {
-            Assert.AreEqual(InputActionType.Button, InputActionAssetFunctions.ResolveActionType("wobble"));
             Assert.AreEqual(InputActionType.Button, InputActionAssetFunctions.ResolveActionType(null));
+            Assert.AreEqual(InputActionType.Button, InputActionAssetFunctions.ResolveActionType(""));
+            Assert.AreEqual(InputActionType.PassThrough, InputActionAssetFunctions.ResolveActionType(" PassThrough "));
+            Assert.IsNull(InputActionAssetFunctions.ResolveActionType("vector2"));
+            Assert.IsNull(InputActionAssetFunctions.ResolveActionType("pass_through"));
         }
 
         [Test]
