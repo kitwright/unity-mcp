@@ -109,6 +109,28 @@ namespace KitWright.Editor.Interop
         internal static JArray OutcomesSince(DateTime sinceUtc) =>
             ParseOutcomes(HotReloadEngine.OutcomesSince(sinceUtc.ToString("O")));
 
+        // Undoing a patched edit gives the script the text Unity compiled, but the patch runs on until the verdict on the undo.
+        internal static bool IsPatched(string source, DateTime builtUtc) =>
+            IsEnabled && IsPatched(OutcomesSince(builtUtc), source);
+
+        internal static bool IsPatched(JArray outcomes, string source)
+        {
+            if (outcomes == null)
+                return false;
+
+            foreach (var outcome in outcomes.Reverse())
+            {
+                var verdict = (string)outcome["verdict"];
+                if (verdict != "no_change" && verdict != "applied" && verdict != "partial" && verdict != "inlined")
+                    continue;
+                if (outcome["files"] is JArray files &&
+                    files.Any(file => source.EndsWith("/" + (string)file, StringComparison.OrdinalIgnoreCase)))
+                    return verdict != "no_change";
+            }
+
+            return false;
+        }
+
         // The engine writes {"items":[{verdict, details[], created_at, ...}]}.
         internal static JArray ParseOutcomes(string json) => json == null ? null : JObject.Parse(json)["items"] as JArray;
 

@@ -96,6 +96,39 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnalyzeScriptChangeState_AnUndoneEditIsPendingWhileItsPatchStillRuns()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                var source = Path.Combine(temp, "Example.cs");
+                var built = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                File.WriteAllText(output, "compiled");
+                File.SetLastWriteTimeUtc(output, built);
+                File.WriteAllText(source, "class Example {}");
+                File.SetLastWriteTimeUtc(source, built.AddSeconds(5));
+                WritePdb(output, source);
+
+                int Pending(bool patched) => EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    new[] { new ScriptCompilationArtifact(output, new[] { source }) }, Array.Empty<string>(), TimeSpan.FromSeconds(1),
+                    isPatched: (path, since) =>
+                    {
+                        StringAssert.EndsWith("/Example.cs", path);
+                        Assert.AreEqual(built, since);
+                        return patched;
+                    }).OutOfDateSourceCount;
+
+                Assert.AreEqual(1, Pending(patched: true));
+                Assert.AreEqual(0, Pending(patched: false));
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [Test]
         public void AnalyzeScriptChangeState_ScriptWrittenBeforeTheLastGoodCompile_IsNotPending()
         {
             var temp = CreateTempDirectory();

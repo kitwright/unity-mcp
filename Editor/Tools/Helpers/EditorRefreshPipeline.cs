@@ -251,7 +251,8 @@ namespace KitWright.Editor.Tools.Helpers
             TimeSpan timestampTolerance,
             Dictionary<string, DateTime> beeOutputTimes = null,
             Func<string, bool> isPending = null,
-            DateTime compiledUtc = default)
+            DateTime compiledUtc = default,
+            Func<string, DateTime, bool> isPatched = null)
         {
             var state = new ScriptChangeState();
             var knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -284,7 +285,8 @@ namespace KitWright.Editor.Tools.Helpers
 
                     var writeTime = GetSourceWriteTimeUtc(source);
                     if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc ||
-                        (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes)))
+                        (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
+                         isPatched?.Invoke(source, outputTime) != true))
                         continue;
 
                     state.AddOutOfDateSource(source, writeTime);
@@ -441,7 +443,7 @@ namespace KitWright.Editor.Tools.Helpers
                     : Enumerable.Empty<string>();
 
                 return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
-                    CaptureBeeOutputTimes(), isPending, compiledUtc);
+                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
             }
             catch (Exception ex)
             {

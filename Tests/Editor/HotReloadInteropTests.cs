@@ -228,6 +228,30 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(patched, new[] { "A", "Unseen" }));
         }
 
+        [TestCase(true, "applied")]
+        [TestCase(true, "partial")]
+        [TestCase(true, "inlined")]
+        [TestCase(false, "compile_error", TestName = "IsPatched_NotByAnEditThatNeverCompiled")]
+        [TestCase(false, "not_applied")]
+        [TestCase(false, "applied", "no_change", TestName = "IsPatched_NotAfterTheUndoWasTaken")]
+        [TestCase(true, "no_change", "applied", TestName = "IsPatched_ByAnEditAfterAnUndo")]
+        [TestCase(true, "applied", "compile_error", TestName = "IsPatched_ByTheEditBeforeTheOneThatDoesNotCompile")]
+        public void IsPatched_ReadsTheVerdictsOnThatScript(bool expected, params string[] verdicts)
+        {
+            var outcomes = new JArray(verdicts.Select(v => new JObject { ["verdict"] = v, ["files"] = new JArray("Assets/Game/Fish.cs") }));
+
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/Fish.cs"));
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "c:/project/assets/game/fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/BigFish.cs"));
+        }
+
+        [Test]
+        public void IsPatched_NeedsAVerdictThatNamesItsFiles()
+        {
+            Assert.IsFalse(KitWrightEngine.IsPatched((JArray)null, "C:/Project/Assets/Fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(Outcomes(("A", "applied", 1)), "C:/Project/Assets/Fish.cs"));
+        }
+
         [Test]
         public void EngineOutcomes_AnOldPendingSourceDoesNotAskForAVerdict()
         {
