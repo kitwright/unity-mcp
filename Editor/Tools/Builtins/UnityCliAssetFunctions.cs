@@ -94,7 +94,7 @@ namespace KitWright.Editor.Tools.Builtins
                         Texture texture = null;
                         if (value.Type != JTokenType.Null)
                         {
-                            texture = AssetDatabase.LoadAssetAtPath<Texture>(AssetPath(value.Type == JTokenType.Object ? (value["path"] ?? value["guid"])?.ToString() : value.ToString()));
+                            texture = FindTexture(value);
                             if (texture == null) { unknown.Add(name + " (texture not found)"); continue; }
                         }
                         writes.Add(() => target.SetTexture(name, texture));
@@ -319,6 +319,20 @@ namespace KitWright.Editor.Tools.Builtins
             IsNumber(token) && Math.Abs(token.Value<double>()) <= float.MaxValue;
 
         private static float Component(JArray array, int index) => index < array.Count ? array[index].Value<float>() : 0f;
+
+        private static Texture FindTexture(JToken value)
+        {
+            var members = value as JObject;
+            var reference = (members == null ? value : members["assetPath"] ?? members["path"] ?? members["guid"])?.ToString();
+            var subAsset = members?["subAsset"]?.ToString();
+            if (string.IsNullOrEmpty(subAsset))
+                return AssetDatabase.LoadAssetAtPath<Texture>(AssetPath(reference));
+
+            // A built-in resource's path is not one under Assets/.
+            var builtIn = reference == "Resources/unity_builtin_extra" || reference == "Library/unity default resources";
+            return ComponentSerializer.TryPickSubAsset(builtIn ? reference : AssetPath(reference), subAsset, a => a is Texture, false,
+                out var picked, out _) ? (Texture)picked : null;
+        }
 
         // get_material_properties shows a color and a vector as objects.
         private static JToken AsArray(JToken value, string keys) =>

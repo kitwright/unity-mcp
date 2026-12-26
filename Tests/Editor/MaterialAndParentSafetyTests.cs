@@ -184,6 +184,38 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(flip, material.GetVector("_Flip"));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetMaterialProperties_TakesBackATextureThatIsNotTheMainAsset(bool builtIn)
+        {
+            var path = NewMaterial("SubTexture");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            Texture2D texture;
+            if (builtIn)
+                texture = AssetDatabase.GetBuiltinExtraResource<Texture2D>("Default-Particle.psd");
+            else
+            {
+                var main = new Texture2D(4, 4) { name = "Main" };
+                AssetDatabase.CreateAsset(main, $"{Folder}/{Unique("Textures")}.asset");
+                texture = new Texture2D(8, 8) { name = "Second" };
+                AssetDatabase.AddObjectToAsset(texture, main);
+                AssetDatabase.SaveAssets();
+            }
+
+            material.SetTexture("_MainTex", texture);
+            var shown = Ok("get_material_properties", "path", path)["data"]["properties"]
+                .Single(p => (string)p["name"] == "_MainTex")["value"];
+            material.SetTexture("_MainTex", null);
+
+            Ok("set_material_properties", "material", path, "properties", new JObject { ["_MainTex"] = shown }.ToString());
+
+            Assert.AreEqual(texture, material.GetTexture("_MainTex"));
+
+            shown["subAsset"] = "KwNoSuchTexture";
+            Refused("set_material_properties", "material", path, "properties", new JObject { ["_MainTex"] = shown }.ToString());
+            Assert.AreEqual(texture, material.GetTexture("_MainTex"));
+        }
+
         [TestCase("1e40")]
         [TestCase("-1e40")]
         [TestCase("3.5e38")]
