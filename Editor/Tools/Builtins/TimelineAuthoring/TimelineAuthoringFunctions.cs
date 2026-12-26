@@ -59,9 +59,9 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Created '{assetPath}'.", new { timeline_path = assetPath, frameRate = timeline.editorSettings.frameRate });
         }
 
-        [Description("Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker or Group, " +
-                     "optionally nested under a Group (or Animation) track named by parent_track. The Marker track is the " +
-                     "timeline's single marker track and takes no parent.")]
+        [Description("Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker (no parent) " +
+                     "or Group, optionally nested under a Group (or Animation) track. Bind it to a scene object with execute_code " +
+                     "(SetGenericBinding).")]
         public static object AddTimelineTrack(
             [ToolParam("Path to the .playable asset")] string timeline_path,
             [ToolParam("Animation, Audio, Activation, Control, Playable, Signal, Marker or Group")] string track_type,
