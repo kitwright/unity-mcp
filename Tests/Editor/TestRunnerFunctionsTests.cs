@@ -58,10 +58,19 @@ namespace KitWright.Editor.Tests
             var stale = new ScriptChangeState();
             stale.AddOutOfDateSource("Assets/Health.cs");
 
-            Assert.AreEqual("COMPILATION_FAILED", Code(TestRunnerFunctions.CompileRefusal(true, null)));
-            Assert.AreEqual("SCRIPT_CHANGES_NOT_COMPILED", Code(TestRunnerFunctions.CompileRefusal(false, stale)));
-            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, new ScriptChangeState()));
-            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, null), "a patch engine owns the newer files");
+            Assert.AreEqual("COMPILATION_FAILED", Code(TestRunnerFunctions.CompileRefusal(false, true, null)));
+            Assert.AreEqual("SCRIPT_CHANGES_NOT_COMPILED", Code(TestRunnerFunctions.CompileRefusal(false, false, stale)));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, false, new ScriptChangeState()));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, false, null), "a patch engine owns the newer files");
+        }
+
+        [Test]
+        public void RunTestsIsRefusedWhileUnityCompiles_WhateverTheLastCompileSaid()
+        {
+            foreach (var lastFailed in new[] { false, true })
+                Assert.AreEqual("COMPILATION_IN_PROGRESS",
+                    Code(TestRunnerFunctions.CompileRefusal(true, lastFailed, new ScriptChangeState())),
+                    "the reload after the compile ends the run, and Unity's flag still describes the compile before");
         }
 
         [Test]

@@ -66,7 +66,8 @@ namespace KitWright.Editor.Tools.Builtins
             // A patched script stays newer than its dll until Unity compiles, so only the compile errors count then.
             var patching = Interop.KitWrightEngine.IsEnabled || Interop.HotReload.IsPatching;
             var refused = CompileRefusal(
-                EditorUtility.scriptCompilationFailed && !CompilationService.IsActuallyCompiling,
+                CompilationService.IsActuallyCompiling,
+                EditorUtility.scriptCompilationFailed,
                 patching ? null : EditorRefreshPipeline.CaptureScriptChangeState(true, IsUnimported));
             if (refused != null)
                 return refused;
@@ -127,8 +128,13 @@ namespace KitWright.Editor.Tools.Builtins
 
         // The Test Framework runs whatever was compiled last and reports it as the result of the files on disk.
         // A null state means a patch engine owns the newer files.
-        internal static object CompileRefusal(bool compileFailed, ScriptChangeState state)
+        internal static object CompileRefusal(bool compiling, bool compileFailed, ScriptChangeState state)
         {
+            if (compiling)
+                return Response.Error("COMPILATION_IN_PROGRESS", hint:
+                    "Unity is compiling scripts, and the reload that follows would end the run half way. Call " +
+                    "wait_for_compilation, then run_tests.");
+
             if (compileFailed)
                 return Response.Error("COMPILATION_FAILED", hint:
                     "The scripts do not compile, so the tests would run on the last good assemblies. Read " +
