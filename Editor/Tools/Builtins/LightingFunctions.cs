@@ -129,7 +129,7 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Applied lighting changes: {applied}. " + (playing ? SceneFunctions.DiscardedWithPlayMode : "Save the scene to persist.");
         }
 
-        [Description("Start an asynchronous lightmap bake of the current scene. Low value for a 2D project. " +
+        [Description("Start an asynchronous lightmap bake of the current scene. " +
                      "Fails if a bake is already running; poll get_lighting_settings (is_running) to track progress.")]
         public static object BakeLightmaps()
         {

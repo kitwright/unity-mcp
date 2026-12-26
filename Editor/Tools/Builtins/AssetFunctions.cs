@@ -19,7 +19,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static string CreateMaterial(
             [ToolParam("Name of the material")] string name,
             [ToolParam("0-1 'r,g,b,a', #hex or color name", Required = false)] string color = "1,1,1,1",
-            [ToolParam("Shader name (default: Standard)", Required = false)] string shader = "Standard",
+            [ToolParam("Shader name; default Standard = the pipeline's Lit under URP/HDRP", Required = false)] string shader = "Standard",
             [ToolParam("Save path (e.g. 'Assets/Materials/')", Required = false)] string save_path = "Assets/Materials/",
             [ToolParam("Replace the material already at that path instead of refusing", Required = false)] bool overwrite = false)
         {
