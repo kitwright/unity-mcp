@@ -15,9 +15,9 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const float MaxSimulateSeconds = 60f;
 
-        [Description("Control a ParticleSystem's playback for deterministic VFX inspection/screenshots. " +
-                     "action='simulate' fast-forwards the system to a fixed time (useful in Edit Mode to freeze a VFX " +
-                     "at a repeatable frame for capture); 'play'/'pause'/'stop'/'restart' drive the matching playback state. " +
+        [Description("Control a ParticleSystem's playback for VFX inspection/screenshots. " +
+                     "action='simulate' fast-forwards to a fixed time (freezes a VFX for capture; repeatable only " +
+                     "with useAutoRandomSeed off); 'play'/'pause'/'stop'/'restart' drive the matching playback state. " +
                      "Uses the ParticleSystem on the target GameObject; when the target has none (a VFX container), acts on " +
                      "every top-level ParticleSystem under it that is active in the hierarchy (inactive ones are named in 'inactiveSkipped'). " +
                      "Returns the resulting playback state (isPlaying/isEmitting/isStopped/particleCount, combined over those " +
