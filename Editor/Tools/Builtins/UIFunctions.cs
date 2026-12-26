@@ -665,7 +665,6 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
 
                 var graphic = go.GetComponent<Graphic>();
-                var clickHandlerGo = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);
                 hits.Add(new
                 {
                     path = ObjectsHelper.GetGameObjectPath(go),
@@ -676,7 +675,7 @@ namespace KitWright.Editor.Tools.Builtins
                     sorting_order = result.sortingOrder,
                     depth = result.depth,
                     distance = result.distance,
-                    click_handler = DescribeClickHandler(clickHandlerGo)
+                    click_handler = DescribeClickHandler(PressHandlerOf(go))
                 });
             }
 

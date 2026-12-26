@@ -3,6 +3,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using KitWright.Editor.Tools.Builtins;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using System.Text;
 using UnityEngine;
@@ -65,6 +66,55 @@ namespace KitWright.Editor.Tests
             {
                 Object.DestroyImmediate(slider);
                 Object.DestroyImmediate(panel);
+            }
+        }
+
+        // ExecuteAlways: an EventSystem and a raycaster only register themselves while they run.
+        [ExecuteAlways]
+        private sealed class EditModeEventSystem : EventSystem
+        {
+        }
+
+        [ExecuteAlways]
+        private sealed class OneTargetRaycaster : BaseRaycaster
+        {
+            public GameObject Target;
+
+            public override Camera eventCamera => null;
+
+            public override void Raycast(PointerEventData eventData, List<RaycastResult> results) =>
+                results.Add(new RaycastResult { gameObject = Target, module = this });
+        }
+
+        [Test]
+        public void RaycastAtPoint_NamesTheSameHandlerForTheHitAsForTheClick()
+        {
+            var slider = new GameObject("KwSlider", typeof(RectTransform), typeof(Slider));
+            var handle = new GameObject("KwHandle", typeof(RectTransform), typeof(Image));
+            var panel = new GameObject("KwPanel", typeof(RectTransform), typeof(Image));
+            var events = new GameObject("KwEvents", typeof(EditModeEventSystem), typeof(OneTargetRaycaster));
+            try
+            {
+                handle.transform.SetParent(slider.transform, false);
+                var raycaster = events.GetComponent<OneTargetRaycaster>();
+                raycaster.Target = handle;
+
+                var data = JObject.Parse(UIFunctions.RaycastAtPoint(1, 1))["data"];
+
+                Assert.AreEqual("KwSlider/KwHandle", (string)data["hits"][0]["path"]);
+                Assert.AreEqual("KwSlider", (string)data["click_receiver"]["path"]);
+                Assert.IsTrue(JToken.DeepEquals(data["click_receiver"], data["hits"][0]["click_handler"]), data.ToString());
+
+                raycaster.Target = panel;
+                data = JObject.Parse(UIFunctions.RaycastAtPoint(1, 1))["data"];
+
+                Assert.AreEqual("KwPanel", (string)data["swallowed_by"]["path"]);
+                Assert.IsFalse(data["hits"][0]["click_handler"] is JObject, data.ToString());
+            }
+            finally
+            {
+                foreach (var go in new[] { slider, panel, events })
+                    Object.DestroyImmediate(go);
             }
         }
 
