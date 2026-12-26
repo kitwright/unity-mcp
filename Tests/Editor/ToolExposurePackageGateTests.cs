@@ -2,9 +2,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
@@ -60,6 +63,32 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual(3, lockedMemoryTools, "only the crawler- and window-bound calls need the package");
         }
+
+        private static string ThisFile([CallerFilePath] string path = null) => path;
+
+        // From 6000.4 the auditor is an Editor module, so no package is there to turn the tools on.
+        [TestCase("Editor/Tools/Builtins/ProjectAuditor/KitWright.Editor.ProjectAuditor.asmdef")]
+        [TestCase("Tests/Editor/ProjectAuditor/KitWright.Editor.ProjectAuditor.Tests.asmdef")]
+        public void TheAuditorAssemblyIsBuiltWhereTheAuditorIsPartOfTheEditor(string asmdef)
+        {
+            var path = Path.Combine(Path.GetDirectoryName(ThisFile()), "..", "..", asmdef);
+            var defines = JObject.Parse(File.ReadAllText(path))["versionDefines"];
+
+            Assert.IsTrue(defines.Any(d => (string)d["name"] == "Unity" && (string)d["expression"] == "6000.4"
+                                           && (string)d["define"] == "KITWRIGHT_PROJECT_AUDITOR"), defines.ToString());
+        }
+
+#if UNITY_6000_4_OR_NEWER
+        // Without the rules the built-in auditor has no modules, and on 6000.4 a scan then completes empty.
+        [Test]
+        public void TheBuiltInAuditorIsLockedWithoutItsRulesPackage()
+        {
+            var missing = ToolPackageGate.Compute(AllToolNames, NothingInstalled);
+
+            Assert.AreEqual("com.unity.project-auditor-rules", Required(missing, "audit"));
+            Assert.AreEqual("com.unity.project-auditor-rules", Required(missing, "audit_status"));
+        }
+#endif
 
         [Test]
         public void AToolWithoutAPackageRequirementIsNeverLocked()

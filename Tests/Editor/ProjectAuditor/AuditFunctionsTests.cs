@@ -34,6 +34,10 @@ namespace KitWright.Editor.Tests
 
         private static IEnumerator ScanIntoACsv(string category)
         {
+#if UNITY_6000_4_OR_NEWER
+            if (UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/com.unity.project-auditor-rules") == null)
+                Assert.Ignore("Project Auditor Rules is not installed");
+#endif
             if (File.Exists(Output))
                 File.Delete(Output);
 

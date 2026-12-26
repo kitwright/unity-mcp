@@ -15,6 +15,10 @@ namespace KitWright.Editor.Tools.Builtins
     /// Project Auditor scans, in their own assembly so the package builds without com.unity.project-auditor.
     /// A scan builds the player's code and can run for minutes, so audit returns at once and audit_status reports.
     /// </summary>
+#if UNITY_6000_4_OR_NEWER
+    // The auditor is an Editor module here, and without the rules it has nothing to run: 6000.4 completes empty.
+    [RequiresPackage("com.unity.project-auditor-rules")]
+#endif
     [ToolProvider("Profiling")]
     internal static class AuditFunctions
     {
@@ -22,7 +26,7 @@ namespace KitWright.Editor.Tools.Builtins
         private const string DefaultOutputFolder = "Temp/KitWrightAudit";
         private const string CsvHeader = "Category,Severity,Id,Description,Path,Line";
 
-        [Description("Start a Project Auditor static-analysis scan of the project (needs com.unity.project-auditor). Returns at once; " +
+        [Description("Start a Project Auditor static-analysis scan of the project (needs a Project Auditor package). Returns at once; " +
                      "poll audit_status until it is completed, then read the CSV. A scan builds the player's code, so it can take " +
                      "minutes and cannot be cancelled. output must stay inside the project.")]
         public static object Audit(
@@ -60,7 +64,11 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 new ProjectAuditor().AuditAsync(new AnalysisParams
                 {
+#if UNITY_6000_4_OR_NEWER
+                    Categories = parsed?.Select(c => new Unity.ProjectAuditor.Editor.Core.SerializableEnum<IssueCategory>(c)).ToArray(),
+#else
                     Categories = parsed,
+#endif
                     OnCompleted = report => editorThread.Post(_ => Finish(scanId, outputPath, report), null)
                 });
             }

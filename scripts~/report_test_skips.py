@@ -53,6 +53,7 @@ EXPECTED = [
     r"ADDRESSABLES_REQUIRED",
     r"TMP Essential Resources are not imported",
     r"file system deletes read-only files",
+    r"Project Auditor Rules is not installed",
 ]
 
 
