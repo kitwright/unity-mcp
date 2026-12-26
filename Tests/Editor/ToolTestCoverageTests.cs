@@ -25,8 +25,6 @@ namespace KitWright.Editor.Tests
         // write the test, because TheUntestedBaselineHasNoStaleEntries fails if you do not.
         private static readonly string[] KnownUntestedTools =
         {
-            // a recursive test run
-            "run_tests",
             // The .asmdef writers left this list when their path refusals got tests; a write that
             // lands still recompiles and reloads the domain, so only the refusals run.
             // arbitrary code or a script edit, same reason

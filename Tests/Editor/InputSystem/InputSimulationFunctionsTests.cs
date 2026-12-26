@@ -651,6 +651,9 @@ namespace KitWright.Editor.Tests
         public IEnumerator SimulateTouch_SaysThatAStandaloneInputModuleDoesNotSeeIt()
         {
             RequireInputSystemActive();
+#if !ENABLE_LEGACY_INPUT_MANAGER
+            Assert.Ignore("The module throws every frame without the legacy Input Manager, which this project has switched off.");
+#endif
             var eventSystem = Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI");
             if (eventSystem == null)
                 Assert.Ignore("uGUI is not installed.");
