@@ -215,6 +215,24 @@ Tests, build, settings
 - Configure leaves no Codex sub-table behind, does not rewrite a config that is already right, and keeps the file's line endings. For Codex it no longer adds `rmcp_client`, which nothing needs, and says that a project's config is read only in a trusted folder. When the server is off it tells you to press Connect.
 - Configuring project skills for one client no longer deletes the files of clients this machine never enabled, and an interrupted sync cannot truncate them.
 - The in-editor updater keeps the package's dependency list, works when the folder was moved out of `Assets/unity-mcp`, and leaves no old script behind when it updates from 1.0.0. Updating a git install keeps a fork or SSH URL and reports Package Manager errors.
+- A cancelled or timed-out `execute_code` snippet that awaits, or an `execute_code_file` entry, stops at its next loop check, and keeps other clients' edits waiting until it has ended. Its later loops ran on unguarded and other edits ran beside it.
+- `execute_menu_item` refuses Unity 6's `Window/Layouts/Reset All Layouts`, which deletes every saved layout, and holds back the Delete Layout and layout file items unless `allow_modal=true`. A refused menu item names another tool only when that tool can do the job.
+- `edit_script_members` no longer cuts a method short, and `validate_script` no longer calls a valid file broken, when a string inside an interpolation hole holds a quote or a bracket. A closing quote left out is now reported.
+- `edit_script_members` finds a member in every type of the given name (partial parts, `C` beside `C<T>`), and `replace_method` and `insert_method` leave the contents of multi-line strings as they are.
+- `execute_code` takes an `await` inside `$"{...}"` in a bare body, writes no loop check inside a raw string, and guards the loops after a `#region` whose name has an apostrophe.
+- Writing a number a byte, short, uint or array size field cannot hold is refused with the range. It was clamped, zeroed or ignored under a success answer. A uint enum's high-bit value no longer stores 0, and large Vector2Int, Vector3Int, RectInt and BoundsInt values are no longer rounded.
+- What `get_material_properties` shows can be written back with `set_material_properties`: colors and vectors as objects, sub-asset and built-in textures, and an inherited render queue, which stays inherited. The call fails when every property is refused.
+- Stepped and weighted animation keys keep their shape through `get_animation_clip` and `set_animation_curve`, and a joint's break force and torque can be set back to Infinity.
+- `add_animator_transition` refuses a transition with no condition and no exit time, which Unity never takes. It and `play_animator_state` accept the `Sub/State` names `get_animator_controller` lists.
+- `add_input_action` and `add_input_composite_binding` refuse an unknown action type, composite or part instead of answering success.
+- `audit` and `audit_status` are available on Unity 6.4 and newer (with `com.unity.project-auditor-rules`). Memory snapshot queries work with Memory Profiler 1.1.6 to 1.1.9, and an older version is asked to update instead of being called not installed.
+- `get_object_memory` counts an asset's sub-assets and accepts `Packages/` paths, and `list_packages` names embedded packages too.
+- On macOS and Linux the write tools no longer overwrite a read-only file, a path written with backslashes reaches the intended folder, and strict filesystem safety blocks paths under `/Volumes`, `/opt`, `/mnt`, `/media` and `/srv`. A `.DS_Store` or `._` file is no longer installed with a skill.
+- Rider on macOS: Configure writes the Copilot config where Copilot reads it (`~/.config/github-copilot/intellij/mcp.json`). Kiro: Configure + Skills installs into `.kiro/skills`, which the Kiro IDE loads. Press Configure again for either.
+- Antigravity, Qwen Code and Roo Code no longer drop long tool calls at their default limits (180 s, 600 s and 60 s). Press Configure again for an existing entry.
+- The config panel no longer says to remove another project's global entry where it does not override this project. For a global-only client it says that Configure moves the entry here.
+- The in-editor updater's progress bar goes away when a proxy or sign-in page answers instead of the release list.
+- Tool texts that promised too much are corrected: what `set_authoring_root` confines, that `build` ignores the flags of `set_build_settings`, how `set_graphics_settings` selects the built-in pipeline, and when `particle_control`'s `simulate` repeats itself. Hints that name a tool outside the core profile say so.
 
 ## [1.1.0] - 2026-12-08
 

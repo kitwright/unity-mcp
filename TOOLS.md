@@ -37,13 +37,13 @@
 | Tool | Description |
 |------|-------------|
 | `analyze_scene_complexity` *(core)* | Summarize scene complexity, warnings and the heaviest objects (triangles, materials, components). |
-| `audit` | Start a Project Auditor static-analysis scan of the project (needs com.unity.project-auditor). |
+| `audit` | Start a Project Auditor static-analysis scan of the project (needs a Project Auditor package). |
 | `audit_status` | Report the last Project Auditor scan: idle, scanning, completed, failed or interrupted (a domain reload ended it). |
 | `frame_debugger_disable` | Disable the Frame Debugger and close its window. |
 | `frame_debugger_enable` | Enable the Frame Debugger by opening a Frame Debugger window and driving its internal capture loop (a bare static SetEnabled call does not populate events without a live window instance). |
 | `frame_debugger_get_events` | List frame debugger events for the currently captured frame (requires frame_debugger_enable first, and a moment for the editor to actually render/capture a frame). |
 | `get_counters` | Read current values of high-signal rendering/memory counters (Draw Calls, Batches, Triangles, SetPass Calls, GC/Gfx memory, etc). |
-| `get_object_memory` | Get the runtime memory footprint of a specific asset (by project path) or scene GameObject (by name, hierarchy path e.g. 'Canvas/Panel/Icon', or instance ID -- inactive objects included). |
+| `get_object_memory` | Get the runtime memory footprint of an asset (by project path, with sub-assets) or scene GameObject (by name, hierarchy path e.g. 'Canvas/Panel/Icon', or instance ID -- inactive objects included). |
 | `get_performance_snapshot` *(core)* | Snapshot frame timing, memory, rendering counts and scene scale. |
 | `get_top_memory_objects` | List the top N memory-consuming loaded objects of a given type (Texture2D, RenderTexture, Mesh, AudioClip, Material, AnimationClip, Shader, Sprite, or any UnityEngine.Object-derived type by name), enumerated via Resources.FindObjectsOfTypeAll and measured with Profiler.GetRuntimeMemorySizeLong. |
 | `memory_compare_snapshots` | Compare two lightweight memory snapshots (by file name, with or without .json extension) and report the delta for each aggregate category. |
@@ -92,13 +92,13 @@
 | `find_broken_references` | Scan for broken references: (a) missing MonoBehaviour scripts (a null Component entry) and (b) dangling Object references (a serialized ObjectReference whose instanceID is non-zero but whose resolved value is null). |
 | `find_references` | Find asset references in both directions. |
 | `get_asset_import_settings` *(core)* | Read an asset's main import settings: texture, audio or model. |
-| `get_authoring_root` | Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against and that the asset tools are confined to. |
+| `get_authoring_root` | Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against; set_authoring_root says which tools it confines. |
 | `get_scriptable_object` *(core)* | Get a ScriptableObject asset's serialized properties, private [SerializeField] ones included. |
 | `import_asset` | Copy an external file (a texture, model, audio clip...) into the project and import it. |
 | `move_asset` | Move or rename an asset to a new path (creates missing destination folders). |
 | `search` | Run a Unity Search query and return the results, e.g. 't:Material', 'p: my asset', 'h: Main Camera'. |
 | `set_asset_import_settings` *(core)* | Set importer fields of an asset and reimport; answers the values read back. |
-| `set_authoring_root` | Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against, and that every asset tool taking a path is then confined to, including its reads: a path outside it is refused as INVALID_PATH. |
+| `set_authoring_root` | Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against. |
 | `set_scriptable_object_properties` *(core)* | Set properties on a ScriptableObject asset and save it (Undo-able). |
 
 ## ProjectSettings (16)
@@ -113,7 +113,7 @@
 | `get_tags_layers` | Read the project's tags and its named layers. |
 | `remove_sorting_layer` | Remove a sorting layer by name. |
 | `rename_sorting_layer` | Rename an existing sorting layer. |
-| `set_graphics_settings` | Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}, or an empty value / '{}' for the built-in pipeline. |
+| `set_graphics_settings` | Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}; null or '' there means built-in. |
 | `set_input_settings` | Tune a legacy Input Manager axis by name: {axis, sensitivity, gravity, dead} as a JSON object; omitted numbers stay. |
 | `set_player_settings` | Change PlayerSettings: {companyName, productName, bundleVersion, scriptingBackend, apiCompatibilityLevel} as a JSON object. |
 | `set_project_settings` | Write properties of one Project Settings page, each applied and reported on its own. |
@@ -135,7 +135,7 @@
 | `get_lod_group_info` | Get LODGroup info on a GameObject: level count, per-level transition height and renderer count. |
 | `get_mesh_info` | Inspect a Mesh. |
 | `get_volume_info` | List post-processing overrides on a Volume's profile (URP), with each override's active state and how many of its parameters are ticked (overrideState). |
-| `particle_control` | Control a ParticleSystem's playback for deterministic VFX inspection/screenshots. |
+| `particle_control` | Control a ParticleSystem's playback for VFX inspection/screenshots. |
 | `remove_volume_override` | Remove a post-processing override from a Volume profile (URP). |
 | `set_camera_culling_mask` | Set the camera culling mask to show/hide specific layers. |
 | `set_camera_projection` | Set camera projection to orthographic or perspective with size/FOV |
@@ -157,7 +157,7 @@
 | `get_animator_state` | Get an Animator's current runtime state: active state name (resolved from the controller when possible), normalized time, transition status, and all parameters with their current values. |
 | `play_animator_state` | Play a specific Animator state by name, e.g. to drive UI or a character to a known visual state before taking a screenshot. |
 | `remove_animation_curve` | Remove one float curve binding from an Animation Clip. |
-| `set_animation_curve` | Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, weightedMode?: None\|In\|Out\|Both}. |
+| `set_animation_curve` | Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, weightedMode?: None\|In\|Out\|Both, inWeight?, outWeight?}; an 'Infinity' tangent steps. |
 | `set_animator_parameter` | Set an Animator parameter by name. |
 
 ## Sprites & Textures (12)
@@ -369,7 +369,7 @@
 | Tool | Description |
 |------|-------------|
 | `install_package` | Install a Unity package by name. |
-| `list_packages` | List the packages the project depends on directly: the whole of Packages/manifest.json. |
+| `list_packages` | List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under Packages/). |
 | `package_resolve` | Resolve and refresh every package in Packages/manifest.json (Client.Resolve): re-fetch and re-link. |
 | `package_search` | Search the package registry. |
 | `package_status` | Status of the last install_package, remove_package or package_resolve: idle, in_progress, completed, failed or no_change_seen (a resolve), with the installed package or the error. |
@@ -465,7 +465,7 @@
 
 | Tool | Description |
 |------|-------------|
-| `physics2d_overlap_point` | 2D overlap-point query (Physics2D.OverlapPointAll) for the 2D merge board. |
+| `physics2d_overlap_point` | 2D overlap-point query (Physics2D.OverlapPointAll). |
 | `physics_overlap` | Overlap query against 3D scene colliders using Physics.OverlapSphere (shape=sphere) or Physics.OverlapBox (shape=box). |
 | `physics_raycast` | Cast a 3D ray against scene colliders (Physics.RaycastAll) and return every hit ordered nearest-first. |
 
