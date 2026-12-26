@@ -14,6 +14,7 @@
 - `run_tests` runs parameterised cases by name, and takes a JSON array of names and the assembly names `list_tests` prints.
 - `create_canvas`, `create_button`, `create_text`, `create_image`, `create_ui_element` and `instantiate_prefab` return the new object's instanceId, name and path.
 - When the Console gets new errors between two calls, the next tool result says so in `console_errors`: how many, the first one, and the `get_console_logs` call that reads them.
+- `step_frame` takes `frames` (1 to 100) and steps them one by one. `get_editor_state` reports `frameCount` in Play Mode.
 
 ### Changed
 - Each change a tool makes is its own undo step. One Ctrl+Z reverted everything the agent had done since your last click.
@@ -26,7 +27,8 @@
 - The `core` profile also has opening scenes, editing and placing prefabs, creating a Canvas, reading import settings, editing ScriptableObjects and cancelling a test run. `minimal` no longer lists the add-on's tools; `core` does.
 - The error of a hidden tool names the smallest profile that has it, not always `full`.
 - Clients that load tools on demand get `execute_code` and `get_editor_state` up front, and refresh their list when a tool's parameters or description change.
-- `run_tests` refuses to run while scripts have compile errors or are not compiled yet, and in Play Mode. It tested the old code and reported a pass.
+- `run_tests` refuses to run while scripts have compile errors or are not compiled yet, and in Play Mode. It tested the old code and reported a pass. It also refuses while Unity compiles (`COMPILATION_IN_PROGRESS`): the reload that follows ended the run half way.
+- `assign_animator` refuses an object whose child already has an Animator (`CHILD_HAS_ANIMATOR`, naming the child); it added a second one. The Animator tools name such children when the object itself has none.
 - `create_button`, `create_text` and `create_ui_element` create TextMeshPro objects when TMP Essential Resources are imported, and say when they fall back to the legacy Text.
 - `build` with `profile_name` uses the profile's platform, and refuses `target` or `scenes` beside it.
 - `add_constraint` keeps the object's pose when it activates, as the Inspector's Activate button does; it snapped the object onto the source. It refuses to activate on an inactive object, whose pose Unity cannot keep.
@@ -117,6 +119,12 @@ Connection and recovery
 - An unknown resource URI or prompt name is answered with an error; it came back as if it were the content.
 - A script saved again with the text it had (an edit undone, a branch switched and back) no longer counts as not compiled. `execute_code` and `wait_for_compilation` compiled and reloaded for it on every call, or without end when the broker sent the call in again, `request_recompile` asked to be called again, and `run_tests` refused.
 - Code in the project that writes a script on every load no longer keeps one call compiling for ever. After 3 compiles the call runs and names the script (`stale_code` for `execute_code`).
+- A project's `JsonConvert.DefaultSettings` no longer changes the server's answers or how it reads tool arguments.
+- A failed tool call is logged as a warning. As an error it paused the game while the Console's Error Pause was on.
+- `get_editor_dialog` and `dismiss_editor_dialog` find the dialog of a minimised Editor, and `dismiss_editor_dialog` checks that the dialog closed.
+- The guidance that Project Skills writes stops an agent from polling a refused connection after a minute, and names Safe Mode as a reason.
+- `set_autotick` reaches its interval: about 17 ms between updates at the default, it was about 51 ms.
+- No tool description is longer than 1,024 characters. Some OpenAI-compatible backends refuse the whole request over one that is.
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.
@@ -136,7 +144,10 @@ Connection and recovery
 - `execute_code` compiles snippets that use `Span<T>` again (CS0433). A runtime error names its line whichever compiler built the snippet, and its stack ends at the snippet.
 - When csc runs out of time, the compile error that follows says to retry before changing the code. csc works in the project's `Temp` folder, not in the one all users share, and so does the updater's download.
 - `execute_code` waits for a task that a body with `await` returns (`return F();`). It answered success with the task's type name, and what the task threw was lost.
-- `create_assembly_def` refuses a folder that already has an assembly definition or reference, which stops Unity from compiling. The `.asmdef` tools refuse unknown platform names, with the valid ones, and names a file cannot have.
+- `create_assembly_def` refuses a folder that already has an assembly definition or reference, which stops Unity from compiling. The `.asmdef` tools refuse unknown platform names, with the valid ones, and names a file cannot have. Their edits in a `file:` package inside the project folder are imported.
+- `execute_code` stops a method that calls itself without end, with an error that names it. It overflowed the stack, which could close the Editor with unsaved scenes.
+- `execute_code` no longer says that a private or internal member does not exist. The hint says it is not public and, for a field or property, gives the line that reads it.
+- A change an `execute_code` snippet records with `ctx.RegisterObjectModification` is written when the snippet saves (also with `SaveOpenScenes`), and a scene it saves stays clean.
 
 Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
@@ -158,7 +169,12 @@ Objects, prefabs and assets
 - When a scene file cannot be written, the error says so instead of offering to discard the changes.
 - `bake_nav_mesh_surfaces` waits for a bake that is still running instead of starting a second one.
 - A modified prefab open in Prefab Mode no longer makes Unity raise a dialog that hangs the Editor. The scene and test tools save or discard it as asked; tools that would overwrite, move or delete it, and `build`, refuse until it is saved or closed.
-- A file or folder name over 250 characters is refused; Unity's "Moving file failed" dialog froze the Editor on it. Creating a folder where a file is in the way no longer leaves a "name 1" folder behind.
+- An open scene whose file changed on disk (a pull, a branch switch) no longer makes Unity ask "Reload or Ignore", which held every call. `request_recompile`, `execute_code`, `wait_for_compilation` and the menu item `Assets/Refresh` read a scene without unsaved changes again and list it in `reloaded_scenes`; for a modified one they answer `SCENE_CHANGED_ON_DISK` with the ways out.
+- `open_scene`, `create_new_scene`, `close_scene` and `run_tests` no longer save a modified scene over a file that changed on disk. What had been pulled was lost without a word; they answer `SCENE_CHANGED_ON_DISK` too.
+- `create_new_scene` checks the name and the folder before it replaces the open scene.
+- `delete_asset` closes Prefab Mode when it deletes the prefab open there.
+- `search` says that an object made a moment ago may be missing, and points to `find_game_objects`, when no scene object matches.
+- A file or folder name over 250 characters is refused; Unity's "Moving file failed" dialog froze the Editor on it. On macOS and Linux the limit counts UTF-8 bytes. Creating a folder where a file is in the way, or where a folder made outside Unity is not imported yet, no longer leaves a "name 1" folder behind.
 - `create_material`, `create_animator_controller` and `create_new_scene` refuse a `save_path` that names the file itself, and show the right call.
 - `set_lighting_settings` can be undone. Undoing `create_canvas`, `create_button` or `create_ui_element` also removes the EventSystem it added, and redoing `add_volume_override` no longer leaves an empty override in the profile.
 - `AMBIGUOUS_TARGET` candidates name their scene or prefab when it differs. `search` says "Showing N of M" and warns while the asset index is not ready.
@@ -167,6 +183,9 @@ Screens and input
 - Simulated keyboard, mouse, touch and gamepad input reaches the running game while the Game view is not focused, and says so when the project does not use the Input System.
 - `simulate_mouse_click` clicks UI Toolkit panels in scenes without an EventSystem and 2D colliders, and answers `NOTHING_AT_POINT` when it reaches nothing.
 - `simulate_mouse_click` refuses a point off the screen; it clicked the edge of the screen and reported success.
+- `simulate_mouse_click` no longer reports success when nothing handled the click or a disabled control refused it: `CLICK_NOT_HANDLED` says what was hit and, for a click swallowed by another element, which clickable element lies under it.
+- `simulate_mouse_click` sends the `OnMouse` messages to the objects Unity sends them to: the Rigidbody of a child collider, the 2D hit as well as the 3D one, and what the camera drawn last sees, also when no camera has the MainCamera tag or one draws only a part of the screen.
+- `simulate_editor_window_click` names the element it clicked and answers `ELEMENT_DISABLED` for a disabled one. `simulate_editor_window_key` says when no element had the focus to take the typed text.
 - In a game that reads input in FixedUpdate, a short simulated tap after a slow frame is no longer released before the game saw it, and the `simulate_*` tools answer `INPUT_NOT_READ` while `Time.timeScale` is 0, when such a game reads no input at all.
 - `simulate_mouse_drag` presses uGUI and input actions at the start point, not where the pointer was before.
 - The `simulate_*` tools no longer report input that never reaches the game. They turn on a keyboard or mouse that is off because the Game view has no focus, or because the machine has no display, and answer `INPUT_DEVICE_DISABLED` for a device the game, or an open Device Simulator, turned off.
@@ -174,12 +193,16 @@ Screens and input
 - The mouse drag and touch tools say when the scene's `StandaloneInputModule` cannot see their input. `simulate_mouse_click` sends the `OnMouse` messages only for the left button, `OnMouseUpAsButton` now included.
 - Timed key, gamepad and touch holds say they are still running when the tool answers, and `simulate_key_press` names the tool that types into UI text fields.
 - `enter_play_mode` refuses when the patch engine found a compile error, instead of running the old code; after a script was just saved it waits up to 15 s to know. `wait_for` on a scene object ends when Play Mode does, instead of polling to its timeout.
-- `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name.
-- `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture.
+- `capture_editor_window` with `focus=false` captures a window on a hidden tab, instead of the selected tab's picture under its name. After a tab switch it could return another tab's picture, or black.
+- `capture_game_view` repaints a hidden tab first, and `capture_scene_view` renders the camera just set; both could return an old picture. The Game view, Simulator and window captures say when shaders were still compiling, which shows as cyan surfaces.
 - `execute_menu_item` no longer hangs on File/Save for a scene that was never saved. `wait_for` lets other calls run while it waits. Two drags on one mouse or finger no longer mix.
 
 Tests, build, settings
 - A test run that fails inside the Test Runner is reported as failed instead of staying "running". `switch_build_target_status` reports a refused switch, and `audit` a finished code scan.
+- A PlayMode test job stays `running` until Unity has left Play Mode and, where the Test Framework can say so, the runner has restored the open scenes. A `run_tests` sent on the earlier answer could leave the Editor in the runner's temporary scene.
+- A test run that executed no test answers `NO_TESTS_MATCHED` also without a filter, and `get_test_job` lists a fixture that failed on its own, such as a throwing `OneTimeTearDown`.
+- `build` answers `SCENE_HAS_UNSAVED_CHANGES` instead of waiting behind Unity's save dialog.
+- `get_console_logs` labels exceptions, assertions and the errors of asset imports and graph compilers as errors, not as plain logs, and text in the Console's search box no longer hides entries from it.
 - `package_status` answers `no_change_seen` for a resolve that changed nothing in 2 minutes; it read `in_progress` for ever. A slow `install_package` or `remove_package` points to it.
 - A custom tool whose parameter name the model APIs refuse (not ASCII, or over 64 characters) is left out with a Console warning. It made them refuse every request.
 - `memory_take_full_snapshot` is no longer cut off at 170 seconds, a failed memory lookup is an error, and snapshot queries leave no watcher behind.

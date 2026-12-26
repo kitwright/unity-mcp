@@ -404,7 +404,7 @@
 | `exit_play_mode` *(core)* | Exit play mode in the editor. |
 | `set_paused` | Pause or resume play mode. |
 | `set_time_scale` | Set the game time scale. |
-| `step_frame` | Advance play mode by exactly one frame. |
+| `step_frame` | Advance play mode frame by frame (one by default). |
 
 ## Screenshot (5)
 
