@@ -18,6 +18,13 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ResolveProjectPath_ABackslashSeparatesFoldersOnEverySystem()
+        {
+            Assert.AreEqual(PathSafety.ResolveProjectPath("Assets/Sub/a.txt"), PathSafety.ResolveProjectPath("Assets\\Sub\\a.txt"));
+            Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveProjectPath("..\\escape.txt"));
+        }
+
+        [Test]
         public void ResolveProjectPath_AbsoluteOutsideProject_Throws()
         {
             var outside = Path.Combine(Path.GetTempPath(), "kitwright-escape.txt");

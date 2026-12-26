@@ -33,7 +33,9 @@ namespace KitWright.Editor.Tools.Helpers
         public static string ResolveProjectPath(string path)
         {
             var root = Path.GetFullPath(ApplicationPaths.ProjectRoot);
-            var resolved = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+            // Off Windows '\\' is a filename character: "Assets\\a.cs" would make one oddly named file in the root.
+            var normalized = path?.Replace('\\', '/');
+            var resolved = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(root, normalized));
 
             if (!string.Equals(resolved, root, RootComparison)
                 && !IsInsideDirectory(resolved, root))
