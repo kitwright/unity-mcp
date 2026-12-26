@@ -83,11 +83,11 @@ namespace KitWright.Editor.Tools.Builtins
                         writes.Add(() => target.SetInteger(name, value.Value<int>()));
                         break;
                     case ShaderPropertyType.Color:
-                        if (!TryColor(value, out var color)) { unknown.Add(name + " (expected [r,g,b,a] or a hex string)"); continue; }
+                        if (!TryColor(AsArray(value, "rgba"), out var color)) { unknown.Add(name + " (expected [r,g,b,a] or a hex string)"); continue; }
                         writes.Add(() => target.SetColor(name, color));
                         break;
                     case ShaderPropertyType.Vector:
-                        if (!(value is JArray vector) || vector.Count < 2 || vector.Count > 4 || !vector.All(IsFinite)) { unknown.Add(name + " (expected [x,y,z,w] of finite numbers)"); continue; }
+                        if (!(AsArray(value, "xyzw") is JArray vector) || vector.Count < 2 || vector.Count > 4 || !vector.All(IsFinite)) { unknown.Add(name + " (expected [x,y,z,w] of finite numbers)"); continue; }
                         writes.Add(() => target.SetVector(name, new Vector4(Component(vector, 0), Component(vector, 1), Component(vector, 2), Component(vector, 3))));
                         break;
                     case ShaderPropertyType.Texture:
@@ -112,6 +112,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (dry_run)
                 return Response.Success("Validated; nothing was written.", new { applied, unknown, dry_run = true });
+
+            if (applied.Count == 0 && unknown.Count > 0 && newShader == null && renderQueue == null && enable.Length == 0 && disable.Length == 0)
+                return Response.Error("PROPERTY_SET_FAILED", new { unknown }, "Nothing was written. get_material_properties lists the names and types.");
 
             Undo.RecordObject(target, "Set material properties");
             if (newShader != null) target.shader = newShader;
@@ -316,6 +319,12 @@ namespace KitWright.Editor.Tools.Builtins
             IsNumber(token) && Math.Abs(token.Value<double>()) <= float.MaxValue;
 
         private static float Component(JArray array, int index) => index < array.Count ? array[index].Value<float>() : 0f;
+
+        // get_material_properties shows a color and a vector as objects.
+        private static JToken AsArray(JToken value, string keys) =>
+            value is JObject members && members.Count <= keys.Length && keys.Take(members.Count).All(k => members[k.ToString()] != null)
+                ? new JArray(keys.Take(members.Count).Select(k => members[k.ToString()]))
+                : value;
 
         private static bool TryColor(JToken token, out Color color)
         {

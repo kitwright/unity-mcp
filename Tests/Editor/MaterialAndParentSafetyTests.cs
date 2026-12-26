@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -153,11 +154,34 @@ namespace KitWright.Editor.Tests
             var material = AssetDatabase.LoadAssetAtPath<Material>(path);
             var before = material.GetColor("_Color");
 
-            var answer = Ok("set_material_properties", "material", path, "properties", "{\"_Color\":1}");
+            var answer = Refused("set_material_properties", "material", path, "properties", "{\"_Color\":1}");
 
-            Assert.AreEqual(0, answer["data"]["applied"].Count());
+            Assert.AreEqual("PROPERTY_SET_FAILED", (string)answer["code"]);
             StringAssert.Contains("_Color", answer["data"]["unknown"].ToString());
             Assert.AreEqual(before, material.GetColor("_Color"));
+        }
+
+        [Test]
+        public void SetMaterialProperties_TakesBackWhatGetMaterialPropertiesShows()
+        {
+            var path = NewMaterial("RoundTrip");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            var color = new Color(0.25f, 0.5f, 1f, 0.5f);
+            var flip = new Vector4(-1f, 1f, 0.5f, 2f);
+            material.SetColor("_Color", color);
+            material.SetVector("_Flip", flip);
+
+            var shown = Ok("get_material_properties", "path", path)["data"]["properties"];
+            var back = new JObject();
+            foreach (var name in new[] { "_Color", "_Flip" })
+                back[name] = shown.Single(p => (string)p["name"] == name)["value"];
+            material.SetColor("_Color", Color.black);
+            material.SetVector("_Flip", Vector4.zero);
+
+            Ok("set_material_properties", "material", path, "properties", back.ToString());
+
+            Assert.AreEqual(color, material.GetColor("_Color"));
+            Assert.AreEqual(flip, material.GetVector("_Flip"));
         }
 
         [TestCase("1e40")]
@@ -171,7 +195,7 @@ namespace KitWright.Editor.Tests
                 Assert.Ignore("The test shader has no float property.");
             var before = material.GetFloat("PixelSnap");
 
-            var answer = Ok("set_material_properties", "material", path, "properties", "{\"PixelSnap\":" + value + "}");
+            var answer = Refused("set_material_properties", "material", path, "properties", "{\"PixelSnap\":" + value + "}");
 
             StringAssert.Contains("PixelSnap", answer["data"]["unknown"].ToString());
             Assert.AreEqual(before, material.GetFloat("PixelSnap"));
