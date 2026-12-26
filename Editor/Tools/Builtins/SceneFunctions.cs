@@ -157,8 +157,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Scene asset path, e.g. 'Assets/Scenes/Main.unity'")] string path,
             [ToolParam("Drop unsaved changes instead; overrides save_first. Default false.", Required = false)] bool discard_unsaved = false,
             [ToolParam("Default true; false fails on unsaved changes. A never-saved scene fails either way.", Required = false)] bool save_first = true,
-            [ToolParam("Keep the open scenes loaded; skips the unsaved check. set_active_scene (extended profile) activates it. " +
-                       "Default false.", Required = false)] bool additive = false)
+            [ToolParam("Keep the open scenes loaded, unsaved changes and all; only unsaved Prefab Mode edits are still saved or " +
+                       "dropped. set_active_scene (extended profile) activates it. Default false.", Required = false)] bool additive = false)
         {
             if (!System.IO.File.Exists(path))
                 return ToolResultFormatter.Error("SCENE_FILE_NOT_FOUND", new { path });
@@ -273,7 +273,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Create a new scene and save it. template 'default' adds a Main Camera and a Directional Light, 'empty' adds nothing. " +
                      "Modified scenes are saved first by default; pass discard_unsaved to drop them instead, or save_first=false to fail rather than write. " +
-                     "additive opens it next to the open scenes, replacing nothing, so it skips that check.")]
+                     "additive opens it next to the open scenes and leaves them as they are; only unsaved Prefab Mode edits are still saved or dropped.")]
         public static string CreateNewScene(
             [ToolParam("Name for the new scene")] string name,
             [ToolParam("Path to save (e.g. 'Assets/Scenes/')", Required = false)] string save_path = "Assets/Scenes/",
