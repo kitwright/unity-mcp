@@ -93,13 +93,13 @@
 | `find_references` | Find asset references in both directions. |
 | `get_asset_import_settings` *(core)* | Read an asset's main import settings: texture, audio or model. |
 | `get_authoring_root` | Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against; set_authoring_root says which tools it confines. |
-| `get_scriptable_object` *(core)* | Get a ScriptableObject asset's serialized properties, private [SerializeField] ones included. |
+| `get_scriptable_object` *(core)* | Get a ScriptableObject or other native asset's serialized properties, private ones included. |
 | `import_asset` | Copy an external file (a texture, model, audio clip...) into the project and import it. |
 | `move_asset` | Move or rename an asset to a new path (creates missing destination folders). |
 | `search` | Run a Unity Search query and return the results, e.g. 't:Material', 'p: my asset', 'h: Main Camera'. |
 | `set_asset_import_settings` *(core)* | Set importer fields of an asset and reimport; answers the values read back. |
 | `set_authoring_root` | Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against. |
-| `set_scriptable_object_properties` *(core)* | Set properties on a ScriptableObject asset and save it (Undo-able). |
+| `set_scriptable_object_properties` *(core)* | Set properties on a ScriptableObject or native asset (.anim, .physicMaterial) and save it (Undo-able). |
 
 ## ProjectSettings (16)
 
@@ -421,7 +421,7 @@
 | Tool | Description |
 |------|-------------|
 | `add_timeline_clip` | Add a clip to a named track of a TimelineAsset. |
-| `add_timeline_track` | Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker or Group, optionally nested under a Group (or Animation) track named by parent_track. |
+| `add_timeline_track` | Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker (no parent) or Group, optionally nested under a Group (or Animation) track. |
 | `create_timeline` | Create a TimelineAsset (.playable). |
 | `director_evaluate` | Set a PlayableDirector's playback time and Evaluate() it — samples the bound Timeline at that time in the editor. |
 | `get_timeline` | Read a TimelineAsset's structure: frame rate, duration and its tracks with their clips, markers and nested child tracks. |

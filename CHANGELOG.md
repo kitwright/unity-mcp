@@ -147,7 +147,7 @@ Connection and recovery
 - `execute_code` compiles snippets that use `Span<T>` again (CS0433). A runtime error names its line whichever compiler built the snippet, and its stack ends at the snippet.
 - When csc runs out of time, the compile error that follows says to retry before changing the code. csc works in the project's `Temp` folder, not in the one all users share, and so does the updater's download.
 - `execute_code` waits for a task that a body with `await` returns (`return F();`). It answered success with the task's type name, and what the task threw was lost.
-- `create_assembly_def` refuses a folder that already has an assembly definition or reference, which stops Unity from compiling. The `.asmdef` tools refuse unknown platform names, with the valid ones, and names a file cannot have. Their edits in a `file:` package inside the project folder are imported.
+- `create_assembly_def` refuses a folder that already has an assembly definition or reference, which stops Unity from compiling. The `.asmdef` tools refuse unknown platform names, with the valid ones, and names a file cannot have. Their edits in a `file:` package inside the project folder are imported. `create_assembly_def` also refuses a folder as `path`: it wrote the file beside that folder, which made the parent folder the assembly.
 - `execute_code` stops a method that calls itself without end, with an error that names it. It overflowed the stack, which could close the Editor with unsaved scenes.
 - `execute_code` no longer says that a private or internal member does not exist. The hint says it is not public and, for a field or property, gives the line that reads it.
 - A change an `execute_code` snippet records with `ctx.RegisterObjectModification` is written when the snippet saves (also with `SaveOpenScenes`), and a scene it saves stays clean.
@@ -238,6 +238,11 @@ Tests, build, settings
 - Redo brings back the references `assign_material`, `assign_animator`, `add_audio_source`, `create_lod_group`, `add_constraint`, `paste_component_values` and `set_component_properties` write to a prefab instance. Undo of `create_volume` no longer leaves a profile asset that does not load, and undo of `add_constraint` takes its source back out.
 - `create_asset` refuses a path whose extension is not one Unity keeps native assets in. It overwrote a script, image, prefab or scene there, or reported success for a file it could not write. `create_material` no longer replaces a `.mat` Unity has not imported or cannot load, unless `overwrite=true`.
 - `import_asset` of a read-only file no longer leaves a read-only asset, and `patch_script` and `edit_script_members` no longer refuse a valid edit of a non-C# file with `SYNTAX_REGRESSION`.
+- `request_recompile` and `wait_for_compilation` no longer report success before a new assembly definition has finished compiling.
+- `get_scriptable_object` and `set_scriptable_object_properties` work on physics materials, animation clips and Unity's other native assets. `set_scriptable_object_properties` refuses a ScriptableObject that an importer makes, such as a `.uss` or `.inputactions` file (`IMPORTED_ASSET`): the next import undid the change.
+- The tools that change something no longer write decimal commas in their answers on systems that use them.
+- A large result written to a file is no longer deleted by its own cleanup under a Hijri or Buddhist calendar, or after the clock was set back.
+- The input simulation tools say that `UnityEngine.Input` does not see simulated input when Active Input Handling is Both, `wait_for` names the `Component.member` form, and `add_timeline_track` says how to bind a track to a scene object. The UI creation tools name the call that imports missing TMP Essential Resources.
 - Tool texts that promised too much are corrected: what `set_authoring_root` confines, that `build` ignores the flags of `set_build_settings`, how `set_graphics_settings` selects the built-in pipeline, and when `particle_control`'s `simulate` repeats itself. Hints that name a tool outside the core profile say so.
 
 ## [1.1.0] - 2026-12-08
