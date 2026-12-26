@@ -65,7 +65,8 @@ namespace KitWright.HotReload.Editor
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
             var now = Stopwatch.GetTimestamp();
-            if (lostEvents)
+            // A refresh compiles the patched scripts too, and the reload would end the game being played: it waits.
+            if (lostEvents && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 // A full watcher buffer drops events without saying which: ask Unity to look at everything.
                 lostEvents = false;
@@ -82,7 +83,7 @@ namespace KitWright.HotReload.Editor
 
             if (due.Count > RefreshAbove)
             {
-                AssetDatabase.Refresh();
+                lostEvents = true;
                 return;
             }
             foreach (var path in due) Apply(path, now);
@@ -169,7 +170,7 @@ namespace KitWright.HotReload.Editor
 
         // Unity ignores a folder or file that starts with a dot or ends with a tilde, and editors leave such temp files.
         // Only the part below the watched folder counts: the project itself may live under a folder like that.
-        private static bool IsHidden(string root, string fullPath)
+        internal static bool IsHidden(string root, string fullPath)
         {
             var relative = fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? fullPath.Substring(root.Length) : fullPath;
             return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

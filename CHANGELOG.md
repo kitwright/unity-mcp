@@ -50,6 +50,11 @@
 - Hot reload is faster: a patch is ready sooner after a save, because the patch server wakes on the save instead of looking every 50 ms and waits for 50 ms of quiet instead of a fixed 100 ms. It also prepares the main assembly while idle, so the first patch after the Editor starts costs less.
 - Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
 - A tool call that takes longer than 10 s is answered as an event stream opened early and kept alive, when the client accepts one. Claude Code drops a call whose response headers have not come after 60 s ("The operation timed out"), so a long recompile or `execute_code` lost its result.
+- Hot reload is ready sooner after the Editor starts on a large project: the patch server reads the referenced dlls side by side. On a project with 113 assemblies and 520 references it took 17 s, it was 59 to 67 s.
+- Hot reload is ready again sooner after every Unity compile: the patch server takes the dll Unity has just written as its baseline instead of compiling the assembly a second time, and prepares it for the next edit at once. On an 800-file assembly it was ready 2.3 s after a start (11.5 s before), a compile cost it 2.0 s of CPU (10.8 s), and the first patch after one took 125 ms (328 ms).
+- Fewer edits make the patch server compile the whole assembly (3 to 10 s on a large project). It now compiles only the files the edit reaches when a constant, an enum value or a default argument changed, an override was added to a class in another file, a file was deleted along with other edits, an edited extension method is called, or a new member is reached through a type in another file. Successive edits start from the files the previous one needed.
+- Editing a short public method or property no longer makes Unity compile and reload because another assembly references its assembly: hot reload checks whether that assembly really uses the method.
+- An idle Editor no longer lists the hot reload results ten times a second (over 1 ms and 40 KB of garbage each time with a hundred of them); it lists them once a second and asks for the next one by name.
 - `execute_code` waits (up to 15 s) for the hot reload patch of the scripts saved just before it, and says so in `stale_code` when the running code still does not match the files.
 - `execute_code` returns collections and plain objects as JSON (1000 items at most) instead of their type name.
 - `run_tests` and `get_test_job` are in the `core` tool profile.
@@ -72,6 +77,29 @@
 - The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.
 - An upgrade that changes the broker's protocol replaces the running broker on its own port. The server took the old broker for another program and moved to the next port, which cut off every connected client.
 - The broker keeps a call that arrives while Unity reloads for the session that comes back, does not run a call whose client has left, and answers a redelivered call only with a recovery record written after the call was sent.
+- Hot reload patches an edit whose new type has a `using static`, an alias or an enum constant of an edited class; it failed with "Member ... is declared in another module and needs to be imported".
+- Hot reload no longer reports a changed field initializer or constructor as applied while `new` in another class or assembly still runs the old one. It happened when a derived class was made, or when another assembly (an Editor script, a test) made the object: Mono had copied the constructor into that code.
+- Hot reload gives an edited `static readonly` field its new value everywhere: code that had already run kept the old number, or read memory the garbage collector had freed (a wrong value, possibly a crash) when the field held an object. The methods that read it are compiled again; Unity compiles when another assembly reads it.
+- An edited static constructor that is more than field initializers runs once. It ran again with every later patch of its assembly, which subscribed its events twice and reset its fields.
+- Hot reload treats a method that Burst-compiled code calls as Burst code: jobs kept running the old native code after an edit of a helper method, without a warning.
+- Hot reload applies an edit once when it was saved just before a domain reload; it applied it twice.
+- A second Editor whose hot reload is off, or turned off, no longer gives Unity's Auto Refresh back under an Editor that is still patching.
+- A script saved while the patch server was down is compiled by Unity (after Play Mode); it stayed stale without a warning.
+- Hot reload no longer applies a patch built against a compile Unity has written but not loaded.
+- Many asset changes at once during Play Mode no longer make hot reload refresh the asset database and reload under the running game; the refresh waits for the end of Play Mode.
+- The package compiles on Unity 6000.5, which removed the integer instance ids the hot reload assembly used.
+- Hot reload finds Unity's dotnet on macOS with Unity 6000.3 or newer, where it moved to `Contents/Resources/Scripting`. A server that cannot be started is reported; the exception also failed every `execute_code` and `request_recompile`.
+- Hot reload keeps apart the lambdas of a method when one is added or removed in front of another: a delegate made before the edit could run its neighbour's code. Lambdas that cannot be told apart are reported.
+- An edited generic method is applied for every type it is called with, those only the edit calls included.
+- A static field initializer that reads an edited one runs again with it, one with a condition in it is applied by itself, and undoing one file while others are still edited sets its fields back at once.
+- A coroutine, iterator or async method that is running when it is edited finishes on its old code when the edit changed what its state means; it went on in the new code at the wrong place.
+- Code edited in two assemblies at once reaches the new members of the other one, or says that Unity has to compile first.
+- Hot reload reports what a patch cannot carry instead of calling it applied: a constant copied into another assembly, `[ThreadStatic]` on a new field, a changed attribute on an enum or property, a removed override, interface method or method with an attribute.
+- A serialized field that is added, removed or given another type, and an enum with another underlying type, is reported and compiled by Unity; the patch was called applied while the Inspector and the serializer kept the old layout.
+- A new operator, indexer or constructor overload reaches the code that calls it from the first patch. Until the check of the whole assembly was done (2 s or more), that code still called the old one.
+- A call that a new overload now takes is patched in every file that makes it.
+- An edit is patched after Unity recompiled an assembly it references but not its own; it was reported as a compile error.
+- Hot reload says why it is off once a session, and nothing about the user's own switch; it warned after every domain reload. A copy of the package under `Assets/` finds its patch server.
 - Hot reload no longer patches an `x is Type` test as always false for the seconds until the background check corrects it. It happened when the base class was compiled with the edited file and `Type` was not.
 - Hot reload puts back every method it can when a patch fails halfway, and reports the error that caused it.
 - `request_recompile` no longer reports success from an older patch when a newer one of the same assembly failed or is still missing.

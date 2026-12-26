@@ -62,6 +62,33 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnAssemblyStampIsTheWriteTimeThePatchServerSends()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine("Temp", "KitWrightStamps")).FullName;
+            var dll = Path.Combine(dir, "Some.Assembly.dll");
+            File.WriteAllText(dll, "");
+            var stamps = HotReloadEngine.StampsIn(dir);
+            Assert.AreEqual(File.GetLastWriteTimeUtc(dll).Ticks.ToString(), stamps["Some.Assembly"]);
+            Directory.Delete(dir, true);
+        }
+
+        [Test]
+        public void OnlyAScriptSavedAfterTheLastAnswerCounts()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine("Temp", "KitWrightSaved")).FullName;
+            var hidden = Directory.CreateDirectory(Path.Combine(dir, "Samples~")).FullName;
+            var script = Path.Combine(dir, "A.cs");
+            var answered = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.WriteAllText(script, "");
+            File.WriteAllText(Path.Combine(hidden, "B.cs"), "");
+            File.SetLastWriteTimeUtc(script, answered.AddSeconds(-1));
+            Assert.IsFalse(HotReloadEngine.ScriptSavedSince(answered, dir));
+            File.SetLastWriteTimeUtc(script, answered.AddSeconds(1));
+            Assert.IsTrue(HotReloadEngine.ScriptSavedSince(answered, dir));
+            Directory.Delete(dir, true);
+        }
+
+        [Test]
         public void AServerStateIsDroppedWhenItsProcessIsGone()
         {
             Assert.IsNull(HotReloadEngine.OnlyIfServerAlive("{\"state\":\"busy\",\"pid\":2147483646}"));
@@ -213,5 +240,44 @@ namespace KitWright.Editor.Tests
             finally { Directory.Delete(dir, true); }
         }
 #endif
+
+        [Test]
+        public void DotnetIsFoundInTheOldAndTheNewLayoutOfUnity()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine("Temp", "KitWrightContents")).FullName;
+            Assert.IsNull(HotReloadEngine.FindDotnet(dir));
+            var tools = Directory.CreateDirectory(Path.Combine(dir, "Resources", "Scripting", "NetCoreRuntime")).FullName;
+            var dotnet = Path.Combine(tools, UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet");
+            File.WriteAllText(dotnet, "");
+            Assert.AreEqual(dotnet, HotReloadEngine.FindDotnet(dir));
+            Directory.Delete(dir, true);
+            Assert.IsNotNull(HotReloadEngine.FindDotnet(UnityEditor.EditorApplication.applicationContentsPath));
+        }
+
+        [Test]
+        public void ACopyUnderAssetsIsFoundByItsAsmdef()
+        {
+            Assert.AreEqual(Path.GetFullPath("Assets/unity-mcp"),
+                HotReloadEngine.RootAbove("Assets/unity-mcp/Editor/HotReload/KitWright.HotReload.Editor.asmdef"));
+        }
+
+        private sealed class Probe { public int hp = 7; }
+
+        [Test]
+        public void AnObjectOlderThanAnAddedFieldStartsFromItsOldSlotOrTheConstant()
+        {
+            var probe = new Probe();
+            var key = typeof(Probe).FullName.Replace('+', '/') + "::hp:System.Int32";
+            FieldStore.SetCarryOver(key);
+            Assert.AreEqual(7, FieldStore.Get<int>(probe, key));
+            FieldStore.Set(probe, 9, key);
+            Assert.AreEqual(9, FieldStore.Get<int>(probe, key));
+            Assert.AreEqual(7, probe.hp);
+
+            FieldStore.SetDefault("Kw::mask:System.UInt32", "-1");
+            Assert.AreEqual(uint.MaxValue, FieldStore.Get<uint>(probe, "Kw::mask:System.UInt32"));
+            FieldStore.SetDefault("Kw::on:System.Boolean", "1");
+            Assert.IsTrue(FieldStore.Get<bool>(probe, "Kw::on:System.Boolean"));
+        }
     }
 }

@@ -21,6 +21,8 @@ namespace KitWright.HotReload.Editor
         public string[] instantiations = new string[0];
         // The server detoured every caller the JIT may have inlined this method into, so none keeps its old code.
         public bool callers;
+        // Its code holds the value of a `static readonly` field the patch sets.
+        public bool reads;
     }
 
     [Serializable]
@@ -45,7 +47,6 @@ namespace KitWright.HotReload.Editor
         public string[] members = new string[0];
         public string[] partial = new string[0];
         public string[] details = new string[0];
-        public string[] run_once = new string[0];
         public string[] static_inits = new string[0];
         public string[] field_defaults = new string[0];
         public string[] field_initializers = new string[0];
@@ -162,8 +163,7 @@ namespace KitWright.HotReload.Editor
                     {
                         Step("detour " + d.original);
                         // Once patched the method is NoInlining, so the bit only speaks of the JIT before the first patch.
-                        // A constructor's callers are detoured with it (the server re-sends them), so they JIT again.
-                        if (!closedFrom.IsConstructor && !d.callers)
+                        if (!d.callers)
                         {
                             // The callers that inlined the original keep it for good, so every later patch of it says so too.
                             if (inlinedOnce.Contains(closedFrom)) inlined.Add(d.original);
@@ -200,17 +200,29 @@ namespace KitWright.HotReload.Editor
             Step("initializers");
             try
             {
-                foreach (var name in outcome.run_once)
-                    holder.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                var anyRan = false;
                 foreach (var entry in outcome.static_inits)
                 {
                     var parts = entry.Split('\t');
                     if (parts.Length != 3) continue;
                     var key = outcome.assembly + ":" + parts[0];
                     if (initsRun.TryGetValue(key, out var ran) && ran == parts[1]) continue;
+                    var type = parts[0].Substring(0, parts[0].IndexOf("::", StringComparison.Ordinal));
+                    var owner = original.GetType(type.Replace('/', '+'));
+                    // First access would run the loaded static constructor in the middle of the new one, or after it.
+                    RuntimeHelpers.RunClassConstructor(owner.TypeHandle);
+                    KeepReadonlyObjects(owner);
                     holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                    // The whole static constructor and one of its initializers undo each other, so running either makes the other new again.
+                    foreach (var other in initsRun.Keys.Where(k => k.StartsWith($"{outcome.assembly}:{type}::", StringComparison.Ordinal) && IsWhole(k) != IsWhole(key)).ToList())
+                        initsRun.Remove(other);
                     initsRun[key] = parts[1];
+                    anyRan = true;
                 }
+                if (anyRan)
+                    foreach (var d in outcome.detours.Where(d => d.reads))
+                        foreach (var (reader, _) in Versions(original.ManifestModule.ResolveMethod(d.token), null, d.instantiations))
+                            harmony.Patch(reader);
             }
             catch
             {
@@ -219,6 +231,18 @@ namespace KitWright.HotReload.Editor
                 throw;
             }
             return inlined;
+        }
+
+        private static bool IsWhole(string initializer) => initializer.EndsWith("::.cctor", StringComparison.Ordinal);
+
+        // Mono compiles the object of a `static readonly` field into the code that reads it, where the garbage collector does
+        // not look: code that is running, or that no patch reaches, would go on with freed memory once the field has a new one.
+        private static readonly List<object> replacedObjects = new List<object>();
+
+        private static void KeepReadonlyObjects(Type type)
+        {
+            foreach (var field in type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (field.IsInitOnly && !field.FieldType.IsValueType && !field.FieldType.IsPointer) replacedObjects.Add(field.GetValue(null));
         }
 
         // Set by the engine to its applying flag: the last line left there names the step an Editor that died inside Apply was on.
@@ -281,7 +305,9 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        private static Type FindType(string name)
+        private static Type FindType(string name) => name.IndexOf('[') < 0 ? FindLoaded(name) : Type.GetType(name, null, (_, part, _) => FindLoaded(part), false);
+
+        private static Type FindLoaded(string name)
         {
             var type = Type.GetType(name);
             if (type != null) return type;

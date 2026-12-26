@@ -8,8 +8,12 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -43,7 +47,11 @@ namespace KitWright.PatchServer
         private readonly Dictionary<SyntaxTree, HashSet<string>> generatedDeclared = new Dictionary<SyntaxTree, HashSet<string>>();
         private CSharpCompilation slim;
         private MetadataReference baselineReference;
-
+        // The baseline's classes with extension methods, by the row that marks each; and the ones the slim compile does not see as such.
+        private Dictionary<string, int> extensionClasses;
+        private HashSet<string> hiddenExtensions = new HashSet<string>();
+        // The types each deleted file declared: the parts of them in other files are edited types as well.
+        private readonly Dictionary<string, HashSet<string>> deleted = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         // Cecil reads an attribute's arguments through its constructor, so it has to find UnityEngine and the other references.
         // A resolver caches the modules it loads and is not safe across threads: the verification thread has its own.
@@ -78,21 +86,30 @@ namespace KitWright.PatchServer
         public string SlimName => Rsp.AssemblyName + ".kwslim";
 
         // Every assembly of a project references the same few dozen dlls; one copy of each in memory, not one per assembly.
-        private static readonly Dictionary<string, (long Stamp, MetadataReference Reference)> SharedReferences =
-            new Dictionary<string, (long, MetadataReference)>(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, (long Stamp, MetadataReference Reference)> SharedReferences =
+            new ConcurrentDictionary<string, (long, MetadataReference)>(StringComparer.OrdinalIgnoreCase);
 
         public AssemblyBuild(Rsp rsp) => Rsp = rsp;
 
         private static MetadataReference SharedReference(string path)
         {
             var stamp = File.GetLastWriteTimeUtc(path).Ticks;
-            lock (SharedReferences)
-            {
-                if (SharedReferences.TryGetValue(path, out var hit) && hit.Stamp == stamp) return hit.Reference;
-                var created = MetadataReference.CreateFromFile(path);
-                SharedReferences[path] = (stamp, created);
-                return created;
-            }
+            if (SharedReferences.TryGetValue(path, out var hit) && hit.Stamp == stamp) return hit.Reference;
+            var created = MetadataReference.CreateFromFile(path);
+            SharedReferences[path] = (stamp, created);
+            return created;
+        }
+
+        // Unity can recompile a referenced assembly and not this one (this one's compile failed): what was read at Load is then
+        // the old copy, and code using what the other one gained reads as an error. True when a reference changed.
+        public bool ReloadReferences()
+        {
+            var references = Rsp.References.Select(r => SharedReference(Rsp.Resolve(ToRealDll(r)))).ToArray();
+            if (references.SequenceEqual(Compilation.ExternalReferences)) return false;
+            Compilation = Compilation.WithReferences(references);
+            slim = null;
+            mainResolver = verifyResolver = null;
+            return true;
         }
 
         public void Load()
@@ -105,7 +122,9 @@ namespace KitWright.PatchServer
             foreach (var tree in trees) treesByPath[tree.FilePath] = tree;
             foreach (var tree in trees) IndexTypes(tree);
             for (var i = 0; i < trees.Length; i++) treeOrder[trees[i].FilePath] = i;
-            var references = Rsp.References.Select(ToRealDll).Select(p => SharedReference(Rsp.Resolve(p))).ToArray();
+            // Side by side: a virus scanner holds each dll's first read for tens of milliseconds, and a project references hundreds.
+            var references = new MetadataReference[Rsp.References.Count];
+            Parallel.For(0, references.Length, i => references[i] = SharedReference(Rsp.Resolve(ToRealDll(Rsp.References[i]))));
 
             var diagnosticOptions = Rsp.NoWarn.Select(Normalize).Distinct().ToDictionary(id => id, _ => ReportDiagnostic.Suppress);
             foreach (var id in Rsp.WarnAsErrorIds.Select(Normalize)) diagnosticOptions[id] = ReportDiagnostic.Error;
@@ -149,13 +168,61 @@ namespace KitWright.PatchServer
         /// </summary>
         public Image EmitSlim(IEnumerable<string> editedPaths, byte[] baseline, out List<Diagnostic> errors)
         {
-            var files = new HashSet<string>(editedPaths.Where(treesByPath.ContainsKey), StringComparer.OrdinalIgnoreCase);
+            var edited = new HashSet<string>(editedPaths.Where(treesByPath.ContainsKey), StringComparer.OrdinalIgnoreCase);
+            var files = new HashSet<string>(edited, StringComparer.OrdinalIgnoreCase);
+            if (lastEdited != null && lastEdited.IsSubsetOf(edited)) files.UnionWith(lastFiles.Where(treesByPath.ContainsKey));
+            else Covered.Clear();
+            foreach (var name in deleted.Values.SelectMany(names => names))
+                if (filesOfType.TryGetValue(name, out var others)) files.UnionWith(others);
             for (var round = 0; ; round++)
             {
                 var image = EmitSlimFiles(files, baseline, out errors, out var neverTrue);
-                if (!WidenBySplitTypes(files, image == null ? errors : neverTrue)) return image;
+                if (!WidenBySplitTypes(files, image == null ? errors : neverTrue))
+                {
+                    if (image != null) (lastEdited, lastFiles) = (edited, files);
+                    return image;
+                }
                 if (round == MaxWidenings || files.Count > MaxSlimFiles) return null;
             }
+        }
+
+        // Edits pile up until Unity compiles, and each one needs the files the one before it was widened to: finding them again took a build per round.
+        private HashSet<string> lastEdited, lastFiles;
+
+        // The changes whose effect outside the edited files is in the files the builds start from (PatchResult.Reaches).
+        public readonly HashSet<string> Covered = new HashSet<string>();
+
+        // The next slim build compiles the files these changes reach as well. False when that is no help: they are in already, too many, or not known.
+        public bool Cover(Dictionary<string, (string Type, string Mention)> reached)
+        {
+            if (reached.Keys.All(Covered.Contains)) return false;
+            var files = new HashSet<string>(lastFiles, StringComparer.OrdinalIgnoreCase);
+            foreach (var (type, mention) in reached.Values)
+            {
+                if (type != null) files.UnionWith(filesOfType.TryGetValue(type, out var declaring) ? declaring : new HashSet<string>());
+                else if (mention == null) return false;
+                else files.UnionWith(FilesNaming(mention));
+            }
+            if (files.Count > MaxSlimFiles) return false;
+            lastFiles = files;
+            Covered.UnionWith(reached.Keys);
+            return true;
+        }
+
+        // A slim build finds a type whose file was deleted in the baseline, and would compile what no longer compiles.
+        public bool UsesDeletedType(byte[] baseline)
+        {
+            baseline = Befriended(baseline);
+            extensionClasses ??= ExtensionClasses(baseline);
+            var gone = deleted.Values.SelectMany(names => names).Where(n => !filesOfType.TryGetValue(n, out var declaring) || declaring.Count == 0).ToList();
+            // An extension method is called without the name of its class.
+            return gone.Any(n => extensionClasses.ContainsKey(n) || FilesNaming(n.Substring(n.LastIndexOf('.') + 1)).Any());
+        }
+
+        private IEnumerable<string> FilesNaming(string name)
+        {
+            var word = new Regex(@"\b" + Regex.Escape(name) + @"\b");
+            return treesByPath.Where(t => t.Value.ToString() is var text && text.Contains(name, StringComparison.Ordinal) && word.IsMatch(text)).Select(t => t.Key);
         }
 
         private const int MaxWidenings = 8;
@@ -169,8 +236,11 @@ namespace KitWright.PatchServer
         // What the compiler says when a type exists twice, as the source of an edited file and as the baseline's: `Foo` is not `Foo`.
         private static readonly HashSet<string> SplitTypeErrors = new HashSet<string>
         {
-            "CS0019", "CS0029", "CS0030", "CS0039", "CS0115", NeverOfType, "CS0123", "CS0266", "CS0311", "CS0407", "CS0411", "CS0508", "CS0535", "CS0738", "CS1503", "CS1929", "CS8121",
+            "CS0019", "CS0029", "CS0030", "CS0039", "CS0115", NeverOfType, "CS0123", "CS0266", "CS0311", "CS0407", "CS0411", "CS0508", "CS0535", "CS0738", "CS1503", "CS1715", "CS1929", "CS8121",
         };
+
+        // What it says when the code reaches the baseline's copy and wants a member as the source has it: as a rule a plain mistake.
+        private static readonly HashSet<string> MemberErrors = new HashSet<string> { "CS0103", "CS0117", "CS0122", "CS0200", "CS1061", "CS1501", "CS1739", "CS7036" };
 
         // The member that still speaks of the baseline's copy belongs to a type that was left out: with its file in, it speaks
         // of the source. False when no error names such a type, so that building again would fail the same way.
@@ -178,18 +248,32 @@ namespace KitWright.PatchServer
         {
             if (errors.Count == 0) return false;
             var before = files.Count;
-            foreach (var group in errors.Where(e => SplitTypeErrors.Contains(e.Id) && e.Location.SourceTree != null).GroupBy(e => e.Location.SourceTree))
+            bool Declares(INamedTypeSymbol type, out HashSet<string> declaring) => filesOfType.TryGetValue(FullName(type), out declaring);
+            foreach (var withBases in new[] { false, true })
             {
-                var model = slim.GetSemanticModel(group.Key);
-                var root = group.Key.GetRoot();
-                foreach (var error in group)
-                    foreach (var type in TypesAround(model, root.FindNode(error.Location.SourceSpan)))
+                foreach (var group in errors.Where(e => (SplitTypeErrors.Contains(e.Id) || MemberErrors.Contains(e.Id)) && e.Location.SourceTree != null).GroupBy(e => e.Location.SourceTree).ToList())
+                {
+                    var model = slim.GetSemanticModel(group.Key);
+                    var root = group.Key.GetRoot();
+                    foreach (var error in group)
                     {
-                        if (type.ContainingAssembly?.Name != Rsp.AssemblyName) continue;
-                        if (filesOfType.TryGetValue(FullName(type), out var declaring)) files.UnionWith(declaring);
+                        var types = TypesAround(model, root.FindNode(error.Location.SourceSpan)).SelectMany(t => withBases ? Bases(t) : new[] { t })
+                            .Where(t => t.ContainingAssembly?.Name == Rsp.AssemblyName).ToList();
+                        // Worth a build only when the baseline's copy of a type that is compiled here is really in it.
+                        if ((withBases || MemberErrors.Contains(error.Id)) && !types.Any(t => Declares(t, out var own) && own.Overlaps(files))) continue;
+                        foreach (var type in types)
+                            if (Declares(type, out var declaring)) files.UnionWith(declaring);
                     }
+                }
+                if (files.Count > before) return true;
             }
-            return files.Count > before;
+            return false;
+        }
+
+        private static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol type)
+        {
+            for (var t = type; t != null; t = t.BaseType) yield return t;
+            foreach (var i in type.AllInterfaces) yield return i;
         }
 
         private static IEnumerable<INamedTypeSymbol> TypesAround(SemanticModel model, SyntaxNode at)
@@ -271,9 +355,13 @@ namespace KitWright.PatchServer
                 if (mine.Overlaps(names)) trees.Add(generated);
             }
 
-            if (slim == null)
+            baseline = Befriended(baseline);
+            extensionClasses ??= ExtensionClasses(baseline);
+            var hidden = names.Where(extensionClasses.ContainsKey).ToHashSet();
+            if (slim == null || !hidden.SetEquals(hiddenExtensions))
             {
-                baselineReference = MetadataReference.CreateFromImage(baseline);
+                hiddenExtensions = hidden;
+                baselineReference = MetadataReference.CreateFromImage(HideExtensions(baseline, hidden));
                 var options = Compilation.Options.WithSpecificDiagnosticOptions(
                     Compilation.Options.SpecificDiagnosticOptions.SetItem("CS0436", ReportDiagnostic.Suppress).SetItem(NeverOfType, ReportDiagnostic.Warn));
                 slim = CSharpCompilation.Create(SlimName, Array.Empty<SyntaxTree>(), Compilation.References.Append(baselineReference), options);
@@ -290,6 +378,101 @@ namespace KitWright.PatchServer
             neverTrue = result.Diagnostics.Where(d => d.Id == NeverOfType).ToList();
             return result.Success ? new Image { Pe = pe.ToArray(), Pdb = pdb.ToArray() } : null;
         }
+
+        private byte[] befriendedFrom, befriended;
+
+        // The dll Unity compiled names no friend; the copy that does is only ever a reference, so its tokens do not matter.
+        private byte[] Befriended(byte[] image)
+        {
+            if (image == befriendedFrom) return befriended;
+            using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(image), new Mono.Cecil.ReaderParameters { AssemblyResolver = CecilResolver(false) });
+            const string name = "System.Runtime.CompilerServices.InternalsVisibleToAttribute";
+            var result = image;
+            if (!module.Assembly.CustomAttributes.Any(a => a.AttributeType.FullName == name && a.ConstructorArguments[0].Value as string == SlimName))
+            {
+                var type = new Mono.Cecil.TypeReference("System.Runtime.CompilerServices", "InternalsVisibleToAttribute", module, module.TypeSystem.CoreLibrary);
+                var constructor = new Mono.Cecil.MethodReference(".ctor", module.TypeSystem.Void, type) { HasThis = true };
+                constructor.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+                var attribute = new Mono.Cecil.CustomAttribute(constructor);
+                attribute.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(module.TypeSystem.String, SlimName));
+                module.Assembly.CustomAttributes.Add(attribute);
+                using var written = new MemoryStream();
+                module.Write(written);
+                result = written.ToArray();
+            }
+            (befriendedFrom, befriended) = (image, result);
+            return result;
+        }
+
+        // What Unity's own compiler wrote for these sources, so that the baseline need not be emitted a second time. Null when
+        // that dll is not the loaded one (another MVID than ScriptAssemblies) or a source was saved after it.
+        public Image UnityBaseline()
+        {
+            var dll = Rsp.Resolve(Rsp.Out);
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            var loaded = Path.Combine(Rsp.ProjectRoot, "Library", "ScriptAssemblies", Rsp.AssemblyName + ".dll");
+            if (!File.Exists(dll) || !File.Exists(pdb) || !File.Exists(loaded)) return null;
+            var written = File.GetLastWriteTimeUtc(dll);
+            if (Rsp.Sources.Any(s => File.GetLastWriteTimeUtc(Rsp.Resolve(s)) > written)) return null;
+            var image = new Image { Pe = File.ReadAllBytes(dll), Pdb = File.ReadAllBytes(pdb) };
+            return Mvid(image.Pe) == Mvid(File.ReadAllBytes(loaded)) ? image : null;
+        }
+
+        private static Guid Mvid(byte[] image)
+        {
+            using var pe = new PEReader(new MemoryStream(image));
+            var reader = pe.GetMetadataReader();
+            return reader.GetGuid(reader.GetModuleDefinition().Mvid);
+        }
+
+        private static Dictionary<string, int> ExtensionClasses(byte[] image)
+        {
+            using var pe = new PEReader(new MemoryStream(image));
+            var reader = pe.GetMetadataReader();
+            var found = new Dictionary<string, int>();
+            foreach (var handle in reader.CustomAttributes)
+            {
+                var attribute = reader.GetCustomAttribute(handle);
+                if (attribute.Parent.Kind != HandleKind.TypeDefinition || !IsExtensionMark(reader, attribute)) continue;
+                var type = reader.GetTypeDefinition((TypeDefinitionHandle)attribute.Parent);
+                var ns = reader.GetString(type.Namespace);
+                found[(ns.Length > 0 ? ns + "." : "") + reader.GetString(type.Name)] = MetadataTokens.GetRowNumber(handle);
+            }
+            return found;
+        }
+
+        private static bool IsExtensionMark(MetadataReader reader, CustomAttribute attribute) =>
+            attribute.Constructor.Kind == HandleKind.MemberReference
+            && reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
+            && reader.StringComparer.Equals(reader.GetTypeReference((TypeReferenceHandle)parent).Name, "ExtensionAttribute");
+
+        // An extension method is looked up in every class that has one, and a class in source does not hide the baseline's copy
+        // of it there: every call would be ambiguous (CS0121). The copy's mark becomes some other attribute, in place.
+        private byte[] HideExtensions(byte[] image, HashSet<string> classes)
+        {
+            if (classes.Count == 0) return image;
+            using var pe = new PEReader(new MemoryStream(image));
+            var reader = pe.GetMetadataReader();
+            var other = reader.CustomAttributes.FirstOrDefault(h => !IsExtensionMark(reader, reader.GetCustomAttribute(h)));
+            if (other.IsNil) return image;
+            var start = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.CustomAttribute);
+            var size = reader.GetTableRowSize(TableIndex.CustomAttribute);
+            // A row is the parent, then the constructor and the arguments. The parent is one of the tables below and takes
+            // five bits to say which (ECMA-335 II.24.2.6).
+            var parent = AttributeParents.Any(t => reader.GetTableRowCount(t) >= 1 << 11) ? 4 : 2;
+            var patched = (byte[])image.Clone();
+            foreach (var name in classes)
+                Buffer.BlockCopy(image, start + (MetadataTokens.GetRowNumber(other) - 1) * size + parent, patched, start + (extensionClasses[name] - 1) * size + parent, size - parent);
+            return patched;
+        }
+
+        private static readonly TableIndex[] AttributeParents =
+        {
+            TableIndex.MethodDef, TableIndex.Field, TableIndex.TypeRef, TableIndex.TypeDef, TableIndex.Param, TableIndex.InterfaceImpl, TableIndex.MemberRef,
+            TableIndex.Module, TableIndex.DeclSecurity, TableIndex.Property, TableIndex.Event, TableIndex.StandAloneSig, TableIndex.ModuleRef, TableIndex.TypeSpec,
+            TableIndex.Assembly, TableIndex.AssemblyRef, TableIndex.File, TableIndex.ExportedType, TableIndex.ManifestResource, TableIndex.GenericParam,
+            TableIndex.GenericParamConstraint, TableIndex.MethodSpec,
+        };
 
         private void IndexTypes(SyntaxTree tree)
         {
@@ -340,17 +523,21 @@ namespace KitWright.PatchServer
         public void SetSource(string fullPath, string text)
         {
             treesByPath.TryGetValue(fullPath, out var old);
+            // A file that goes leaves lastFiles for good, also when it comes back as it was.
+            if (text == null || old == null) Covered.Clear();
             if (text == null)
             {
                 if (old == null) return;
                 Compilation = Compilation.RemoveSyntaxTrees(old);
                 treesByPath.Remove(fullPath);
+                deleted[fullPath] = declared[fullPath];
                 RemoveFromIndex(fullPath);
                 return;
             }
             var updated = CSharpSyntaxTree.ParseText(SourceText.From(text, Encoding.UTF8), ParseOptions, fullPath);
             Compilation = old == null ? Compilation.AddSyntaxTrees(updated) : Compilation.ReplaceSyntaxTree(old, updated);
             treesByPath[fullPath] = updated;
+            deleted.Remove(fullPath);
             IndexTypes(updated);
         }
 
