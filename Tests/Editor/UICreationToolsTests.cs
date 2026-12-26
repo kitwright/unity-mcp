@@ -77,10 +77,11 @@ namespace KitWright.Editor.Tests
             new[] { "create_text", "text", "x" },
             new[] { "create_image" },
             new[] { "create_ui_element", "kind", "toggle" },
+            new[] { "create_game_object" },
         };
 
         private static void CreateUnder(string[] create, string parent) =>
-            Ok(create[0], create.Skip(1).Concat(new[] { "name", "KwUiChild", "parent_name", parent }).ToArray());
+            Ok(create[0], create.Skip(1).Concat(new[] { "name", "KwUiChild", create[0] == "create_game_object" ? "parent" : "parent_name", parent }).ToArray());
 
         [Test]
         public void CreateUnderAParentInAnotherSceneDirtiesThatSceneOnly()

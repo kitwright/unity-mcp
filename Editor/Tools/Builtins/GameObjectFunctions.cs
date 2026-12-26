@@ -72,10 +72,10 @@ namespace KitWright.Editor.Tools.Builtins
             else
                 go = new GameObject(name);
             if (parentGo == null) StageUtility.PlaceGameObjectInCurrentStage(go);
+            else go.transform.SetParent(parentGo.transform, true);
+            // After parenting: registering dirties the scene (or stage) the object is in right then.
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
 
-            if (parentGo != null)
-                Undo.SetTransformParent(go.transform, parentGo.transform, $"Set parent of {name}");
             if (hasPos) go.transform.position = pos;
             if (hasRot) go.transform.eulerAngles = rot;
             if (hasScl) go.transform.localScale = scl;
