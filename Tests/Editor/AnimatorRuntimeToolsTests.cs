@@ -128,6 +128,26 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PlayAnimatorState_TakesTheSubStateNameTheControllerListingGives()
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<UnityEditor.Animations.AnimatorController>(ControllerPath);
+            var sub = controller.layers[0].stateMachine.AddStateMachine("Sub");
+            sub.AddState("Deep");
+            sub.AddStateMachine("In").AddState("Deeper");
+            AssetDatabase.SaveAssets();
+            var animator = Assigned();
+
+            foreach (var (name, full) in new[] { ("Sub/Deep", "Base Layer.Sub.Deep"), ("Sub/In/Deeper", "Base Layer.Sub.In.Deeper") })
+            {
+                foreach (var layer in new[] { "-1", "0" })
+                    Ok("play_animator_state", "target", Subject, "state", name, "layer", layer);
+                Assert.AreEqual(Animator.StringToHash(full), animator.GetCurrentAnimatorStateInfo(0).fullPathHash, name);
+            }
+
+            Assert.AreEqual("STATE_NOT_FOUND", Code("play_animator_state", "target", Subject, "state", "Sub/Ghost"));
+        }
+
+        [Test]
         public void SetAnimatorParameterWritesEachTypeAndRefusesAValueOfTheWrongOne()
         {
             var animator = Assigned();

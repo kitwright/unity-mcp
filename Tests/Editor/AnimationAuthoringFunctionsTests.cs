@@ -228,6 +228,28 @@ namespace KitWright.Editor.Tests
                     AnimationFunctions.AddAnimatorTransition(ControllerPath, from, to, has_exit_time: true));
         }
 
+        [Test]
+        public void AddAnimatorTransition_ReachesSubStateMachineStatesByTheNameTheListingGives()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "A");
+            var sub = StateMachine().AddStateMachine("Sub");
+            var deep = sub.AddState("Deep");
+            var deeper = sub.AddStateMachine("In").AddState("Deeper");
+
+            var listing = JsonConvert.SerializeObject(AnimationInspectFunctions.GetAnimatorController(ControllerPath));
+            StringAssert.Contains("Sub/In/Deeper", listing);
+
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "A", "Sub/Deep", has_exit_time: true);
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "Sub/In/Deeper", "A", has_exit_time: true);
+
+            Assert.AreSame(deep, FindState(StateMachine(), "A").transitions.Single().destinationState);
+            Assert.AreEqual("A", deeper.transitions.Single().destinationState.name);
+
+            foreach (var missing in new[] { "Nope/Deep", "Sub/Nope", "Sub/", "Deep" })
+                StringAssert.Contains("STATE_NOT_FOUND",
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, "A", missing, has_exit_time: true), missing);
+        }
+
         // A new clip has length 0; a curve is what makes it an animation.
         [Test]
         public void SetAnimationCurve_GivesTheClipRealLengthAndABinding()

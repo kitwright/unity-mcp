@@ -188,7 +188,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "state that resets when Play Mode exits.")]
         public static object PlayAnimatorState(
             [ToolParam("GameObject identifier (instance id, name, path, tag…)")] string target,
-            [ToolParam("State name as defined in the Animator Controller (e.g. 'Idle' or 'Base Layer.Idle')")] string state,
+            [ToolParam("State name: 'Idle', 'Sub/State' or 'Base Layer.Idle'")] string state,
             [ToolParam("Layer index; -1 lets Unity pick the first layer containing the state", Required = false)] int layer = -1,
             [ToolParam("Normalized start time 0-1; omit to keep Unity's default", Required = false)] float normalized_time = float.NegativeInfinity,
             [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
@@ -200,14 +200,18 @@ namespace KitWright.Editor.Tools.Builtins
             if (resolved.Error != null) return resolved.Error;
             var animator = resolved.Animator;
 
-            var hash = Animator.StringToHash(state);
+            // Unity knows the listed 'Sub/State' only as 'Layer.Sub.State'.
+            var hash = 0;
+            bool Has(int l) =>
+                animator.HasState(l, hash = Animator.StringToHash(state)) ||
+                animator.HasState(l, hash = Animator.StringToHash(animator.GetLayerName(l) + "." + state.Replace('/', '.')));
             bool found = false;
             var resolvedLayer = layer;
             if (layer >= 0)
             {
                 if (layer >= animator.layerCount)
                     return Response.Error("INVALID_LAYER", new { layer, layerCount = animator.layerCount });
-                found = animator.HasState(layer, hash);
+                found = Has(layer);
             }
             else if (layer < -1)
             {
@@ -217,7 +221,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 for (int l = 0; l < animator.layerCount; l++)
                 {
-                    if (animator.HasState(l, hash))
+                    if (Has(l))
                     {
                         found = true;
                         resolvedLayer = l;
@@ -226,7 +230,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
             if (!found)
-                return Response.Error("STATE_NOT_FOUND", new { state, layer, hint = "Check the state name in the Animator Controller (short name or 'LayerName.StateName')." });
+                return Response.Error("STATE_NOT_FOUND", new { state, layer, hint = "Check the state name in the Animator Controller (short name, 'Sub/State' or 'LayerName.StateName')." });
 
             var editMode = !EditorApplication.isPlaying;
             if (editMode)
@@ -511,12 +515,19 @@ namespace KitWright.Editor.Tools.Builtins
             return controller.layers[layer].stateMachine;
         }
 
+        // 'Sub/State' is how get_animator_controller lists a state inside a sub-state machine.
         private static AnimatorState FindState(AnimatorStateMachine stateMachine, string name)
         {
             foreach (var child in stateMachine.states)
             {
                 if (string.Equals(child.state.name, name, StringComparison.Ordinal))
                     return child.state;
+            }
+            foreach (var sub in stateMachine.stateMachines)
+            {
+                var prefix = sub.stateMachine.name + "/";
+                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal))
+                    return FindState(sub.stateMachine, name.Substring(prefix.Length));
             }
             return null;
         }
