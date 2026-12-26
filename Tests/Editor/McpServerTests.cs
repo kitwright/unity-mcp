@@ -154,6 +154,9 @@ namespace KitWright.Editor.Tests
                     Assert.That(Object("kw-res-second/" + leaf), Does.Contain("Path: kw-res-second/" + leaf).And.Contain("Active: False"));
                     Assert.That(Object("kw-res-second%2F" + leaf), Does.Contain("Path: kw-res-second/" + leaf));
                     Assert.That(Object(Tools.Helpers.ObjectIdCodec.GetSerializableId(two)), Does.Contain("Path: kw-res-second/" + leaf));
+                    first.name = "12";
+                    Assert.That(Object("12"), Does.Contain("Path: 12"), "an object named with digits is no id");
+                    first.name = "kw-res-first";
 
                     var shared = Object(leaf);
                     Assert.That(shared, Does.Contain("kw-res-first/" + leaf).And.Contain("kw-res-second/" + leaf));

@@ -120,6 +120,27 @@ namespace KitWright.Editor.Tests
 #endif
 
         [Test]
+        public void ANumberThatIsNoGameObjectsId_IsTakenForAName()
+        {
+            var level = new GameObject("12");
+            var other = new GameObject("KwOther");
+            try
+            {
+                Assert.AreSame(level, ObjectsHelper.FindObject("12"));
+                Assert.IsNull(ObjectsHelper.FindObject("12", ObjectsHelper.MethodById), "an id was asked for");
+                Assert.IsNull(ObjectsHelper.FindObject("13"));
+
+                other.name = ObjectIdCodec.GetSerializableId(level);
+                Assert.AreSame(level, ObjectsHelper.FindObject(other.name), "an id wins over a name");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(level);
+                UnityEngine.Object.DestroyImmediate(other);
+            }
+        }
+
+        [Test]
         public void ByPath_TwoSiblingsShareAName_IsAmbiguousInsteadOfTakingTheFirst()
         {
             var root = Make(Unique("KwPathRoot"));

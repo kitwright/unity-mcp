@@ -126,8 +126,9 @@ namespace KitWright.Editor.Tools.Helpers
             // Auto-detect default method
             if (string.IsNullOrEmpty(searchMethod))
             {
+                // An object may be named "12", like the button of a level.
                 if (ObjectIdCodec.LooksLikeId(target))
-                    searchMethod = MethodById;
+                    searchMethod = ObjectIdCodec.ToObject(target) is GameObject ? MethodById : MethodByName;
                 else if (target.Contains('/'))
                     searchMethod = MethodByPath;
                 else
