@@ -47,6 +47,7 @@
 - For custom tools: `ObjectsHelper.FindObject`, `FindObjects` and `FindTarget` lost `searchInChildren`, which did nothing beside `root`, and `ValueConverter.ParseColor` gives way to `TryParseColor`.
 - Configure raises the tool call timeouts of Codex, Claude Code, Cline, Junie, Kimi Code and Kiro, so a long recompile, build or wait is not dropped by the client. Press Configure again to apply.
 - The MCP window asks before Reset or a profile switch discards a tool selection, and restarts the server after a Broker Mono Path is typed, not on every key.
+- Hot reload is faster: a patch is ready sooner after a save, because the patch server wakes on the save instead of looking every 50 ms and waits for 50 ms of quiet instead of a fixed 100 ms. It also prepares the main assembly while idle, so the first patch after the Editor starts costs less.
 - Hot reload no longer asks Unity to compile after an edit whose only limit is an async method or a coroutine: a call already running finishes on the old code, every later one runs the new code, and the Console warning still says so. `request_recompile` still compiles such an edit in Edit Mode.
 - A tool call that takes longer than 10 s is answered as an event stream opened early and kept alive, when the client accepts one. Claude Code drops a call whose response headers have not come after 60 s ("The operation timed out"), so a long recompile or `execute_code` lost its result.
 - `execute_code` waits (up to 15 s) for the hot reload patch of the scripts saved just before it, and says so in `stale_code` when the running code still does not match the files.
@@ -62,6 +63,10 @@
 - `execute_code` after a material or another non-script asset was saved no longer lists the project's scripts again (169 ms before, now 54 to 90 ms).
 
 ### Fixed
+- The patch server's folder no longer grows for as long as the server runs: old outcomes and patches are removed as it goes, keeping the patch each assembly is on and every patch a kept one requires.
+- Unity's asset import workers no longer give Auto Refresh back while the Editor hot reloads, which let Unity compile the edits a patch had already applied. They also no longer log "Patch server not built".
+- With several Editors open, closing one no longer gives Unity's Auto Refresh back while another still hot reloads; the last one does.
+- The patch server no longer lets its background check and the patch build write the same cache at once.
 - Hot reload patches an async method whose edit changes the type of an existing await (say `await Num()` to `await Flag()`) instead of refusing it with "Adding instance field <>u__2 to struct ... is not supported" and waiting for a compile.
 - Hot reload patches a second edit of a method that was itself added by hot reload when the method is async or captures variables in closures; it was refused with "Value cannot be null. Parameter name: localType", and every later edit of that assembly with it until a compile.
 - The patch server no longer keeps the dlls it resolves with Cecil open, so Unity can rewrite them: a compile failed with CS2012 ("used by another process") on such a dll for as long as the server ran.

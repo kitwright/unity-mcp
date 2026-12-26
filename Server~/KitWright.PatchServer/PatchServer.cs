@@ -26,7 +26,13 @@ namespace KitWright.PatchServer
         private readonly ConcurrentQueue<string> changes = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<string> compiled = new ConcurrentQueue<string>();
         private const int KeptOutcomes = 100;
+        private const int PruneEvery = 50;
+        // Events this close together are one save of several files.
+        private const int QuietMs = 50;
+        private const int MaxQuietWaitMs = 1000;
+        private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private int seq;
+        private int prunedAt;
         private volatile bool rescan;
         private TextWriter log;
 
@@ -94,7 +100,8 @@ namespace KitWright.PatchServer
             seq = Directory.GetFiles(outDir, "outcome-*.json")
                 .Select(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Substring("outcome-".Length), out var n) ? n : 0)
                 .DefaultIfEmpty(0).Max();
-            PruneOutcomes();
+            PruneOutcomes(outDir, KeptOutcomes);
+            prunedAt = seq;
             WriteStatus("starting");
 
             using var sources = Watch("Assets");
@@ -114,6 +121,7 @@ namespace KitWright.PatchServer
             var discovered = DiscoverAssemblies();
             foreach (var name in discovered.Where(HasAssetsSources)) Rebase(name);
             foreach (var name in discovered.Where(n => !assemblies.ContainsKey(n))) QueueBaseline(name);
+            warmUp = assemblies.Values.OrderByDescending(w => w.Sources.Count).FirstOrDefault();
             WriteStatus("ready");
             FreeBaselineGarbage();
 
@@ -128,7 +136,7 @@ namespace KitWright.PatchServer
                     Log("server loop: " + e);
                     Thread.Sleep(500);
                 }
-                if (!worked) Thread.Sleep(50);
+                if (!worked) wake.WaitOne(50);
             }
         }
 
@@ -159,7 +167,7 @@ namespace KitWright.PatchServer
             if (!corrections.IsEmpty) ApplyCorrections();
             if (!changes.IsEmpty)
             {
-                Thread.Sleep(100);
+                WaitForQuiet(wake, QuietMs, MaxQuietWaitMs);
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (changes.TryDequeue(out var path)) paths.Add(path);
                 try { Process(paths); }
@@ -167,12 +175,50 @@ namespace KitWright.PatchServer
                 WriteStatus("ready");
                 return false;
             }
+            if (warmUp != null)
+            {
+                WarmUp();
+                return true;
+            }
             if (compiled.IsEmpty && pendingBaselines.Count > 0)
             {
                 BuildNextBaseline();
                 return true;
             }
+            if (seq - prunedAt >= PruneEvery)
+            {
+                prunedAt = seq;
+                PruneOutcomes(outDir, KeptOutcomes);
+            }
             return false;
+        }
+
+        internal static void WaitForQuiet(WaitHandle wake, int quietMs, int maxMs)
+        {
+            var waited = Stopwatch.StartNew();
+            while (wake.WaitOne(quietMs) && waited.ElapsedMilliseconds < maxMs) { }
+        }
+
+        private Watched warmUp;
+
+        // The first patch of a server pays for reading the baseline with Cecil and for compiling the patch path, so
+        // the assembly edited all day runs it once on an unchanged file while nothing waits.
+        private void WarmUp()
+        {
+            var w = warmUp;
+            warmUp = null;
+            if (SlimDisabled || w.Replaced || w.Sources.Count == 0) return;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var image = w.Build.EmitSlim(new[] { w.Sources.First() }, w.Baseline.Pe, out _);
+                if (image == null) return;
+                w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false));
+                PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, 0, w.Build.CecilResolver(false), ReferencedByOthers(w.Name));
+                w.BaselineModule.CallersOf(0);
+                Log($"warmed up {w.Name} in {sw.ElapsedMilliseconds} ms");
+            }
+            catch (Exception e) { Log($"warm up of {w.Name} failed: {e.Message}"); }
         }
 
         private readonly Queue<string> pendingBaselines = new Queue<string>();
@@ -224,11 +270,11 @@ namespace KitWright.PatchServer
                 IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
             };
-            FileSystemEventHandler onChange = (_, e) => changes.Enqueue(e.FullPath);
+            FileSystemEventHandler onChange = (_, e) => { changes.Enqueue(e.FullPath); wake.Set(); };
             watcher.Changed += onChange;
             watcher.Created += onChange;
             watcher.Deleted += onChange;
-            watcher.Renamed += (_, e) => { changes.Enqueue(e.OldFullPath); changes.Enqueue(e.FullPath); };
+            watcher.Renamed += (_, e) => { changes.Enqueue(e.OldFullPath); changes.Enqueue(e.FullPath); wake.Set(); };
             // A full buffer drops events without saying which, so every file is compared with the text the build holds.
             watcher.Error += (_, e) => { Log("watcher error: " + e.GetException().Message); rescan = true; };
             watcher.EnableRaisingEvents = true;
@@ -245,24 +291,46 @@ namespace KitWright.PatchServer
                 }
         }
 
-        // Every launch reads all outcome files, so a long-lived project must not pile them up.
-        private void PruneOutcomes()
+        // Every launch and reload reads all outcome files, so a long-lived project must not pile them up. Older than the
+        // last `keep`, these stay: what each assembly is patched to now, and every patch that a kept one requires.
+        internal static void PruneOutcomes(string outDir, int keep)
         {
             var files = Directory.GetFiles(outDir, "outcome-*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
-            foreach (var file in files.SkipLast(KeptOutcomes)) TryDelete(file);
-            // A patch the Editor may still apply (after a restart of this server it is the Editor that decides) stays.
-            var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files.TakeLast(KeptOutcomes))
+            var outcomes = new List<(string File, string Assembly, bool Decides, string Patch, List<string> Requires)>();
+            foreach (var file in files)
             {
                 try
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(file));
-                    if (doc.RootElement.TryGetProperty("patch", out var patch) && patch.GetString() is string path) kept.Add(Path.GetFullPath(path));
+                    var o = doc.RootElement;
+                    string Text(string name) => o.TryGetProperty(name, out var v) ? v.GetString() : null;
+                    var verdict = Text("verdict");
+                    outcomes.Add((file, Text("assembly"),
+                        // As HotReloadEngine.ReapplyAfterReload reads them: a failure decides only when it takes a patch back.
+                        Text("mode") == "corrected" || (verdict != "compile_error" && verdict != "not_applied"),
+                        Text("patch") is string patch ? Path.GetFullPath(patch) : null,
+                        o.TryGetProperty("requires", out var r) ? r.EnumerateArray().Select(x => x.GetString()).Select(x => Path.GetFullPath(x.Substring(x.IndexOf('\t') + 1))).ToList() : new List<string>()));
                 }
                 catch (Exception) { }
             }
+
+            var kept = new HashSet<string>(files.TakeLast(keep));
+            kept.UnionWith(outcomes.Where(o => o.Decides && o.Assembly != null).GroupBy(o => o.Assembly).Select(g => g.Last().File));
+            // Newest first: a patch requires only earlier ones.
+            var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var patches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var o in Enumerable.Reverse(outcomes))
+            {
+                if (!kept.Contains(o.File) && !(o.Patch != null && required.Contains(o.Patch))) continue;
+                kept.Add(o.File);
+                if (o.Patch != null) patches.Add(o.Patch);
+                patches.UnionWith(o.Requires);
+                required.UnionWith(o.Requires);
+            }
+
+            foreach (var file in files.Where(f => !kept.Contains(f))) TryDelete(file);
             foreach (var patch in Directory.GetFiles(outDir, "patch-*"))
-                if (!kept.Contains(Path.GetFullPath(Path.ChangeExtension(patch, ".dll")))) TryDelete(patch);
+                if (!patches.Contains(Path.GetFullPath(Path.ChangeExtension(patch, ".dll")))) TryDelete(patch);
         }
 
         private IEnumerable<string> DiscoverAssemblies()
@@ -278,11 +346,12 @@ namespace KitWright.PatchServer
                 .ToList();
         }
 
-        private readonly Dictionary<string, (long at, bool value)> referencedBy = new Dictionary<string, (long, bool)>(StringComparer.OrdinalIgnoreCase);
+        // The verification thread asks too.
+        private readonly ConcurrentDictionary<string, (long at, bool value)> referencedBy = new ConcurrentDictionary<string, (long, bool)>(StringComparer.OrdinalIgnoreCase);
 
         // Whether another assembly of the project references this one, so that a public method may be called from code a patch of
         // this assembly does not reach. Read from the other assemblies' response files, and remembered for a short while.
-        private bool ReferencedByOthers(string name)
+        internal bool ReferencedByOthers(string name)
         {
             var now = Environment.TickCount64;
             if (referencedBy.TryGetValue(name, out var known) && now - known.at < 30000) return known.value;

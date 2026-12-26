@@ -48,6 +48,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AutoRefreshIsHeldOnlyByOtherEditorsThatStillRun()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine("Temp", "KitWrightHolders")).FullName;
+            var dead = Path.Combine(dir, "2147483646");
+            File.WriteAllText(dead, "");
+            Assert.IsFalse(HotReloadEngine.AnotherEditorHolds(dir));
+            Assert.IsFalse(File.Exists(dead), "a crashed Editor's file is cleaned up");
+
+            File.WriteAllText(HotReloadEngine.HoldFile(dir), "");
+            Assert.IsTrue(HotReloadEngine.AnotherEditorHolds(dir));
+            Directory.Delete(dir, true);
+        }
+
+        [Test]
         public void AServerStateIsDroppedWhenItsProcessIsGone()
         {
             Assert.IsNull(HotReloadEngine.OnlyIfServerAlive("{\"state\":\"busy\",\"pid\":2147483646}"));
