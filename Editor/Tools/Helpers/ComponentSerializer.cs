@@ -412,8 +412,8 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.RectInt:
                         if (value is JObject rio)
                         {
-                            var rect = ToRect(rio);
-                            p.rectIntValue = new RectInt(ToWhole(rect.x), ToWhole(rect.y), ToWhole(rect.width), ToWhole(rect.height));
+                            p.rectIntValue = new RectInt(ToWholeInt(Member(rio, "x")), ToWholeInt(Member(rio, "y")),
+                                ToWholeInt(Member(rio, "width")), ToWholeInt(Member(rio, "height")));
                             return true;
                         }
                         break;
@@ -427,20 +427,17 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.BoundsInt:
                         if (value is JObject bio)
                         {
-                            var position = MemberVector(bio, "position");
-                            var size = MemberVector(bio, "size");
-                            p.boundsIntValue = new BoundsInt(ToWhole(position.x), ToWhole(position.y), ToWhole(position.z),
-                                ToWhole(size.x), ToWhole(size.y), ToWhole(size.z));
+                            p.boundsIntValue = new BoundsInt(MemberVectorInt(bio, "position"), MemberVectorInt(bio, "size"));
                             return true;
                         }
                         break;
                     case SerializedPropertyType.Vector2Int:
-                        if (TryParseVector(value, 2, out var v2int))
-                        { p.vector2IntValue = new Vector2Int(ToWhole(v2int[0]), ToWhole(v2int[1])); return true; }
+                        if (TryParseVector(value, 2, ToWholeInt, out var v2int))
+                        { p.vector2IntValue = new Vector2Int(v2int[0], v2int[1]); return true; }
                         break;
                     case SerializedPropertyType.Vector3Int:
-                        if (TryParseVector(value, 3, out var v3int))
-                        { p.vector3IntValue = new Vector3Int(ToWhole(v3int[0]), ToWhole(v3int[1]), ToWhole(v3int[2])); return true; }
+                        if (TryParseVector(value, 3, ToWholeInt, out var v3int))
+                        { p.vector3IntValue = new Vector3Int(v3int[0], v3int[1], v3int[2]); return true; }
                         break;
                     case SerializedPropertyType.Enum:
                         // The read side answers {name, value}; handing that straight back was refused
@@ -721,7 +718,15 @@ namespace KitWright.Editor.Tools.Helpers
                 ? new Vector3(v[0], v[1], v[2])
                 : throw new ArgumentException($"'{key}' must be {Expected(SerializedPropertyType.Vector3)}.");
 
-        private static bool TryParseVector(JToken value, int dims, out float[] components)
+        private static Vector3Int MemberVectorInt(JObject obj, string key) =>
+            obj.TryGetValue(key, out var member) && TryParseVector(member, 3, ToWholeInt, out var v)
+                ? new Vector3Int(v[0], v[1], v[2])
+                : throw new ArgumentException($"'{key}' must be {Expected(SerializedPropertyType.Vector3Int)}.");
+
+        private static bool TryParseVector(JToken value, int dims, out float[] components) =>
+            TryParseVector(value, dims, ToFiniteFloat, out components);
+
+        private static bool TryParseVector<T>(JToken value, int dims, Func<JToken, T> read, out T[] components)
         {
             components = null;
             if (value.Type == JTokenType.String)
@@ -729,20 +734,20 @@ namespace KitWright.Editor.Tools.Helpers
             // Extra members were dropped and the write still reported success.
             if (value is JArray arr && arr.Count == dims)
             {
-                components = new float[dims];
+                components = new T[dims];
                 for (int i = 0; i < dims; i++)
-                    components[i] = ToFiniteFloat(arr[i]);
+                    components[i] = read(arr[i]);
                 return true;
             }
             if (value is JObject obj && obj.Count == dims)
             {
-                components = new float[dims];
+                components = new T[dims];
                 string[] keys = { "x", "y", "z", "w" };
                 for (int i = 0; i < dims; i++)
                 {
                     if (!obj.ContainsKey(keys[i]))
                         return false;
-                    components[i] = ToFiniteFloat(obj[keys[i]]);
+                    components[i] = read(obj[keys[i]]);
                 }
                 return true;
             }
@@ -784,10 +789,14 @@ namespace KitWright.Editor.Tools.Helpers
                 ? throw new ArgumentException($"'{token}' is not a whole number.")
                 : token;
 
-        private static int ToWhole(float component) =>
-            component % 1 == 0
-                ? checked((int)component)
-                : throw new ArgumentException($"'{component}' is not a whole number.");
+        // Through double, which holds every int; a float rounds past 2^24.
+        private static int ToWholeInt(JToken token)
+        {
+            var number = token.ToObject<double>();
+            return number % 1 == 0
+                ? checked((int)number)
+                : throw new ArgumentException($"'{token}' is not a whole number.");
+        }
 
         private static bool ToBool(JToken token) =>
             token.Type == JTokenType.Float ||
@@ -815,9 +824,11 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         // A missing or misspelt member was written as 0, so {"a":0.5} turned a white color black.
-        private static float FiniteMember(JObject obj, string key) =>
+        private static float FiniteMember(JObject obj, string key) => ToFiniteFloat(Member(obj, key));
+
+        private static JToken Member(JObject obj, string key) =>
             obj.TryGetValue(key, out var member)
-                ? ToFiniteFloat(member)
+                ? member
                 : throw new ArgumentException($"'{key}' is missing; pass every member (only a color's 'a' may be left out). Keys are lower case.");
 
         private static Color ToColor(JObject o) =>

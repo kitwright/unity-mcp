@@ -1200,6 +1200,66 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class WideIntVectorFixture : ScriptableObject
+        {
+            public Vector2Int Two;
+            public Vector3Int Three;
+            public RectInt Rect;
+            public BoundsInt Box;
+        }
+
+        // Parsed as floats, anything past 2^24 was rounded on the way in.
+        [Test]
+        public void WriteProperties_IntVectorsKeepEveryDigit()
+        {
+            var asset = ScriptableObject.CreateInstance<WideIntVectorFixture>();
+            try
+            {
+                var two = new Vector2Int(16777217, int.MaxValue);
+                var three = new Vector3Int(100000001, -16777219, int.MinValue);
+                var rect = new RectInt(16777217, 33554435, 7, int.MaxValue);
+                var box = new BoundsInt(new Vector3Int(16777217, 2, 3), new Vector3Int(100000001, 5, 6));
+                asset.Two = two;
+                asset.Three = three;
+                asset.Rect = rect;
+                asset.Box = box;
+
+                var read = ComponentSerializer.ReadProperties(asset, out _);
+                var back = new JObject();
+                foreach (var name in new[] { "Two", "Three", "Rect", "Box" })
+                    back[name] = JToken.FromObject(read.Single(p => p.Name == name).Value);
+                asset.Two = default;
+                asset.Three = default;
+                asset.Rect = default;
+                asset.Box = default;
+
+                var results = ComponentSerializer.WriteProperties(asset, back);
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(two, asset.Two);
+                Assert.AreEqual(three, asset.Three);
+                Assert.AreEqual(rect, asset.Rect);
+                Assert.AreEqual(box, asset.Box);
+
+                Assert.IsTrue(ComponentSerializer.WriteProperties(asset, new JObject { ["Two"] = "16777217,-3" })[0].Success);
+                Assert.AreEqual(new Vector2Int(16777217, -3), asset.Two);
+
+                foreach (var bad in new[]
+                {
+                    @"{""Two"": [2147483648, 0]}", @"{""Two"": [16777216.5, 0]}",
+                    @"{""Rect"": {""x"": 1, ""y"": 2, ""width"": 3}}",
+                    @"{""Box"": {""position"": [1, 2, 3], ""size"": [1, 2, 3000000000]}}"
+                })
+                    Assert.IsFalse(ComponentSerializer.WriteProperties(asset, JObject.Parse(bad))[0].Success, bad);
+                Assert.AreEqual(rect, asset.Rect);
+                Assert.AreEqual(box, asset.Box);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         // "color" goes through the property, "m_Color" through the serialized field.
         [TestCase("color")]
         [TestCase("m_Color")]
