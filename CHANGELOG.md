@@ -163,7 +163,7 @@ Objects, prefabs and assets
 - A read-only `execute_code` or `batch_execute` no longer wipes the redo steps. `undo` and `redo` say which step they applied, and fail when there is none. Undo brings back the terrain painting that `paint_terrain_layer` replaced.
 - `create_asset`, the timeline and the Addressables tools save only the asset they changed, not the user's other unsaved ones.
 - `find_references` and `find_broken_references` no longer call a partial scan clean, and check sub-assets and assets with a missing script.
-- The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`).
+- The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`), and warn while the project's Sprite Packer is off: Unity then packs no atlas at all.
 - `create_lod_group` keeps meshes already split across levels. `add_animator_transition` with an exit time waits for the whole clip. `get_mesh_info` finds the meshes on the children of a model.
 - `create_shader` and `get_shader_info` report the shader's compile errors, also before anything has drawn it. The volume tools warn when no camera renders post-processing.
 - A property write in which every field fails no longer marks the object as changed or saves the ScriptableObject.

@@ -65,8 +65,14 @@ namespace KitWright.Editor.Tools.Builtins
             if (AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path) == null)
                 return Response.Error("ATLAS_CREATE_FAILED", new { path });
 
-            return Response.Success($"SpriteAtlas created at '{path}'.", new { path, includeInBuild = include_in_build });
+            return Response.Success($"SpriteAtlas created at '{path}'.", new { path, includeInBuild = include_in_build, warning = PackerOffWarning() });
         }
+
+        // The default of every project not made from a 2D template.
+        private static string PackerOffWarning() =>
+            EditorSettings.spritePackerMode != SpritePackerMode.Disabled ? null
+                : "The project's Sprite Packer is off, so Unity packs no atlas and this one saves no draw call. To turn it on: " +
+                  "set_project_settings(singleton=\"EditorSettings\", properties={\"m_SpritePackerMode\": 5}), which is Sprite Atlas V2 - Enabled.";
 
         [Description("Get SpriteAtlas details: packables, sprite count, include-in-build, packing/texture settings.")]
         [ReadOnlyTool]
@@ -88,7 +94,8 @@ namespace KitWright.Editor.Tools.Builtins
                 packableCount = packables.Count,
                 packables,
                 packing = new { padding = packing.padding, enableRotation = packing.enableRotation, enableTightPacking = packing.enableTightPacking },
-                texture = new { readable = texture.readable, generateMipMaps = texture.generateMipMaps, sRGB = texture.sRGB, filterMode = texture.filterMode.ToString() }
+                texture = new { readable = texture.readable, generateMipMaps = texture.generateMipMaps, sRGB = texture.sRGB, filterMode = texture.filterMode.ToString() },
+                warning = PackerOffWarning()
             });
         }
 

@@ -158,6 +158,28 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(0, V2().GetPackables().Length);
         }
 
+        [TestCase(".spriteatlas")]
+        [TestCase(".spriteatlasv2")]
+        public void AnAtlasSaysThatTheSpritePackerIsOff(string extension)
+        {
+            var path = Folder + "/KwPackerOff" + extension;
+            var mode = EditorSettings.spritePackerMode;
+            try
+            {
+                EditorSettings.spritePackerMode = SpritePackerMode.Disabled;
+                StringAssert.Contains("m_SpritePackerMode", (string)Ok("create_sprite_atlas", "path", path)["data"]["warning"]);
+                StringAssert.Contains("m_SpritePackerMode", (string)Ok("get_sprite_atlas_info", "path", path)["data"]["warning"]);
+
+                Ok("set_project_settings", "singleton", "EditorSettings", "properties", "{\"m_SpritePackerMode\": 5}");
+                Assert.AreEqual(SpritePackerMode.SpriteAtlasV2, EditorSettings.spritePackerMode, "The call the warning names has to turn the packer on.");
+                Assert.IsNull((string)Ok("get_sprite_atlas_info", "path", path)["data"]["warning"]);
+            }
+            finally
+            {
+                EditorSettings.spritePackerMode = mode;
+            }
+        }
+
         [Test]
         public void AtlasPackablesGoInAndComeOutAndTheSettingsSurviveTheReimport()
         {
