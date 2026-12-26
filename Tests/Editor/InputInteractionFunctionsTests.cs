@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System.Collections;
+using System.Collections.Generic;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using System.Text;
@@ -74,7 +75,7 @@ namespace KitWright.Editor.Tests
             public string Seen = string.Empty;
             private void OnMouseDown() => Seen += "down ";
             private void OnMouseUp() => Seen += "up ";
-            private void OnMouseUpAsButton() => Seen += "asButton";
+            private void OnMouseUpAsButton() => Seen += "asButton ";
         }
 
         [Test]
@@ -94,19 +95,16 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void SendClickMessages_DoesWhatUnityDoesForEachButton()
+        public void SendClickMessages_KeepsUnitysOrder()
         {
             var go = new GameObject("KwMouseMessages");
             try
             {
                 var messages = go.AddComponent<MouseMessages>();
 
-                StringAssert.Contains("left button only",
-                    InputInteractionFunctions.SendClickMessages(go, PointerEventData.InputButton.Right));
-                Assert.AreEqual(string.Empty, messages.Seen);
+                InputInteractionFunctions.SendClickMessages(new List<GameObject> { go });
 
-                InputInteractionFunctions.SendClickMessages(go, PointerEventData.InputButton.Left);
-                Assert.AreEqual("down up asButton", messages.Seen);
+                Assert.AreEqual("down asButton up ", messages.Seen);
             }
             finally
             {
@@ -167,23 +165,82 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-#if KITWRIGHT_PHYSICS2D
-        [Test]
-        public void PickMouseMessageTarget_FindsA2DCollider()
-        {
-            // Far from the origin, so nothing the open scene holds is under the ray.
-            var sprite = new GameObject("KwCollider2D");
-            sprite.transform.position = new Vector3(9000f, 9000f, 0f);
-            sprite.AddComponent<BoxCollider2D>();
+#if KITWRIGHT_PHYSICS && KITWRIGHT_PHYSICS2D
+        private static readonly Vector2 Centre = new Vector2(0.5f, 0.5f);
 
+        // Far from the origin and drawn last, so nothing of the open scene is hit.
+        private static GameObject Place(string name, float x, params System.Type[] components)
+        {
+            var go = new GameObject(name, components);
+            go.transform.position = new Vector3(9000f + x, 9000f, 0f);
+            return go;
+        }
+
+        private static Camera PlaceCamera(string name, float x, float depth)
+        {
+            var camera = Place(name, x, typeof(Camera)).GetComponent<Camera>();
+            camera.transform.position += Vector3.back * 10f;
+            camera.depth = depth;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            return camera;
+        }
+
+        [Test]
+        public void MouseMessageTargets_AreThe3DAndThe2DHit_EachByItsBody()
+        {
+            var camera = PlaceCamera("KwCamera", 0f, 90f);
+            var body = Place("KwBody", 0f, typeof(Rigidbody));
+            var part = Place("KwPart", 0f, typeof(BoxCollider));
+            var body2D = Place("KwBody2D", 0f, typeof(Rigidbody2D));
+            var part2D = Place("KwPart2D", 0f, typeof(BoxCollider2D));
             try
             {
-                var ray = new Ray(new Vector3(9000f, 9000f, -10f), Vector3.forward);
-                Assert.AreSame(sprite, InputInteractionFunctions.PickMouseMessageTarget(ray));
+                CollectionAssert.AreEqual(new[] { part, part2D }, InputInteractionFunctions.MouseMessageTargets(Centre), "a collider alone");
+
+                part.transform.SetParent(body.transform);
+                part2D.transform.SetParent(body2D.transform);
+                CollectionAssert.AreEqual(new[] { body, body2D }, InputInteractionFunctions.MouseMessageTargets(Centre));
+
+                part.layer = LayerMask.NameToLayer("Ignore Raycast");
+                CollectionAssert.AreEqual(new[] { body2D }, InputInteractionFunctions.MouseMessageTargets(Centre));
+
+                part2D.layer = LayerMask.NameToLayer("Water");
+                camera.eventMask = ~(1 << part2D.layer);
+                CollectionAssert.IsEmpty(InputInteractionFunctions.MouseMessageTargets(Centre), "the camera sends no events to that layer");
             }
             finally
             {
-                Object.DestroyImmediate(sprite);
+                foreach (var go in new[] { camera.gameObject, body, body2D, part, part2D })
+                    Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void MouseMessageTargets_ReadThePointInTheCamerasPartOfTheScreen_AndTheCameraDrawnLastWins()
+        {
+            var camera = PlaceCamera("KwCamera", 0f, 90f);
+            var above = PlaceCamera("KwCameraAbove", 100f, 91f);
+            var seen = Place("KwSeen", 0f, typeof(BoxCollider));
+            var seenAbove = Place("KwSeenAbove", 100f, typeof(BoxCollider));
+            try
+            {
+                CollectionAssert.AreEqual(new[] { seenAbove }, InputInteractionFunctions.MouseMessageTargets(Centre));
+
+                seenAbove.SetActive(false);
+                CollectionAssert.IsEmpty(InputInteractionFunctions.MouseMessageTargets(Centre), "it clears the screen, so the first one is not seen");
+
+                above.clearFlags = CameraClearFlags.Depth;
+                CollectionAssert.AreEqual(new[] { seen }, InputInteractionFunctions.MouseMessageTargets(Centre));
+
+                above.enabled = false;
+                camera.rect = new Rect(0.5f, 0f, 0.5f, 1f);
+                CollectionAssert.AreEqual(new[] { seen }, InputInteractionFunctions.MouseMessageTargets(new Vector2(0.75f, 0.5f)));
+                CollectionAssert.DoesNotContain(InputInteractionFunctions.MouseMessageTargets(new Vector2(0.25f, 0.5f)), seen);
+            }
+            finally
+            {
+                foreach (var go in new[] { camera.gameObject, above.gameObject, seen, seenAbove })
+                    Object.DestroyImmediate(go);
             }
         }
 #endif

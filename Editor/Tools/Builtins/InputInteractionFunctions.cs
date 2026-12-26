@@ -350,29 +350,27 @@ namespace KitWright.Editor.Tools.Builtins
         {
             hit = false;
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
-            var mainCamera = Camera.main;
-            if (mainCamera == null)
+            var targets = MouseMessageTargets(viewportPosition);
+            if (targets.Count == 0)
             {
-                results.AppendLine("  Physics raycast: skipped (no Main Camera found)");
-                return false;
-            }
-
-            var ray = mainCamera.ViewportPointToRay(new Vector3(viewportPosition.x, viewportPosition.y, 0f));
-            var target = PickMouseMessageTarget(ray);
-            if (target == null)
-            {
-                results.AppendLine("  Physics raycast: no 2D or 3D collider hit");
+                results.AppendLine("  Physics raycast: " + (Camera.allCamerasCount == 0 ? "skipped (no enabled camera)" : "no 2D or 3D collider hit"));
                 return false;
             }
 
             hit = true;
-            // Asked before the messages: a handler may destroy what was clicked.
-            var handled = inputButton == PointerEventData.InputButton.Left && HandlesMouseMessages(target);
-            var sent = handled || inputButton != PointerEventData.InputButton.Left
-                ? null
-                : $"nothing pressed. '{target.name}' was hit and no script on it has an OnMouseDown, OnMouseUp or OnMouseUpAsButton";
-            results.AppendLine("  Physics raycast: " + (sent ?? SendClickMessages(target, inputButton)));
-            return handled;
+            var listening = targets.FindAll(HandlesMouseMessages);
+            if (inputButton != PointerEventData.InputButton.Left || listening.Count == 0)
+            {
+                results.AppendLine($"  Physics raycast: hit '{targets[0].name}', " + (listening.Count == 0
+                    ? "and no script on it has an OnMouseDown, OnMouseUp or OnMouseUpAsButton"
+                    : "but Unity sends OnMouse messages for the left button only"));
+                return false;
+            }
+
+            // Written before the messages: a handler may destroy what was clicked.
+            results.AppendLine("  Physics raycast: OnMouseDown on '" + string.Join("' and '", listening.Select(target => target.name)) + "'");
+            SendClickMessages(listening);
+            return true;
 #else
             results.AppendLine("  Physics raycast: skipped (neither physics module is installed)");
             return false;
@@ -395,42 +393,61 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        internal static string SendClickMessages(GameObject target, PointerEventData.InputButton inputButton)
+        internal static void SendClickMessages(List<GameObject> targets)
         {
-            var name = target.name;
-            if (inputButton != PointerEventData.InputButton.Left)
-                return $"'{name}' got no OnMouse message: Unity sends them for the left button only";
+            foreach (var target in targets)
+                Send(target, "OnMouseDown");
 
-            // Each handler may destroy what was clicked.
-            foreach (var message in new[] { "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton" })
+            foreach (var target in targets)
             {
+                Send(target, "OnMouseUpAsButton");
+                Send(target, "OnMouseUp");
+            }
+
+            void Send(GameObject target, string message)
+            {
+                // Each handler may destroy what was clicked.
                 if (target != null)
                     target.SendMessage(message, SendMessageOptions.DontRequireReceiver);
             }
-
-            return $"OnMouseDown on '{name}'";
         }
 
-        // Unity sends its mouse messages to 2D colliders too: the nearer of the two hits gets them.
-        internal static GameObject PickMouseMessageTarget(Ray ray)
+        /// <summary>
+        /// What a mouse at a point of the screen (0-1) is over, as Unity decides it for its OnMouse messages: the 3D hit and the 2D
+        /// hit each get them, and an object with a body gets them for its colliders. The camera drawn last wins, and one that clears
+        /// the screen hides what those before it show.
+        /// </summary>
+        internal static List<GameObject> MouseMessageTargets(Vector2 screenPoint)
         {
-            GameObject target = null;
-            var distance = float.PositiveInfinity;
+            const int ignoreRaycast = 1 << 2;
+            GameObject hit3D = null, hit2D = null;
 #if KITWRIGHT_PHYSICS
             Physics.SyncTransforms();
-            if (Physics.Raycast(ray, out var hit, 1000f))
-            {
-                target = hit.collider.gameObject;
-                distance = hit.distance;
-            }
 #endif
 #if KITWRIGHT_PHYSICS2D
             Physics2D.SyncTransforms();
-            var hit2D = Physics2D.GetRayIntersection(ray, 1000f);
-            if (hit2D.collider != null && hit2D.distance < distance)
-                target = hit2D.collider.gameObject;
 #endif
-            return target;
+            foreach (var camera in Camera.allCameras.OrderBy(camera => camera.depth))
+            {
+                var area = camera.rect;
+                if (camera.targetTexture != null || camera.targetDisplay != Display.activeEditorGameViewTarget ||
+                    camera.eventMask == 0 || !area.Contains(screenPoint))
+                    continue;
+
+                var ray = camera.ViewportPointToRay((screenPoint - area.min) / area.size);
+                var distance = (camera.farClipPlane - camera.nearClipPlane) / Vector3.Dot(ray.direction, camera.transform.forward);
+                var mask = camera.cullingMask & camera.eventMask & ~ignoreRaycast;
+                var clears = camera.clearFlags == CameraClearFlags.Skybox || camera.clearFlags == CameraClearFlags.SolidColor;
+#if KITWRIGHT_PHYSICS
+                hit3D = Physics.Raycast(ray, out var hit, distance, mask) ? hit.transform.gameObject : clears ? null : hit3D;
+#endif
+#if KITWRIGHT_PHYSICS2D
+                var flat = Physics2D.GetRayIntersection(ray, distance, mask);
+                hit2D = flat.collider != null ? flat.transform.gameObject : clears ? null : hit2D;
+#endif
+            }
+
+            return new[] { hit3D, hit2D }.Where(target => target != null).ToList();
         }
 #endif
 
