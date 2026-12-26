@@ -378,14 +378,14 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Add a transition between two Animator states. from_state also accepts 'any' for an Any State " +
-                     "transition and 'entry' for an entry transition; to_state also accepts 'exit'.\n" +
+                     "transition, to_state 'exit'.\n" +
                      "conditions is a JSON array, e.g. [{\"parameter\":\"Speed\",\"mode\":\"Greater\",\"threshold\":0.1}]. " +
                      "mode is one of If, IfNot, Greater, Less, Equals, NotEqual — If/IfNot are the bool and trigger " +
-                     "forms and ignore threshold. A transition with no conditions and has_exit_time=false fires " +
-                     "immediately, which is almost never what you want.")]
+                     "forms and ignore threshold. Pass conditions or has_exit_time=true: Unity ignores a transition " +
+                     "with neither.")]
         public static string AddAnimatorTransition(
             [ToolParam("Path to the .controller asset")] string controller_path,
-            [ToolParam("Source state name, or 'any' / 'entry'")] string from_state,
+            [ToolParam("Source state name, or 'any'")] string from_state,
             [ToolParam("Destination state name, or 'exit'")] string to_state,
             [ToolParam("JSON array of conditions (see description)", Required = false)] string conditions = null,
             [ToolParam("Layer index. Default 0.", Required = false)] int layer = 0,
@@ -417,6 +417,12 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrWhiteSpace(conditions) &&
                 !TryParseConditions(controller, conditions, out parsedConditions, out var conditionError))
                 return conditionError;
+
+            if (!has_exit_time && (parsedConditions == null || parsedConditions.Count == 0) && from != "entry")
+                return ToolResultFormatter.Error("INVALID_TRANSITION", new
+                {
+                    hint = "Unity ignores a transition with no conditions and no exit time. Pass conditions or has_exit_time=true."
+                });
 
             AnimatorStateTransition transition;
             if (from == "any" || from == "anystate")

@@ -203,9 +203,29 @@ namespace KitWright.Editor.Tests
         {
             AnimationFunctions.AddAnimatorState(ControllerPath, "Hit");
 
-            AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit");
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", has_exit_time: true);
 
             Assert.AreEqual("Hit", StateMachine().anyStateTransitions.Single().destinationState.name);
+        }
+
+        [Test]
+        public void AddAnimatorTransition_WithNoConditionAndNoExitTimeIsRefused_UnityWouldIgnoreIt()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "A");
+            AnimationFunctions.AddAnimatorState(ControllerPath, "B");
+            var routes = new[] { ("A", "B"), ("any", "B"), ("A", "exit") };
+
+            foreach (var (from, to) in routes)
+                foreach (var conditions in new[] { null, "", "[]" })
+                    StringAssert.Contains("INVALID_TRANSITION",
+                        AnimationFunctions.AddAnimatorTransition(ControllerPath, from, to, conditions), from + " " + to);
+
+            Assert.IsEmpty(FindState(StateMachine(), "A").transitions);
+            Assert.IsEmpty(StateMachine().anyStateTransitions);
+
+            foreach (var (from, to) in routes)
+                StringAssert.StartsWith("Added transition",
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, from, to, has_exit_time: true));
         }
 
         // A new clip has length 0; a curve is what makes it an animation.
