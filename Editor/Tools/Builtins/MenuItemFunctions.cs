@@ -34,6 +34,7 @@ namespace KitWright.Editor.Tools.Builtins
             "File/Open Project",
             "Edit/Clear All PlayerPrefs",
             "Window/Layouts/Revert Factory Settings",
+            "Window/Layouts/Reset All Layouts",
         };
 
         // Menu items that open a modal or a file picker. A modal runs its own message loop,
@@ -57,6 +58,9 @@ namespace KitWright.Editor.Tools.Builtins
             ("Assets/Reimport All", null),
             ("Assets/Delete", "delete_asset"),
             ("Help/About Unity", null),
+            ("Window/Layouts/Delete Layout/", null),
+            ("Window/Layouts/Save Layout to File", null),
+            ("Window/Layouts/Load Layout from File", null),
         };
 
         // A menu item that opens a modal does not return until a human clicks it, so a long

@@ -261,10 +261,12 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(reason, (string)error["data"]["reason"]);
         }
 
-        [TestCase("Window/Layouts/Revert Factory Settings")]
-        [TestCase("Window/Layouts/Revert Factory Settings...")]
-        [TestCase("/Window//Layouts/Revert Factory Settings")]
-        public void RevertFactorySettingsWipesTheSavedLayoutSoItIsRefusedEvenWithAllowModal(string menuPath)
+        [TestCase("Window/Layouts/Revert Factory Settings", "Window/Layouts/Revert Factory Settings")]
+        [TestCase("Window/Layouts/Revert Factory Settings...", "Window/Layouts/Revert Factory Settings")]
+        [TestCase("/Window//Layouts/Revert Factory Settings", "Window/Layouts/Revert Factory Settings")]
+        [TestCase("Window/Layouts/Reset All Layouts", "Window/Layouts/Reset All Layouts")]
+        [TestCase("window/layouts/reset all layouts...", "Window/Layouts/Reset All Layouts")]
+        public void WipingTheSavedLayoutsIsRefusedEvenWithAllowModal(string menuPath, string matched)
         {
             foreach (var allowModal in new[] { false, true })
             {
@@ -273,11 +275,20 @@ namespace KitWright.Editor.Tests
                 Assert.IsNotNull(refusal, $"{menuPath} allowModal={allowModal}");
                 var answer = JObject.FromObject(refusal);
                 Assert.AreEqual("MENU_ITEM_REFUSED", (string)answer["code"]);
-                Assert.AreEqual("Window/Layouts/Revert Factory Settings", (string)answer["data"]["matched"]);
+                Assert.AreEqual(matched, (string)answer["data"]["matched"]);
                 StringAssert.Contains("saved window layout", (string)answer["hint"]);
             }
 
             Assert.IsNull(MenuItemFunctions.Refusal("Window/Layouts/Default", true, _ => true));
+        }
+
+        [TestCase("Window/Layouts/Delete Layout/Mine")]
+        [TestCase("Window/Layouts/Save Layout to File...")]
+        [TestCase("Window/Layouts/Load Layout from File...")]
+        public void ALayoutItemThatAsksFirstIsRefusedUnlessAllowModal(string menuPath)
+        {
+            Assert.AreEqual("MENU_ITEM_OPENS_MODAL", Code(MenuItemFunctions.Refusal(menuPath, false, _ => true)));
+            Assert.IsNull(MenuItemFunctions.Refusal(menuPath, true, _ => true));
         }
 
         [Test]
