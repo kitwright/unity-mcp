@@ -2,7 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using KitWright.Editor.Api.Models;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Helpers;
@@ -44,6 +48,23 @@ namespace KitWright.Editor.Tests
             {
                 Newtonsoft.Json.JsonConvert.DefaultSettings = before;
             }
+        }
+
+        private static string ThisFile([CallerFilePath] string path = null) => path;
+
+        [Test]
+        public void EditorSources_ReadAndWriteJsonThroughServerJson()
+        {
+            var editor = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile()), "..", "..", "Editor"));
+            if (!Directory.Exists(editor))
+                Assert.Ignore($"The package source is not on disk at '{editor}', so it cannot be scanned.");
+
+            var projectDefaults = new Regex(
+                @"\bJsonConvert\.(Serialize|Deserialize|Populate)\w*[<(]|\bJ(Object|Array|Token)\.FromObject\(");
+            CollectionAssert.IsEmpty(Directory.GetFiles(editor, "*.cs", SearchOption.AllDirectories)
+                .Where(file => Path.GetFileName(file) != "ServerJson.cs")
+                .SelectMany(file => File.ReadLines(file).Where(line => projectDefaults.IsMatch(line))
+                    .Select(line => Path.GetFileName(file) + ": " + line.Trim())));
         }
 
         [Test]

@@ -308,7 +308,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         private static string DescribeNamesakes(AmbiguousTargetException ex) =>
-            $"{ex.Message} Read it by path or id: {JsonConvert.SerializeObject(ex.Candidates)}";
+            $"{ex.Message} Read it by path or id: {ServerJson.Serialize(ex.Candidates)}";
 
         private static string BuildSceneObjectSummary(Transform node)
         {
@@ -331,7 +331,7 @@ namespace KitWright.Editor.MCP.Server
                 var resolved = ComponentPropertyFunctions.ResolveComponent(target, componentType, null, null);
                 return resolved.Component != null
                     ? BuildComponentSummary(resolved.Component.gameObject, resolved.Component)
-                    : $"Component not found: {target} / {componentType}\n{JsonConvert.SerializeObject(resolved.Error)}";
+                    : $"Component not found: {target} / {componentType}\n{ServerJson.Serialize(resolved.Error)}";
             }
             catch (AmbiguousTargetException ex)
             {

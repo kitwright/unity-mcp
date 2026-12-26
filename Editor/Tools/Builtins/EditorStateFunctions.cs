@@ -31,7 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
             // which is why the transport's project pin is a hash of the path rather than the name.
             var projectPath = ApplicationPaths.ProjectRoot.Replace('\\', '/');
 
-            var state = JObject.FromObject(new
+            var state = ServerJson.ObjectFrom(new
             {
                 projectName = Application.productName,
                 projectPath,
