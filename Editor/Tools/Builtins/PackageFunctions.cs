@@ -193,15 +193,35 @@ namespace KitWright.Editor.Tools.Builtins
                 new { total = packages.Length, truncated = packages.Length > limit, packages = listed });
         }
 
-        [Description("List the packages the project depends on directly: the whole of Packages/manifest.json. " +
-                     "Transitive dependencies and built-in modules are not in that file.")]
+        [Description("List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under " +
+                     "Packages/). Transitive ones are not listed.")]
         [ReadOnlyTool]
         public static string ListPackages() =>
             ListManifest(System.IO.Path.Combine(ApplicationPaths.ProjectRoot, "Packages", "manifest.json"));
 
-        internal static string ListManifest(string manifestPath) =>
-            System.IO.File.Exists(manifestPath)
-                ? $"Package manifest:\n{System.IO.File.ReadAllText(manifestPath)}"
-                : ToolResultFormatter.Error("MANIFEST_NOT_FOUND", new { path = "Packages/manifest.json" });
+        internal static string ListManifest(string manifestPath)
+        {
+            if (!System.IO.File.Exists(manifestPath))
+                return ToolResultFormatter.Error("MANIFEST_NOT_FOUND", new { path = "Packages/manifest.json" });
+
+            // Unity loads these with no manifest line, and skips '.name' and 'name~' folders.
+            var embedded = System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(manifestPath))
+                .Where(d => !d.EndsWith("~") && !System.IO.Path.GetFileName(d).StartsWith(".") &&
+                            System.IO.File.Exists(System.IO.Path.Combine(d, "package.json")))
+                .Select(EmbeddedName).ToArray();
+            return $"Package manifest:\n{System.IO.File.ReadAllText(manifestPath)}" +
+                   (embedded.Length == 0 ? "" : $"\nEmbedded packages (folders under Packages/): {string.Join(", ", embedded)}");
+        }
+
+        private static string EmbeddedName(string folder)
+        {
+            try
+            {
+                var name = (string)JsonParse.Object(System.IO.File.ReadAllText(System.IO.Path.Combine(folder, "package.json")))["name"];
+                if (!string.IsNullOrEmpty(name)) return name;
+            }
+            catch (Newtonsoft.Json.JsonException) { }
+            return System.IO.Path.GetFileName(folder);
+        }
     }
 }

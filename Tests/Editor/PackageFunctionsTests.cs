@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.IO;
 using System.Reflection;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json.Linq;
@@ -33,6 +34,41 @@ namespace KitWright.Editor.Tests
             {
                 for (var i = 0; i < fields.Length; i++)
                     type.GetField(fields[i], hidden).SetValue(null, backup[i]);
+            }
+        }
+
+        [Test]
+        public void ListManifestNamesEmbeddedPackagesBesideTheManifest()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "kw-manifest-" + Guid.NewGuid().ToString("N"));
+            var manifest = Path.Combine(folder, "manifest.json");
+            void Package(string dir, string json)
+            {
+                Directory.CreateDirectory(Path.Combine(folder, dir));
+                File.WriteAllText(Path.Combine(folder, dir, "package.json"), json);
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(folder, "not-a-package"));
+                File.WriteAllText(manifest, "{\"dependencies\":{}}");
+                StringAssert.DoesNotContain("Embedded", PackageFunctions.ListManifest(manifest));
+
+                Package("some-folder", "{\"name\":\"com.test.embedded\"}");
+                Package("broken", "{");
+                Package("ignored~", "{\"name\":\"com.test.tilde\"}");
+                Package(".hidden", "{\"name\":\"com.test.dot\"}");
+                var listed = PackageFunctions.ListManifest(manifest);
+
+                StringAssert.Contains("com.test.embedded", listed);
+                StringAssert.Contains("broken", listed);
+                StringAssert.DoesNotContain("not-a-package", listed);
+                StringAssert.DoesNotContain("com.test.tilde", listed);
+                StringAssert.DoesNotContain("com.test.dot", listed);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
             }
         }
 
