@@ -470,7 +470,7 @@ public class Snippet : IKitWrightCommand
         public IEnumerator ATimedOutTaskThatEnds_LeavesALaterRunsGuardArmed()
         {
             var gate = new TaskCompletionSource<bool>();
-            ScriptExecutionFunctions.EndLoopGuard(gate.Task, TimeSpan.FromSeconds(1), default);
+            ScriptExecutionFunctions.EndLoopGuard(gate.Task, TimeSpan.FromSeconds(1));
             LoopBudgetGuard.Begin(TimeSpan.FromSeconds(60));
             gate.SetResult(true);
             yield return null;
@@ -479,6 +479,27 @@ public class Snippet : IKitWrightCommand
             LoopBudgetGuard.End();
 
             Assert.IsTrue(armed);
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelledCallsDetachedTask_DoesNotCancelLoopsOfOthers()
+        {
+            var never = new TaskCompletionSource<object>();
+            Exception thrown = null;
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                cancel.Cancel();
+                var task = Finish(never.Task, 0.05, 30, cancel.Token);
+                yield return WaitForTask(task);
+                yield return null;
+                try { for (var i = 0; LoopBudgetGuard.Check(i < 1000); i++) { } }
+                catch (OperationCanceledException ex) { thrown = ex; }
+                never.SetResult(null);
+                yield return null;
+                yield return null;
+            }
+
+            Assert.IsNull(thrown, "a task that never ends would stop every later loop as cancelled");
         }
 
         [UnityTest]

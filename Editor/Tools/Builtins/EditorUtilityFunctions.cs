@@ -238,7 +238,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                ScriptExecutionFunctions.EndLoopGuard(unfinished, loopBudget, cancellation);
+                ScriptExecutionFunctions.EndLoopGuard(unfinished, loopBudget);
             }
 
             JToken resultToken;

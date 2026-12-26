@@ -1062,13 +1062,14 @@ namespace KitWright.Editor.Tools.Builtins
             finally
             {
                 EditorApplication.update -= RenewLoopBudget;
-                EndLoopGuard(unfinished, loopBudget, cancellation);
+                EndLoopGuard(unfinished, loopBudget);
             }
         }
 
-        // A task answered as timed out goes on in the editor, so its loops stay guarded until it ends.
+        // A task answered as timed out goes on in the editor, so its loops stay guarded until it ends. Not by the call's
+        // cancel: the guard is shared, and a task that never ends would stop every later loop as cancelled.
         // shortcut: one guard for all runs, so this budget also covers an execute_code_file entry's later awaits; per-run state if that bites.
-        internal static void EndLoopGuard(Task unfinished, TimeSpan loopBudget, System.Threading.CancellationToken cancellation)
+        internal static void EndLoopGuard(Task unfinished, TimeSpan loopBudget)
         {
             LoopBudgetGuard.End();
             if (unfinished == null)
@@ -1079,7 +1080,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 if (!unfinished.IsCompleted)
                 {
-                    LoopBudgetGuard.Begin(loopBudget, cancellation);
+                    LoopBudgetGuard.Begin(loopBudget);
                     armed = LoopBudgetGuard.Deadline;
                     return;
                 }
