@@ -118,6 +118,7 @@ jobs:
     test:
         name: Unity EditMode Tests (${{ matrix.unityVersion }})
         runs-on: ubuntu-latest
+        timeout-minutes: 30
         needs: validate
         permissions:
             contents: read
@@ -250,6 +251,7 @@ jobs:
     optional-modules:
         name: Compile Without Optional Modules (6000.0.75f1)
         runs-on: ubuntu-latest
+        timeout-minutes: 30
         needs: validate
         permissions:
             contents: read
