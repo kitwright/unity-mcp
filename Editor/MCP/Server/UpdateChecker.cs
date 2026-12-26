@@ -586,7 +586,23 @@ namespace KitWright.Editor.MCP.Server
                     return null;
                 }
 
-                return JsonUtility.FromJson<GitHubReleaseResponse>(request.downloadHandler.text);
+                var release = ParseRelease(request.downloadHandler.text);
+                if (release == null && logFailures)
+                    Debug.LogWarning("[KitWright MCP] Update check failed: the answer is not a release. A proxy or a network sign-in page may have sent it.");
+                return release;
+            }
+        }
+
+        internal static GitHubReleaseResponse ParseRelease(string body)
+        {
+            try
+            {
+                var release = JsonUtility.FromJson<GitHubReleaseResponse>(body);
+                return string.IsNullOrEmpty(release?.tag_name) ? null : release;
+            }
+            catch (ArgumentException)
+            {
+                return null;
             }
         }
 
@@ -863,7 +879,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         [Serializable]
-        private sealed class GitHubReleaseResponse
+        internal sealed class GitHubReleaseResponse
         {
             public string tag_name;
             public string html_url;
@@ -894,7 +910,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         [Serializable]
-        private sealed class GitHubReleaseAsset
+        internal sealed class GitHubReleaseAsset
         {
             public string name;
             public string browser_download_url;

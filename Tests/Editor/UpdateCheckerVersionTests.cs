@@ -23,6 +23,23 @@ namespace KitWright.Editor.Tests
             Assert.That(UnityEditor.AssetDatabase.GUIDToAssetPath(guid), Does.EndWith(".cs"));
         }
 
+        // A captive portal or a proxy answers 200 with its own page; a throw there left the progress bar up.
+        [TestCase("<html><body>Sign in to the network</body></html>")]
+        [TestCase("{\"tag_name\":\"v1")]
+        [TestCase("{\"message\":\"Not Found\"}")]
+        [TestCase("{\"tag_name\":\"\"}")]
+        [TestCase("")]
+        public void AnAnswerThatIsNoRelease_ParsesToNull(string body)
+        {
+            Assert.IsNull(UpdateChecker.ParseRelease(body));
+        }
+
+        [Test]
+        public void AReleaseAnswer_Parses()
+        {
+            Assert.AreEqual("v1.2.3", UpdateChecker.ParseRelease("{\"tag_name\":\"v1.2.3\",\"other\":1}").tag_name);
+        }
+
         [Test]
         public void FilteredPackage_KeepsTheDependencyManifestAndDropsForeignAssets()
         {
