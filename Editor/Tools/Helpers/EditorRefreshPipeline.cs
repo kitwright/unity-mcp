@@ -503,9 +503,6 @@ namespace KitWright.Editor.Tools.Helpers
 
             CompilationPipeline.compilationStarted += InvalidateOnCompilation;
             CompilationPipeline.compilationFinished += InvalidateOnCompilation;
-            // A script imported while its compile is deferred (Play Mode, auto-refresh off) fires no
-            // compile event, and a projection without it drops get_compilation_errors' stale warning.
-            EditorApplication.projectChanged += InvalidateAssemblyProjection;
             s_cacheInvalidationHooked = true;
         }
 
@@ -515,16 +512,24 @@ namespace KitWright.Editor.Tools.Helpers
             s_assemblyProjection = null;
         }
 
-        private static void InvalidateAssemblyProjection() => s_assemblyProjection = null;
+        // Saves of these cannot change a source list. Anything unlisted, a folder included, drops it.
+        private static readonly HashSet<string> s_nonScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".anim", ".asset", ".controller", ".fbx", ".jpg", ".mat", ".png", ".prefab",
+            ".shader", ".shadergraph", ".txt", ".unity", ".uss", ".uxml"
+        };
 
-        // projectChanged is only raised on the next editor update, so a capture in the same tick as
-        // an import - a batch that creates a script and then reads compilation errors - would still
-        // see the old list. This runs inside the import.
+        // A script imported while its compile is deferred (Play Mode, auto-refresh off) fires no compile
+        // event. This runs inside the import, so a capture in the same tick already sees it.
         private sealed class ImportInvalidator : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(
-                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) =>
-                InvalidateAssemblyProjection();
+                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if (new[] { importedAssets, deletedAssets, movedAssets, movedFromAssetPaths }
+                    .Any(paths => paths.Any(path => !s_nonScriptExtensions.Contains(Path.GetExtension(path)))))
+                    s_assemblyProjection = null;
+            }
         }
 
         private static ScriptCompilationArtifact[] CaptureAssemblyProjection()

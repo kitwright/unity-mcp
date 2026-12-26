@@ -651,24 +651,42 @@ namespace KitWright.Editor.Tests
         // A script imported while its compile is deferred changes the source list with no compile
         // event, so a projection that outlived the import would drop the stale-scripts warning.
         [Test]
-        public void AssemblyProjection_IsDroppedByACompileAnImportOrAProjectChange()
+        public void AssemblyProjection_IsDroppedByACompileOrAnImportThatCanChangeTheSourceList()
         {
             var cache = AssemblyProjectionCache();
             var onCompilation = typeof(EditorRefreshPipeline).GetMethod(
                 "InvalidateOnCompilation", BindingFlags.NonPublic | BindingFlags.Static);
-            var onProjectChanged = typeof(EditorRefreshPipeline).GetMethod(
-                "InvalidateAssemblyProjection", BindingFlags.NonPublic | BindingFlags.Static);
             var onImport = typeof(EditorRefreshPipeline)
                 .GetNestedType("ImportInvalidator", BindingFlags.NonPublic)?
                 .GetMethod("OnPostprocessAllAssets", BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(onCompilation, "InvalidateOnCompilation was renamed; update this test.");
-            Assert.NotNull(onProjectChanged, "InvalidateAssemblyProjection was renamed; update this test.");
             Assert.NotNull(onImport, "ImportInvalidator.OnPostprocessAllAssets was renamed; update this test.");
 
             AssertDropsTheProjection(cache, "a compile", () => onCompilation.Invoke(null, new object[] { null }));
-            AssertDropsTheProjection(cache, "projectChanged", () => onProjectChanged.Invoke(null, null));
+
             var none = Array.Empty<string>();
-            AssertDropsTheProjection(cache, "an import", () => onImport.Invoke(null, new object[] { none, none, none, none }));
+            Action Import(int slot, string path) => () =>
+            {
+                var paths = new object[] { none, none, none, none };
+                paths[slot] = new[] { path };
+                onImport.Invoke(null, paths);
+            };
+
+            for (var slot = 0; slot < 4; slot++)
+                AssertDropsTheProjection(cache, "a script in array " + slot, Import(slot, "Assets/A/B.cs"));
+            foreach (var path in new[]
+                     {
+                         "Assets/A/B.asmdef", "Assets/A/B.asmref", "Assets/csc.rsp", "Assets/A/B.dll",
+                         "Packages/com.a.b/package.json", "Assets/A", "Assets/A/My.Folder"
+                     })
+                AssertDropsTheProjection(cache, path, Import(0, path));
+
+            EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            var kept = cache.GetValue(null);
+            foreach (var path in new[] { "Assets/A/B.mat", "Assets/A/B.PREFAB", "Assets/A/B.unity", "Assets/A/B.asset", "Assets/A/B.png" })
+                for (var slot = 0; slot < 4; slot++)
+                    Import(slot, path)();
+            Assert.AreSame(kept, cache.GetValue(null), "An asset that is no part of a script assembly must keep the projection.");
         }
 
         private static void AssertDropsTheProjection(FieldInfo cache, string trigger, Action fire)
