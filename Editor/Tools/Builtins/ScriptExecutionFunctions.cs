@@ -730,15 +730,18 @@ namespace KitWright.Editor.Tools.Builtins
             SnippetPlacement placement = default, TimeSpan? loopBudget = null,
             System.Threading.CancellationToken cancellation = default)
         {
-            var source = LoopGuardInjector.Inject(code);
-            var guarded = LoopGuardInjector.GuardRecursion(source);
-            var guardedPlacement = placement;
-            var compilation = CompileAddingUsings(ref guarded, ref guardedPlacement, out var addedUsings);
-            if (compilation.Status == ScriptCompilationStatus.Success)
-                placement = guardedPlacement;
-            else
-                // The errors must be the snippet's own, and a snippet the recursion check breaks still runs.
+            var source = "";
+            var unplaced = placement;
+            ScriptCompilationResult compilation = null;
+            List<string> addedUsings = null;
+            foreach (var attempt in LoopGuardInjector.CompileOrder(LoopGuardInjector.Inject(code)))
+            {
+                source = attempt;
+                placement = unplaced;
                 compilation = CompileAddingUsings(ref source, ref placement, out addedUsings);
+                if (compilation.Status == ScriptCompilationStatus.Success)
+                    break;
+            }
             if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
             {
                 var data = new Dictionary<string, object>

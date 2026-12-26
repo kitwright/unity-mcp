@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.Linq;
 using System.Reflection;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Scripting;
@@ -133,12 +134,7 @@ namespace KitWright.Editor.Tests
         private const string Body = "global::KitWright.Editor.Tools.Scripting.LoopBudgetGuard.EnterBody();";
         private const string Deeper = "global::KitWright.Editor.Tools.Scripting.LoopBudgetGuard.Deeper().Of(";
 
-        private static string GuardRecursion(string source)
-        {
-            var type = typeof(LoopBudgetGuard).Assembly.GetType("KitWright.Editor.Tools.Scripting.LoopGuardInjector");
-            return (string)type.GetMethod("GuardRecursion", BindingFlags.Public | BindingFlags.Static)
-                .Invoke(null, new object[] { source });
-        }
+        private static string GuardRecursion(string source) => LoopGuardInjector.GuardRecursion(source);
 
         [TestCase("void R() { R(); }", "void R() {" + Body + " R(); }")]
         [TestCase("Walk<T>(T x) { }", "Walk<T>(T x) {" + Body + " }")]
@@ -151,6 +147,13 @@ namespace KitWright.Editor.Tests
         [TestCase("async System.Threading.Tasks.Task R() => await R();", "async System.Threading.Tasks.Task R() { " + Body + "  await R(); }")]
         [TestCase("int P => P;", "int P { get { " + Body + " return  P; } }")]
         [TestCase("f = n => f(n - 1);", "f = n => " + Deeper + "f(n - 1));")]
+        [TestCase("Action<int> f = null; f = n => f(n - 1);", "Action<int> f = null; f = n => { " + Body + " f(n - 1); };")]
+        [TestCase("System.Action f = null; f = () => f();", "System.Action f = null; f = () => { " + Body + " f(); };")]
+        [TestCase("void W<T>(T x) where T : class { W(x); }", "void W<T>(T x) where T : class {" + Body + " W(x); }")]
+        [TestCase("T W<T, U>(T x) where T : new() where U : List<T> { }", "T W<T, U>(T x) where T : new() where U : List<T> {" + Body + " }")]
+        [TestCase("T W<T>(T x) where T : struct => W(x);", "T W<T>(T x) where T : struct { " + Body + " return  W(x); }")]
+        [TestCase("async UniTask R() => await R();", "async UniTask R() { " + Body + "  await R(); }")]
+        [TestCase("async UniTask<int> R() => await R();", "async UniTask<int> R() { " + Body + " return  await R(); }")]
         public void GuardsEveryBodyThatCanRecurse(string source, string expected) =>
             Assert.AreEqual(expected, GuardRecursion(source));
 
@@ -158,8 +161,22 @@ namespace KitWright.Editor.Tests
         [TestCase("var a = new Foo(1) { B = 2 }; var l = new List<int>() { 1 }; var n = new A.B() { };")]
         [TestCase("var s = x switch { int n => n, Circle c when c.Ok() => 1, _ => 0 };")]
         [TestCase("list.Select(x => x.name); Func<int> one = () => 1;")]
+        [TestCase("class C<T> : B where T : class { } record P(int X) { } class D(int y) : B<int> { }")]
+        [TestCase("var q = from t in xs where t.on select new { t.name };")]
         [TestCase("var s = \"void R() {\"; // void R() => R();")]
         public void LeavesOtherBracesAndArrowsAlone(string source) => Assert.AreEqual(source, GuardRecursion(source));
+
+        [Test]
+        public void CompileOrder_GivesUpTheLambdasBeforeTheWholeCheck()
+        {
+            const string both = "int R() { } f = n => f(n - 1);";
+
+            CollectionAssert.AreEqual(
+                new[] { "int R() {" + Body + " } f = n => " + Deeper + "f(n - 1));", "int R() {" + Body + " } f = n => f(n - 1);", both },
+                LoopGuardInjector.CompileOrder(both).ToArray());
+            CollectionAssert.AreEqual(new[] { "int R() {" + Body + " }", "int R() { }" }, LoopGuardInjector.CompileOrder("int R() { }").ToArray());
+            CollectionAssert.AreEqual(new[] { "var x = 1;" }, LoopGuardInjector.CompileOrder("var x = 1;").ToArray());
+        }
 
         [UnityTest]
         public IEnumerator RunawayRecursion_IsAnErrorThatNamesTheMethod()
@@ -175,6 +192,11 @@ namespace KitWright.Editor.Tests
                       "static int R(int x) => R(new Snippet(x).V + 1) + 1;", "return R(0);"),
                 ("R", "", "int R(int x) { return R(x + 1) + 1; } return R(0);"),
                 ("a lambda in Run", "", "System.Func<int, int> f = null; f = x => f(x + 1) + 1; return f(0);"),
+                ("a lambda in Run", "", "System.Action<int> f = null; f = x => f(x + 1); f(0); return 0;"),
+                ("R", "static int R<T>(int x) where T : struct { return R<T>(x + 1) + 1; }", "return R<int>(0);"),
+                // A lambda whose check does not compile must not cost the others theirs.
+                ("R", "static int R(int x) => R(x + 1) + 1;",
+                    "System.Func<int, System.Threading.Tasks.Task> f = null; f = async n => await f(n - 1); return R(0);"),
                 ("P", "static int P { get { return P + 1; } }", "return P;"),
                 ("A|B", "static int A(int x) => B(x) + 1; static int B(int x) => A(x) + 1;", "return A(0);"),
                 ("R", "static System.Collections.Generic.IEnumerable<int> R() { foreach (var y in R()) yield return y; }",

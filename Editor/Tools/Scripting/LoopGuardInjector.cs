@@ -75,10 +75,24 @@ namespace KitWright.Editor.Tools.Scripting
         };
 
         /// <summary>
-        /// Puts a stack check at the start of every body that can recurse. Found by text, so the result may not
-        /// compile: the caller then compiles the source without it. Adds no line.
+        /// The source with the recursion check, then without the check in lambdas (their delegate may return nothing, which
+        /// the text does not always tell), then as it is. The first that compiles is the one to run; the errors of the last
+        /// are the source's own.
         /// </summary>
-        public static string GuardRecursion(string source)
+        public static IEnumerable<string> CompileOrder(string source)
+        {
+            var guarded = GuardRecursion(source);
+            yield return guarded;
+            var bodiesOnly = GuardRecursion(source, lambdas: false);
+            if (bodiesOnly != guarded) yield return bodiesOnly;
+            if (bodiesOnly != source) yield return source;
+        }
+
+        /// <summary>
+        /// Puts a stack check at the start of every body that can recurse. Found by text, so the result may not
+        /// compile: see <see cref="CompileOrder"/>. Adds no line.
+        /// </summary>
+        public static string GuardRecursion(string source, bool lambdas = true)
         {
             if (string.IsNullOrEmpty(source)) return source;
 
@@ -128,38 +142,50 @@ namespace KitWright.Editor.Tools.Scripting
                 return -1;
             }
 
+            // The token that ends a signature in front of its where clauses, if it has any.
+            int BeforeConstraints(int i)
+            {
+                for (var j = i; j > 0 && !(At(j) is "{" or "}" or ";" or "=" or "=>"); j--)
+                    if (At(j) == "where" && At(j + 2) == ":") i = j - 1;
+                return i;
+            }
+
             void Enter(int brace) => edits.Add((tokens[brace].Offset + 1, 0, Guard + "EnterBody();"));
 
             for (var k = 1; k < tokens.Count; k++)
             {
+                if (At(k) != "{" && At(k) != "=>") continue;
+                var last = BeforeConstraints(k - 1);
+
                 if (At(k) == "{")
                 {
                     if (At(k - 1) == "=>" || IsAccessor(k - 1)) Enter(k);
-                    else if (At(k - 1) == ")")
+                    else if (At(last) == ")")
                     {
-                        var name = NameBefore(Open(k - 1));
+                        var name = NameBefore(Open(last));
                         var qualified = name;
                         while (At(qualified - 1) == ".") qualified -= 2;
-                        if (IsName(At(name)) && At(qualified - 1) != "new") Enter(k);
+                        if (IsName(At(name)) && !(At(qualified - 1) is "new" or "record" or "class" or "struct")) Enter(k);
                     }
                     continue;
                 }
 
-                if (At(k) != "=>" || At(k + 1) == "{" || At(k + 1) == "throw") continue;
+                if (At(k + 1) == "{" || At(k + 1) == "throw") continue;
                 var end = EndOf(k + 1);
                 if (end < 0) continue;
 
-                var open = At(k - 1) == ")" ? Open(k - 1) : -1;
-                var member = open >= 0 ? NameBefore(open) : k - 1;
+                var open = At(last) == ")" ? Open(last) : -1;
+                var member = open >= 0 ? NameBefore(open) : last;
                 var property = open < 0 && !IsAccessor(k - 1);
                 if (At(end) == ";" && (IsAccessor(k - 1) || (IsName(At(member)) && IsType(At(member - 1)))))
                 {
-                    // Nothing to return from a setter, a void, a constructor (a modifier where a type would be) or an async Task.
+                    // Nothing to return from a setter, a void, a constructor (a modifier where a type would be) or an async
+                    // Task, UniTask or Awaitable: one with a result ends in '>'.
                     var type = member - 1;
                     while (At(type - 1) == ".") type -= 2;
                     var returns = !(At(k - 1) is "set" or "init") &&
                                   !(At(member - 1) is "void" or "public" or "private" or "protected" or "internal") &&
-                                  !(At(member - 1) is "Task" or "ValueTask" && At(type - 1) == "async");
+                                  At(type - 1) != "async";
                     var head = "{ " + (property ? "get { " : "") + Guard + "EnterBody(); " + (returns ? "return " : "");
                     edits.Add((tokens[k].Offset, 2, head));
                     edits.Add((tokens[end].Offset + 1, 0, property ? " } }" : " }"));
@@ -169,12 +195,16 @@ namespace KitWright.Editor.Tools.Scripting
                 // A lambda's return type is unknown here, so only one that calls itself by the name it is assigned to.
                 var before = (open >= 0 ? open : k - 1) - 1;
                 if (At(before) == "async" || At(before) == "static") before--;
-                if (At(before) != "=" || !IsName(At(before - 1))) continue;
+                var self = At(before - 1);
+                if (!lambdas || At(before) != "=" || !IsName(self)) continue;
                 for (var i = k + 1; i < end; i++)
                 {
-                    if (At(i) != At(before - 1) || At(i + 1) != "(") continue;
-                    edits.Add((tokens[k + 1].Offset, 0, Guard + "Deeper().Of("));
-                    edits.Add((tokens[end].Offset, 0, ")"));
+                    if (At(i) != self || At(i + 1) != "(") continue;
+                    var isAction = false;
+                    for (var j = 1; j < tokens.Count; j++)
+                        isAction |= At(j) == self && At(NameBefore(j)) is "Action" or "UnityAction";
+                    edits.Add((tokens[k + 1].Offset, 0, isAction ? "{ " + Guard + "EnterBody(); " : Guard + "Deeper().Of("));
+                    edits.Add((tokens[end].Offset, 0, isAction ? "; }" : ")"));
                     break;
                 }
             }
