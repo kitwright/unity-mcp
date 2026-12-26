@@ -103,9 +103,8 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("MENU_ITEM_OPENS_MODAL", refused);
 
-            var ordinary = Newtonsoft.Json.JsonConvert.SerializeObject(
-                MenuItemFunctions.ExecuteMenuItem("Edit/Undo"));
-            Assert.IsFalse(ordinary.Contains("MENU_ITEM_OPENS_MODAL"));
+            // Not executed: Edit/Undo would undo whatever ran before this test.
+            Assert.IsNull(MenuItemFunctions.Refusal("Edit/Undo", false, _ => true));
         }
     }
 }
