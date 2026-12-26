@@ -681,24 +681,53 @@ namespace KitWright.Editor.Tools.Scripting
         /// </summary>
         internal static string Reindent(string text, string indent)
         {
-            var lines = text.Replace("\r\n", "\n").Trim('\n').Split('\n');
-            var common = lines.Where(l => l.Trim().Length > 0)
+            var source = text.Replace("\r\n", "\n").Trim('\n');
+            var lines = source.Split('\n');
+            var inLiteral = LinesStartingInLiteral(source);
+            // Code takes the new indent; a literal's line is part of its value and a directive keeps its column.
+            bool Moves(int n) => !inLiteral.Contains(n) && !lines[n].TrimStart().StartsWith("#", StringComparison.Ordinal);
+
+            var common = lines.Where((l, n) => Moves(n) && l.Trim().Length > 0)
                 .Select(l => l.Length - l.TrimStart(' ', '\t').Length)
                 .DefaultIfEmpty(0)
                 .Min();
+            // A replacement written with spaces would leave a tab-indented file with both.
+            var toTabs = indent.StartsWith("\t") && !lines.Where((l, n) => Moves(n)).Any(l => l.StartsWith("\t"));
 
             var builder = new StringBuilder();
             for (var i = 0; i < lines.Length; i++)
             {
                 if (i > 0) builder.Append('\n');
+                if (!Moves(i)) { builder.Append(lines[i]); continue; }
                 if (lines[i].Trim().Length == 0) continue;
-                var line = lines[i].Substring(common).TrimEnd();
-                // A replacement written with spaces would leave a tab-indented file with both.
-                var levels = indent.StartsWith("\t") ? (line.Length - line.TrimStart(' ').Length) / 4 : 0;
+
+                var line = lines[i].Substring(common);
+                if (!inLiteral.Contains(i + 1)) line = line.TrimEnd();
+                var levels = toTabs ? (line.Length - line.TrimStart(' ').Length) / 4 : 0;
                 builder.Append(indent).Append('\t', levels).Append(line, levels * 4, line.Length - levels * 4);
             }
 
             return builder.ToString();
+        }
+
+        private static HashSet<int> LinesStartingInLiteral(string source)
+        {
+            var found = new HashSet<int>();
+            string ignored = null;
+            var line = 0;
+            for (var i = 0; i < source.Length;)
+            {
+                var start = i;
+                var literal = TrySkipTrivia(source, ref i, ref ignored) && source[start] != '/' && source[start] != '#';
+                for (i = Math.Max(i, start + 1); start < i; start++)
+                {
+                    if (source[start] != '\n') continue;
+                    line++;
+                    if (literal) found.Add(line);
+                }
+            }
+
+            return found;
         }
 
         private static int SkipWhitespace(string mask, int index)

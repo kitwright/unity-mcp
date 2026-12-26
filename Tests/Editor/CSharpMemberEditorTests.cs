@@ -386,6 +386,33 @@ public class Trap
             StringAssert.Contains("int b;", mask);
         }
 
+        [Test]
+        public void ReplaceMethod_WithItsOwnText_ChangesNothingAroundLiteralsAndDirectives()
+        {
+            const string own = "    void C()\n    {\n#if X\n        var s = @\"k:   \n  v\";\n#endif\n    }";
+            const string source = "class A\n{\n" + own + "\n}\n";
+
+            Assert.AreEqual(source, ApplyTo(source, CSharpMemberEditor.OpReplace, "C", own).Source);
+        }
+
+        [Test]
+        public void Reindent_LeavesTheValueOfAMultiLineLiteralAlone() =>
+            Assert.AreEqual("\tvoid C()\n\t{\n\t\tvar y = @\"a:  \n    b: 1\n\";\n\t}",
+                CSharpMemberEditor.Reindent("void C()\n{\n    var y = @\"a:  \n    b: 1\n\";\n}", "\t"));
+
+        [Test]
+        public void Reindent_KeepsADirectiveInItsColumn() =>
+            Assert.AreEqual("    void C()\n    {\n#if X\n        F();\n#endif\n    }",
+                CSharpMemberEditor.Reindent("void C()\n{\n#if X\n    F();\n#endif\n}", "    "));
+
+        [Test]
+        public void Reindent_LeavesSpaceAlignmentInTextThatIndentsWithTabs()
+        {
+            const string own = "\tvoid C()\n\t{\n\t    + 1;\n\t}";
+
+            Assert.AreEqual(own, CSharpMemberEditor.Reindent(own, "\t"));
+        }
+
         [TestCase("class A<T> { void C() { } }\nclass A { void B() { } }\n")]
         [TestCase("partial class A { void C() { } }\npartial class A { void B() { } }\n")]
         [TestCase("namespace X { class A { void C() { } } }\nnamespace Y { class A { void B() { } } }\n")]
