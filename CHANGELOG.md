@@ -232,6 +232,7 @@ Tests, build, settings
 - Antigravity, Qwen Code and Roo Code no longer drop long tool calls at their default limits (180 s, 600 s and 60 s). Press Configure again for an existing entry.
 - The config panel no longer says to remove another project's global entry where it does not override this project. For a global-only client it says that Configure moves the entry here.
 - The in-editor updater's progress bar goes away when a proxy or sign-in page answers instead of the release list.
+- The broker builds after a package update when the package folder is read-only, as one kept in Perforce is. It failed with access denied.
 - Tool texts that promised too much are corrected: what `set_authoring_root` confines, that `build` ignores the flags of `set_build_settings`, how `set_graphics_settings` selects the built-in pipeline, and when `particle_control`'s `simulate` repeats itself. Hints that name a tool outside the core profile say so.
 
 ## [1.1.0] - 2026-12-08
