@@ -88,6 +88,11 @@ namespace KitWright.Editor.Tools.Helpers
         {
             fullPath = ResolveLink(fullPath);
 
+            // rename(2) asks only for a writable folder, so off Windows the swap would replace a locked file.
+            if (File.Exists(fullPath) && (File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
+                throw new UnauthorizedAccessException(
+                    $"'{fullPath}' is read-only, so nothing was written. Check it out or make it writable, then retry.");
+
             if (HasMultipleHardLinks(fullPath))
             {
                 WriteInPlace(fullPath, fill);

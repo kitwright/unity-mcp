@@ -54,6 +54,7 @@ EXPECTED = [
     r"TMP Essential Resources are not imported",
     r"file system deletes read-only files",
     r"Project Auditor Rules is not installed",
+    r"account writes read-only files",
 ]
 
 
