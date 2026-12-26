@@ -90,9 +90,9 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static string Caller()
         {
-            foreach (var frame in new StackTrace().GetFrames())
+            // Frame by frame: Mono's new StackTrace() walks the stack again for each frame, minutes at this depth.
+            for (var i = 0; new StackFrame(i).GetMethod() is { } method; i++)
             {
-                var method = frame.GetMethod();
                 if (method.DeclaringType == typeof(LoopBudgetGuard)) continue;
 
                 // <Execute>g__Walk|0_0, <Execute>b__0 and an iterator's <Walk>d__1.MoveNext are compiler names.

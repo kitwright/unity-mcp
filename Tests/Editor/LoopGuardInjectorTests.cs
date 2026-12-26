@@ -235,6 +235,22 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // It took 7 s on Windows and minutes on Linux, whose stack is deeper.
+        [Test]
+        public void ARunawayMethodIsNamedAtOnce()
+        {
+            static int Deep(int x)
+            {
+                LoopBudgetGuard.EnterBody();
+                return Deep(x + 1) + 1;
+            }
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var stopped = Assert.Throws<InsufficientExecutionStackException>(() => Deep(0));
+            StringAssert.Contains("stopped in 'Deep'", stopped.Message);
+            Assert.Less(watch.Elapsed.TotalSeconds, 2);
+        }
+
         // The second snippet does not compile with the recursion check in it: it runs without, its errors its own.
         [UnityTest]
         public IEnumerator HonestRecursion_AndSnippetsTheCheckCannotRead_StillRun()
