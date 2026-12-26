@@ -54,8 +54,8 @@ namespace KitWright.Editor.Tools.Builtins
                 UnityEngine.Object.DestroyImmediate(profile);
                 return Response.Error("ASSET_CREATE_FAILED", new { name, message = ex.Message });
             }
+            // Not registered with Undo: undoing it would empty the file and leave an asset that does not load.
             AssetDatabase.SaveAssetIfDirty(profile);
-            Undo.RegisterCreatedObjectUndo(profile, $"Create {name}");
 
             var go = new GameObject(name);
             StageUtility.PlaceGameObjectInCurrentStage(go);

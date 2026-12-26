@@ -372,6 +372,34 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CreateVolume_UndoneAndSavedKeepsTheProfileFileLoadable()
+        {
+            var name = "KwVol_" + System.Guid.NewGuid().ToString("N");
+            var path = $"Assets/{name}.asset";
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                Ok("create_volume", "name", name);
+                Undo.IncrementCurrentGroup();
+                Undo.PerformUndo();
+                AssetDatabase.SaveAssets();
+
+                Assert.IsNull(GameObject.Find(name));
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<VolumeProfile>(path), "the profile file was left empty");
+
+                Undo.PerformRedo();
+                Assert.AreSame(AssetDatabase.LoadAssetAtPath<VolumeProfile>(path), GameObject.Find(name).GetComponent<Volume>().sharedProfile);
+            }
+            finally
+            {
+                var go = GameObject.Find(name);
+                if (go != null)
+                    Object.DestroyImmediate(go);
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
         public void CreateVolume_StillMakesTheObjectAndItsProfileAsset()
         {
             var name = "KwVol_" + System.Guid.NewGuid().ToString("N");
