@@ -227,7 +227,7 @@ namespace KitWright.Editor.Tools.Scripting
                 if (TrySkipTrivia(source, ref i))
                 {
                     // A literal is a value, a comment is nothing.
-                    if (source[start] != '/') tokens.Add(("\"\"", start));
+                    if (source[start] != '/' && source[start] != '#') tokens.Add(("\"\"", start));
                     continue;
                 }
 
@@ -309,65 +309,10 @@ namespace KitWright.Editor.Tools.Scripting
             return false;
         }
 
-        /// <summary>Consumes a comment or literal at <paramref name="i"/>; false when none starts there.</summary>
         private static bool TrySkipTrivia(string source, ref int i)
         {
-            var c = source[i];
-
-            if (c == '/' && i + 1 < source.Length)
-            {
-                if (source[i + 1] == '/')
-                {
-                    while (i < source.Length && source[i] != '\n') i++;
-                    return true;
-                }
-                if (source[i + 1] == '*')
-                {
-                    i += 2;
-                    while (i + 1 < source.Length && !(source[i] == '*' && source[i + 1] == '/')) i++;
-                    i = Math.Min(i + 2, source.Length);
-                    return true;
-                }
-                return false;
-            }
-
-            if (c == '\'')
-            {
-                i++;
-                while (i < source.Length && source[i] != '\'')
-                    i += source[i] == '\\' ? 2 : 1;
-                i = Math.Min(i + 1, source.Length);
-                return true;
-            }
-
-            // Eat any run of the $ and @ prefixes so every spelling -- "", $"", @"", $@"" and @$"" --
-            // arrives at the same place. A verbatim string escapes its quote by doubling it; every
-            // other form uses a backslash.
-            var start = i;
-            var verbatim = false;
-            while (start < source.Length && (source[start] == '@' || source[start] == '$'))
-            {
-                verbatim |= source[start] == '@';
-                start++;
-            }
-
-            if (start >= source.Length || source[start] != '"') return false;
-
-            i = start + 1;
-            while (i < source.Length)
-            {
-                if (verbatim)
-                {
-                    if (source[i] != '"') { i++; continue; }
-                    if (i + 1 < source.Length && source[i + 1] == '"') { i += 2; continue; }
-                    break;
-                }
-                if (source[i] == '\\') { i += 2; continue; }
-                if (source[i] == '"') break;
-                i++;
-            }
-            i = Math.Min(i + 1, source.Length);
-            return true;
+            string ignored = null;
+            return CSharpMemberEditor.TrySkipTrivia(source, ref i, ref ignored);
         }
 
         private static bool IsIdentifierStart(char c) => char.IsLetter(c) || c == '_';

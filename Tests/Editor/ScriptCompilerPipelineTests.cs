@@ -612,6 +612,8 @@ public class CommandSyntax : IKitWrightCommand
         [TestCase("/* a class here */ return 1;", null)]
         [TestCase("return @\"a \"\"class Quoted\"\" name\";", null)]
         [TestCase("return $\"class {1} x\";", null)]
+        [TestCase("var s = \"\"\" say \"class Quoted\" \"\"\";", null)]
+        [TestCase("return $\"{d[\"class Key\"]}\";", null)]
         [TestCase("var quote = '\"'; class Real { }", "Real")]
         [TestCase("// class Commented\npublic static class Real { }", "Real")]
         public void DeclaredClassName_IgnoresCommentsAndLiterals(string code, string expected)

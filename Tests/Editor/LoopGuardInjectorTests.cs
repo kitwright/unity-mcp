@@ -86,6 +86,21 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(source, Inject(source));
         }
 
+        [TestCase("var s = \"\"\" a \"while (x)\" b \"\"\";")]
+        [TestCase("var s = $$\"\"\" {\"a\": \"void F() { while (x) }\"} \"\"\";")]
+        public void LeavesARawStringAlone(string source)
+        {
+            Assert.AreEqual(source, Inject(source));
+            Assert.AreEqual(source, GuardRecursion(source));
+        }
+
+        [Test]
+        public void AnApostropheInADirectiveHidesNoCode()
+        {
+            Assert.AreEqual("#region Don't stop\nwhile (" + Check + "x)) { }\nvoid R() {" + Body + " }\n#endregion",
+                GuardRecursion(Inject("#region Don't stop\nwhile (x) { }\nvoid R() { }\n#endregion")));
+        }
+
         [Test]
         public void IgnoresIdentifiersThatMerelyStartWithAKeyword()
         {

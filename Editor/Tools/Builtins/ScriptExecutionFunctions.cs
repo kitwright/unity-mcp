@@ -533,14 +533,10 @@ namespace KitWright.Editor.Tools.Builtins
             return "execute_code: " + Preview(firstLine, 60);
         }
 
-        internal static readonly Regex CommentsAndLiterals = new Regex(
-            @"//[^\n]*|/\*.*?\*/|(?:@\$?|\$@)""(?:[^""]|"""")*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])+'",
-            RegexOptions.Singleline);
-
         // The first class the snippet declares; null for a bare body, also one that only mentions the word.
         internal static string DeclaredClassName(string code)
         {
-            var match = Regex.Match(CommentsAndLiterals.Replace(code ?? string.Empty, " "), @"\bclass\s+(\w+)");
+            var match = Regex.Match(CSharpMemberEditor.Mask(code ?? string.Empty), @"\bclass\s+(\w+)");
             return match.Success ? match.Groups[1].Value : null;
         }
 
@@ -1298,7 +1294,7 @@ namespace KitWright.Editor.Tools.Builtins
             var objectAlias = directives.Any(directive => Regex.IsMatch(directive, @"^using Object\s*="))
                 ? string.Empty
                 : "using Object = UnityEngine.Object;";
-            var awaits = Regex.IsMatch(CommentsAndLiterals.Replace(code, " "), @"\bawait\b");
+            var awaits = Regex.IsMatch(CSharpMemberEditor.Mask(code), @"\bawait\b");
             return $@"{string.Join("\n", CompileErrorHelp.CommonNamespaces.Select(ns => $"using {ns};"))}
 {objectAlias}
 using {KitWrightScriptingNamespace};

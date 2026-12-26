@@ -97,7 +97,7 @@ namespace KitWright.Editor.Tools.Scripting
             if (_disabledReason != null)
                 return ScriptCompilationResult.Unavailable(CompilerName, _disabledReason);
 
-            var different = BuiltDifferently.Match(Builtins.ScriptExecutionFunctions.CommentsAndLiterals.Replace(code ?? "", " "));
+            var different = BuiltDifferently.Match(CSharpMemberEditor.Mask(code ?? ""));
             if (different.Success)
                 return ScriptCompilationResult.HandOff(CompilerName, $"Roslyn 3.7 does not fully support '{different.Value}'; compiling with csc.");
 
