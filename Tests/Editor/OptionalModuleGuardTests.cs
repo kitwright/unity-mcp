@@ -104,6 +104,8 @@ namespace KitWright.Editor.Tests
                 foreach (var constraint in constraints)
                 {
                     var symbol = (string)constraint;
+                    // Unity's own switch for a package's tests; it says nothing about a package's types.
+                    if (symbol == "UNITY_INCLUDE_TESTS") continue;
                     Assert.IsTrue(declared.ContainsKey(symbol),
                         Path.GetFileName(asmdef) + " is gated on '" + symbol + "', which no versionDefine in it " +
                         "declares. Gate on the package that supplies the types, not on a Unity built-in symbol.");
