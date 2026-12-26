@@ -643,6 +643,37 @@ namespace KitWright.Editor
             }
         }
 
+        [Test]
+        public void EnsureBrokerExe_BuildsANewVersionOverReadOnlyFilesOfTheLastOne()
+        {
+            var mono = MCPBrokerProcessManager.ResolveMono(string.Empty);
+            Assume.That(!string.IsNullOrEmpty(mono), "Unity-bundled Mono is required for broker process tests.");
+
+            var root = CreateTempRoot();
+            var source = Path.Combine(root, "broker.cs.txt");
+            var cache = Path.Combine(root, "cache");
+            var paths = new MCPBrokerProcessManager.MCPBrokerRuntimePaths(Path.Combine(root, "broker.pid"), cache, source);
+            try
+            {
+                foreach (var version in new[] { "1", "2" })
+                {
+                    if (File.Exists(source))
+                        File.SetAttributes(source, FileAttributes.Normal);
+                    File.WriteAllText(source, "class P { static int Main() { return " + version + "; } }");
+                    File.SetAttributes(source, FileAttributes.ReadOnly);
+
+                    Assert.IsNotNull(MCPBrokerProcessManager.EnsureBrokerExe(paths, mono), MCPBrokerProcessManager.LastError);
+                    Assert.AreEqual(File.ReadAllText(source), File.ReadAllText(Path.Combine(cache, "keepalive-broker.built.txt")));
+                }
+            }
+            finally
+            {
+                foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                DeleteTempRoot(root);
+            }
+        }
+
         // Stands in for Unity's Mono: notes whether an older broker is still recorded, then fails or hangs.
         private static string CreateFakeMono(string root, bool hangs)
         {

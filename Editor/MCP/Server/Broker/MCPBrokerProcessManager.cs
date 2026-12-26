@@ -460,7 +460,7 @@ namespace KitWright.Editor.MCP.Server
                     return cacheExe;
                 }
 
-                File.Copy(paths.SourcePath, cacheSource, true);
+                CopyOverReadOnly(paths.SourcePath, cacheSource);
 
                 var compiler = ResolveCompiler(mono);
                 if (string.IsNullOrEmpty(compiler))
@@ -513,7 +513,7 @@ namespace KitWright.Editor.MCP.Server
                     }
                 }
 
-                File.Copy(cacheSource, builtSource, true);
+                CopyOverReadOnly(cacheSource, builtSource);
                 return cacheExe;
             }
             catch (Exception ex)
@@ -521,6 +521,15 @@ namespace KitWright.Editor.MCP.Server
                 LastError = "Broker compile failed: " + ex.Message;
                 return null;
             }
+        }
+
+        // A package kept in Perforce is read-only and a copy keeps the flag, so the next package version could not
+        // write its broker over the last one's.
+        private static void CopyOverReadOnly(string from, string to)
+        {
+            if (File.Exists(to))
+                File.SetAttributes(to, FileAttributes.Normal);
+            File.Copy(from, to, true);
         }
 
         private static string ResolveCompiler(string mono)
