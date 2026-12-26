@@ -380,6 +380,62 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CreateAsset_RefusesAnExtensionUnityKeepsNoNativeAssetIn_AndWritesNothing()
+        {
+            var kept = Folder + "/kept.txt";
+            File.WriteAllText(kept, "user text");
+            AssetDatabase.ImportAsset(kept);
+
+            AssertError(AssetCreateFunctions.CreateAsset(kept, "Material", overwrite: true), "INVALID_PATH");
+            Assert.AreEqual("user text", File.ReadAllText(kept));
+
+            foreach (var name in new[] { "noext", "a.png", "b.mat.meta", "c.prefab", "d.unity", "e.cs", "f.physicsMaterial" })
+            {
+                AssertError(AssetCreateFunctions.CreateAsset(Folder + "/" + name, "Material"), "INVALID_PATH");
+                Assert.IsFalse(File.Exists(Folder + "/" + name), name);
+            }
+
+            // A native extension reaches the type check, whose answer is the true one.
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/r.renderTexture", "RenderTexture"), "NOT_CREATABLE");
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/c.cubemap", "Cubemap"), "NOT_CREATABLE");
+
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/Sub/g.txt", "Material"), "INVALID_PATH");
+            Assert.IsFalse(Directory.Exists(Folder + "/Sub"), "a refused call must not leave a folder behind");
+        }
+
+        // An extension Unity does not take is logged as an error, which fails the test.
+        [TestCase("Material", ".asset")]
+        [TestCase("Material", ".MAT")]
+        [TestCase("AnimationClip", ".anim")]
+        [TestCase("AnimatorController", ".controller")]
+        [TestCase("AnimatorOverrideController", ".overrideController")]
+        [TestCase("AvatarMask", ".mask")]
+#if UNITY_6000_0_OR_NEWER
+        [TestCase("PhysicsMaterial", ".physicMaterial")]
+#else
+        [TestCase("PhysicMaterial", ".physicMaterial")]
+#endif
+        [TestCase("PhysicsMaterial2D", ".physicsMaterial2D")]
+        [TestCase("LightingSettings", ".lighting")]
+        [TestCase("LightmapParameters", ".giparams")]
+        [TestCase("GUISkin", ".guiskin")]
+        [TestCase("Font", ".fontsettings")]
+        [TestCase("Flare", ".flare")]
+        [TestCase("ShaderVariantCollection", ".shadervariants")]
+        [TestCase("SpriteAtlas", ".spriteatlas")]
+        [TestCase("Mesh", ".mesh")]
+        [TestCase("TerrainLayer", ".terrainlayer")]
+        [TestCase("SceneTemplateAsset", ".scenetemplate")]
+        public void CreateAsset_TakesANativeExtension(string type, string extension)
+        {
+            var path = Folder + "/Native" + extension;
+
+            AssertSuccess(AssetCreateFunctions.CreateAsset(path, type));
+
+            Assert.IsTrue(File.Exists(path));
+        }
+
+        [Test]
         public void AuthoringRoot_ResolvesBarePaths_AndConfinesThePathHelpers_UntilItIsReset()
         {
             AssetDatabase.Refresh();
