@@ -155,6 +155,7 @@ Objects, prefabs and assets
 - Setting a property no longer silently rounds a fraction, drops extra vector components or turns any number into true; such a value is refused.
 - Anchors and positions set on a UI element that just left a layout group are kept when the prefab is saved; they were saved as zero.
 - The UI tools create elements in an open prefab that has no Canvas of its own, and a missing parent is no longer answered with "create a Canvas first".
+- An object whose name is a number, like a level button called "12", is found by that name.
 - An inactive GameObject is found by name when no active one has it, and a path returned while a UI prefab is open in Prefab Mode resolves when it is passed back.
 - `set_active` says when a parent keeps the object inactive, and `find_game_objects` no longer lists a switched-off scene root or `in_parent` object unless `include_inactive` is true.
 - `remove_component` removes missing scripts with `component_type="MissingScript"`, and `set_animation_curve` warns about a property Unity cannot find and shows the key shape.
