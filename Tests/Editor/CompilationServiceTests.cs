@@ -14,6 +14,7 @@ using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine.TestTools;
 
@@ -21,10 +22,58 @@ namespace KitWright.Editor.Tests
 {
     public sealed class CompilationServiceTests
     {
+        private string _goodCompile;
+
+        // Some tests here play a compile, which must not pass for a real one afterwards.
+        [SetUp]
+        public void KeepTheLastGoodCompile() => _goodCompile = SessionState.GetString(CompilationService.GoodCompileKey, string.Empty);
+
         [TearDown]
         public void ClearCompilingOverride()
         {
             CompilationService.IsCompilingOverride = null;
+            SessionState.SetString(CompilationService.GoodCompileKey, _goodCompile);
+        }
+
+        [Test]
+        public void LastGoodCompile_IsTheStartOfTheLastOneWithoutAnError()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var started = typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden);
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            var backup = messages.ToList();
+
+            void Compile(params CompilerMessageType[] types)
+            {
+                started.Invoke(null, new object[] { null });
+                messages.AddRange(types.Select(type => new CompilerMessage { message = "m", file = "Assets/Fake.cs", type = type }));
+                finished.Invoke(null, new object[] { null });
+            }
+
+            try
+            {
+                SessionState.EraseString(CompilationService.GoodCompileKey);
+                Assert.AreEqual(default(DateTime), CompilationService.LastGoodCompileUtc, "none in this session yet");
+
+                Compile(CompilerMessageType.Error);
+                Assert.AreEqual(default(DateTime), CompilationService.LastGoodCompileUtc, "a failed one has to be done again");
+
+                var before = DateTime.UtcNow;
+                Compile(CompilerMessageType.Warning);
+                var good = CompilationService.LastGoodCompileUtc;
+                Assert.That(good, Is.InRange(before, DateTime.UtcNow));
+                Assert.AreEqual(DateTimeKind.Utc, good.Kind);
+
+                Compile(CompilerMessageType.Warning, CompilerMessageType.Error);
+                Assert.AreEqual(good, CompilationService.LastGoodCompileUtc);
+            }
+            finally
+            {
+                messages.Clear();
+                messages.AddRange(backup);
+                finished.Invoke(null, new object[] { null });
+            }
         }
 
         [Test]

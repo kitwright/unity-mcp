@@ -4,7 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
+using KitWright.Editor.Services;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
@@ -223,7 +225,8 @@ namespace KitWright.Editor.Tools.Helpers
             IEnumerable<string> projectScriptFiles,
             TimeSpan timestampTolerance,
             Dictionary<string, DateTime> beeOutputTimes = null,
-            Func<string, bool> isPending = null)
+            Func<string, bool> isPending = null,
+            DateTime compiledUtc = default)
         {
             var state = new ScriptChangeState();
             var knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -234,8 +237,9 @@ namespace KitWright.Editor.Tools.Helpers
                 if (artifact == null)
                     continue;
 
+                var builtElsewhere = true;
                 var outputTime = artifact.OutputTimeUtc ??
-                                 ResolveLatestOutputTime(artifact.OutputPath, beeOutputTimes) ??
+                                 ResolveLatestOutputTime(artifact.OutputPath, beeOutputTimes, out builtElsewhere) ??
                                  DateTime.MinValue;
                 var outputExists = outputTime != DateTime.MinValue;
                 if (outputTime > newestOutputTime)
@@ -243,27 +247,23 @@ namespace KitWright.Editor.Tools.Helpers
 
                 var outOfDateBefore = state.OutOfDateSourceCount;
                 var newestSource = DateTime.MinValue;
+                HashSet<string> compiledHashes = null;
                 foreach (var source in artifact.SourceFiles)
                 {
                     knownSources.Add(source);
 
                     // One stat per source: a missing one stats as 1601, which never reads as newer
                     // than an output that exists, so only a missing output needs the existence check.
-                    if (outputExists)
-                    {
-                        var writeTime = GetSourceWriteTimeUtc(source);
-                        if (writeTime - outputTime > timestampTolerance)
-                        {
-                            state.AddOutOfDateSource(source, writeTime);
-                            if (writeTime > newestSource) newestSource = writeTime;
-                        }
-                    }
-                    else if (File.Exists(source))
-                    {
-                        var writeTime = GetSourceWriteTimeUtc(source);
-                        state.AddOutOfDateSource(source, writeTime);
-                        if (writeTime > newestSource) newestSource = writeTime;
-                    }
+                    if (!outputExists && !File.Exists(source))
+                        continue;
+
+                    var writeTime = GetSourceWriteTimeUtc(source);
+                    if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc ||
+                        (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes)))
+                        continue;
+
+                    state.AddOutOfDateSource(source, writeTime);
+                    if (writeTime > newestSource) newestSource = writeTime;
                 }
 
                 if (state.OutOfDateSourceCount > outOfDateBefore)
@@ -287,6 +287,58 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             return state;
+        }
+
+        private static readonly Dictionary<string, (DateTime Source, DateTime Output, bool Same)> ComparedSources =
+            new Dictionary<string, (DateTime, DateTime, bool)>(StringComparer.OrdinalIgnoreCase);
+
+        // Unity builds nothing for a script saved again with the text it had (an edit undone, a branch switched and back), so
+        // that script stays newer than its assembly for good. The pdb keeps the SHA-256 of the sources, which tells.
+        private static bool HoldsWhatWasCompiled(
+            string source, DateTime writeTime, string outputPath, DateTime outputTime, ref HashSet<string> compiledHashes)
+        {
+            // The error to compile again is in the failed build, not in the pdb from before it.
+            if (EditorUtility.scriptCompilationFailed)
+                return false;
+
+            if (ComparedSources.TryGetValue(source, out var compared) &&
+                compared.Source == writeTime && compared.Output == outputTime)
+                return compared.Same;
+
+            try
+            {
+                compiledHashes = compiledHashes ?? ReadSourceHashes(Path.ChangeExtension(outputPath, ".pdb"));
+                if (compiledHashes.Count == 0)
+                    return false;
+
+                using (var sha = SHA256.Create())
+                {
+                    var same = compiledHashes.Contains(Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(source))));
+                    ComparedSources[source] = (writeTime, outputTime, same);
+                    return same;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        // Every run of 32 bytes behind its length, as a pdb stores a SHA-256; what else fits matches no file.
+        internal static HashSet<string> ReadSourceHashes(string pdbPath)
+        {
+            var hashes = new HashSet<string>(StringComparer.Ordinal);
+            if (!File.Exists(pdbPath))
+                return hashes;
+
+            var pdb = File.ReadAllBytes(pdbPath);
+            for (var i = 0; i + 32 < pdb.Length; i++)
+            {
+                if (pdb[i] == 32)
+                    hashes.Add(Convert.ToBase64String(pdb, i + 1, 32));
+            }
+
+            return hashes;
         }
 
         private static bool ShouldTryFallback(EditorRefreshResult result)
@@ -357,8 +409,8 @@ namespace KitWright.Editor.Tools.Helpers
                     ? EnumerateProjectScriptFiles()
                     : Enumerable.Empty<string>();
 
-                return AnalyzeScriptChangeState(
-                    CaptureAssemblyProjection(), projectScripts, TimestampTolerance, CaptureBeeOutputTimes(), isPending);
+                return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
+                    CaptureBeeOutputTimes(), isPending, CompilationService.LastGoodCompileUtc);
             }
             catch (Exception ex)
             {
@@ -488,8 +540,10 @@ namespace KitWright.Editor.Tools.Helpers
             return result;
         }
 
-        private static DateTime? ResolveLatestOutputTime(string outputPath, Dictionary<string, DateTime> beeOutputTimes)
+        private static DateTime? ResolveLatestOutputTime(
+            string outputPath, Dictionary<string, DateTime> beeOutputTimes, out bool builtElsewhere)
         {
+            builtElsewhere = false;
             var latest = GetFileWriteTimeUtc(outputPath);
             var name = Path.GetFileName(outputPath);
             if (!string.IsNullOrEmpty(name) &&
@@ -498,6 +552,7 @@ namespace KitWright.Editor.Tools.Helpers
                 beeOutputTime > latest)
             {
                 latest = beeOutputTime;
+                builtElsewhere = true;
             }
 
             return latest == DateTime.MinValue ? (DateTime?)null : latest;
@@ -686,6 +741,7 @@ namespace KitWright.Editor.Tools.Helpers
         public bool IsEmpty { get; private set; }
         public string AnalysisError;
         public int OutOfDateSourceCount { get; private set; }
+        public IReadOnlyList<string> OutOfDateSourceExamples => _outOfDateSourceExamples;
         public int UnknownProjectScriptCount { get; private set; }
         public bool HasPendingScriptChanges =>
             OutOfDateSourceCount > 0 || UnknownProjectScriptCount > 0 || !string.IsNullOrEmpty(AnalysisError);

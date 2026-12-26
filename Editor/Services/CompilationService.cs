@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using KitWright.Editor.Tools.Helpers;
@@ -24,8 +25,15 @@ namespace KitWright.Editor.Services
         private static string _savedWarnings;
         private static volatile bool _pipelineCompilationRunning;
         private static DateTime _compiledUtc;
+        internal const string GoodCompileKey = "KitWright.Compilation.GoodCompileUtc";
 
         public static CompilationService Instance { get; private set; }
+
+        /// <summary>When the last compile without an error began, in this Editor session: it read every script written
+        /// before that, also those whose assembly it left as it was.</summary>
+        internal static DateTime LastGoodCompileUtc =>
+            DateTime.TryParse(SessionState.GetString(GoodCompileKey, string.Empty), CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out var utc) ? utc : default;
 
         public bool IsCompiling => IsActuallyCompiling;
         public EditorRefreshResult LastRefreshResult { get; private set; }
@@ -241,6 +249,10 @@ namespace KitWright.Editor.Services
                 ReadSavedWarnings();
                 SessionState.SetString(WarningsKey, ServerJson.Serialize(
                     LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
+
+                // A player build compiles none of the Editor's assemblies.
+                if (!BuildPipeline.isBuildingPlayer && LatestMessages.All(message => message.type != CompilerMessageType.Error))
+                    SessionState.SetString(GoodCompileKey, _compiledUtc.ToString("O", CultureInfo.InvariantCulture));
             }
 
             waitSource?.TrySetResult(true);

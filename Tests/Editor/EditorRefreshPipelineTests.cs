@@ -2,11 +2,15 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.IO;
+using System.Security.Cryptography;
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
@@ -38,6 +42,106 @@ namespace KitWright.Editor.Tests
             finally
             {
                 DeleteTempDirectory(temp);
+            }
+        }
+
+        // Unity finds nothing to build for such a script and leaves the assembly's file alone, so by the time alone it was
+        // pending for good: every call that compiles first compiled and reloaded, and one sent in again after the reload never ended.
+        [Test]
+        public void AnalyzeScriptChangeState_ScriptSavedAgainWithTheTextItWasCompiledFrom_IsNotPending()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                const string compiled = "class Example {}";
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                var source = Path.Combine(temp, "Example.cs");
+                var built = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                File.WriteAllText(output, "compiled");
+                File.SetLastWriteTimeUtc(output, built);
+                File.WriteAllText(source, compiled);
+                WritePdb(output, source);
+
+                ScriptChangeState AfterSaving(string text, int seconds, Dictionary<string, DateTime> beeOutputTimes = null)
+                {
+                    File.WriteAllText(source, text);
+                    File.SetLastWriteTimeUtc(source, built.AddSeconds(seconds));
+                    return EditorRefreshPipeline.AnalyzeScriptChangeState(
+                        new[] { new ScriptCompilationArtifact(output, new[] { source }) },
+                        Array.Empty<string>(), TimeSpan.FromSeconds(1), beeOutputTimes);
+                }
+
+                Assert.IsFalse(AfterSaving(compiled, 5).HasPendingScriptChanges, "saved again as it was");
+                Assert.AreEqual(1, AfterSaving("class Example { int edited; }", 10).OutOfDateSourceCount, "a real edit");
+                Assert.IsFalse(AfterSaving(compiled, 15).HasPendingScriptChanges, "the edit undone");
+                Assert.IsFalse(AfterSaving(compiled, 60 * 60 * 24 * 365 * 50).HasPendingScriptChanges, "a file dated in the future");
+
+                var newerBuild = new Dictionary<string, DateTime> { ["Assembly-CSharp.dll"] = built.AddSeconds(16) };
+                Assert.AreEqual(1, AfterSaving(compiled, 20, newerBuild).OutOfDateSourceCount,
+                    "a newer build lies in Library/Bee, so this pdb does not say what was compiled last");
+
+                File.Delete(Path.ChangeExtension(output, ".pdb"));
+                Assert.AreEqual(1, AfterSaving(compiled, 25).OutOfDateSourceCount, "without a pdb the time decides");
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [Test]
+        public void AnalyzeScriptChangeState_ScriptWrittenBeforeTheLastGoodCompile_IsNotPending()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                var read = Path.Combine(temp, "Read.cs");
+                var savedSince = Path.Combine(temp, "SavedSince.cs");
+                var built = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                foreach (var file in new[] { output, read, savedSince })
+                    File.WriteAllText(file, "enum E { }");
+                File.SetLastWriteTimeUtc(output, built);
+                File.SetLastWriteTimeUtc(read, built.AddSeconds(10));
+                File.SetLastWriteTimeUtc(savedSince, built.AddSeconds(30));
+
+                var state = EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    new[] { new ScriptCompilationArtifact(output, new[] { read, savedSince }) },
+                    Array.Empty<string>(), TimeSpan.FromSeconds(1), compiledUtc: built.AddSeconds(20));
+
+                Assert.AreEqual(1, state.OutOfDateSourceCount,
+                    "The compile at 20 s read the first script and left the assembly as it was; the second came after it.");
+                StringAssert.EndsWith("SavedSince.cs", state.OutOfDateSourceExamples[0]);
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [Test]
+        public void ReadSourceHashes_FindsTheSourcesUnityCompiled()
+        {
+            var assembly = CompilationPipeline.GetAssemblies(AssembliesType.Editor).First(a => a.name == "KitWright.Editor");
+            var hashes = EditorRefreshPipeline.ReadSourceHashes(Path.ChangeExtension(assembly.outputPath, ".pdb"));
+            int found;
+            using (var sha = SHA256.Create())
+                found = assembly.sourceFiles.Count(source =>
+                    hashes.Contains(Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(source)))));
+
+            TestContext.WriteLine($"{found} of {assembly.sourceFiles.Length} sources are in the pdb");
+            // Not all: some edited since the compile, and older compilers leave out a file without a method.
+            Assert.Greater(found, assembly.sourceFiles.Length / 2);
+        }
+
+        // What matters of a real one: the SHA-256 of a source behind its length, somewhere among other bytes.
+        private static void WritePdb(string output, string source)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(File.ReadAllBytes(source));
+                File.WriteAllBytes(Path.ChangeExtension(output, ".pdb"),
+                    new byte[] { 66, 83, 74, 66, 32, 1 }.Concat(new byte[] { 32 }).Concat(hash).Concat(new byte[] { 0, 32 }).ToArray());
             }
         }
 
