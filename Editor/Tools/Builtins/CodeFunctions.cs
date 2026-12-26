@@ -108,18 +108,14 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Edit a C# script one member at a time, addressing methods by name instead of by text. " +
-                     "Prefer this over patch_script for method-sized changes: patch_script needs old_text to match the file byte for byte, " +
-                     "so it breaks on indentation, a moved attribute or a comment you did not remember exactly, and a near-miss can overwrite " +
-                     "part of the next member. Here every span is found by matching braces, so an edit stops at the member's own closing brace.\n" +
+                     "Prefer it over patch_script for method-sized changes: the span is found by matching braces, so no old text has to match.\n" +
                      "Pass a JSON array of edits, applied in order and written only if all of them succeed:\n" +
                      "  {\"op\":\"replace_method\",\"class_name\":\"Player\",\"method_name\":\"Jump\",\"replacement\":\"public void Jump() { ... }\"}\n" +
-                     "  {\"op\":\"insert_method\",\"class_name\":\"Player\",\"replacement\":\"void Land() { }\",\"position\":\"end\"}  // start | end | after | before\n" +
-                     "  {\"op\":\"insert_method\",\"class_name\":\"Player\",\"replacement\":\"void Land() { }\",\"position\":\"after\",\"anchor_method\":\"Jump\"}\n" +
+                     "  {\"op\":\"insert_method\",\"class_name\":\"Player\",\"replacement\":\"void Land() { }\",\"position\":\"end\"}  // or start\n" +
+                     "  {\"op\":\"insert_method\",\"class_name\":\"Player\",\"replacement\":\"void Land() { }\",\"position\":\"after\",\"anchor_method\":\"Jump\"}  // or before\n" +
                      "  {\"op\":\"delete_method\",\"class_name\":\"Player\",\"method_name\":\"Land\"}\n" +
-                     "The replacement is re-indented to the target's nesting, so write it flat. Attributes and the comment directly above a " +
-                     "method count as part of it and are replaced with it. An overloaded name returns AMBIGUOUS_METHOD with the signatures, " +
-                     "since a name alone cannot pick an overload — use patch_script for that. The result is structurally validated before it " +
-                     "is written, and expected_sha256 rejects the write if the file changed since you read it.")]
+                     "The replacement is re-indented, so write it flat. Attributes and the comment directly above a method are part of it and go " +
+                     "with it. An overloaded name returns AMBIGUOUS_METHOD with the signatures: use patch_script there.")]
         public static string EditScriptMembers(
             [ToolParam("Path to the script file")] string path,
             [ToolParam("JSON array of edits; see the description for the shape of each op")] string edits,

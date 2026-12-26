@@ -239,7 +239,7 @@
 
 | Tool | Description |
 |------|-------------|
-| `get_code_patching_status` | Report the status of known code-patching plugins (SingularityGroup Hot Reload, and the KitWright patch engine of unity-mcp-pro when installed: its entry has status off, idle, busy, patched, needs_recompile or compile_error, plus why_off and the last verdict). |
+| `get_code_patching_status` | Report whether saved .cs edits are patched into the running code: the status of KitWright's own patch engine (off, idle, busy, patched, needs_recompile or compile_error, plus why_off and the last verdict) and of SingularityGroup Hot Reload. |
 | `get_compilation_errors` *(core)* | Get the errors of the latest script compilation. |
 | `get_reload_recovery_status` *(core)* | Get the latest domain reload recovery event, if any. |
 | `reload_file` | Compile the edited methods tagged [CodeReload] in a source file and apply them in place to the running code, through the Unity Pipeline package's Assembly.Load backend (Editor Play Mode). |
