@@ -3,9 +3,11 @@
 using System.Linq;
 using KitWright.Editor.Tools;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -68,6 +70,98 @@ namespace KitWright.Editor.Tests
 
         private static string TextOf(Component component) =>
             component.GetType().GetProperty("text")?.GetValue(component) as string;
+
+        private static readonly string[][] ChildCreates =
+        {
+            new[] { "create_button", "text", "x" },
+            new[] { "create_text", "text", "x" },
+            new[] { "create_image" },
+            new[] { "create_ui_element", "kind", "toggle" },
+        };
+
+        private static void CreateUnder(string[] create, string parent) =>
+            Ok(create[0], create.Skip(1).Concat(new[] { "name", "KwUiChild", "parent_name", parent }).ToArray());
+
+        [Test]
+        public void CreateUnderAParentInAnotherSceneDirtiesThatSceneOnly()
+        {
+            var originalSetup = EditorSceneManager.GetSceneManagerSetup();
+            var canRestore = originalSetup.Length > 0 &&
+                             originalSetup.All(scene => !string.IsNullOrEmpty(scene.path) && System.IO.File.Exists(scene.path));
+            if (!Application.isBatchMode && !canRestore)
+                Assert.Ignore("Skipping: the interactive editor has unsaved untitled scenes, and replacing them is not ours to do.");
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
+
+            var folder = "Assets/__KitWrightUiSceneTests_" + System.Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var active = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Assert.IsTrue(EditorSceneManager.SaveScene(active, folder + "/Active.unity"));
+                var other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                SceneManager.MoveGameObjectToScene(new GameObject(Canvas, typeof(RectTransform), typeof(UnityEngine.Canvas)), other);
+                // Without one the tool adds an EventSystem to the active scene, which rightly dirties it.
+                SceneManager.MoveGameObjectToScene(new GameObject("KwUiEvents", typeof(EventSystem)), other);
+                SceneManager.SetActiveScene(active);
+
+                foreach (var create in ChildCreates)
+                {
+                    Assert.IsTrue(EditorSceneManager.SaveScene(other, folder + "/Other.unity"));
+                    Assert.IsTrue(EditorSceneManager.SaveScene(active));
+
+                    CreateUnder(create, Canvas);
+
+                    Assert.IsTrue(other.isDirty, create[0] + " left its scene clean, so a save drops the element.");
+                    Assert.IsFalse(active.isDirty, create[0] + " dirtied the active scene.");
+                }
+            }
+            finally
+            {
+                HierarchyFunctionsTests.SettleDirtyScenes(folder);
+                if (canRestore)
+                    EditorSceneManager.RestoreSceneManagerSetup(originalSetup);
+                else if (Application.isBatchMode)
+                    EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void CreateInPrefabModeDirtiesTheStage()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            const string path = "Assets/KwUiStagePrefab.prefab";
+            var behind = SceneManager.GetActiveScene();
+            var wasDirty = behind.isDirty;
+            var root = new GameObject("KwUiStageRoot", typeof(RectTransform), typeof(UnityEngine.Canvas));
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+                Object.DestroyImmediate(root);
+                if (!wasDirty)
+                    HierarchyFunctionsTests.ClearSceneDirtiness(behind);
+                var stage = PrefabStageUtility.OpenPrefab(path);
+
+                foreach (var create in ChildCreates)
+                {
+                    stage.ClearDirtiness();
+
+                    CreateUnder(create, stage.prefabContentsRoot.name);
+
+                    Assert.IsTrue(stage.scene.isDirty, create[0] + " left the stage clean, so leaving it drops the element.");
+                    Assert.AreEqual(wasDirty, behind.isDirty, create[0] + " dirtied the scene behind the stage.");
+                }
+                stage.ClearDirtiness();
+            }
+            finally
+            {
+                if (root != null) Object.DestroyImmediate(root);
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
 
         [Test]
         public void CreateCanvasMakesAScalerAndARaycasterTooBecauseAScreenNeedsBoth()

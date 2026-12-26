@@ -83,8 +83,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return invalidLayout;
 
             var buttonGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(buttonGo, $"Create Button {name}");
             buttonGo.transform.SetParent(parent, false);
+            // After parenting: registering dirties the scene (or stage) the object is in right then.
+            Undo.RegisterCreatedObjectUndo(buttonGo, $"Create Button {name}");
 
             var rect = buttonGo.AddComponent<RectTransform>();
             rect.sizeDelta = ValueConverter.ParseVector2(size, new Vector2(160, 40));
@@ -136,8 +137,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return invalidLayout;
 
             var textGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(textGo, $"Create Text {name}");
             textGo.transform.SetParent(parent, false);
+            Undo.RegisterCreatedObjectUndo(textGo, $"Create Text {name}");
             textGo.layer = parent.gameObject.layer;
 
             var rect = textGo.AddComponent<RectTransform>();
@@ -238,10 +239,10 @@ namespace KitWright.Editor.Tools.Builtins
                     });
             }
 
-            Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
             if (!string.IsNullOrWhiteSpace(name))
                 go.name = name;
             go.transform.SetParent(parent, false);
+            Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
             SetLayerRecursively(go, parent.gameObject.layer);
             var eventSystemNote = EnsureEventSystem();
 
@@ -375,8 +376,8 @@ namespace KitWright.Editor.Tools.Builtins
         internal static GameObject CreateImageObject(Transform parent, string name, Vector2 size, Vector2 position, string anchor, string pivot)
         {
             var imageGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(imageGo, $"Create Image {name}");
             imageGo.transform.SetParent(parent, false);
+            Undo.RegisterCreatedObjectUndo(imageGo, $"Create Image {name}");
             imageGo.layer = parent.gameObject.layer;
 
             var rect = imageGo.AddComponent<RectTransform>();
