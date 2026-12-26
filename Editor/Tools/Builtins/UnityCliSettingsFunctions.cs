@@ -160,8 +160,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         // ---- Graphics ----
 
-        [Description("Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}, or an empty value / '{}' for the " +
-                     "built-in pipeline. Needs confirm=true; dry_run previews. Not undoable.")]
+        [Description("Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}; null or '' " +
+                     "there means built-in. Needs confirm=true; dry_run previews. Not undoable.")]
         public static object SetGraphicsSettings(
             [ToolParam("JSON object with renderPipelineAsset")] string settings,
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
