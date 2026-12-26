@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
 ### Added
 - `execute_code` adds a `using` the snippet left out when only one namespace has the name, and says which in `added_usings`. For a wrong member or an ambiguous name the hint lists the real choices.
 - Compile errors of the project's scripts come with the source line they are about. For a name the compiler does not know a hint says what is missing: the `using`, or which reference to add to which `.asmdef`. For a wrong member it lists the ones the type has.
