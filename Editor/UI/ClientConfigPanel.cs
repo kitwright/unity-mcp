@@ -379,21 +379,9 @@ namespace KitWright.Editor.MCP.Server
             // client that merges the global file over the project one it is the only entry that
             // counts. The selected scope speaks first because its path is the one on screen; only
             // when it is clean does the other one get to, and then it names the file it means.
-            var problem = DescribeConfigProblem(configText, liveUrl, target.EffectiveRootKey);
-            var problemPath = problem == null ? null : target.ConfigPath;
-
-            if (problem == null)
-            {
-                var otherIsGlobal = target.ProjectScoped;
-                var otherPath = otherIsGlobal ? target.GlobalConfigPath : target.ProjectConfigPath;
-                var otherProblem = DescribeConfigProblem(ReadConfigText(otherPath), liveUrl, target.EffectiveRootKey);
-
-                if (otherProblem != null)
-                {
-                    problem = $"{(otherIsGlobal ? "Global" : "Project")} config: {otherProblem}";
-                    problemPath = otherPath;
-                }
-            }
+            var otherPath = target.ProjectScoped ? target.GlobalConfigPath : target.ProjectConfigPath;
+            var problem = DescribeStatusProblem(target, configText, ReadConfigText(otherPath), liveUrl, out var inOther);
+            var problemPath = inOther ? otherPath : target.ConfigPath;
 
             _configProblemLabel.text = problem == null ? string.Empty : "⚠ " + problem;
             _configProblemLabel.tooltip = problem == null
@@ -401,6 +389,43 @@ namespace KitWright.Editor.MCP.Server
                 : $"{problemPath} posts to a URL that is not {liveUrl}. A URL on a stale port, or one " +
                   "written before project pinning, reaches whichever editor now owns that port -- so " +
                   "tool calls can land in a sibling project.";
+        }
+
+        private const string StaleUrlProblem = "Points at another URL - re-run Configure";
+        private const string ForeignEntryProblem = "Entry belongs to another project - remove it";
+
+        internal static string DescribeStatusProblem(
+            MCPConfigTarget target, string configText, string otherText, string liveUrl, out bool inOther)
+        {
+            inOther = false;
+            var problem = DescribeConfigProblem(configText, liveUrl, target.EffectiveRootKey);
+            if (problem != null)
+            {
+                if (problem != ForeignEntryProblem)
+                    return problem;
+
+                // A project file is this project's whatever it is pinned to: the folder was moved or copied.
+                return target.ProjectScoped
+                    ? StaleUrlProblem
+                    : "Entry belongs to another project - Configure moves it here";
+            }
+
+            var otherIsGlobal = target.ProjectScoped;
+            problem = DescribeConfigProblem(otherText, liveUrl, target.EffectiveRootKey);
+            if (problem == ForeignEntryProblem)
+            {
+                if (!otherIsGlobal)
+                    problem = StaleUrlProblem;
+                // A sibling's global entry is in nobody's way unless this client lets it override the project file.
+                else if (!target.GlobalShadowsProject)
+                    problem = null;
+            }
+
+            if (problem == null)
+                return null;
+
+            inOther = true;
+            return $"{(otherIsGlobal ? "Global" : "Project")} config: {problem}";
         }
 
         // Display only: an unreadable file reads as absent here, which is fine for a status label and
@@ -546,9 +571,7 @@ namespace KitWright.Editor.MCP.Server
             // is that project's, and the background sweep deliberately leaves it alone. Sending the
             // user to Configure would point it at this editor and break the sibling, so name the
             // fix that actually applies.
-            return PinnedToAnotherProject(configText, liveUrl)
-                ? "Entry belongs to another project - remove it"
-                : "Points at another URL - re-run Configure";
+            return PinnedToAnotherProject(configText, liveUrl) ? ForeignEntryProblem : StaleUrlProblem;
         }
 
         private static bool PinnedToAnotherProject(string configText, string liveUrl)

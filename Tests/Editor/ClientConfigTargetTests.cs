@@ -923,6 +923,38 @@ namespace KitWright.Editor.Tests
                 ClientConfigPanel.GetRiderConfigPath("home", platform));
 
         [Test]
+        public void StatusProblem_AsksToRemoveASiblingEntryOnlyWhereItOverridesThisProject()
+        {
+            const string live = "http://127.0.0.1:8975/p/d156b7e9/";
+            const string ours = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8975/p/d156b7e9/\"}}}";
+            const string stale = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8766/p/d156b7e9/\"}}}";
+            const string sibling = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8766/p/e39cb4bc/\"}}}";
+
+            string Problem(ClientConfigPanel.MCPConfigTarget target, string selected, string other, bool inOtherFile)
+            {
+                var problem = ClientConfigPanel.DescribeStatusProblem(target, selected, other, live, out var inOther);
+                Assert.AreEqual(inOtherFile, inOther, problem);
+                return problem;
+            }
+
+            var cursor = Target("Cursor");
+            Assert.IsNull(Problem(cursor, ours, sibling, false), "the project file wins over the sibling's global one");
+            Assert.IsNull(Problem(cursor, null, sibling, false), "not configured yet: Configure is all it takes");
+            Assert.AreEqual("Global config: Points at another URL - re-run Configure", Problem(cursor, ours, stale, true));
+            Assert.AreEqual("Points at another URL - re-run Configure", Problem(cursor, sibling, null, false),
+                "a project file pinned elsewhere came with a moved or cloned project");
+
+            cursor.UseGlobal = true;
+            Assert.AreEqual("Entry belongs to another project - Configure moves it here",
+                Problem(cursor, sibling, null, false));
+            Assert.AreEqual("Project config: Points at another URL - re-run Configure", Problem(cursor, ours, sibling, true));
+
+            Assert.AreEqual("Global config: Entry belongs to another project - remove it",
+                Problem(Target("Antigravity"), ours, sibling, true),
+                "Antigravity lets the global entry override the project file");
+        }
+
+        [Test]
         public void TrustNote_IsSaidForACodexProjectFileOnly()
         {
             var codex = Target("Codex");
