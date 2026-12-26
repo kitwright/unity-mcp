@@ -1142,6 +1142,29 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Unity logs "Array size must be non-negative", keeps the array and reports nothing.
+        [Test]
+        public void WriteProperties_ANegativeArraySizeIsRefused()
+        {
+            var renderer = new GameObject("KwArraySize").AddComponent<MeshRenderer>();
+            try
+            {
+                renderer.sharedMaterials = new Material[2];
+
+                var result = ComponentSerializer.WriteProperties(renderer, new JObject { ["m_Materials.Array.size"] = -1 })[0];
+
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("-1", result.Error);
+                Assert.AreEqual(2, renderer.sharedMaterials.Length);
+                Assert.IsTrue(ComponentSerializer.WriteProperties(renderer, new JObject { ["m_Materials.Array.size"] = 0 })[0].Success);
+                Assert.AreEqual(0, renderer.sharedMaterials.Length);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(renderer.gameObject);
+            }
+        }
+
         private sealed class EnumWidthFixture : ScriptableObject
         {
             public SmallEnum Small;

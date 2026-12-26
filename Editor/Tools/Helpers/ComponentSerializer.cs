@@ -479,7 +479,7 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.ObjectReference:
                         return TryWriteObjectReference(p, value, out error);
                     case SerializedPropertyType.ArraySize:
-                        p.arraySize = Whole(value).ToObject<int>(); return true;
+                        p.arraySize = (int)InRange(value, 0, int.MaxValue); return true;
                     default:
                         if (p.isArray && value is JArray arr)
                             return TryWriteArray(p, arr, out error);
