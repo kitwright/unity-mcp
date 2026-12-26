@@ -410,16 +410,105 @@ public class Snippet : IKitWrightCommand
             CollectionAssert.AreEquivalent(new[] { "a", "a #2" }, result.Properties().Select(p => p.Name), result.ToString());
         }
 
-        private static Task<object> Finish(Task<object> work, double limitSeconds, double loopBudgetSeconds) =>
+        private static Task<object> Finish(Task<object> work, double limitSeconds, double loopBudgetSeconds,
+            System.Threading.CancellationToken cancellation = default) =>
             ScriptExecutionFunctions.FinishAsync(
                 new ScriptExecutionFunctions.PendingRun { Work = work, Answer = value => value, Fail = ex => ex },
-                TimeSpan.FromSeconds(limitSeconds), TimeSpan.FromSeconds(loopBudgetSeconds), default);
+                TimeSpan.FromSeconds(limitSeconds), TimeSpan.FromSeconds(loopBudgetSeconds), cancellation);
+
+        private static bool LoopGuardArmed() =>
+            (long)typeof(LoopBudgetGuard).GetField("_deadlineTimestamp", BindingFlags.NonPublic | BindingFlags.Static)
+                .GetValue(null) != 0;
+
+        // Bounded, so an unguarded loop fails the test instead of freezing the Editor.
+        private static async Task<object> LoopsAfter(Task gate)
+        {
+            await gate;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (LoopBudgetGuard.Check(clock.Elapsed.TotalSeconds < 5)) { }
+            return "ran to the end";
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelledAwaitingSnippet_IsWaitedFor_AndStoppedAtItsNextLoop()
+        {
+            using (var cancel = new System.Threading.CancellationTokenSource())
+            {
+                var gate = new TaskCompletionSource<bool>();
+                var task = Finish(LoopsAfter(gate.Task), 60, 60, cancel.Token);
+                cancel.Cancel();
+                yield return null;
+                yield return null;
+                var answeredEarly = task.IsCompleted;
+                gate.SetResult(true);
+                yield return WaitForTask(task);
+
+                Assert.IsFalse(answeredEarly, "the call's end frees the edit gate, so it may not end before the snippet");
+                Assert.IsInstanceOf<OperationCanceledException>(task.Result);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASnippetPastItsTimeLimit_HasItsLaterLoopsStoppedStill()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            var work = LoopsAfter(gate.Task);
+            var task = Finish(work, 0.05, 0.1);
+            yield return WaitForTask(task);
+            yield return null;
+            gate.SetResult(true);
+            // Not WaitForTask, which rethrows the fault this test expects.
+            while (!work.IsCompleted) yield return null;
+
+            Assert.IsInstanceOf<TimeoutException>(work.Exception?.GetBaseException(), "the loop ran unguarded");
+            yield return null;
+            yield return null;
+            Assert.IsFalse(LoopGuardArmed(), "the task has ended, so nothing is left to guard");
+        }
+
+        [UnityTest]
+        public IEnumerator ATimedOutTaskThatEnds_LeavesALaterRunsGuardArmed()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            ScriptExecutionFunctions.EndLoopGuard(gate.Task, TimeSpan.FromSeconds(1), default);
+            LoopBudgetGuard.Begin(TimeSpan.FromSeconds(60));
+            gate.SetResult(true);
+            yield return null;
+            yield return null;
+            var armed = LoopGuardArmed();
+            LoopBudgetGuard.End();
+
+            Assert.IsTrue(armed);
+        }
+
+        [UnityTest]
+        public IEnumerator AFileEntryPastItsTimeLimit_KeepsItsLoopGuardUntilItsTaskEnds()
+        {
+            var path = Path.GetFullPath("KwDetachedEntryProbe.cs");
+            File.WriteAllText(path, "public static class KwDetachedEntryProbe\n{\n" +
+                "    public static async System.Threading.Tasks.Task Run() => await System.Threading.Tasks.Task.Delay(3000);\n}\n");
+            try
+            {
+                var task = EditorUtilityFunctions.ExecuteCodeFile(path, timeout_seconds: 1, entry: "KwDetachedEntryProbe.Run");
+                yield return WaitForTask(task);
+                Assert.AreEqual("RUN_TIMEOUT", (string)JObject.FromObject(task.Result)["code"]);
+                yield return null;
+                Assert.IsTrue(LoopGuardArmed(), "the entry's task goes on, so its loops must stay guarded");
+
+                var start = Time.realtimeSinceStartup;
+                while (LoopGuardArmed() && Time.realtimeSinceStartup - start < 30) yield return null;
+                Assert.IsFalse(LoopGuardArmed(), "the task has ended");
+            }
+            finally { File.Delete(path); }
+        }
 
         [UnityTest]
         public IEnumerator AnAwaitingSnippet_ThatDoesNotFinish_IsAnsweredBeforeTheCallIsCutOff()
         {
-            var task = Finish(new TaskCompletionSource<object>().Task, 0.05, 1);
+            var never = new TaskCompletionSource<object>();
+            var task = Finish(never.Task, 0.05, 1);
             yield return WaitForTask(task);
+            never.SetResult(null);
             Assert.AreEqual("RUN_TIMEOUT", (string)JObject.FromObject(task.Result)["code"]);
 
             double Limit(int timeoutSeconds, int elapsedSeconds) =>

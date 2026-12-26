@@ -1024,9 +1024,11 @@ namespace KitWright.Editor.Tools.Builtins
             void RenewLoopBudget() => LoopBudgetGuard.Begin(loopBudget, cancellation);
             RenewLoopBudget();
             EditorApplication.update += RenewLoopBudget;
+            Task unfinished = null;
             try
             {
-                using (var timer = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+                // Not linked to the client's cancel: the call's end frees the edit gate, and the snippet may still be running.
+                using (var timer = new System.Threading.CancellationTokenSource())
                 {
                     var timeout = Task.Delay(limit, timer.Token);
                     try
@@ -1036,8 +1038,12 @@ namespace KitWright.Editor.Tools.Builtins
                         for (var work = run.Work; work != null; work = AsTask(value))
                         {
                             if (await Task.WhenAny(work, timeout) != work)
+                            {
+                                unfinished = work;
                                 return Response.Error("RUN_TIMEOUT", new { waited_seconds = (int)limit.TotalSeconds },
                                     "The snippet's task has not finished and goes on in the editor. Pass timeout_seconds for work that takes longer.");
+                            }
+
                             value = await work;
                         }
 
@@ -1056,8 +1062,36 @@ namespace KitWright.Editor.Tools.Builtins
             finally
             {
                 EditorApplication.update -= RenewLoopBudget;
-                LoopBudgetGuard.End();
+                EndLoopGuard(unfinished, loopBudget, cancellation);
             }
+        }
+
+        // A task answered as timed out goes on in the editor, so its loops stay guarded until it ends.
+        // shortcut: one guard for all runs, so this budget also covers an execute_code_file entry's later awaits; per-run state if that bites.
+        internal static void EndLoopGuard(Task unfinished, TimeSpan loopBudget, System.Threading.CancellationToken cancellation)
+        {
+            LoopBudgetGuard.End();
+            if (unfinished == null)
+                return;
+
+            long armed = 0;
+            void Renew()
+            {
+                if (!unfinished.IsCompleted)
+                {
+                    LoopBudgetGuard.Begin(loopBudget, cancellation);
+                    armed = LoopBudgetGuard.Deadline;
+                    return;
+                }
+
+                EditorApplication.update -= Renew;
+                // Armed again since by a later run: that one's to end.
+                if (LoopBudgetGuard.Deadline == armed)
+                    LoopBudgetGuard.End();
+            }
+
+            Renew();
+            EditorApplication.update += Renew;
         }
 
         // Up to the call ceiling but not over it, so the caller hears that the task goes on instead of a bare timeout.

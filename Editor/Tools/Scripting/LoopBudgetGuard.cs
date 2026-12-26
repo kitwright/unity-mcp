@@ -38,6 +38,8 @@ namespace KitWright.Editor.Tools.Scripting
         private static CancellationToken _cancellation;
         private static int _bodies;
 
+        internal static long Deadline => _deadlineTimestamp;
+
         internal static void Begin(TimeSpan budget, CancellationToken cancellation = default)
         {
             _budget = budget;

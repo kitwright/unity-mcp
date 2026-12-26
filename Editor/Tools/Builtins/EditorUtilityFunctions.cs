@@ -204,7 +204,9 @@ namespace KitWright.Editor.Tools.Builtins
             var placement = ScriptExecutionFunctions.SnippetPlacement.Of(file, source);
             object result;
             // Armed across the await too: a loop after the first await runs on the main thread just the same.
-            LoopBudgetGuard.Begin(ScriptExecutionFunctions.LoopBudgetFor(timeoutMs / 1000), cancellation);
+            var loopBudget = ScriptExecutionFunctions.LoopBudgetFor(timeoutMs / 1000);
+            LoopBudgetGuard.Begin(loopBudget, cancellation);
+            Task unfinished = null;
             try
             {
                 try
@@ -220,7 +222,11 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     var finished = await Task.WhenAny(task, Task.Delay(Math.Max(1000, timeoutMs)));
                     if (finished != task)
+                    {
+                        unfinished = task;
                         return Response.Error("RUN_TIMEOUT", new { timeout_ms = timeoutMs }, "The entry's task is still running detached.");
+                    }
+
                     // A faulted non-generic Task has no Result to throw from, so it would otherwise read as a success.
                     if (task.IsFaulted)
                         return RunFailed(task.Exception.GetBaseException(), placement);
@@ -232,7 +238,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                LoopBudgetGuard.End();
+                ScriptExecutionFunctions.EndLoopGuard(unfinished, loopBudget, cancellation);
             }
 
             JToken resultToken;
