@@ -53,7 +53,7 @@ namespace KitWright.Editor.Tools.Builtins
             ("File/Build Profiles", "build"),
             ("File/Build Settings", "build"),
             ("Assets/Import New Asset", null),
-            ("Assets/Import Package", "install_package"),
+            ("Assets/Import Package", null),
             ("Assets/Export Package", null),
             ("Assets/Reimport All", null),
             ("Assets/Delete", "delete_asset"),
@@ -183,11 +183,15 @@ namespace KitWright.Editor.Tools.Builtins
             if (allowModal)
                 return null;
 
+            saveWouldAsk = saveWouldAsk ?? SaveWouldAskForAFile;
             var blocking = MatchBlocking(menuPath);
+            // save_scene refuses a new path for a scene that has a file, so it stands in for Save As only before that.
+            if (blocking.Tool == "save_scene" && !saveWouldAsk())
+                blocking.Tool = null;
             // The whole path, not a prefix: 'File/Save Project' asks nothing.
             if (blocking.Path == null &&
                 string.Equals(NormalizeMenuPath(menuPath), "File/Save", StringComparison.OrdinalIgnoreCase) &&
-                (saveWouldAsk ?? SaveWouldAskForAFile)())
+                saveWouldAsk())
                 blocking = ("File/Save", "save_scene");
 
             if (blocking.Path == null)

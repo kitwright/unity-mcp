@@ -82,6 +82,19 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(MenuItemFunctions.Refusal("File/Save Project", false, _ => true, () => true));
         }
 
+        [TestCase("Assets/Import Package/Custom Package...", false, null)]
+        [TestCase("File/Save As...", false, null)]
+        [TestCase("File/Save As...", true, "save_scene")]
+        [TestCase("File/Save Scene As...", false, null)]
+        public void AModalRefusalNamesOnlyAToolThatCanDoTheJob(string menuPath, bool neverSavedScene, string tool)
+        {
+            var refusal = Newtonsoft.Json.Linq.JObject.FromObject(
+                MenuItemFunctions.Refusal(menuPath, false, _ => true, () => neverSavedScene));
+
+            Assert.AreEqual(tool, (string)refusal["data"]["tool_instead"]);
+            StringAssert.Contains("allow_modal=true", (string)refusal["hint"]);
+        }
+
         [Test]
         public void ExecuteMenuItem_RefusesAModalOpenerButHonoursTheOptOut()
         {
@@ -89,7 +102,6 @@ namespace KitWright.Editor.Tests
                 MenuItemFunctions.ExecuteMenuItem("File/Save As..."));
 
             StringAssert.Contains("MENU_ITEM_OPENS_MODAL", refused);
-            StringAssert.Contains("save_scene", refused);
 
             var ordinary = Newtonsoft.Json.JsonConvert.SerializeObject(
                 MenuItemFunctions.ExecuteMenuItem("Edit/Undo"));
