@@ -61,7 +61,7 @@ namespace KitWright.Editor.Tools.Builtins
             "Play Mode is active, so this change is discarded when it ends (saving the scene now does not keep it).";
 
         // Clearing the flag is what stops Unity raising its own save prompt. The API is internal.
-        private static readonly MethodInfo ClearSceneDirtiness = typeof(EditorSceneManager)
+        internal static readonly MethodInfo ClearSceneDirtiness = typeof(EditorSceneManager)
             .GetMethod("ClearSceneDirtiness", BindingFlags.Static | BindingFlags.NonPublic);
 
         private static string DiscardUnavailableError()

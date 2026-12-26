@@ -140,8 +140,12 @@ namespace KitWright.Editor.Tests
             {
                 PrefabUtility.SaveAsPrefabAsset(root, path);
                 Object.DestroyImmediate(root);
-                if (!wasDirty)
+                // A scene that is already dirty cannot show that a tool dirtied it.
+                if (!wasDirty || Application.isBatchMode)
+                {
                     HierarchyFunctionsTests.ClearSceneDirtiness(behind);
+                    wasDirty = false;
+                }
                 var stage = PrefabStageUtility.OpenPrefab(path);
 
                 foreach (var create in ChildCreates)
@@ -158,6 +162,9 @@ namespace KitWright.Editor.Tests
             finally
             {
                 if (root != null) Object.DestroyImmediate(root);
+                // A failed assert leaves the stage dirty, and a dirty stage stays open under every later test.
+                var left = PrefabStageUtility.GetCurrentPrefabStage();
+                if (left != null) left.ClearDirtiness();
                 StageUtility.GoToMainStage();
                 AssetDatabase.DeleteAsset(path);
             }

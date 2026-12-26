@@ -213,6 +213,9 @@ namespace KitWright.Editor.Tools.Builtins
             var normalized = (kind ?? string.Empty).ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
             var resources = BuiltinControlResources();
 
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var activeWasClean = !active.isDirty;
+
             GameObject go;
             var labelNote = string.Empty;
             switch (normalized)
@@ -242,6 +245,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrWhiteSpace(name))
                 go.name = name;
             go.transform.SetParent(parent, false);
+            // Unity's factories assemble the children in the active scene, which marks it changed though nothing stays there.
+            if (activeWasClean && go.scene != active)
+                SceneFunctions.ClearSceneDirtiness?.Invoke(null, new object[] { active });
             Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
             SetLayerRecursively(go, parent.gameObject.layer);
             var eventSystemNote = EnsureEventSystem();
