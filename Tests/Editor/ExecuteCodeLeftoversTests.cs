@@ -217,7 +217,9 @@ namespace KitWright.Editor.Tests
                 "await System.Threading.Tasks.Task.Delay(20);\nreturn 40 + 2;",
                 "public class Snippet { public static async System.Threading.Tasks.Task<int> Run() { await System.Threading.Tasks.Task.Yield(); return 42; } }",
                 "public class Snippet { public static System.Threading.Tasks.ValueTask<int> Run() => new System.Threading.Tasks.ValueTask<int>(42); }",
-                "async Task<int> F() { await Task.Yield(); return 42; }\nreturn F();"
+                "async Task<int> F() { await Task.Yield(); return 42; }\nreturn F();",
+                "return $\"{await Task.FromResult(42)}\";",
+                "var six = 6;\nreturn $@\"{six * 7:0}{await Task.FromResult(\"\")}\";"
             })
             {
                 var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);

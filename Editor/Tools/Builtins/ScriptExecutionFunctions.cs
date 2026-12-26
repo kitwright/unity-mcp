@@ -1294,7 +1294,9 @@ namespace KitWright.Editor.Tools.Builtins
             var objectAlias = directives.Any(directive => Regex.IsMatch(directive, @"^using Object\s*="))
                 ? string.Empty
                 : "using Object = UnityEngine.Object;";
-            var awaits = Regex.IsMatch(CSharpMemberEditor.Mask(code), @"\bawait\b");
+            // The mask blanks the holes of an interpolated string with its text; a false hit only makes Run async for nothing.
+            var awaits = Regex.IsMatch(CSharpMemberEditor.Mask(code), @"\bawait\b") ||
+                         Regex.IsMatch(code, @"\$@?""[^""\n]*\{[^{}""\n]*\bawait\b");
             return $@"{string.Join("\n", CompileErrorHelp.CommonNamespaces.Select(ns => $"using {ns};"))}
 {objectAlias}
 using {KitWrightScriptingNamespace};
