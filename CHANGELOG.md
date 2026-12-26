@@ -233,6 +233,10 @@ Tests, build, settings
 - The config panel no longer says to remove another project's global entry where it does not override this project. For a global-only client it says that Configure moves the entry here.
 - The in-editor updater's progress bar goes away when a proxy or sign-in page answers instead of the release list.
 - The broker builds after a package update when the package folder is read-only, as one kept in Perforce is. It failed with access denied.
+- `create_button`, `create_text`, `create_image`, `create_ui_element` and `create_game_object` mark the scene or the open prefab the new object lands in as changed. In an additive scene or in Prefab Mode they marked the active scene instead, so the new object could be lost without a save prompt.
+- Redo brings back the references `assign_material`, `assign_animator`, `add_audio_source`, `create_lod_group`, `add_constraint`, `paste_component_values` and `set_component_properties` write to a prefab instance. Undo of `create_volume` no longer leaves a profile asset that does not load, and undo of `add_constraint` takes its source back out.
+- `create_asset` refuses a path whose extension is not one Unity keeps native assets in. It overwrote a script, image, prefab or scene there, or reported success for a file it could not write. `create_material` no longer replaces a `.mat` Unity has not imported or cannot load, unless `overwrite=true`.
+- `import_asset` of a read-only file no longer leaves a read-only asset, and `patch_script` and `edit_script_members` no longer refuse a valid edit of a non-C# file with `SYNTAX_REGRESSION`.
 - Tool texts that promised too much are corrected: what `set_authoring_root` confines, that `build` ignores the flags of `set_build_settings`, how `set_graphics_settings` selects the built-in pipeline, and when `particle_control`'s `simulate` repeats itself. Hints that name a tool outside the core profile say so.
 
 ## [1.1.0] - 2026-12-08
