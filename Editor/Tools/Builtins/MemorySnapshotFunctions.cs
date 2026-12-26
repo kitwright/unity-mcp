@@ -481,6 +481,18 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        // 1.1.6 to 1.1.9 take only the path; 1.1.5 and older have no such method.
+        internal static bool TryCrawl(object service, string path, out object snapshot)
+        {
+            var load = service?.GetType().GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            snapshot = load?.Invoke(service, load.GetParameters().Length == 1 ? new object[] { path } : new object[] { path, true });
+            return load != null;
+        }
+
+        internal static string CannotCrawl(bool installed) => installed
+            ? "This com.unity.memoryprofiler version cannot query snapshots. Update it to 1.1.6 or newer: install_package (package_id 'com.unity.memoryprofiler')."
+            : "The com.unity.memoryprofiler package is not installed. Install it via the Package Manager to analyze snapshots.";
+
         private static Type ResolvePackageType(string fullName)
         {
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -548,15 +560,15 @@ namespace KitWright.Editor.Tools.Builtins
                 try
                 {
                     var serviceType = ResolvePackageType("Unity.MemoryProfiler.Editor.SnapshotDataService");
-                    if (serviceType == null)
+                    if (serviceType != null)
+                        service = Activator.CreateInstance(serviceType, nonPublic: true);
+
+                    if (!TryCrawl(service, path, out cachedSnapshot))
                     {
-                        error = "The com.unity.memoryprofiler package is not installed. Install it via the Package Manager to analyze snapshots.";
+                        error = CannotCrawl(ResolvePackageType(PackageWindowTypeName) != null);
                         return null;
                     }
 
-                    service = Activator.CreateInstance(serviceType, nonPublic: true);
-                    var loadMethod = serviceType.GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    cachedSnapshot = loadMethod?.Invoke(service, new object[] { path, true });
                     if (cachedSnapshot == null)
                     {
                         error = "The Memory Profiler package could not crawl this file (LoadWithoutLoadingToUI returned null).";
