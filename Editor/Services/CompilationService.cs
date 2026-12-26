@@ -35,6 +35,10 @@ namespace KitWright.Editor.Services
             DateTime.TryParse(SessionState.GetString(GoodCompileKey, string.Empty), CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind, out var utc) ? utc : default;
 
+        /// <summary>When the last compile began, if it failed on a line of a script: until an edit it fails on that again.
+        /// Default if it did not (a locked dll may be free the next time) and after a reload, which drops the errors.</summary>
+        internal static DateTime FailedCompileUtc { get; private set; }
+
         public bool IsCompiling => IsActuallyCompiling;
         public EditorRefreshResult LastRefreshResult { get; private set; }
 
@@ -212,6 +216,7 @@ namespace KitWright.Editor.Services
         {
             _pipelineCompilationRunning = true;
             _compiledUtc = DateTime.UtcNow;
+            FailedCompileUtc = default;
             lock (SyncRoot)
             {
                 LatestMessages.Clear();
@@ -251,8 +256,14 @@ namespace KitWright.Editor.Services
                     LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
 
                 // A player build compiles none of the Editor's assemblies.
-                if (!BuildPipeline.isBuildingPlayer && LatestMessages.All(message => message.type != CompilerMessageType.Error))
-                    SessionState.SetString(GoodCompileKey, _compiledUtc.ToString("O", CultureInfo.InvariantCulture));
+                if (!BuildPipeline.isBuildingPlayer)
+                {
+                    var errors = LatestMessages.Where(message => message.type == CompilerMessageType.Error).ToArray();
+                    if (errors.Length == 0)
+                        SessionState.SetString(GoodCompileKey, _compiledUtc.ToString("O", CultureInfo.InvariantCulture));
+                    else if (errors.Any(error => error.line > 0))
+                        FailedCompileUtc = _compiledUtc;
+                }
             }
 
             waitSource?.TrySetResult(true);

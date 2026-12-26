@@ -119,6 +119,7 @@ Connection and recovery
 - An unknown resource URI or prompt name is answered with an error; it came back as if it were the content.
 - A script saved again with the text it had (an edit undone, a branch switched and back) no longer counts as not compiled. `execute_code` and `wait_for_compilation` compiled and reloaded for it on every call, or without end when the broker sent the call in again, `request_recompile` asked to be called again, and `run_tests` refused.
 - Code in the project that writes a script on every load no longer keeps one call compiling for ever. After 3 compiles the call runs and names the script (`stale_code` for `execute_code`).
+- After a compile that failed, `get_compilation_errors` no longer calls its errors out of date before a script is edited, and `execute_code` no longer compiles them again: about 6 s per call before, 0.1 s now. `wait_for_compilation` answers in 1 s instead of 5.
 - A project's `JsonConvert.DefaultSettings` no longer changes the server's answers or how it reads tool arguments.
 - A failed tool call is logged as a warning. As an error it paused the game while the Console's Error Pause was on.
 - `get_editor_dialog` and `dismiss_editor_dialog` find the dialog of a minimised Editor, and `dismiss_editor_dialog` checks that the dialog closed.

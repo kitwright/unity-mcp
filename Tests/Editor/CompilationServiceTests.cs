@@ -77,6 +77,45 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FailedCompile_IsTheStartOfTheLastOneIfItFailedOnAScript()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var started = typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden);
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            var backup = messages.ToList();
+
+            void Compile(params (CompilerMessageType type, int line)[] found)
+            {
+                started.Invoke(null, new object[] { null });
+                Assert.AreEqual(default(DateTime), CompilationService.FailedCompileUtc, "not known while one runs");
+                messages.AddRange(found.Select(m => new CompilerMessage { message = "m", line = m.line, type = m.type }));
+                finished.Invoke(null, new object[] { null });
+            }
+
+            try
+            {
+                Compile((CompilerMessageType.Error, 0));
+                Assert.AreEqual(default(DateTime), CompilationService.FailedCompileUtc,
+                    "An error on no script (CS2012, a dll another process holds) may be gone the next time.");
+
+                var before = DateTime.UtcNow;
+                Compile((CompilerMessageType.Error, 0), (CompilerMessageType.Error, 7));
+                Assert.That(CompilationService.FailedCompileUtc, Is.InRange(before, DateTime.UtcNow));
+                Assert.AreEqual(DateTimeKind.Utc, CompilationService.FailedCompileUtc.Kind);
+
+                Compile((CompilerMessageType.Warning, 7));
+                Assert.AreEqual(default(DateTime), CompilationService.FailedCompileUtc, "a warning is no failure");
+            }
+            finally
+            {
+                Compile();
+                messages.AddRange(backup);
+                finished.Invoke(null, new object[] { null });
+            }
+        }
+
+        [Test]
         public void ResolveIsCompiling_IgnoresRawFlagWhileNoPipelineCompileIsRunning()
         {
             Assert.IsFalse(CompilationService.ResolveIsCompiling(true, false),

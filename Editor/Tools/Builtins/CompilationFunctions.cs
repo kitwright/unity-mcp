@@ -307,7 +307,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return EditorRefreshPipeline.AnnotatePendingScriptChanges(
-                EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false),
+                EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false),
                 compilationService.GetCompilationErrors(max_entries, include_warnings, cursor));
         }
 

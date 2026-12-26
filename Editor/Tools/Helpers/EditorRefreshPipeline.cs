@@ -25,7 +25,8 @@ namespace KitWright.Editor.Tools.Helpers
             bool forceUpdate = true,
             bool verifyScriptChanges = true,
             TimeSpan? startDetectionTimeout = null,
-            bool compileOverPatches = false)
+            bool compileOverPatches = false,
+            bool retryFailedCompile = true)
         {
             var result = new EditorRefreshResult
             {
@@ -41,7 +42,7 @@ namespace KitWright.Editor.Tools.Helpers
 
             if (verifyScriptChanges && !escalationBlocked)
             {
-                result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+                result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: retryFailedCompile);
 
                 // Code that writes a script on every load would have a call that comes in again after each reload compile for ever.
                 if (result.ScriptStateBefore.HasPendingScriptChanges &&
@@ -80,7 +81,11 @@ namespace KitWright.Editor.Tools.Helpers
                 return result;
             }
 
-            if (await WaitForEditorBusyAsync(startDetectionTimeout ?? DefaultStartDetectionTimeout))
+            // With nothing edited since a failed compile a refresh starts none, so only the request below can.
+            var onlyFailed = !busy && verifyScriptChanges &&
+                             !CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false).HasPendingScriptChanges;
+
+            if (!onlyFailed && await WaitForEditorBusyAsync(startDetectionTimeout ?? DefaultStartDetectionTimeout))
             {
                 result.CompilationOrImportStarted = true;
                 return result;
@@ -89,7 +94,7 @@ namespace KitWright.Editor.Tools.Helpers
             if (verifyScriptChanges)
                 result.ScriptStateAfterPrimary = CaptureScriptChangeState(scanForUnknownProjectScripts: true);
 
-            if (ShouldTryFallback(result))
+            if (!onlyFailed && ShouldTryFallback(result))
             {
                 try
                 {
@@ -161,7 +166,8 @@ namespace KitWright.Editor.Tools.Helpers
         {
             var refreshResult = await RefreshAndRequestCompilationAsync(
                 forceUpdate: false,
-                verifyScriptChanges: true);
+                verifyScriptChanges: true,
+                retryFailedCompile: false);
 
             if (refreshResult.ScriptChangesStillPending)
                 throw new EditorRefreshDidNotStartCompilationException(refreshResult);
@@ -417,19 +423,25 @@ namespace KitWright.Editor.Tools.Helpers
                    "predates them. Call request_recompile first.\n" + report;
         }
 
+        /// <param name="failedArePending">False leaves out the scripts whose compile failed and that were not edited since:
+        /// their errors are known.</param>
         internal static ScriptChangeState CaptureScriptChangeState(
-            bool scanForUnknownProjectScripts, Func<string, bool> isPending = null)
+            bool scanForUnknownProjectScripts, Func<string, bool> isPending = null, bool failedArePending = true)
         {
             try
             {
                 HookCacheInvalidation();
+
+                var compiledUtc = failedArePending || CompilationService.FailedCompileUtc == default
+                    ? CompilationService.LastGoodCompileUtc
+                    : CompilationService.FailedCompileUtc;
 
                 var projectScripts = scanForUnknownProjectScripts
                     ? EnumerateProjectScriptFiles()
                     : Enumerable.Empty<string>();
 
                 return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
-                    CaptureBeeOutputTimes(), isPending, CompilationService.LastGoodCompileUtc);
+                    CaptureBeeOutputTimes(), isPending, compiledUtc);
             }
             catch (Exception ex)
             {

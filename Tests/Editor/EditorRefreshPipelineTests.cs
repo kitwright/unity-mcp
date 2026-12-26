@@ -9,6 +9,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Services;
 using KitWright.Editor.State;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
@@ -146,7 +147,7 @@ namespace KitWright.Editor.Tests
             for (var i = 0; i < DomainReloadHandler.MaxCompilesPerCall; i++)
                 Assert.IsTrue(DomainReloadHandler.MayCompileAgain(key));
 
-            WithAScriptWrittenOnLoad(script =>
+            WithAPendingScript(script =>
             {
                 Task<EditorRefreshResult> refresh;
                 using (RequestCancellation.Enter(default, key))
@@ -155,7 +156,7 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(refresh.IsCompleted, "It asks for no compile, so there is nothing to wait for.");
                 Assert.IsFalse(refresh.Result.PrimaryRefreshInvoked, "Importing the script would start the compile just the same.");
                 Assert.IsFalse(refresh.Result.ScriptChangesStillPending);
-                StringAssert.Contains(script, refresh.Result.WrittenOnLoad);
+                StringAssert.Contains(Path.GetFileName(script), refresh.Result.WrittenOnLoad);
             });
         }
 
@@ -185,9 +186,9 @@ namespace KitWright.Editor.Tests
             Task<object> snippet = null;
             Task<string> wait = null;
             var name = string.Empty;
-            WithAScriptWrittenOnLoad(script =>
+            WithAPendingScript(script =>
             {
-                name = script;
+                name = Path.GetFileName(script);
                 using (RequestCancellation.Enter(default, key))
                 {
                     snippet = ScriptExecutionFunctions.ExecuteCode("return 40 + 2;");
@@ -203,8 +204,90 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains(name, waited);
         }
 
+        [Test]
+        public void ScriptsOfAFailedCompile_ArePendingOnlyForACallThatAsksForACompile()
+        {
+            WithAPendingScript(script => AfterAFailedCompileOf(script, () =>
+            {
+                int Pending(bool failedArePending) => EditorRefreshPipeline.CaptureScriptChangeState(
+                    scanForUnknownProjectScripts: false, failedArePending: failedArePending).OutOfDateSourceCount;
+
+                Assert.AreEqual(1, Pending(failedArePending: true));
+                Assert.AreEqual(0, Pending(failedArePending: false), "its errors are known");
+
+                File.SetLastWriteTimeUtc(script, DateTime.UtcNow.AddMinutes(1));
+                Assert.AreEqual(1, Pending(failedArePending: false), "edited since");
+            }));
+        }
+
+        [Test]
+        public async Task GetCompilationErrors_CallsThemOutOfDateOnlyAfterAnEdit()
+        {
+            Task<string> known = null;
+            Task<string> edited = null;
+            WithAPendingScript(script => AfterAFailedCompileOf(script, () =>
+            {
+                known = CompilationFunctions.GetCompilationErrors();
+                File.SetLastWriteTimeUtc(script, DateTime.UtcNow.AddMinutes(1));
+                edited = CompilationFunctions.GetCompilationErrors();
+            }));
+
+            StringAssert.StartsWith("Compilation issues (1 total):", await known);
+            StringAssert.StartsWith("Warning: 1 script file(s) on disk are newer than the last compilation", await edited);
+            StringAssert.Contains("CS0103", await edited);
+        }
+
+        [Test]
+        public void RefreshBeforeASnippet_DoesNotCompileAFailedScriptAgain()
+        {
+            if (Interop.KitWrightEngine.IsEnabled)
+                Assert.Ignore("The KitWright patch engine skips the import on purpose: it patches the saved edit itself.");
+
+            AssetDatabase.Refresh();
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                Assert.Ignore("The project itself had something to compile, so this cannot tell.");
+
+            WithAPendingScript(script => AfterAFailedCompileOf(script, () =>
+            {
+                var ready = EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(1));
+                Assert.IsTrue(ready.IsCompleted, "It asks for no compile, so there is nothing to wait for.");
+                Assert.IsNull(ready.Result);
+            }));
+        }
+
+        private static void AfterAFailedCompileOf(string script, Action body)
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var backup = messages.ToList();
+            var goodCompile = SessionState.GetString(CompilationService.GoodCompileKey, string.Empty);
+
+            void Compile(params CompilerMessage[] found)
+            {
+                typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden).Invoke(null, new object[] { null });
+                messages.AddRange(found);
+                typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden).Invoke(null, new object[] { null });
+            }
+
+            try
+            {
+                SessionState.EraseString(CompilationService.GoodCompileKey);
+                File.SetLastWriteTimeUtc(script, DateTime.UtcNow.AddMinutes(-1));
+                Compile(new CompilerMessage
+                {
+                    message = "error CS0103: The name 'Missing' does not exist", file = "Assets/Fake.cs", line = 1, type = CompilerMessageType.Error
+                });
+                body();
+            }
+            finally
+            {
+                Compile(backup.ToArray());
+                SessionState.SetString(CompilationService.GoodCompileKey, goodCompile);
+            }
+        }
+
         // Stands in for the project's assemblies, so that nothing real is written or compiled.
-        private static void WithAScriptWrittenOnLoad(Action<string> body)
+        private static void WithAPendingScript(Action<string> body)
         {
             var cache = AssemblyProjectionCache();
             var temp = CreateTempDirectory();
@@ -218,7 +301,7 @@ namespace KitWright.Editor.Tests
 
                 EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
                 cache.SetValue(null, new[] { new ScriptCompilationArtifact(output, new[] { script }) });
-                body(Path.GetFileName(script));
+                body(script);
             }
             finally
             {
