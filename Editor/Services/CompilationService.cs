@@ -53,6 +53,10 @@ namespace KitWright.Editor.Services
         internal static bool IsActuallyCompiling =>
             IsCompilingOverride ?? ResolveIsCompiling(EditorApplication.isCompiling, _pipelineCompilationRunning);
 
+        internal static bool? RawIsCompilingOverride;
+
+        private static bool RawIsCompiling => RawIsCompilingOverride ?? EditorApplication.isCompiling;
+
         internal static bool ResolveIsCompiling(bool rawIsCompiling, bool pipelineRunning) => rawIsCompiling && pipelineRunning;
 
         static CompilationService()
@@ -92,31 +96,56 @@ namespace KitWright.Editor.Services
                 if (!EditorApplication.isCompiling)
                     await WaitForCompilationToStartAsync(timeoutSeconds).ConfigureAwait(false);
             }
-            TaskCompletionSource<bool> waitSource;
-            lock (SyncRoot)
+            var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+            do
             {
-                // Raw flag on purpose: this await is timeout-bounded, so a compile queued in a fresh
-                // domain (where compilationStarted never fired) must still be waited out.
-                // Checked inside the lock so a compile that finishes between here and the lock
-                // cannot leave a fresh TCS nothing will complete.
-                // An import fires no compilationFinished, so a refresh that only imported has to
-                // answer here rather than spend the whole timeout on a source nothing completes.
-                if (!EditorApplication.isCompiling)
-                    return true;
-
-                if (_compilationFinishedTcs == null || _compilationFinishedTcs.Task.IsCompleted)
+                TaskCompletionSource<bool> waitSource;
+                lock (SyncRoot)
                 {
-                    _compilationFinishedTcs = CreateCompletionSource();
+                    // Raw flag on purpose: this await is timeout-bounded, so a compile queued in a fresh
+                    // domain (where compilationStarted never fired) must still be waited out.
+                    // Checked inside the lock so a compile that finishes between here and the lock
+                    // cannot leave a fresh TCS nothing will complete.
+                    // An import fires no compilationFinished, so a refresh that only imported has to
+                    // answer here rather than spend the whole timeout on a source nothing completes.
+                    if (!RawIsCompiling)
+                        return true;
+
+                    if (_compilationFinishedTcs == null || _compilationFinishedTcs.Task.IsCompleted)
+                    {
+                        _compilationFinishedTcs = CreateCompletionSource();
+                    }
+
+                    waitSource = _compilationFinishedTcs;
                 }
 
-                waitSource = _compilationFinishedTcs;
+                var left = deadline - DateTime.UtcNow;
+                var completedTask = await Task.WhenAny(
+                    waitSource.Task,
+                    Task.Delay(left > TimeSpan.Zero ? left : TimeSpan.Zero));
+
+                if (completedTask != waitSource.Task || !waitSource.Task.IsCompletedSuccessfully)
+                    return false;
+            }
+            while (await QueuedCompileStartsAsync());
+
+            return true;
+        }
+
+        // compilationFinished also fires with the next compile queued, the raw flag staying set until that one starts.
+        // The grace ends the wait on a flag that a held-back reload leaves set with nothing to come.
+        private static async Task<bool> QueuedCompileStartsAsync()
+        {
+            var waitUntil = DateTime.UtcNow.AddSeconds(5);
+            while (RawIsCompiling && DateTime.UtcNow < waitUntil)
+            {
+                if (_pipelineCompilationRunning)
+                    return true;
+
+                await Task.Delay(100);
             }
 
-            var completedTask = await Task.WhenAny(
-                waitSource.Task,
-                Task.Delay(TimeSpan.FromSeconds(timeoutSeconds))).ConfigureAwait(false);
-
-            return completedTask == waitSource.Task && waitSource.Task.IsCompletedSuccessfully;
+            return false;
         }
 
         // For a caller that ran the refresh itself: it saw an import or compile start, but the compile

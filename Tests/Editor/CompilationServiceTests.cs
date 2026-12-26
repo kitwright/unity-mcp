@@ -32,6 +32,7 @@ namespace KitWright.Editor.Tests
         public void ClearCompilingOverride()
         {
             CompilationService.IsCompilingOverride = null;
+            CompilationService.RawIsCompilingOverride = null;
             SessionState.SetString(CompilationService.GoodCompileKey, _goodCompile);
         }
 
@@ -112,6 +113,75 @@ namespace KitWright.Editor.Tests
                 Compile();
                 messages.AddRange(backup);
                 finished.Invoke(null, new object[] { null });
+            }
+        }
+
+        // A new .asmdef and its scripts compile twice in a row, the raw flag staying set in between.
+        [UnityTest]
+        public IEnumerator WaitForCompilation_WaitsOutTheCompileQueuedBehindTheFinishedOne()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var started = typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden);
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            var backup = messages.ToList();
+
+            IEnumerator Pause()
+            {
+                var delay = Task.Delay(400);
+                while (!delay.IsCompleted) yield return null;
+            }
+
+            try
+            {
+                CompilationService.RawIsCompilingOverride = true;
+                started.Invoke(null, new object[] { null });
+                var wait = new CompilationService().WaitForCompilationAsync(forceRefresh: false, timeoutSeconds: 30);
+                finished.Invoke(null, new object[] { null });
+                for (var pause = Pause(); pause.MoveNext();) yield return null;
+                Assert.IsFalse(wait.IsCompleted, "the first compile ended with another queued");
+
+                started.Invoke(null, new object[] { null });
+                for (var pause = Pause(); pause.MoveNext();) yield return null;
+                Assert.IsFalse(wait.IsCompleted, "the second one is running");
+
+                CompilationService.RawIsCompilingOverride = false;
+                finished.Invoke(null, new object[] { null });
+                for (var pause = Pause(); pause.MoveNext();) yield return null;
+                Assert.IsTrue(wait.IsCompleted && wait.Result);
+            }
+            finally
+            {
+                CompilationService.RawIsCompilingOverride = null;
+                messages.Clear();
+                messages.AddRange(backup);
+                finished.Invoke(null, new object[] { null });
+            }
+        }
+
+        // A reload that is held back leaves the raw flag set with no compile to come.
+        [UnityTest]
+        public IEnumerator WaitForCompilation_DoesNotWaitForEverOnAFlagLeftSet()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var messages = (List<CompilerMessage>)typeof(CompilationService).GetField("LatestMessages", hidden).GetValue(null);
+            var backup = messages.ToList();
+            var finished = typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden);
+            try
+            {
+                CompilationService.RawIsCompilingOverride = true;
+                typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden).Invoke(null, new object[] { null });
+                var wait = new CompilationService().WaitForCompilationAsync(forceRefresh: false, timeoutSeconds: 30);
+                finished.Invoke(null, new object[] { null });
+                var until = DateTime.UtcNow.AddSeconds(20);
+                while (!wait.IsCompleted && DateTime.UtcNow < until) yield return null;
+                Assert.IsTrue(wait.IsCompleted && wait.Result);
+            }
+            finally
+            {
+                CompilationService.RawIsCompilingOverride = null;
+                messages.Clear();
+                messages.AddRange(backup);
             }
         }
 
