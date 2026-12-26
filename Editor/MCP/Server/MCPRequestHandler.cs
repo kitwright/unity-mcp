@@ -319,13 +319,15 @@ namespace KitWright.Editor.MCP.Server
         {
             Directory.CreateDirectory(directory);
             var safeName = Regex.Replace(toolName ?? string.Empty, "[^A-Za-z0-9_-]", "_");
-            var path = Path.Combine(directory, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{safeName}.txt");
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
+            var path = Path.Combine(directory, $"{stamp}_{safeName}.txt");
             File.WriteAllText(path, text);
 
-            // The timestamp prefix makes name order creation order.
+            // Name order is creation order unless the clock went back, and the answer names the new file.
             foreach (var stale in Directory.GetFiles(directory, "*.txt")
+                         .Where(file => Path.GetFileName(file) != Path.GetFileName(path))
                          .OrderByDescending(file => file, StringComparer.Ordinal)
-                         .Skip(SpilledOutputsKept))
+                         .Skip(SpilledOutputsKept - 1))
             {
                 try
                 {

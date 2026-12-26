@@ -279,7 +279,7 @@ namespace KitWright.Editor.MCP.Server
                 // Unique per entry, not per millisecond: evicting an entry deletes its file, which
                 // must not be a file a newer entry points at too.
                 var path = Path.Combine(ImageDir,
-                    $"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.{ExtensionOf(dataUri)}");
+                    FormattableString.Invariant($"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.{ExtensionOf(dataUri)}"));
                 File.WriteAllBytes(path, bytes);
 
                 if (Housekeeping.Due(ref _writesSincePrune, PruneEveryWrites))

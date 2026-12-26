@@ -509,7 +509,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = System.IO.Path.Combine(Application.dataPath, "..", SnapshotDirRelative);
                 System.IO.Directory.CreateDirectory(dir);
 
-                var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
                 var fileName = string.IsNullOrEmpty(name) ? stamp : $"{name}_{stamp}";
                 fileName = string.Join("_", fileName.Split(System.IO.Path.GetInvalidFileNameChars()));
                 var path = System.IO.Path.Combine(dir, fileName + ".json");

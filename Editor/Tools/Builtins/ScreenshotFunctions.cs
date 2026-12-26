@@ -133,7 +133,7 @@ namespace KitWright.Editor.Tools.Builtins
             string candidatePath;
             if (string.IsNullOrWhiteSpace(outputPath))
             {
-                var fileName = baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
+                var fileName = baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + ".png";
                 candidatePath = Path.Combine(normalizedRoot, ScreenshotDirRelative, fileName);
             }
             else

@@ -585,6 +585,40 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SpillingNeverDeletesTheFileItJustWrote()
+        {
+            // Names that sort after today's: left by a clock set back, or by a calendar with later years.
+            Directory.CreateDirectory(_tempRoot);
+            for (var i = 0; i < 25; i++)
+                File.WriteAllText(Path.Combine(_tempRoot, $"99990101-000000-{i:000}_old.txt"), "old");
+
+            MCPRequestHandler.SpillOversizedText(
+                TextContent(new string('x', MCPRequestHandler.MaxInlineTextChars + 1)), "find_assets", _tempRoot);
+
+            var names = Directory.GetFiles(_tempRoot, "*.txt").Select(Path.GetFileName).ToArray();
+            Assert.AreEqual(MCPRequestHandler.SpilledOutputsKept, names.Length);
+            Assert.IsTrue(names.Any(name => name.EndsWith("_find_assets.txt")), "The spill just written must survive.");
+        }
+
+        [Test]
+        public void SpillNames_UseTheSameCalendarUnderAnyCulture()
+        {
+            var previous = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("ar-SA");
+            try
+            {
+                MCPRequestHandler.SpillOversizedText(
+                    TextContent(new string('x', MCPRequestHandler.MaxInlineTextChars + 1)), "find_assets", _tempRoot);
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = previous;
+            }
+
+            StringAssert.StartsWith(DateTime.Now.Year.ToString(), Path.GetFileName(Directory.GetFiles(_tempRoot, "*.txt").Single()));
+        }
+
+        [Test]
         public async Task WaitForHotReloadOutcome_CompilationAlreadyStarted_ReturnsTrueImmediately()
         {
             var result = await CompilationFunctions.WaitForHotReloadOutcomeAsync(

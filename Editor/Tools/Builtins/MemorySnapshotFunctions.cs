@@ -63,7 +63,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = ResolveStorageDirectory();
                 Directory.CreateDirectory(dir);
                 var baseName = SanitizeFileNameFragment(string.IsNullOrWhiteSpace(name) ? "mcp" : name);
-                path = Path.Combine(dir, baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".snap");
+                path = Path.Combine(dir, baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".snap");
             }
             catch (Exception ex)
             {
