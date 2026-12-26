@@ -307,17 +307,29 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false);
-            var report = compilationService.GetCompilationErrors(max_entries, include_warnings, cursor);
-            if (state.NewestChangeUtc != null && Interop.KitWrightEngine.IsEnabled)
-            {
-                var (outcomes, _) = await SettledVerdictsAsync(state, TimeSpan.FromSeconds(wait_seconds));
-                var current = outcomes == null ? null : ReportOfPatches(outcomes, EditedLately(state), report, state.NewestChangeUtc.Value);
-                if (current != null)
-                    return current;
-            }
+            if (Interop.KitWrightEngine.IsEnabled)
+                await SettledVerdictsAsync(EditsSinceLastCompile(), TimeSpan.FromSeconds(wait_seconds));
 
-            return EditorRefreshPipeline.AnnotatePendingScriptChanges(state, report);
+            return CurrentReport(compilationService, max_entries, include_warnings, cursor);
+        }
+
+        private static ScriptChangeState EditsSinceLastCompile() =>
+            EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false);
+
+        /// <summary>
+        /// The errors of the scripts as they are on disk: the last compile's, or the patch engine's when it answered for the
+        /// edits since. A note says so when neither did. Waits for nothing.
+        /// </summary>
+        internal static string CurrentReport(
+            CompilationService compilationService, int maxEntries = 50, bool includeWarnings = false, int cursor = 0)
+        {
+            var state = EditsSinceLastCompile();
+            var report = compilationService.GetCompilationErrors(maxEntries, includeWarnings, cursor);
+            var patched = state.NewestChangeUtc is DateTime edited && Interop.KitWrightEngine.IsEnabled &&
+                          Interop.KitWrightEngine.OutcomesSince(edited) != null
+                ? ReportOfPatches(VerdictsOn(state), EditedLately(state), report, edited)
+                : null;
+            return patched ?? EditorRefreshPipeline.AnnotatePendingScriptChanges(state, report);
         }
 
         /// <summary>
@@ -524,9 +536,15 @@ namespace KitWright.Editor.Tools.Builtins
                 return (null, "The patch engine gave no verdict on the script saved last, so this may have run without that edit; " +
                               "call request_recompile first to run it on the new one.");
 
-            var oldest = state.StaleAssemblies.Values.Append(since).Min();
-            return (Interop.KitWrightEngine.Current(
-                Interop.KitWrightEngine.OutcomesSince(oldest) ?? new JArray(), since, state.StaleAssemblies), null);
+            return (VerdictsOn(state), null);
+        }
+
+        private static JArray VerdictsOn(ScriptChangeState state)
+        {
+            var newest = state.NewestChangeUtc.Value;
+            var oldest = state.StaleAssemblies.Values.Append(newest).Min();
+            return Interop.KitWrightEngine.Current(
+                Interop.KitWrightEngine.OutcomesSince(oldest) ?? new JArray(), newest, state.StaleAssemblies);
         }
 
         // A file whose text did not change (a branch switched and back) stays newer than its dll with no verdict for

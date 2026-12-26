@@ -223,18 +223,37 @@ namespace KitWright.Editor.Tests
         [Test]
         public async Task GetCompilationErrors_CallsThemOutOfDateOnlyAfterAnEdit()
         {
+            string Resource() => new EditorContextBuilder(CompilationService.Instance, null).GetCompileErrorContext();
             Task<string> known = null;
             Task<string> edited = null;
+            string knownResource = null, editedResource = null;
             WithAPendingScript(script => AfterAFailedCompileOf(script, () =>
             {
                 known = CompilationFunctions.GetCompilationErrors();
+                knownResource = Resource();
                 File.SetLastWriteTimeUtc(script, DateTime.UtcNow.AddMinutes(1));
                 edited = CompilationFunctions.GetCompilationErrors();
+                editedResource = Resource();
             }));
 
+            const string outOfDate = "Warning: 1 script file(s) on disk are newer than the last compilation";
             StringAssert.StartsWith("Compilation issues (1 total):", await known);
-            StringAssert.StartsWith("Warning: 1 script file(s) on disk are newer than the last compilation", await edited);
+            StringAssert.StartsWith(outOfDate, await edited);
             StringAssert.Contains("CS0103", await edited);
+            StringAssert.DoesNotContain(outOfDate, knownResource);
+            StringAssert.Contains("CS0103", knownResource);
+            StringAssert.Contains(outOfDate, editedResource);
+            StringAssert.Contains("CS0103", editedResource);
+        }
+
+        [Test]
+        public void CompileErrorResource_DoesNotCallAnUncompiledScriptClean()
+        {
+            WithAPendingScript(script =>
+            {
+                var report = new EditorContextBuilder(CompilationService.Instance, null).GetCompileErrorContext();
+                StringAssert.StartsWith("Warning: 1 script file(s) on disk are newer than the last compilation", report);
+            });
         }
 
         [Test]

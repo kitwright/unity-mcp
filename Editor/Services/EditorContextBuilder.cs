@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Services.UnityLogs;
+using KitWright.Editor.Tools.Builtins;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -168,12 +169,9 @@ namespace KitWright.Editor.Services
             if (_compilationService.IsCompiling)
                 return "Currently compiling... Please wait.";
 
-            var compileSummary = _compilationService.GetCompilationErrors(maxEntries, false);
-            if (string.IsNullOrEmpty(compileSummary) ||
-                compileSummary.StartsWith("No compilation errors", StringComparison.OrdinalIgnoreCase))
-            {
-                return "No compilation errors detected.";
-            }
+            var compileSummary = CompilationFunctions.CurrentReport(_compilationService, maxEntries);
+            if (!compileSummary.Contains("\n- ["))
+                return compileSummary;
 
             var sb = new StringBuilder();
             sb.AppendLine("Compilation error context:");
