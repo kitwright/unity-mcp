@@ -74,7 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
-                if (!picked.enabledInHierarchy && !HasEnabledClickableAbove(picked))
+                if (RefusesClick(picked, root))
                 {
                     return ToolResultFormatter.Error("ELEMENT_DISABLED", new
                     {
@@ -242,16 +242,22 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string NameOf(VisualElement element) => string.IsNullOrEmpty(element.name) ? element.GetType().Name : element.name;
 
-        // A disabled child of a button does not stop the press from reaching the button.
-        private static bool HasEnabledClickableAbove(VisualElement element)
+        // A disabled label or icon does not stop the press from reaching the enabled row or button it lies in; a disabled
+        // control only lets it through to a button.
+        internal static bool RefusesClick(VisualElement picked, VisualElement root)
         {
-            for (var above = element.parent; above != null; above = above.parent)
+            var control = false;
+            for (var e = picked; e != null; e = e.parent)
             {
-                if (above.enabledInHierarchy && (above is UnityEngine.UIElements.Button || above is UnityEngine.UIElements.Toggle))
-                    return true;
+                if (!e.enabledInHierarchy)
+                    control |= e is UnityEngine.UIElements.Button || e.ClassListContains(BaseField<bool>.ussClassName);
+                else if (!control || e is UnityEngine.UIElements.Button || e is UnityEngine.UIElements.Toggle)
+                    return false;
+                if (e == root)
+                    break;
             }
 
-            return false;
+            return true;
         }
 
         private static void FocusPicked(VisualElement element)

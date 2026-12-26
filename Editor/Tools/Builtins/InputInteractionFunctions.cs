@@ -242,7 +242,7 @@ namespace KitWright.Editor.Tools.Builtins
             hit = true;
             var tree = picked.panel.visualTree;
             var name = EditorWindowInteractionFunctions.NameOf(picked);
-            if (!picked.enabledInHierarchy)
+            if (EditorWindowInteractionFunctions.RefusesClick(picked, tree))
             {
                 results.AppendLine($"  UI Toolkit: '{name}' in '{top.name}' is disabled, not clicked");
                 return false;

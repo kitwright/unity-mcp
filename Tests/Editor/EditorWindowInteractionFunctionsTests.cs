@@ -54,10 +54,23 @@ namespace KitWright.Editor.Tests
                 disabled.style.position = Position.Absolute;
                 disabled.style.left = 0;
                 disabled.style.top = 220;
-                disabled.style.width = 280;
+                disabled.style.width = 130;
                 disabled.style.height = 60;
                 disabled.SetEnabled(false);
                 rootVisualElement.Add(disabled);
+
+                var row = new VisualElement();
+                row.AddManipulator(new Clickable(() => Clicks++));
+                row.style.position = Position.Absolute;
+                row.style.left = 150;
+                row.style.top = 220;
+                row.style.width = 130;
+                row.style.height = 60;
+                var note = new Label("note") { name = "offNote" };
+                note.style.height = 60;
+                note.SetEnabled(false);
+                row.Add(note);
+                rootVisualElement.Add(row);
             }
         }
 
@@ -112,15 +125,19 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("IMGUI_CLICK_UNSUPPORTED", refused);
                 Assert.AreEqual(2, window.Clicks, "A refused click must not dispatch anything either.");
 
-                refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 250,
-                    image_width: Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint));
+                // An image as wide as the window in points: the coordinates are points on any display.
+                var inPoints = Mathf.RoundToInt(window.position.width);
+                refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 250, image_width: inPoints);
                 StringAssert.Contains("ELEMENT_DISABLED", refused);
                 Assert.AreEqual(2, window.Clicks, refused);
 
                 // The button under a disabled child still takes the press.
-                clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 240, 20,
-                    image_width: Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint));
+                clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 240, 20, image_width: inPoints);
                 Assert.AreEqual(3, window.Clicks, clicked);
+
+                clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 200, 250, image_width: inPoints);
+                StringAssert.Contains("on 'offNote'", clicked);
+                Assert.AreEqual(4, window.Clicks, "the row under a disabled label takes the press: " + clicked);
             }
             finally
             {
@@ -129,6 +146,35 @@ namespace KitWright.Editor.Tests
                 window.Close();
                 LogAssert.ignoreFailingMessages = false;
             }
+        }
+
+        [Test]
+        public void RefusesClick_OnlyWhereADisabledControlWouldTakeIt()
+        {
+            VisualElement In(VisualElement parent, VisualElement child, bool enabled = true)
+            {
+                child.SetEnabled(enabled);
+                parent.Add(child);
+                return child;
+            }
+
+            var root = new VisualElement();
+            var row = In(root, new VisualElement());
+
+            bool Refused(VisualElement picked) => EditorWindowInteractionFunctions.RefusesClick(picked, root);
+
+            Assert.IsFalse(Refused(row));
+            Assert.IsFalse(Refused(In(row, new Label(), enabled: false)), "a disabled label of an enabled row");
+            Assert.IsTrue(Refused(In(row, new Button(), enabled: false)), "a disabled button");
+            Assert.IsTrue(Refused(In(In(row, new Button(), enabled: false), new Label())), "the label of a disabled button");
+            Assert.IsTrue(Refused(In(row, new TextField(), enabled: false)), "a disabled field");
+            Assert.IsFalse(Refused(In(In(row, new Button()), new TextField(), enabled: false)), "a disabled field in a button");
+            Assert.IsFalse(Refused(In(In(row, new Toggle()), new Label(), enabled: false)), "a disabled label in a toggle");
+
+            var above = new VisualElement();
+            above.Add(root);
+            root.SetEnabled(false);
+            Assert.IsTrue(Refused(row), "nothing up to the window's root is enabled");
         }
 
         [Test]
