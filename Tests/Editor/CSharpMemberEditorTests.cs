@@ -406,6 +406,11 @@ public class Trap
                 CSharpMemberEditor.Reindent("void C()\n{\n#if X\n    F();\n#endif\n}", "    "));
 
         [Test]
+        public void Reindent_MovesAnIndentedDirectiveWithItsCode() =>
+            Assert.AreEqual("    void C()\n    {\n        #if X\n        F();\n        #endif\n    }",
+                CSharpMemberEditor.Reindent("void C()\n{\n    #if X\n    F();\n    #endif\n}", "    "));
+
+        [Test]
         public void AMemberUnderConditionalTypeHeadersIsOneMember()
         {
             const string source = "#if X\nclass A : B\n#else\nclass A : C\n#endif\n{\n    void M() { }\n}\n";

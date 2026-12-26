@@ -686,13 +686,16 @@ namespace KitWright.Editor.Tools.Scripting
             var source = text.Replace("\r\n", "\n").Trim('\n');
             var lines = source.Split('\n');
             var inLiteral = LinesStartingInLiteral(source);
-            // Code takes the new indent; a literal's line is part of its value and a directive keeps its column.
-            bool Moves(int n) => !inLiteral.Contains(n) && !lines[n].TrimStart().StartsWith("#", StringComparison.Ordinal);
+            int Indent(string l) => l.Length - l.TrimStart(' ', '\t').Length;
+            bool IsDirective(string l) => l.TrimStart().StartsWith("#", StringComparison.Ordinal);
 
-            var common = lines.Where((l, n) => Moves(n) && l.Trim().Length > 0)
-                .Select(l => l.Length - l.TrimStart(' ', '\t').Length)
+            var common = lines.Where((l, n) => !inLiteral.Contains(n) && !IsDirective(l) && l.Trim().Length > 0)
+                .Select(Indent)
                 .DefaultIfEmpty(0)
                 .Min();
+            // A literal's line is part of its value; a directive at the margin, or left of the code, keeps its column.
+            bool Moves(int n) => !inLiteral.Contains(n) &&
+                                 !(IsDirective(lines[n]) && (Indent(lines[n]) == 0 || Indent(lines[n]) < common));
             // A replacement written with spaces would leave a tab-indented file with both.
             var toTabs = indent.StartsWith("\t") && !lines.Where((l, n) => Moves(n)).Any(l => l.StartsWith("\t"));
 
