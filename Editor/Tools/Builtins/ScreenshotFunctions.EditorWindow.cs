@@ -129,7 +129,7 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var baseName = "window-" + SanitizeFileNameFragment(target.titleContent.text);
                 return FinishCapture(screenshot.EncodeToPNG(), save_to_file, output_path, baseName,
-                    AddCompileNote($"Image {width}x{height} of a {nativeWidth}x{nativeHeight} px window. For simulate_editor_window_click pass " +
+                    AddCompileNote($"Image {width}x{height} of a {nativeWidth}x{nativeHeight} px window. For simulate_editor_window_click (extended profile) pass " +
                                    $"x,y as read off it with image_width={width}.", ShaderUtil.anythingCompiling));
             }
             catch (Exception ex)

@@ -424,7 +424,7 @@ namespace KitWright.Editor.Tools.Builtins
 #if ENABLE_INPUT_SYSTEM
             !GameReadsNoInput() ? null : ToolResultFormatter.ErrorMessage("INPUT_NOT_READ",
                 "This project's Input System updates in FixedUpdate and Time.timeScale is 0, so the game reads no input now, " +
-                "from a real device either. Raise it with set_time_scale; simulate_mouse_click works without it.");
+                "from a real device either. Raise it with set_time_scale (extended profile); simulate_mouse_click works without it.");
 #else
             ToolResultFormatter.ErrorMessage("INPUT_SYSTEM_NOT_ACTIVE",
                 "Active Input Handling is the old Input Manager only, which simulated Input System events never reach. " +

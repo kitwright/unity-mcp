@@ -188,8 +188,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (MatchedNothing(job))
                 return Response.Error("NO_TESTS_MATCHED", job, job.Value<bool?>("hasFilters") == true
                     ? "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
-                      "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests shows them."
-                    : "There are no tests in this mode, so nothing ran. list_tests shows each mode's tests.");
+                      "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests (extended profile) shows them."
+                    : "There are no tests in this mode, so nothing ran. list_tests (extended profile) shows each mode's tests.");
 
             return Response.Success($"Test job {job.Value<string>("status")}.", job);
         }

@@ -23,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
             if (Directory.Exists(fullPath))
-                return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory shows what is in it.");
+                return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory (extended profile) shows what is in it.");
 
             if (!File.Exists(fullPath))
                 return Response.Error("FILE_NOT_FOUND", new { path });

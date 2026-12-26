@@ -378,9 +378,9 @@ namespace KitWright.Editor.Tools.Builtins
             var tagDefined = hasTag && System.Array.IndexOf(UnityEditorInternal.InternalEditorUtility.tags, tag) >= 0;
             var layerIndex = hasLayer ? LayerMask.NameToLayer(layer) : -1;
             if (hasTag && !tagDefined)
-                warnings.Add($"Tag '{tag}' is not defined; add it with set_tags_layers first.");
+                warnings.Add($"Tag '{tag}' is not defined; add it with set_tags_layers (extended profile) first.");
             if (hasLayer && layerIndex < 0)
-                warnings.Add($"Layer '{layer}' is not defined; add it with set_tags_layers first.");
+                warnings.Add($"Layer '{layer}' is not defined; add it with set_tags_layers (extended profile) first.");
 
             // A call that applied nothing is not a success; one that applied one half and could not
             // apply the other still is, with the warning saying which.
