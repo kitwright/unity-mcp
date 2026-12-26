@@ -593,5 +593,82 @@ namespace KitWright.Editor.Tests
                 AssetDatabase.DeleteAsset(folder);
             }
         }
+
+        // A reference written straight to a field is an override only once it is recorded; without that, redo drops it.
+        [Test]
+        public void AssignedReferencesOnAPrefabInstanceSurviveUndoAndRedo()
+        {
+            const string folder = "Assets/__KwOverrideRedoTests";
+            const string name = "KwOverrideRoot";
+            GameObject instance = null;
+            var donor = new GameObject("KwOverrideDonor");
+            try
+            {
+                EnsureFolder(folder);
+                var material = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                AssetDatabase.CreateAsset(material, folder + "/KwMaterial.mat");
+
+                var root = new GameObject(name, typeof(MeshRenderer), typeof(LODGroup));
+                new GameObject("KwSource").transform.SetParent(root.transform);
+#if KITWRIGHT_ANIMATION
+                root.AddComponent<Animator>();
+                root.AddComponent<UnityEngine.Animations.ParentConstraint>();
+                var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/KwController.controller");
+#endif
+#if KITWRIGHT_AUDIO
+                root.AddComponent<AudioSource>();
+                var clip = AudioClip.Create("KwClip", 80, 1, 8000, false);
+                AssetDatabase.CreateAsset(clip, folder + "/KwClip.asset");
+                var otherClip = AudioClip.Create("KwOtherClip", 80, 1, 8000, false);
+                AssetDatabase.CreateAsset(otherClip, folder + "/KwOtherClip.asset");
+#endif
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, folder + "/" + name + ".prefab");
+                UnityEngine.Object.DestroyImmediate(root);
+                instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+
+                var renderer = instance.GetComponent<MeshRenderer>();
+                UndoRedoKeeps(() => renderer.sharedMaterial == material,
+                    "assign_material", "game_object_name", name, "material_path", folder + "/KwMaterial.mat");
+
+                var lods = instance.GetComponent<LODGroup>();
+                UndoRedoKeeps(() => lods.GetLODs().SelectMany(l => l.renderers).Any(r => r == renderer),
+                    "create_lod_group", "target", name, "levels", "2");
+#if KITWRIGHT_ANIMATION
+                var animator = instance.GetComponent<Animator>();
+                UndoRedoKeeps(() => animator.runtimeAnimatorController == controller,
+                    "assign_animator", "game_object_name", name, "controller_path", folder + "/KwController.controller");
+
+                var constraint = instance.GetComponent<UnityEngine.Animations.ParentConstraint>();
+                UndoRedoKeeps(() => constraint.sourceCount == 1 && constraint.GetSource(0).sourceTransform != null,
+                    "add_constraint", "target", name, "type", "parent", "source", name + "/KwSource");
+#endif
+#if KITWRIGHT_AUDIO
+                var audio = instance.GetComponent<AudioSource>();
+                UndoRedoKeeps(() => audio.clip == clip, "add_audio_source", "target", name, "clip", folder + "/KwClip.asset");
+
+                donor.AddComponent<AudioSource>().clip = otherClip;
+                ToolCall.Ok("copy_component", "source_target", donor.name, "component_type", "AudioSource");
+                UndoRedoKeeps(() => audio.clip == otherClip, "paste_component_values", "targets", name, "component_type", "AudioSource");
+#endif
+            }
+            finally
+            {
+                if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+                UnityEngine.Object.DestroyImmediate(donor);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        private static void UndoRedoKeeps(Func<bool> applied, string tool, params string[] pairs)
+        {
+            Undo.IncrementCurrentGroup();
+            ToolCall.Ok(tool, pairs);
+            Assert.IsTrue(applied(), tool);
+            Undo.IncrementCurrentGroup();
+            Undo.PerformUndo();
+            Assert.IsFalse(applied(), tool + ": undo left it");
+            Undo.PerformRedo();
+            Assert.IsTrue(applied(), tool + ": redo lost it");
+        }
     }
 }

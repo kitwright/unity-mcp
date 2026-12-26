@@ -123,6 +123,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(renderer, $"Assign material to {go.name}");
             renderer.sharedMaterial = mat;
+            // Without this a prefab instance has no override for the reference until a save, and redo drops it.
+            PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             return $"Assigned material '{mat.name}' to '{go.name}'";
         }
 

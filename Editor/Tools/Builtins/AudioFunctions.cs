@@ -72,6 +72,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (spatial_blend.HasValue) src.spatialBlend = Mathf.Clamp01(spatial_blend.Value);
             if (min_distance.HasValue) src.minDistance = Mathf.Max(0f, min_distance.Value);
             if (max_distance.HasValue) src.maxDistance = Mathf.Max(0f, max_distance.Value);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(src);
 
             EditorUtility.SetDirty(src);
             return Response.Success($"AudioSource configured on '{go.name}'.", Describe(src));

@@ -58,6 +58,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(animator, $"Assign animator to {go.name}");
             animator.runtimeAnimatorController = controller;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
             return $"Assigned Animator Controller to '{go.name}'";
         }
 

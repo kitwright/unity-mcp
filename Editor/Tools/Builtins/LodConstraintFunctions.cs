@@ -57,6 +57,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             group.SetLODs(lods);
             group.RecalculateBounds();
+            PrefabUtility.RecordPrefabInstancePropertyModifications(group);
             EditorUtility.SetDirty(group);
 
             return Response.Success($"LODGroup with {levels} level(s) on '{go.name}'.", new
@@ -156,6 +157,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            PrefabUtility.RecordPrefabInstancePropertyModifications(component);
             EditorUtility.SetDirty(component);
             return Response.Success($"{canonical} constraint on '{go.name}'.", new
             {
