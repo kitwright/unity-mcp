@@ -35,6 +35,13 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (!IsUnderAssets(path)) return Response.Error("INVALID_PATH", new { path, hint = "path must be under Assets/" });
             path = path.Replace('\\', '/');
+            // With the extension appended it would sit beside the folder and take in everything there.
+            if (AssetDatabase.IsValidFolder(path.TrimEnd('/')))
+            {
+                path = path.TrimEnd('/');
+                return Response.Error("INVALID_PATH", new { path },
+                    $"path is a folder. Name the file: '{path}/{(string.IsNullOrEmpty(name) ? Path.GetFileName(path) : name)}.asmdef'.");
+            }
             if (!path.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase)) path += ".asmdef";
 
             string fullPath;

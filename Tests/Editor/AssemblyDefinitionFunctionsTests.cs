@@ -145,6 +145,27 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // It wrote Sub.asmdef beside the folder, which made the parent folder the assembly.
+        [TestCase("")]
+        [TestCase("/")]
+        public void CreateAssemblyDef_RefusesAFolderAndNamesTheFileInIt(string end)
+        {
+            const string parent = "Assets/__KitWrightAsmdefParent";
+            UnityEditor.AssetDatabase.CreateFolder("Assets", "__KitWrightAsmdefParent");
+            UnityEditor.AssetDatabase.CreateFolder(parent, "Sub");
+            try
+            {
+                var answer = Call("create_assembly_def", "path", parent + "/Sub" + end);
+                Assert.AreEqual("INVALID_PATH", (string)answer["code"], answer.ToString());
+                StringAssert.Contains(parent + "/Sub/Sub.asmdef", (string)answer["hint"]);
+                Assert.IsEmpty(Directory.GetFiles(parent, "*.asmdef", SearchOption.AllDirectories));
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(parent);
+            }
+        }
+
         [Test]
         public void CreateAssemblyDef_RefusesASecondAssemblyInTheFolder()
         {
