@@ -117,7 +117,7 @@ namespace KitWright.Editor.Tools.Scripting
                     var type = quoted.Count < 2 ? null : TypeWritten(source, quoted[0].Groups[1].Value);
                     return type == null || type.GetMember(quoted[1].Groups[1].Value).Length > 0
                         ? null
-                        : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value);
+                        : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value, inSnippet: false);
 
                 case "CS0246":
                 case "CS0234":
@@ -337,10 +337,10 @@ namespace KitWright.Editor.Tools.Scripting
             return namespaces.Contains("System.Linq") ? "System.Linq" : namespaces.Count == 1 ? namespaces[0] : null;
         }
 
-        private static string MembersHint(string source, string typeName, string member)
+        private static string MembersHint(string source, string typeName, string member, bool inSnippet = true)
         {
             var type = TypeWritten(source, typeName);
-            var hidden = type == null ? null : NonPublicHint(type, typeName, member);
+            var hidden = type == null ? null : NonPublicHint(type, typeName, member, inSnippet);
             if (hidden != null)
                 return hidden;
 
@@ -353,7 +353,7 @@ namespace KitWright.Editor.Tools.Scripting
         }
 
         // The compiler reads public members only, so a private one is reported as missing.
-        private static string NonPublicHint(Type type, string typeName, string member)
+        private static string NonPublicHint(Type type, string typeName, string member, bool inSnippet)
         {
             const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static |
                                         BindingFlags.DeclaredOnly;
@@ -368,6 +368,9 @@ namespace KitWright.Editor.Tools.Scripting
                     .FirstOrDefault();
                 if (found == null)
                     continue;
+
+                if (!inSnippet)
+                    return $"{typeName}.{member} is not public in the last build that compiled.";
 
                 if (found is MethodInfo)
                     return $"{typeName}.{member}() exists but is not public, and safety_checks blocks calling it by reflection. " +

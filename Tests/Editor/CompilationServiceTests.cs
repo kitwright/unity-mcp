@@ -298,6 +298,12 @@ namespace KitWright.Editor.Tests
         [TestCase(InTests, "int count = ;", "CS1525", "Invalid expression term ';'", null)]
         [TestCase(InTests, "using UnityEngine; t.position;", "CS1061", // as if renamed since the last compile that worked
             "'Transform' does not contain a definition for 'position' and no accessible extension method 'position'", null)]
+        [TestCase(InTests, "new KwHiddenMembers().secret;", "CS1061",
+            "'KwHiddenMembers' does not contain a definition for 'secret' and no accessible extension method 'secret'",
+            "KwHiddenMembers.secret is not public in the last build that compiled.")]
+        [TestCase(InTests, "new KwHiddenMembers().Reset();", "CS1061",
+            "'KwHiddenMembers' does not contain a definition for 'Reset' and no accessible extension method 'Reset'",
+            "KwHiddenMembers.Reset is not public in the last build that compiled.")]
         [TestCase(InTests, "a.b;", "CS1061", "'NoSuchTypeAnywhere' does not contain a definition for 'b' and no accessible extension method", null)]
         public void ProjectHint_SaysWhatAMissingNameNeeds(string file, string source, string code, string text, string expected)
         {
