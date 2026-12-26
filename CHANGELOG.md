@@ -116,6 +116,7 @@ Connection and recovery
 - A binary file read through `unity://asset/path/` is reported as not being text; it came back as garbled characters.
 - An unknown resource URI or prompt name is answered with an error; it came back as if it were the content.
 - A script saved again with the text it had (an edit undone, a branch switched and back) no longer counts as not compiled. `execute_code` and `wait_for_compilation` compiled and reloaded for it on every call, or without end when the broker sent the call in again, `request_recompile` asked to be called again, and `run_tests` refused.
+- Code in the project that writes a script on every load no longer keeps one call compiling for ever. After 3 compiles the call runs and names the script (`stale_code` for `execute_code`).
 
 `execute_code` and scripts
 - `execute_code` reads a returned value without printing type names, waiting on an unfinished task or giving up at the first getter that throws, and numbers keep the decimal point on every system.

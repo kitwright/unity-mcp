@@ -6,7 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services;
+using KitWright.Editor.State;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
@@ -38,7 +40,21 @@ namespace KitWright.Editor.Tools.Helpers
             var escalationBlocked = result.KnownHotReloadDetected || result.PlayModeActive || patchEngineEnabled;
 
             if (verifyScriptChanges && !escalationBlocked)
+            {
                 result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+
+                // Code that writes a script on every load would have a call that comes in again after each reload compile for ever.
+                if (result.ScriptStateBefore.HasPendingScriptChanges &&
+                    !DomainReloadHandler.MayCompileAgain(RequestCancellation.EntryCallKey))
+                {
+                    result.WrittenOnLoad =
+                        $"Scripts were newer than the compile again after each of {DomainReloadHandler.MaxCompilesPerCall} reloads, so " +
+                        "code in the project writes them on load; they were left as they are: " +
+                        string.Join(", ", result.ScriptStateBefore.OutOfDateSourceExamples) + ".";
+                    result.ScriptStateBefore = ScriptChangeState.Empty;
+                    return result;
+                }
+            }
 
             // An import mid-play can reload the domain, which wipes the runtime state the caller is
             // playing to observe - the same reason escalation is blocked above.
@@ -140,7 +156,8 @@ namespace KitWright.Editor.Tools.Helpers
             return result;
         }
 
-        public static async Task RefreshAndWaitForReadyAsync(TimeSpan timeout)
+        /// <summary>Returns <see cref="EditorRefreshResult.WrittenOnLoad"/>.</summary>
+        public static async Task<string> RefreshAndWaitForReadyAsync(TimeSpan timeout)
         {
             var refreshResult = await RefreshAndRequestCompilationAsync(
                 forceUpdate: false,
@@ -151,6 +168,8 @@ namespace KitWright.Editor.Tools.Helpers
 
             if (EditorApplication.isCompiling || EditorApplication.isUpdating || refreshResult.CompilationOrImportStarted)
                 await WaitForEditorReadyAsync(timeout);
+
+            return refreshResult.WrittenOnLoad;
         }
 
         /// <summary>
@@ -666,6 +685,8 @@ namespace KitWright.Editor.Tools.Helpers
         public bool CompilationOrImportStarted;
         public bool KnownHotReloadDetected;
         public bool PlayModeActive;
+        /// <summary>Set when the call has had its compiles and scripts are pending still: which, and why they were left.</summary>
+        public string WrittenOnLoad;
         public string PrimaryRefreshError;
         public string MenuRefreshError;
         public string ScriptCompilationRequestError;

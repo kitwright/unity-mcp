@@ -76,7 +76,9 @@ namespace KitWright.Editor.Tools.Builtins
                     return failure;
 
                 double elapsed = (DateTime.UtcNow - startTime).TotalSeconds;
-                var done = ScriptsNewerThanCompilationError() ?? $"Compilation complete ({elapsed:F1}s). No errors detected.";
+                var writtenOnLoad = force_refresh ? compilationService.LastRefreshResult?.WrittenOnLoad : null;
+                var done = (writtenOnLoad == null ? ScriptsNewerThanCompilationError() : null) ??
+                           $"Compilation complete ({elapsed:F1}s). No errors detected. {writtenOnLoad}".TrimEnd();
                 return reloaded == null ? done : AttachData(done, "reloaded_scenes", new JArray(reloaded));
             }
             catch (Exception ex)

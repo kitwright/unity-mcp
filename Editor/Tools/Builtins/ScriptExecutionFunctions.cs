@@ -87,6 +87,7 @@ namespace KitWright.Editor.Tools.Builtins
             // and never returns to the caller. The parameter doc has always promised this is
             // skipped while playing; only the check was missing.
             string[] reloaded = null;
+            string staleCode = null;
             if (!skip_refresh && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 var refusal = OpenFileSync.Sync(out reloaded);
@@ -98,7 +99,7 @@ namespace KitWright.Editor.Tools.Builtins
 
                 try
                 {
-                    await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
+                    staleCode = await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
                 }
                 catch (TimeoutException)
                 {
@@ -113,9 +114,8 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            var staleCode = !skip_refresh && Interop.KitWrightEngine.IsEnabled
-                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
-                : null;
+            if (!skip_refresh && Interop.KitWrightEngine.IsEnabled)
+                staleCode = await CompilationFunctions.WaitForPatchBeforeSnippetAsync();
             staleCode = WithCompileFailure(staleCode,
                 EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
 

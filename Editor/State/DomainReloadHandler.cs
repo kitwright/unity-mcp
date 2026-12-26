@@ -23,7 +23,9 @@ namespace KitWright.Editor.State
         private const string ResumeCountKey = "KitWright_ConsecutiveResumeCount";
         private const string LastResumeTimestampKey = "KitWright_LastResumeTimestamp";
         private const string WaitingKeyPrefix = "KitWright_WaitingCall_";
+        private const string CompilesKeyPrefix = "KitWright_CompilesOfCall_";
 
+        internal const int MaxCompilesPerCall = 3;
         private const int MaxConsecutiveResumes = 5;
         private const double ResumeCountResetSeconds = 120;
         private const double DeferredCompletionTimeoutSeconds = 15;
@@ -117,6 +119,17 @@ namespace KitWright.Editor.State
 
         public static bool IsWaiting(string callKey) =>
             callKey != null && SessionState.GetBool(WaitingKeyPrefix + callKey, false);
+
+        /// <summary>Counts one more compile asked for by a call, which the reload after it sends in again.</summary>
+        public static bool MayCompileAgain(string callKey)
+        {
+            if (callKey == null)
+                return true;
+
+            var compiles = SessionState.GetInt(CompilesKeyPrefix + callKey, 0) + 1;
+            SessionState.SetInt(CompilesKeyPrefix + callKey, compiles);
+            return compiles <= MaxCompilesPerCall;
+        }
 
         public static void StoreRecoveryInfo(string toolName, string status, string summary)
         {

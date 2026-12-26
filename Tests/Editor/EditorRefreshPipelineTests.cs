@@ -7,7 +7,12 @@ using System.Linq;
 using System.Reflection;
 using System.IO;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
+using KitWright.Editor.MCP.Server;
+using KitWright.Editor.State;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Compilation;
@@ -132,6 +137,94 @@ namespace KitWright.Editor.Tests
             TestContext.WriteLine($"{found} of {assembly.sourceFiles.Length} sources are in the pdb");
             // Not all: some edited since the compile, and older compilers leave out a file without a method.
             Assert.Greater(found, assembly.sourceFiles.Length / 2);
+        }
+
+        [Test]
+        public void RefreshAndRequestCompilation_StopsForACallThatHasHadItsCompiles()
+        {
+            var key = "kw-compiles-session|" + Guid.NewGuid().ToString("N");
+            for (var i = 0; i < DomainReloadHandler.MaxCompilesPerCall; i++)
+                Assert.IsTrue(DomainReloadHandler.MayCompileAgain(key));
+
+            WithAScriptWrittenOnLoad(script =>
+            {
+                Task<EditorRefreshResult> refresh;
+                using (RequestCancellation.Enter(default, key))
+                    refresh = EditorRefreshPipeline.RefreshAndRequestCompilationAsync(forceUpdate: false, compileOverPatches: true);
+
+                Assert.IsTrue(refresh.IsCompleted, "It asks for no compile, so there is nothing to wait for.");
+                Assert.IsFalse(refresh.Result.PrimaryRefreshInvoked, "Importing the script would start the compile just the same.");
+                Assert.IsFalse(refresh.Result.ScriptChangesStillPending);
+                StringAssert.Contains(script, refresh.Result.WrittenOnLoad);
+            });
+        }
+
+        [Test]
+        public void MayCompileAgain_CountsEachCallByItself()
+        {
+            var key = "kw-compiles-session|" + Guid.NewGuid().ToString("N");
+            for (var i = 0; i < DomainReloadHandler.MaxCompilesPerCall; i++)
+                Assert.IsTrue(DomainReloadHandler.MayCompileAgain(key));
+            Assert.IsFalse(DomainReloadHandler.MayCompileAgain(key));
+
+            Assert.IsTrue(DomainReloadHandler.MayCompileAgain(key + "0"), "another call");
+            for (var i = 0; i <= DomainReloadHandler.MaxCompilesPerCall; i++)
+                Assert.IsTrue(DomainReloadHandler.MayCompileAgain(null), "a call without a key is never sent in again as itself");
+        }
+
+        [Test]
+        public async Task CallsThatHaveHadTheirCompiles_RunAndNameTheScript()
+        {
+            if (Interop.KitWrightEngine.IsEnabled)
+                Assert.Ignore("The KitWright patch engine skips the import on purpose: it patches the saved edit itself.");
+
+            var key = "kw-compiles-session|" + Guid.NewGuid().ToString("N");
+            for (var i = 0; i < DomainReloadHandler.MaxCompilesPerCall; i++)
+                DomainReloadHandler.MayCompileAgain(key);
+
+            Task<object> snippet = null;
+            Task<string> wait = null;
+            var name = string.Empty;
+            WithAScriptWrittenOnLoad(script =>
+            {
+                name = script;
+                using (RequestCancellation.Enter(default, key))
+                {
+                    snippet = ScriptExecutionFunctions.ExecuteCode("return 40 + 2;");
+                    wait = CompilationFunctions.WaitForCompilation();
+                }
+            });
+
+            var answer = JsonConvert.SerializeObject(await snippet);
+            StringAssert.Contains("42", answer);
+            StringAssert.Contains(name, answer, "stale_code names the script this ran without");
+            var waited = await wait;
+            StringAssert.StartsWith("Compilation complete", waited);
+            StringAssert.Contains(name, waited);
+        }
+
+        // Stands in for the project's assemblies, so that nothing real is written or compiled.
+        private static void WithAScriptWrittenOnLoad(Action<string> body)
+        {
+            var cache = AssemblyProjectionCache();
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "KwWrittenOnLoad.dll");
+                var script = Path.Combine(temp, "KwWrittenOnLoad.cs");
+                File.WriteAllText(output, "compiled");
+                File.SetLastWriteTimeUtc(output, DateTime.UtcNow.AddMinutes(-5));
+                File.WriteAllText(script, "class KwWrittenOnLoad {}");
+
+                EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+                cache.SetValue(null, new[] { new ScriptCompilationArtifact(output, new[] { script }) });
+                body(Path.GetFileName(script));
+            }
+            finally
+            {
+                cache.SetValue(null, null);
+                DeleteTempDirectory(temp);
+            }
         }
 
         // What matters of a real one: the SHA-256 of a source behind its length, somewhere among other bytes.
