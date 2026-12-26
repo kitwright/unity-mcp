@@ -406,6 +406,16 @@ public class Trap
                 CSharpMemberEditor.Reindent("void C()\n{\n#if X\n    F();\n#endif\n}", "    "));
 
         [Test]
+        public void AMemberUnderConditionalTypeHeadersIsOneMember()
+        {
+            const string source = "#if X\nclass A : B\n#else\nclass A : C\n#endif\n{\n    void M() { }\n}\n";
+
+            var result = ApplyTo(source, CSharpMemberEditor.OpDelete, "M");
+
+            Assert.IsTrue(result.Success, result.Message);
+        }
+
+        [Test]
         public void Reindent_LeavesSpaceAlignmentInTextThatIndentsWithTabs()
         {
             const string own = "\tvoid C()\n\t{\n\t    + 1;\n\t}";

@@ -429,7 +429,9 @@ namespace KitWright.Editor.Tools.Scripting
                 if (mask.IndexOf(';', match.Index + match.Length, open - match.Index - match.Length) >= 0)
                     continue;
 
-                if (TryMatchPair(mask, open, '{', '}', out var close)) bodies.Add((open, close));
+                // '#if' can declare the type twice over one body.
+                if (TryMatchPair(mask, open, '{', '}', out var close) && !bodies.Contains((open, close)))
+                    bodies.Add((open, close));
             }
 
             return bodies;
