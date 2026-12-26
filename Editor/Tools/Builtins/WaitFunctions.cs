@@ -316,6 +316,10 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     missing = true;
                     error = $"'{segment}' is not a readable field or property of {owner.Name}";
+                    var holder = (current as GameObject)?.GetComponents<Component>().FirstOrDefault(c => c != null &&
+                        (c.GetType().GetProperty(segment, flags) != null || c.GetType().GetField(segment, flags) != null));
+                    if (holder != null)
+                        error += $"; a component has it: write '{holder.GetType().Name}.{segment}'";
                     return false;
                 }
 

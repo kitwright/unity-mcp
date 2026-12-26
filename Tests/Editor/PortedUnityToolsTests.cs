@@ -120,6 +120,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void WaitFor_ForAComponentsMemberOnTheTargetNamesTheComponent()
+        {
+            var go = new GameObject("KwWaitMember");
+            try
+            {
+                var answer = JObject.FromObject(WaitFunctions.WaitFor("position", "equals", "0", target: "KwWaitMember").Result).ToString();
+                StringAssert.Contains("'Transform.position'", answer);
+
+                var nowhere = JObject.FromObject(WaitFunctions.WaitFor("noSuchMember", "equals", "0", target: "KwWaitMember").Result).ToString();
+                StringAssert.DoesNotContain("a component has it", nowhere);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void WaitFor_MeetsATimesOutAndFailsOnStaticMembers()
         {
             AssertSuccess(WaitFunctions.WaitFor("UnityEngine.Application.isEditor", "equals", "true").Result);
