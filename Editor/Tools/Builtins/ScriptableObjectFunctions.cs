@@ -52,6 +52,13 @@ namespace KitWright.Editor.Tools.Builtins
             var resolved = LoadScriptableObject(ref asset_path);
             if (resolved.Error != null) return resolved.Error;
 
+            // A .uss, an .inputactions: a ScriptableObject its importer builds anew from the file.
+            if (!AssetDatabase.IsNativeAsset(resolved.Asset))
+                return Response.Error("IMPORTED_ASSET",
+                    new { asset_path, importer = AssetImporter.GetAtPath(asset_path)?.GetType().Name },
+                    "Unity builds this asset from its file, so the next import would undo the change. Edit the file itself, " +
+                    "or its import settings with set_asset_import_settings.");
+
             JObject jobj;
             try { jobj = JsonParse.Object(properties); }
             catch (Exception ex) { return Response.Error("INVALID_PROPERTIES_JSON", new { message = ex.Message }); }

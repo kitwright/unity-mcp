@@ -518,6 +518,28 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // The answer said saved, and the next import of the file took the change back.
+        [Test]
+        public void SetScriptableObjectProperties_RefusesAScriptableObjectAnImporterMakes()
+        {
+            const string path = "Assets/__kwImported.uss";
+            try
+            {
+                System.IO.File.WriteAllText(path, "Label { color: red; }");
+                AssetDatabase.ImportAsset(path);
+                Assert.IsInstanceOf<ScriptableObject>(AssetDatabase.LoadMainAssetAtPath(path));
+
+                var write = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(path, @"{""m_Name"": ""b""}"));
+                Assert.AreEqual("IMPORTED_ASSET", write.Value<string>("code"), write.ToString());
+                var read = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path, "Name"));
+                Assert.IsTrue(read.Value<bool>("success"), read.ToString());
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
         [Test]
         public void SetScriptableObjectProperties_NothingApplied_NeitherDirtiesNorSaves()
         {
