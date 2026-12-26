@@ -257,6 +257,10 @@ namespace KitWright.Editor.Tools.Builtins
         // were already broken (e.g. mid-refactor) can still be fixed with further edits.
         internal static string CheckSyntaxRegression(string path, string originalContent, string newContent)
         {
+            // Windows opens 'x.cs.' as x.cs.
+            if (!path.TrimEnd(' ', '.').EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                return null;
+
             var problem = CSharpSyntaxCheck.FindProblem(newContent);
             if (problem == null || CSharpSyntaxCheck.FindProblem(originalContent) != null)
                 return null;
