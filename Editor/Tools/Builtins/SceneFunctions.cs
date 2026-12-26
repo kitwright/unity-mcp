@@ -89,6 +89,11 @@ namespace KitWright.Editor.Tools.Builtins
         // main loop, which stalls the MCP request pump until a human clicks a button.
         internal static string UnsavedChangesError(bool discardUnsaved, bool saveFirst, bool stageOnly = false)
         {
+            // Saving is only the default here, and would write over what a git pull has just brought.
+            var changedOnDisk = saveFirst && !discardUnsaved ? OpenFileSync.Refusal(stageOnly) : null;
+            if (changedOnDisk != null)
+                return changedOnDisk;
+
             var failed = new List<string>();
             var writeFailed = false;
             var stageFileGone = false;
@@ -242,6 +247,8 @@ namespace KitWright.Editor.Tools.Builtins
                     return DiscardUnavailableError();
                 ClearSceneDirtiness.Invoke(null, new object[] { s });
             }
+            else if (s.isDirty && save_first && OpenFileSync.Changed(s.path))
+                return OpenFileSync.ChangedOnDiskError(new List<string> { s.path });
             else if (s.isDirty && (!save_first || string.IsNullOrEmpty(s.path) || !EditorSceneManager.SaveScene(s)))
                 return ToolResultFormatter.Error(save_first ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
                 {

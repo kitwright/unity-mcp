@@ -68,6 +68,26 @@ namespace KitWright.Editor.Tools.Helpers
             return stage != null && Changed(stage.assetPath) ? PrefabFunctions.DirtyStageRefusal() : null;
         }
 
+        /// <summary>The refusal when a modified scene or prefab stage has a file that changed on disk, else null.</summary>
+        internal static string Refusal(bool stageOnly = false)
+        {
+            var refusal = DirtyChangedStage();
+            if (refusal != null || stageOnly)
+                return refusal;
+
+            var dirty = ChangedScenes().FindAll(s => s.isDirty).ConvertAll(s => s.path);
+            return dirty.Count == 0 ? null : ChangedOnDiskError(dirty);
+        }
+
+        internal static string ChangedOnDiskError(List<string> scenes) =>
+            ToolResultFormatter.Error("SCENE_CHANGED_ON_DISK", new { scenes }, "Nothing was done: the file changed outside Unity and " +
+                "the open scene has unsaved changes. " + (SceneManager.sceneCount == 1
+                    ? "To keep the editor's version over the file: save_scene. To take the file's and drop the editor's changes: " +
+                      "open_scene with discard_unsaved=true."
+                    // save_scene reaches only the active scene, and open_scene would drop every scene's changes.
+                    : "For each scene listed: set_active_scene, then save_scene, keeps the editor's version over the file; close_scene " +
+                      "with discard_unsaved=true, then open_scene with additive=true, takes the file's."));
+
         /// <summary>True when a full refresh could raise the dialog.</summary>
         internal static bool Blocked() => ChangedScenes().Count > 0 || DirtyChangedStage() != null;
 
@@ -79,21 +99,11 @@ namespace KitWright.Editor.Tools.Helpers
             if (EditorApplication.isPlaying)
                 return null;
 
-            var refusal = DirtyChangedStage();
+            var refusal = Refusal();
             if (refusal != null)
                 return refusal;
 
             var changed = ChangedScenes();
-            var dirty = changed.FindAll(s => s.isDirty).ConvertAll(s => s.path);
-            if (dirty.Count > 0)
-                return ToolResultFormatter.Error("SCENE_CHANGED_ON_DISK", new { scenes = dirty },
-                    SceneManager.sceneCount == 1
-                        ? "Nothing was refreshed. To keep the editor's version over the file: save_scene. To take " +
-                          "the file's and drop the editor's changes: open_scene with discard_unsaved=true."
-                        // save_scene reaches only the active scene, and open_scene would drop every scene's changes.
-                        : "Nothing was refreshed. For each scene listed: close_scene (saves the editor's version " +
-                          "over the file; discard_unsaved=true keeps the file's), then open_scene with additive=true.");
-
             if (changed.Count == 0)
                 return null;
 

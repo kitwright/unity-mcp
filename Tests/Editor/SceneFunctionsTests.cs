@@ -53,7 +53,9 @@ namespace KitWright.Editor.Tests
 
         internal static void CloseAndDelete(string path)
         {
-            EditorSceneManager.CloseScene(SceneManager.GetSceneByPath(path), true);
+            var scene = SceneManager.GetSceneByPath(path);
+            if (scene.IsValid())
+                EditorSceneManager.CloseScene(scene, true);
             AssetDatabase.DeleteAsset(DiskFolder);
         }
 
@@ -91,7 +93,7 @@ namespace KitWright.Editor.Tests
                 var refusal = OpenFileSync.Sync(out var reloaded);
                 StringAssert.Contains("SCENE_CHANGED_ON_DISK", refusal);
                 // The test runner's scene is open too, and save_scene only reaches the active one.
-                StringAssert.Contains("close_scene", refusal);
+                StringAssert.Contains("set_active_scene", refusal);
 
                 Assert.IsNull(reloaded);
                 Assert.IsTrue(OpenFileSync.Blocked());
@@ -99,6 +101,53 @@ namespace KitWright.Editor.Tests
 
                 EditorSceneManager.SaveScene(scene);
                 Assert.IsNull(OpenFileSync.Sync(out _), "saving over the file settles it");
+            }
+            finally { CloseAndDelete(path); }
+        }
+
+        [Test]
+        public void SavingFirst_DoesNotWriteOverAFileChangedOnDisk_UntilTheSceneIsSavedOnPurpose()
+        {
+            var path = DiskFolder + "/Pulled.unity";
+            var scene = OpenFromDisk(path);
+            var active = SceneManager.GetActiveScene();
+            try
+            {
+                scene.GetRootGameObjects()[0].name = "Unsaved";
+                EditorSceneManager.MarkSceneDirty(scene);
+                WriteScene(path, "Pulled");
+
+                StringAssert.Contains("SCENE_CHANGED_ON_DISK", SceneFunctions.UnsavedChangesError(discardUnsaved: false, saveFirst: true));
+                StringAssert.Contains("SCENE_CHANGED_ON_DISK", SceneFunctions.CloseScene(path));
+                StringAssert.Contains("Pulled", File.ReadAllText(path));
+                Assert.IsTrue(scene.isLoaded && scene.isDirty);
+
+                // What the refusal says to do for the editor's version, with several scenes open.
+                SceneFunctions.SetActiveScene(path);
+                SceneFunctions.SaveScene();
+
+                StringAssert.Contains("Unsaved", File.ReadAllText(path));
+                StringAssert.StartsWith("Closed scene", SceneFunctions.CloseScene(path));
+            }
+            finally
+            {
+                SceneManager.SetActiveScene(active);
+                CloseAndDelete(path);
+            }
+        }
+
+        [Test]
+        public void CloseScene_DiscardingAModifiedSceneChangedOnDisk_KeepsTheFile()
+        {
+            var path = DiskFolder + "/Pulled.unity";
+            var scene = OpenFromDisk(path);
+            try
+            {
+                EditorSceneManager.MarkSceneDirty(scene);
+                WriteScene(path, "Pulled");
+
+                StringAssert.StartsWith("Closed scene", SceneFunctions.CloseScene(path, discard_unsaved: true));
+                StringAssert.Contains("Pulled", File.ReadAllText(path));
             }
             finally { CloseAndDelete(path); }
         }
