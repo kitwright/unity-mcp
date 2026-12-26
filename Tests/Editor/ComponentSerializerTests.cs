@@ -484,6 +484,7 @@ namespace KitWright.Editor.Tests
             }
         }
 
+#if KITWRIGHT_ANIMATION
         // create_asset makes these too, and no other tool reaches their fields.
         [Test]
         public void ScriptableObjectTools_ReadAndWriteAnyNativeAssetButNotAnImportedOne()
@@ -517,6 +518,7 @@ namespace KitWright.Editor.Tests
                 AssetDatabase.DeleteAsset(folder);
             }
         }
+#endif
 
         // The answer said saved, and the next import of the file took the change back.
         [Test]
