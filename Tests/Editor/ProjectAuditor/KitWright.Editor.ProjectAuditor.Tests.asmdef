@@ -18,7 +18,8 @@
     ],
     "autoReferenced": false,
     "defineConstraints": [
-        "KITWRIGHT_PROJECT_AUDITOR"
+        "KITWRIGHT_PROJECT_AUDITOR",
+        "UNITY_INCLUDE_TESTS"
     ],
     "versionDefines": [
         {

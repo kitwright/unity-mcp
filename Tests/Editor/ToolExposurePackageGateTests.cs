@@ -78,6 +78,16 @@ namespace KitWright.Editor.Tests
                                            && (string)d["define"] == "KITWRIGHT_PROJECT_AUDITOR"), defines.ToString());
         }
 
+        // The built-in auditor turns this assembly on in every 6000.4+ project; Unity skips a package's
+        // tests outside testables only when they carry this constraint.
+        [Test]
+        public void TheAuditorTestsStayOutOfProjectsThatDoNotTestThePackage()
+        {
+            var path = Path.Combine(Path.GetDirectoryName(ThisFile()), "ProjectAuditor", "KitWright.Editor.ProjectAuditor.Tests.asmdef");
+
+            CollectionAssert.Contains(JObject.Parse(File.ReadAllText(path))["defineConstraints"].Values<string>(), "UNITY_INCLUDE_TESTS");
+        }
+
 #if UNITY_6000_4_OR_NEWER
         // Without the rules the built-in auditor has no modules, and on 6000.4 a scan then completes empty.
         [Test]
