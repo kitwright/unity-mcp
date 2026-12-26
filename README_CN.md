@@ -87,7 +87,7 @@ openupm add com.kitwright.unity.mcp
 
 导入 Asset Store 包时会弹出 **This Unity Package has Package Manager dependencies** 对话框，请选择 **Install/Upgrade**。本包需要 `com.unity.nuget.newtonsoft-json`，跳过该提示会导致项目缺少该依赖，KitWright 的所有脚本都无法编译。
 
-如果已经点了 Skip，插件会在下一次域重载时询问是否自动安装该依赖；你也可以自己从 **Window → Package Manager → + → Add package by name** 添加：
+如果已经点了 Skip，插件会在下一次域重载时自动安装该依赖，并在 Console 中记录；如果安装失败，请自己从 **Window → Package Manager → + → Add package by name** 添加：
 
 ```
 com.unity.nuget.newtonsoft-json
@@ -95,9 +95,9 @@ com.unity.nuget.newtonsoft-json
 
 ### 2. 启动 MCP Server
 
-**菜单：Window → KitWright → MCP Window**，然后在 **Server** 页签启动服务。
+**菜单：Window → KitWright → MCP Window**，然后在 **Server** 页签点击 **Connect** 启动服务。
 
-默认从 `http://127.0.0.1:8765/` 启动。
+默认端口由项目路径推算（8765-9755，若被占用则顺延到下一个空闲端口），MCP Window 中会显示实际地址。
 
 默认传输是 **Broker Mode**。它会用 Unity 自带 Mono 启动一个很小的本地 broker，客户端仍然连接同一个 `127.0.0.1` 端口，不需要改 MCP 配置，并且能在 Unity 脚本重编译或进入 Play Mode 触发域重载时尽量保持 MCP 客户端连接。如果 broker 启动失败，服务器会自动回退到进程内 Direct HTTP；你也可以在 **Server** 页签关闭 broker 模式，始终使用 Direct HTTP。
 
@@ -117,17 +117,17 @@ com.unity.nuget.newtonsoft-json
 
 如果你希望为当前 Unity 项目配置项目级 AI 指引，可以打开 **Skills** 页签，为支持的平台安装默认的 `unity-mcp-workflow` skill。
 
-如果你更想手动编辑配置文件，再参考下面这些示例：
+如果你更想手动编辑配置文件，再参考下面这些示例。`<URL from the MCP Window>` 带有本项目的访问令牌，缺少令牌的请求会被服务器拒绝：请在 **Server** 页签展开 **Manual Configuration**，用 **Copy** 按钮复制完整配置项（LM Studio 请复制 Cursor 的配置项）。
 
 <details>
-<summary>Claude Code / Claude Desktop</summary>
+<summary>Claude Code</summary>
 
 ```json
 {
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -142,7 +142,7 @@ com.unity.nuget.newtonsoft-json
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -159,7 +159,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -175,7 +175,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
   "servers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -190,7 +190,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -206,7 +206,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -219,7 +219,7 @@ LM Studio 不在一键配置的目标列表中——它的 `mcp.json` 路径会�
 
 ```toml
 [mcp_servers.kitwright]
-url = "http://127.0.0.1:8765/"
+url = "<URL from the MCP Window>"
 ```
 
 </details>
@@ -250,7 +250,7 @@ url = "http://127.0.0.1:8765/"
 ## 开始前说明
 
 - 这是一个 **仅限 Editor** 的包，不会向最终构建产物添加运行时代码。
-- MCP Server 默认从 `http://127.0.0.1:8765/` 启动。
+- MCP Server 的默认端口由项目路径推算（8765-9755，若被占用则顺延到下一个空闲端口），MCP Window 中会显示。
 - 本地 MCP Server 配置保存在 `UserSettings/KitWrightMcpSettings.json`。
 - 插件默认使用 `core` MCP 工具暴露配置，减少 AI 客户端的工具噪音；`core` 暴露一组高频工具，覆盖 `execute_code`、运行模式控制、输入模拟、截图、性能检查、日志、编译检查、结构化对象定位与组件编辑、编辑器选中与 prefab stage 状态读写，以及 `execute_menu_item` 兜底入口。如果你需要完整工具集，可在 **Server** 页签切换到 `full`，暴露全部工具。
 - `execute_code` safety checks 和更严格的文件系统 guard 现在可在 **Settings** 页签设置默认值，默认开启；它会阻止明显破坏性片段、宽泛的 `System.IO` 写入、原始文件流、绝对路径、用户/系统目录路径和 `../` 穿越路径。它拦截的是失误，不是恶意：`safety_checks` 本身就是一个工具参数，任何能调用 `execute_code` 的客户端都可以传 `safety_checks=false`，同时跳过源码黑名单和编译后程序集 guard。它既不是沙箱，也不是安全边界 — 详见 [SECURITY.md](./SECURITY.md)。
@@ -270,7 +270,7 @@ url = "http://127.0.0.1:8765/"
 
 ## 核心特性
 
-- **内置工具** — 覆盖场景编辑、脚本、资产、运行态控制、截图、性能分析、Prompts、Resources、结构化对象定位、SerializedObject 组件编辑、编辑器状态读写、菜单项兜底以及编辑器自动化，共 57 个模块。完整清单见 [TOOLS.md](TOOLS.md)
+- **内置工具** — 覆盖场景编辑、脚本、资产、运行态控制、截图、性能分析、Prompts、Resources、结构化对象定位、SerializedObject 组件编辑、编辑器状态读写、菜单项兜底以及编辑器自动化。完整清单见 [TOOLS.md](TOOLS.md)
 - **结构化返回 + `instanceId` 链式调用** — 工具返回 `{success, message, data}` JSON 并附带稳定的 `instanceId`，agent 后续直接 `by_id` 调用，不再受重名困扰
 - **`execute_code` 的 `IKitWrightCommand` 模板** — 新模板自动 Undo（`ctx.RegisterObjectCreation` / `ctx.RegisterObjectModification` / `ctx.DestroyObject`）、结构化日志（`ctx.Log/LogWarning/LogError`），并把改动列表回传给 agent
 - **Resources 与 Prompts** — 暴露实时项目上下文、场景/选择/错误资源、资源模板，以及常见 Unity 工作流的可复用 MCP Prompt
@@ -323,7 +323,7 @@ public class CommandScript : IKitWrightCommand
 |------|-------------------------|--------------------|
 | Unity 侧架构 | Unity 包内置 HTTP MCP server | Unity bridge + Python MCP server，可本地运行或部署为带 API Key 鉴权的远程服务 |
 | 额外本地依赖 | `core` 工作流下只需要 Unity 包本身 | 官方 quick start 要求 Python 3.10+ 与 `uv` |
-| 工具面 | 细粒度工具、57 个模块，靠 `instanceId` 链式调用 | 约 50 个大粒度 `manage_*` 入口，每个工具内部再用 `action` 枚举分派（据 Coplay 工具文档，2026-10）|
+| 工具面 | 细粒度工具，靠 `instanceId` 链式调用 | 约 50 个大粒度 `manage_*` 入口，每个工具内部再用 `action` 枚举分派（据 Coplay 工具文档，2026-10）|
 | 主要交互模型 | 以 `execute_code` 为主，再配合少量高频辅助工具 | 以 `manage_*` 工具族为主；`execute_code` 位于 `scripting_ext` 工具组 |
 | 默认工具暴露 | 默认 `core` 精简工具集，可切 `full` | 通过 `manage_tools` 按会话开关工具组 |
 | 资产生成 | 不内置（可用 `execute_code` 组合外部 API）| `generate_image` / `generate_audio` / `generate_model`，接入 fal.ai、Tripo、Meshy，并支持 Sketchfab 导入 |
@@ -375,7 +375,7 @@ Unity 在 2026 年 7 月发布了 Unity CLI 与实验性的 `com.unity.pipeline`
 ## 内置工具
 
 <!-- tools-summary:start -->
-KitWright MCP for Unity 当前提供 **298 个工具函数，覆盖 36 个模块**（`core` profile 暴露其中 51 个）。
+KitWright MCP for Unity 当前提供 **298 个工具函数，覆盖 36 个模块**（`core` profile 暴露其中 64 个）。
 
 | 模块 | 工具数 | 模块 | 工具数 |
 |------|--------|------|--------|
@@ -401,7 +401,7 @@ KitWright MCP for Unity 当前提供 **298 个工具函数，覆盖 36 个模块
 > 📖 每个工具及其说明见 [TOOLS.md](TOOLS.md)。
 <!-- tools-summary:end -->
 
-> 📊 完整的 Profiler 工具参考、实现细节、已知限制和测试报告见 [PROFILER_TOOLS_CN.md](PROFILER_TOOLS_CN.md)。
+> 📊 核心 Profiler 工具、实现细节、已知限制和测试报告见 [PROFILER_TOOLS_CN.md](PROFILER_TOOLS_CN.md)；全部 Profiler 工具见 [TOOLS.md](TOOLS.md)。
 
 ## 添加自定义工具
 
@@ -433,7 +433,7 @@ MCP Server (HTTP JSON-RPC 2.0)
     └─ MCPRequestHandler (协议处理)
         └─ MCPExecutionBridge
             └─ FunctionInvoker (反射式调用)
-                └─ Tool Functions (内置工具，57 个模块)
+                └─ Tool Functions (内置工具)
 ```
 
 ```

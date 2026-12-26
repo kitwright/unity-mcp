@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
@@ -264,9 +265,9 @@ namespace KitWright.Editor.Tools.Builtins
             AssemblyReloadEvents.beforeAssemblyReload += StopRecorders;
         }
 
-        [Description("Get the runtime memory footprint of a specific asset (by project path) or scene GameObject " +
+        [Description("Get the runtime memory footprint of an asset (by project path, with sub-assets) or scene GameObject " +
                      "(by name, hierarchy path e.g. 'Canvas/Panel/Icon', or instance ID -- inactive objects included). " +
-                     "Useful for diagnosing texture/atlas memory leaks.")]
+                     "An atlas's packed pages are not counted.")]
         [ReadOnlyTool]
         public static string GetObjectMemory(
             [ToolParam("Asset path (e.g. 'Assets/Art/atlas.png'), or scene GameObject name/hierarchy path/instance ID")] string target)
@@ -278,17 +279,19 @@ namespace KitWright.Editor.Tools.Builtins
 
                 UnityEngine.Object obj = null;
 
-                if (target.StartsWith("Assets/"))
+                var isAsset = target.StartsWith("Assets/") || target.StartsWith("Packages/");
+                if (isAsset)
                 {
                     obj = AssetDatabase.LoadMainAssetAtPath(target);
                     if (obj == null)
-                        return $"No asset found at path: {target}";
+                        return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { target },
+                            $"No asset found at path: {target}. find_assets lists real paths.");
                 }
                 else
                 {
                     var go = ObjectsHelper.FindTarget(target);
                     if (go == null)
-                        return $"No GameObject found for target: {target}";
+                        return ObjectsHelper.NotFoundText("target", target);
                     obj = go;
                 }
 
@@ -298,7 +301,15 @@ namespace KitWright.Editor.Tools.Builtins
                 sb.AppendLine($"Type: {obj.GetType().Name}");
                 sb.AppendLine($"Runtime Memory: {ValueConverter.FormatBytes(size)}");
 
-                if (obj is GameObject rootGo)
+                // A model's meshes live beside its root object. A scene's objects cannot be loaded this way.
+                if (isAsset && !(obj is SceneAsset))
+                {
+                    var parts = AssetDatabase.LoadAllAssetsAtPath(target).Where(o => o != null).ToArray();
+                    if (parts.Length > 1)
+                        sb.AppendLine($"Total (incl. {parts.Length - 1} sub-asset(s)): " +
+                                      ValueConverter.FormatBytes(parts.Sum(Profiler.GetRuntimeMemorySizeLong)));
+                }
+                else if (obj is GameObject rootGo)
                 {
                     long total = size;
                     foreach (var component in rootGo.GetComponentsInChildren<Component>(true))
@@ -308,6 +319,9 @@ namespace KitWright.Editor.Tools.Builtins
                     }
                     sb.AppendLine($"Total (incl. all child components): {ValueConverter.FormatBytes(total)}");
                 }
+
+                if (obj is UnityEngine.U2D.SpriteAtlas)
+                    sb.AppendLine("Packed pages are not included: get_top_memory_objects type_name=Texture2D lists them.");
 
                 return sb.ToString();
             }
@@ -358,8 +372,9 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var type = ResolveUnityObjectType(type_name.Trim());
                 if (type == null)
-                    return $"Type not found (or not a UnityEngine.Object): {type_name}. " +
-                           "Try one of: " + string.Join(", ", GetKnownTypeNames()) + ", or 'All'.";
+                    return ToolResultFormatter.Error("TYPE_NOT_FOUND", new { type_name },
+                        $"Type not found (or not a UnityEngine.Object): {type_name}. " +
+                        "Try one of: " + string.Join(", ", GetKnownTypeNames()) + ", or 'All'.");
 
                 var objects = UnityEngine.Resources.FindObjectsOfTypeAll(type);
                 var entries = new List<(UnityEngine.Object Obj, long Size)>(objects.Length);
@@ -494,7 +509,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = System.IO.Path.Combine(Application.dataPath, "..", SnapshotDirRelative);
                 System.IO.Directory.CreateDirectory(dir);
 
-                var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
                 var fileName = string.IsNullOrEmpty(name) ? stamp : $"{name}_{stamp}";
                 fileName = string.Join("_", fileName.Split(System.IO.Path.GetInvalidFileNameChars()));
                 var path = System.IO.Path.Combine(dir, fileName + ".json");
@@ -512,7 +527,7 @@ namespace KitWright.Editor.Tools.Builtins
                     systemUsedMemory = ReadCounterOrZero("Memory", "System Used Memory"),
                 };
 
-                var json = Newtonsoft.Json.JsonConvert.SerializeObject(data, Newtonsoft.Json.Formatting.Indented);
+                var json = ServerJson.Serialize(data, Newtonsoft.Json.Formatting.Indented);
                 AtomicFile.WriteAllText(path, json);
 
                 return $"Snapshot saved: {path}\nTotal Allocated: {ValueConverter.FormatBytes(data.totalAllocated)}, Mono Used: {ValueConverter.FormatBytes(data.monoUsed)}";
@@ -562,8 +577,12 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = System.IO.Path.Combine(Application.dataPath, "..", SnapshotDirRelative);
                 var a = LoadSnapshot(dir, path_a);
                 var b = LoadSnapshot(dir, path_b);
-                if (a == null) return $"Snapshot not found: {path_a}";
-                if (b == null) return $"Snapshot not found: {path_b}";
+                if (a == null || b == null)
+                {
+                    var missing = a == null ? path_a : path_b;
+                    return ToolResultFormatter.Error("SNAPSHOT_NOT_FOUND", new { path = missing },
+                        $"Snapshot not found: {missing}. memory_list_snapshots lists the file names.");
+                }
 
                 var sb = new StringBuilder();
                 sb.AppendLine($"Comparing {a.name} -> {b.name}");
@@ -590,7 +609,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!System.IO.File.Exists(path))
                 return null;
             var json = System.IO.File.ReadAllText(path);
-            return Newtonsoft.Json.JsonConvert.DeserializeObject<MemorySnapshotData>(json);
+            return ServerJson.Deserialize<MemorySnapshotData>(json);
         }
 
         private static void AppendDelta(StringBuilder sb, string label, long before, long after)
@@ -640,12 +659,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (_fdReflectionResolved)
                 return _fdGetFrameEvents != null && _fdWindowOpen != null;
 
-            System.Type fdUtilType = null;
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                var found = asm.GetType("UnityEditorInternal.FrameDebuggerInternal.FrameDebuggerUtility");
-                if (found != null) { fdUtilType = found; break; }
-            }
+            var fdUtilType = TypeResolver.FindType("UnityEditorInternal.FrameDebuggerInternal.FrameDebuggerUtility");
             if (fdUtilType == null)
             {
                 error = "FrameDebuggerUtility type not found in this Unity version.";
@@ -657,11 +671,7 @@ namespace KitWright.Editor.Tools.Builtins
             _fdGetFrameEventInfoName = fdUtilType.GetMethod("GetFrameEventInfoName", staticPublic);
             _fdGetFrameEventObject = fdUtilType.GetMethod("GetFrameEventObject", staticPublic);
 
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                var found = asm.GetType("UnityEditor.FrameDebuggerWindow");
-                if (found != null) { _fdWindowType = found; break; }
-            }
+            _fdWindowType = TypeResolver.FindType("UnityEditor.FrameDebuggerWindow");
             if (_fdWindowType == null)
             {
                 error = "FrameDebuggerWindow type not found in this Unity version.";

@@ -139,6 +139,11 @@ namespace KitWright.Editor.MCP.Server
             var trimmed = result.TrimStart();
             if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
                 return result;
+            // Nearly every result has one, and finding it needs no parse of the data behind it.
+            var message = KitWright.Editor.Tools.Helpers.JsonParse.Member(result, "message")?.ToString();
+            if (!string.IsNullOrEmpty(message))
+                return message;
+
             try
             {
                 var root = Newtonsoft.Json.Linq.JToken.Parse(result);
@@ -274,7 +279,7 @@ namespace KitWright.Editor.MCP.Server
                 // Unique per entry, not per millisecond: evicting an entry deletes its file, which
                 // must not be a file a newer entry points at too.
                 var path = Path.Combine(ImageDir,
-                    $"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.{ExtensionOf(dataUri)}");
+                    FormattableString.Invariant($"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.{ExtensionOf(dataUri)}"));
                 File.WriteAllBytes(path, bytes);
 
                 if (Housekeeping.Due(ref _writesSincePrune, PruneEveryWrites))

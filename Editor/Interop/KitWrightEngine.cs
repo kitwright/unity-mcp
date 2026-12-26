@@ -5,9 +5,9 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
+using KitWright.HotReload.Editor;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -15,98 +15,33 @@ using UnityEngine;
 namespace KitWright.Editor.Interop
 {
     /// <summary>
-    /// Reflection-only link to the KitWright patch engine (Editor/HotReload), so the core needs no reference to it.
+    /// What the tools ask of the KitWright patch engine (Editor/HotReload).
     /// While the engine is enabled it patches saved edits itself: an asset refresh would only import the
     /// script and compile it over the patch.
     /// </summary>
     [InitializeOnLoad]
     internal static class KitWrightEngine
     {
-        internal const string EngineAssembly = "KitWright.HotReload.Editor";
-        internal const string EngineType = "KitWright.HotReload.Editor.HotReloadEngine";
-        // The engine's own switch (HotReloadEngine.OffKey); the engine reads it at domain reload.
-        internal const string OffKey = "KitWright.HotReload.Off";
+        internal const string OffKey = HotReloadEngine.OffKey;
         private const string ActivityName = "Hot Reload";
         private const string DisplayName = "KitWright patch engine";
 
         private static readonly ConcurrentQueue<(DateTime Time, string Verdict, string Text)> Pending =
             new ConcurrentQueue<(DateTime, string, string)>();
 
-        // The loaded assemblies change only with a domain reload, which resets this too.
-        private static readonly Lazy<Type> Engine = new Lazy<Type>(() =>
-            AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == EngineAssembly)?.GetType(EngineType, false));
-
-        // Test seam: the warning is logged once per domain, however often the engine is polled.
-        internal static bool FailureLogged;
-
         static KitWrightEngine()
         {
-            var evt = FindEngine()?.GetEvent("OutcomeRecorded", BindingFlags.Public | BindingFlags.Static);
-            if (evt == null)
-                return;
-
-            try
-            {
-                evt.AddEventHandler(null, new Action<string, string, string>(OnOutcome));
-                EditorApplication.update += Drain;
-            }
-            catch (Exception ex)
-            {
-                LogFailureOnce("OutcomeRecorded", ex);
-            }
+            HotReloadEngine.OutcomeRecorded += OnOutcome;
+            EditorApplication.update += Drain;
         }
 
-        public static bool IsEnabled
-        {
-            get
-            {
-                try
-                {
-                    var enabled = FindEngine()?.GetProperty("Enabled", BindingFlags.Public | BindingFlags.Static);
-                    return enabled?.GetValue(null) is true;
-                }
-                catch (Exception ex)
-                {
-                    LogFailureOnce("Enabled", ex);
-                    return false;
-                }
-            }
-        }
+        public static bool IsEnabled => HotReloadEngine.Enabled;
 
-        /// <summary>Turns the engine on or off now. Returns why it stays off (null when it runs); null too when the engine is not installed.</summary>
-        internal static string SetEnabled(bool on)
-        {
-            try
-            {
-                var method = FindEngine()?.GetMethod("SetEnabled", BindingFlags.Public | BindingFlags.Static);
-                if (method != null)
-                    return method.Invoke(null, new object[] { on }) as string;
-            }
-            catch (Exception ex)
-            {
-                LogFailureOnce("SetEnabled", ex);
-            }
+        /// <summary>Turns the engine on or off now. Returns why it stays off; null when it runs.</summary>
+        internal static string SetEnabled(bool on) => HotReloadEngine.SetEnabled(on);
 
-            // An engine without the method reads the switch at its next domain reload.
-            if (on) EditorPrefs.DeleteKey(OffKey);
-            else EditorPrefs.SetBool(OffKey, true);
-            return null;
-        }
-
-        /// <summary>The engine's own status (status, why_off, server, last_verdict...); null when the engine is not installed.</summary>
-        internal static JObject GetStatus()
-        {
-            try
-            {
-                var json = FindEngine()?.GetMethod("Status", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null) as string;
-                return json == null ? null : DescribeStatus(JObject.Parse(json));
-            }
-            catch (Exception ex)
-            {
-                LogFailureOnce("Status", ex);
-                return null;
-            }
-        }
+        /// <summary>The engine's own status (status, why_off, server, last_verdict...).</summary>
+        internal static JObject GetStatus() => DescribeStatus(JObject.Parse(HotReloadEngine.Status()));
 
         // The same keys as a SingularityGroup entry in get_code_patching_status; the engine is the one that is off or on.
         internal static JObject DescribeStatus(JObject status)
@@ -127,27 +62,73 @@ namespace KitWright.Editor.Interop
         }
 
         // Anything the engine could not put into the running code means the code and the file differ until Unity compiles.
-        internal static PatchResult Classify(IEnumerable<string> verdicts)
+        internal static PatchResult Classify(JArray outcomes, IEnumerable<string> staleAssemblies = null)
         {
-            var all = verdicts.ToList();
-            if (all.Contains("compile_error"))
+            if (outcomes.Any(o => (string)o["verdict"] == "compile_error"))
                 return PatchResult.CompileError;
-            return all.Any(v => v != "applied" && v != "no_change") ? PatchResult.NeedsRecompile : PatchResult.Patched;
+            // The server does not see every folder (a file: package, a linked one): an assembly with a pending script
+            // and no verdict is not patched, whatever the verdicts of the others say.
+            var unseen = staleAssemblies != null && staleAssemblies.Any(assembly =>
+                !outcomes.Any(o => string.Equals((string)o["assembly"], assembly, StringComparison.OrdinalIgnoreCase)));
+            return unseen || outcomes.Any(NeedsRecompile) ? PatchResult.NeedsRecompile : PatchResult.Patched;
         }
 
-        /// <summary>Every verdict the engine recorded at or after <paramref name="sinceUtc"/>, oldest first; null while none.</summary>
-        internal static JArray OutcomesSince(DateTime sinceUtc)
+        // The engine knows which partial patches only miss async calls and coroutines already running.
+        private static bool NeedsRecompile(JToken outcome)
         {
-            try
+            var verdict = (string)outcome["verdict"];
+            return verdict != "applied" && verdict != "no_change" && ((bool?)outcome["needs_recompile"] ?? true);
+        }
+
+        /// <summary>
+        /// The outcomes that describe the running code: the last one of each assembly, since a patch holds every edit
+        /// made to its assembly since Unity compiled it. An assembly still waiting for a compile counts from that
+        /// compile on, or an edit elsewhere would hide the error it was left with; any other from the newest change on.
+        /// </summary>
+        internal static JArray Current(JArray outcomes, DateTime newestChangeUtc, IReadOnlyDictionary<string, DateTime> staleAssemblies)
+        {
+            var last = new Dictionary<string, JToken>(StringComparer.OrdinalIgnoreCase);
+            var unnamed = 0;
+            foreach (var outcome in outcomes)
             {
-                return ParseOutcomes(FindEngine()?.GetMethod("OutcomesSince", BindingFlags.Public | BindingFlags.Static)
-                    ?.Invoke(null, new object[] { sinceUtc.ToString("O") }) as string);
+                var assembly = (string)outcome["assembly"] ?? string.Empty;
+                var since = staleAssemblies.TryGetValue(assembly, out var compiledAt) && compiledAt < newestChangeUtc ? compiledAt : newestChangeUtc;
+                if (CreatedAtUtc(outcome) >= since)
+                    last[assembly.Length > 0 ? assembly : "#" + unnamed++] = outcome;
             }
-            catch (Exception ex)
+
+            return new JArray(last.Values);
+        }
+
+        private static DateTime CreatedAtUtc(JToken outcome) =>
+            outcome["created_at"]?.Type == JTokenType.Date
+                ? outcome.Value<DateTime>("created_at").ToUniversalTime()
+                : DateTime.MinValue;
+
+        /// <summary>Every verdict the engine recorded at or after <paramref name="sinceUtc"/>, oldest first; null while none.</summary>
+        internal static JArray OutcomesSince(DateTime sinceUtc) =>
+            ParseOutcomes(HotReloadEngine.OutcomesSince(sinceUtc.ToString("O")));
+
+        // Undoing a patched edit gives the script the text Unity compiled, but the patch runs on until the verdict on the undo.
+        internal static bool IsPatched(string source, DateTime builtUtc) =>
+            IsEnabled && IsPatched(OutcomesSince(builtUtc), source);
+
+        internal static bool IsPatched(JArray outcomes, string source)
+        {
+            if (outcomes == null)
+                return false;
+
+            foreach (var outcome in outcomes.Reverse())
             {
-                LogFailureOnce("OutcomesSince", ex);
-                return null;
+                var verdict = (string)outcome["verdict"];
+                if (verdict != "no_change" && verdict != "applied" && verdict != "partial" && verdict != "inlined")
+                    continue;
+                if (outcome["files"] is JArray files &&
+                    files.Any(file => source.EndsWith("/" + (string)file, StringComparison.OrdinalIgnoreCase)))
+                    return verdict != "no_change";
             }
+
+            return false;
         }
 
         // The engine writes {"items":[{verdict, details[], created_at, ...}]}.
@@ -158,22 +139,20 @@ namespace KitWright.Editor.Interop
             outcomes.SelectMany(o => (o["details"] as JArray ?? new JArray()).Select(d => (string)d)).Take(20).ToList());
 
         /// <summary>False while the patch server builds baselines or compiles a batch of edits.</summary>
-        internal static bool ServerIdle()
-        {
-            try
-            {
-                return IsIdle(FindEngine()?.GetMethod("ServerState", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null) as string);
-            }
-            catch (Exception ex)
-            {
-                LogFailureOnce("ServerState", ex);
-                return true;
-            }
-        }
+        internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState());
 
-        // The server rewrites its state file in place, so a read that meets the write sees it empty.
-        internal static bool IsIdle(string serverJson) =>
-            string.IsNullOrEmpty(serverJson) || (string)JObject.Parse(serverJson)["state"] == "ready";
+        /// <summary>Whether a patch server is there to answer for an edit.</summary>
+        internal static bool ServerRuns() => !string.IsNullOrEmpty(HotReloadEngine.ServerState());
+
+        // The server rewrites its state file in place, so a read that meets the write sees it empty or cut short.
+        internal static bool IsIdle(string serverJson)
+        {
+            if (string.IsNullOrEmpty(serverJson))
+                return true;
+
+            try { return (string)JObject.Parse(serverJson)["state"] == "ready"; }
+            catch (Newtonsoft.Json.JsonException) { return false; }
+        }
 
         internal static MCPToolCallStatus StatusOf(string verdict)
         {
@@ -188,19 +167,6 @@ namespace KitWright.Editor.Interop
                 default:
                     return MCPToolCallStatus.Error;
             }
-        }
-
-        private static Type FindEngine() => Engine.Value;
-
-        internal static void LogFailureOnce(string member, Exception ex)
-        {
-            if (FailureLogged)
-                return;
-
-            FailureLogged = true;
-            var cause = ex.InnerException ?? ex;
-            Debug.LogWarning($"[KitWright MCP] Calling the KitWright patch engine's {member} failed ({cause.GetType().Name}: {cause.Message}). " +
-                             "The core and the Pro package may be out of step; this is logged once.");
         }
 
         // The engine may apply a patch from a background thread while the Editor sleeps, and the log is the main thread's.

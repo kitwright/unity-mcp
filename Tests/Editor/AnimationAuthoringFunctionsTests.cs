@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -115,8 +116,10 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AddAnimatorState_MissingClipIsAnErrorNotAStateWithNoMotion()
         {
-            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND",
-                AnimationFunctions.AddAnimatorState(ControllerPath, "Run", Folder + "/NoSuch.anim"));
+            var refused = AnimationFunctions.AddAnimatorState(ControllerPath, "Run", Folder + "/NoSuch.anim");
+            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND", refused);
+            StringAssert.Contains("find_assets", refused, "With no clip to pick, the hint must say how to find one.");
+            StringAssert.Contains("create_asset", refused, "A clip that does not exist yet has to be created.");
         }
 
         [Test]
@@ -138,6 +141,19 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("Speed", condition.parameter);
             Assert.AreEqual(AnimatorConditionMode.Greater, condition.mode);
             Assert.AreEqual(0.1f, condition.threshold, 0.0001f);
+        }
+
+        [Test]
+        public void AddAnimatorTransition_WithExitTimeWaitsForTheWholeClip()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Attack");
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Idle");
+
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "Attack", "Idle", has_exit_time: true);
+
+            var transition = FindState(StateMachine(), "Attack").transitions.Single();
+            Assert.IsTrue(transition.hasExitTime);
+            Assert.AreEqual(1f, transition.exitTime, 0.0001f);
         }
 
         // Unity drops a condition naming an unknown parameter without a word, leaving a transition that
@@ -173,8 +189,9 @@ namespace KitWright.Editor.Tests
                 "A refused call must not leave a transition on the source state.");
 
             // Malformed JSON has to behave the same way.
-            StringAssert.Contains("INVALID_CONDITIONS_JSON",
-                AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", "not json"));
+            var notJson = AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", "not json");
+            StringAssert.Contains("INVALID_CONDITIONS_JSON", notJson);
+            StringAssert.Contains("threshold", notJson, "The refusal shows the shape conditions take.");
             Assert.IsEmpty(FindState(StateMachine(), "Idle").transitions);
         }
 
@@ -186,9 +203,69 @@ namespace KitWright.Editor.Tests
         {
             AnimationFunctions.AddAnimatorState(ControllerPath, "Hit");
 
-            AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit");
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", has_exit_time: true);
 
             Assert.AreEqual("Hit", StateMachine().anyStateTransitions.Single().destinationState.name);
+        }
+
+        [Test]
+        public void AddAnimatorTransition_WithNoConditionAndNoExitTimeIsRefused_UnityWouldIgnoreIt()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "A");
+            AnimationFunctions.AddAnimatorState(ControllerPath, "B");
+            var routes = new[] { ("A", "B"), ("any", "B"), ("A", "exit") };
+
+            foreach (var (from, to) in routes)
+                foreach (var conditions in new[] { null, "", "[]" })
+                    StringAssert.Contains("INVALID_TRANSITION",
+                        AnimationFunctions.AddAnimatorTransition(ControllerPath, from, to, conditions), from + " " + to);
+
+            Assert.IsEmpty(FindState(StateMachine(), "A").transitions);
+            Assert.IsEmpty(StateMachine().anyStateTransitions);
+
+            foreach (var (from, to) in routes)
+                StringAssert.StartsWith("Added transition",
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, from, to, has_exit_time: true));
+        }
+
+        [Test]
+        public void AddAnimatorTransition_ReachesSubStateMachineStatesByTheNameTheListingGives()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "A");
+            var sub = StateMachine().AddStateMachine("Sub");
+            var deep = sub.AddState("Deep");
+            var deeper = sub.AddStateMachine("In").AddState("Deeper");
+
+            var listing = JsonConvert.SerializeObject(AnimationInspectFunctions.GetAnimatorController(ControllerPath));
+            StringAssert.Contains("Sub/In/Deeper", listing);
+
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "A", "Sub/Deep", has_exit_time: true);
+            AnimationFunctions.AddAnimatorTransition(ControllerPath, "Sub/In/Deeper", "A", has_exit_time: true);
+
+            Assert.AreSame(deep, FindState(StateMachine(), "A").transitions.Single().destinationState);
+            Assert.AreEqual("A", deeper.transitions.Single().destinationState.name);
+
+            foreach (var missing in new[] { "Nope/Deep", "Sub/Nope", "Sub/", "Deep" })
+                StringAssert.Contains("STATE_NOT_FOUND",
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, "A", missing, has_exit_time: true), missing);
+        }
+
+        [Test]
+        public void AnimationAnswers_UseADotUnderACommaCulture()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Hit");
+            string Text(object answer) => answer as string ?? JObject.FromObject(answer).ToString();
+            using (new CommaCulture())
+            {
+                StringAssert.Contains("duration=0.25", AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", has_exit_time: true));
+                StringAssert.Contains("-0.5", Text(
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", duration: -0.5f)));
+                StringAssert.Contains("\"1.5\"", Text(
+                    AnimationInspectFunctions.AddAnimatorLayer(ControllerPath, "Upper", weight: 1.5f)));
+                StringAssert.Contains("length is now 1.5s", Text(UnityCliAssetFunctions.SetAnimationCurve(
+                    ClipPath, "Transform", "m_LocalPosition.x", "[{\"time\":0,\"value\":0},{\"time\":1.5,\"value\":1}]")));
+                StringAssert.Contains("\"-0.5\"", Text(LightingFunctions.SetLightingSettings(fog_density: -0.5f)));
+            }
         }
 
         // A new clip has length 0; a curve is what makes it an animation.
@@ -221,6 +298,112 @@ namespace KitWright.Editor.Tests
             // The retry a caller would actually make has to work.
             AnimationFunctions.AddAnimatorState(ControllerPath, "Walk", ClipPath);
             Assert.AreEqual("Walk", FindState(StateMachine(), "Walk").name);
+        }
+
+        [Test]
+        public void AClipFileHoldingSeveralClips_NeedsClipName()
+        {
+            const string path = Folder + "/Idle.asset";
+            var idle = new AnimationClip { name = "Idle" };
+            AssetDatabase.CreateAsset(idle, path);
+            AssetDatabase.AddObjectToAsset(new AnimationClip { name = "Run" }, idle);
+            AssetDatabase.SaveAssetIfDirty(idle);
+            AssetDatabase.ImportAsset(path);
+
+            var refused = AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path);
+            StringAssert.Contains("AMBIGUOUS_CLIP", refused);
+            StringAssert.Contains("\"Idle\"", refused);
+            StringAssert.Contains("\"Run\"", refused);
+            Assert.IsEmpty(StateMachine().states);
+            StringAssert.Contains("AMBIGUOUS_CLIP", JsonConvert.SerializeObject(AnimationInspectFunctions.GetAnimationClip(path)));
+            StringAssert.Contains("ANIMATION_CLIP_NOT_FOUND",
+                AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path, clip_name: "Jump"));
+
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Run", path, clip_name: "Run");
+
+            Assert.AreEqual("Run", FindState(StateMachine(), "Run").motion.name);
+        }
+
+        [Test]
+        public void GetAnimationClip_CapsTheKeysItReturns()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            var keys = Enumerable.Range(0, 1500).Select(i => new Keyframe(i, i)).ToArray();
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Transform), "m_LocalPosition.x"), new AnimationCurve(keys));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Arm", typeof(Transform), "m_LocalPosition.x"), AnimationCurve.Linear(0, 0, 1, 1));
+
+            var data = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"];
+
+            Assert.AreEqual(1000, data["bindings"].Sum(b => b["keys"].Count()));
+            Assert.AreEqual(502, (int)data["omittedKeys"]);
+            Assert.IsTrue((bool)data["truncated"]);
+
+            var arm = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true, filter: "arm"))["data"];
+            Assert.AreEqual(2, arm["bindings"].Single()["keys"].Count());
+            Assert.IsFalse((bool)arm["truncated"]);
+        }
+
+        [Test]
+        public void SetAnimationCurve_TakesBackSteppedAndWeightedKeysAsGetAnimationClipShowsThem()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            var curves = new[]
+            {
+                new AnimationCurve(new Keyframe(0, 0, 0, float.PositiveInfinity), new Keyframe(1, 10, float.PositiveInfinity, 0)),
+                new AnimationCurve(new Keyframe(0, 0, 0, float.NegativeInfinity), new Keyframe(1, 10, float.NegativeInfinity, 0)),
+                new AnimationCurve(
+                    new Keyframe(0, 0, 0, 0, 0, 0.9f) { weightedMode = WeightedMode.Out },
+                    new Keyframe(1, 10, 0, 0, 0.8f, 0) { weightedMode = WeightedMode.In })
+            };
+            var bindings = new[] { "x", "y", "z" }
+                .Select(axis => EditorCurveBinding.FloatCurve(string.Empty, typeof(Transform), "m_LocalPosition." + axis)).ToArray();
+            for (var i = 0; i < 3; i++) AnimationUtility.SetEditorCurve(clip, bindings[i], curves[i]);
+
+            float[] Samples(int i)
+            {
+                var curve = AnimationUtility.GetEditorCurve(clip, bindings[i]);
+                return new[] { 0.1f, 0.25f, 0.5f, 0.75f, 0.9f }.Select(curve.Evaluate).ToArray();
+            }
+
+            var before = Enumerable.Range(0, 3).Select(Samples).ToArray();
+            var read = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"]["bindings"];
+
+            for (var i = 0; i < 3; i++)
+            {
+                var binding = read.Single(b => (string)b["property"] == bindings[i].propertyName);
+                AnimationUtility.SetEditorCurve(clip, bindings[i], null);
+
+                UnityCliAssetFunctions.SetAnimationCurve(ClipPath, "Transform", bindings[i].propertyName, binding["keys"].ToString());
+
+                Assert.That(Samples(i), Is.EqualTo(before[i]).Within(0.001f), bindings[i].propertyName);
+            }
+
+            // weightedMode alone gets the weights the curve editor gives a key, not 0.
+            UnityCliAssetFunctions.SetAnimationCurve(ClipPath, "Transform", "m_LocalPosition.x",
+                "[{\"time\":0,\"value\":0,\"outTangent\":0,\"weightedMode\":\"Out\"},{\"time\":1,\"value\":10,\"inTangent\":0,\"weightedMode\":\"In\"}]");
+            var weighted = AnimationUtility.GetEditorCurve(clip, bindings[0]);
+            Assert.AreEqual(1f / 3f, weighted.keys[0].outWeight, 0.0001f);
+            Assert.AreEqual(1f / 3f, weighted.keys[1].inWeight, 0.0001f);
+        }
+
+        [Test]
+        public void GetAnimationClip_ListsTheSpritesOfAFlipbook()
+        {
+            var texture = new Texture2D(4, 4);
+            AssetDatabase.CreateAsset(texture, Folder + "/Sheet.asset");
+            var sprite = Sprite.Create(texture, new Rect(0, 0, 4, 4), Vector2.zero);
+            sprite.name = "Frame0";
+            AssetDatabase.AddObjectToAsset(sprite, texture);
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            AnimationUtility.SetObjectReferenceCurve(clip,
+                EditorCurveBinding.PPtrCurve(string.Empty, typeof(SpriteRenderer), "m_Sprite"),
+                new[] { new ObjectReferenceKeyframe { time = 0.5f, value = sprite } });
+
+            var data = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"];
+
+            var key = data["objectReferenceBindings"].Single()["keys"].Single();
+            Assert.AreEqual("Frame0", (string)key["asset"]);
+            Assert.AreEqual(0.5f, (float)key["time"], 0.0001f);
         }
 
         [Test]

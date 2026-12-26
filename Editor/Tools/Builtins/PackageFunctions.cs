@@ -42,7 +42,7 @@ namespace KitWright.Editor.Tools.Builtins
                 await Task.Delay(250);
 
             if (!request.IsCompleted)
-                return $"The {what} is still running after 20s. Check Package Manager for status.";
+                return $"The {what} is still running after 20s. Poll package_status.";
 
             if (request.Status == StatusCode.Failure)
                 return ToolResultFormatter.Error("PACKAGE_REQUEST_FAILED",
@@ -87,11 +87,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static Request lastRequest;
         private static string lastRequestWhat;
-        internal static void Track(Request request, string what)
-        {
-            lastRequest = request;
-            lastRequestWhat = what;
-        }
 
         private static DateTime? resolveRequestedUtc;
         private static DateTime? resolveCompletedUtc;
@@ -119,8 +114,8 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success("Started resolving the packages. Poll package_status.", new { requestedUtc = resolveRequestedUtc.Value.ToString("o") });
         }
 
-        [Description("Status of the last install_package or remove_package: idle, in_progress, completed or failed, with the installed " +
-                     "package or the error. Use it when one of them answered that it was still running after 20s. A domain reload " +
+        [Description("Status of the last install_package, remove_package or package_resolve: idle, in_progress, completed, failed or " +
+                     "no_change_seen (a resolve), with the installed package or the error. Use it when one of them answered that it was still running after 20s. A domain reload " +
                      "forgets the request, and installing or removing usually causes one: then it reads idle, and list_packages " +
                      "shows whether the manifest changed.")]
         [ReadOnlyTool]
@@ -128,10 +123,18 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (lastRequest == null && lastRequestWhat == "resolve" && resolveRequestedUtc != null)
             {
-                var done = resolveCompletedUtc != null;
-                return Response.Success($"The last package request (resolve) is {(done ? "completed" : "in_progress")}.", new
+                // registeredPackages only fires when the package set changes: a resolve that changed
+                // nothing, or failed, never raises it.
+                var state = resolveCompletedUtc != null ? "completed"
+                    : DateTime.UtcNow - resolveRequestedUtc.Value < TimeSpan.FromMinutes(2) ? "in_progress"
+                    : "no_change_seen";
+                var message = state == "no_change_seen"
+                    ? "No package change seen 2 minutes after the resolve: nothing needed changing, it failed, " +
+                      "or a slow download is still running. Check get_console_logs and list_packages before polling again."
+                    : $"The last package request (resolve) is {state}.";
+                return Response.Success(message, new
                 {
-                    status = done ? "completed" : "in_progress",
+                    status = state,
                     request = "resolve",
                     requestedUtc = resolveRequestedUtc.Value.ToString("o"),
                     completedUtc = resolveCompletedUtc?.ToString("o")
@@ -190,15 +193,35 @@ namespace KitWright.Editor.Tools.Builtins
                 new { total = packages.Length, truncated = packages.Length > limit, packages = listed });
         }
 
-        [Description("List the packages the project depends on directly: the whole of Packages/manifest.json. " +
-                     "Transitive dependencies and built-in modules are not in that file.")]
+        [Description("List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under " +
+                     "Packages/). Transitive ones are not listed.")]
         [ReadOnlyTool]
         public static string ListPackages() =>
             ListManifest(System.IO.Path.Combine(ApplicationPaths.ProjectRoot, "Packages", "manifest.json"));
 
-        internal static string ListManifest(string manifestPath) =>
-            System.IO.File.Exists(manifestPath)
-                ? $"Package manifest:\n{System.IO.File.ReadAllText(manifestPath)}"
-                : ToolResultFormatter.Error("MANIFEST_NOT_FOUND", new { path = "Packages/manifest.json" });
+        internal static string ListManifest(string manifestPath)
+        {
+            if (!System.IO.File.Exists(manifestPath))
+                return ToolResultFormatter.Error("MANIFEST_NOT_FOUND", new { path = "Packages/manifest.json" });
+
+            // Unity loads these with no manifest line, and skips '.name' and 'name~' folders.
+            var embedded = System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(manifestPath))
+                .Where(d => !d.EndsWith("~") && !System.IO.Path.GetFileName(d).StartsWith(".") &&
+                            System.IO.File.Exists(System.IO.Path.Combine(d, "package.json")))
+                .Select(EmbeddedName).ToArray();
+            return $"Package manifest:\n{System.IO.File.ReadAllText(manifestPath)}" +
+                   (embedded.Length == 0 ? "" : $"\nEmbedded packages (folders under Packages/): {string.Join(", ", embedded)}");
+        }
+
+        private static string EmbeddedName(string folder)
+        {
+            try
+            {
+                var name = (string)JsonParse.Object(System.IO.File.ReadAllText(System.IO.Path.Combine(folder, "package.json")))["name"];
+                if (!string.IsNullOrEmpty(name)) return name;
+            }
+            catch (Newtonsoft.Json.JsonException) { }
+            return System.IO.Path.GetFileName(folder);
+        }
     }
 }

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -16,8 +17,8 @@ namespace KitWright.Editor.Tools.Scripting
     // 3.7, netstandard2.0). It is reached through reflection, so the package carries no Roslyn of its own and
     // never clashes with a package that does. Reusing the MetadataReference objects is what makes a warm
     // compile ~20 ms against ~580 ms for spawning csc: Roslyn keeps each reference's parsed metadata.
-    // Any error is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7 is C# 8
-    // plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
+    // An error newer syntax could cause is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7
+    // is C# 8 plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
     [InitializeOnLoad]
     internal sealed class InProcessRoslynScriptCompiler : IScriptCompiler
     {
@@ -34,16 +35,40 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly object Gate = new object();
         private static readonly Dictionary<string, object> ReferenceCache = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
-        // Roslyn 3.7 compiles these as plain attributes and drops what they do; csc honours them.
-        private static readonly string[] AttributesItIgnores = { "ModuleInitializer", "SkipLocalsInit" };
+        // Roslyn 3.7 accepts these and builds something else: it drops what the attributes do, and its preview records
+        // compare by reference and print their type name. csc builds them as the language defines them.
+        private static readonly Regex BuiltDifferently = new Regex(
+            @"\b(ModuleInitializer|SkipLocalsInit|CallerArgumentExpression|record(?=\s+(class\s+)?\p{Lu}))");
 
         private static RoslynApi _api;
         private static string _disabledReason;
+        private static string[] _defines;
         private const int MainThreadTimeoutSeconds = 15;
 
         private static volatile bool _warm;
         private static volatile bool _referencesStale;
-        private static int _warming;
+        private static Task _warmUp = Task.CompletedTask;
+
+        // What snippets are made of. Most of a first compile is Roslyn itself being jitted, and an empty class
+        // left that to the first real snippet.
+        internal const string TypicalSnippet = @"
+            var names = new List<string>();
+            foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
+            {
+                if (t == null || !t.gameObject.scene.IsValid()) continue;
+                names.Add($""{t.name} {t.position.x:F2}"");
+            }
+            for (var i = 0; i < names.Count; i++)
+                names[i] = names[i].Trim() + i;
+            var longest = names.Where(n => n.Length > 0).OrderBy(n => n).Select(n => new { n, size = n.Length }).FirstOrDefault();
+            try
+            {
+                var go = GameObject.Find(""x"");
+                if (go != null && go.TryGetComponent<Camera>(out var camera))
+                    camera.fieldOfView = Mathf.Clamp(camera.fieldOfView, 1f, 90f);
+            }
+            catch (Exception e) { Debug.LogWarning(e.Message); }
+            return new { count = names.Count, longest, scene = SceneManager.GetActiveScene().name };";
 
         internal const string CompilerName = "RoslynInProcess";
 
@@ -53,10 +78,11 @@ namespace KitWright.Editor.Tools.Scripting
 
         static InProcessRoslynScriptCompiler()
         {
-            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that
-            // used execute_code warms it in the background; one that never did loads no Roslyn at all.
+            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that used
+            // execute_code warms it in the background, alongside the rest of the reload; one that never did loads no
+            // Roslyn at all.
             if (SessionState.GetBool(UsedThisSessionKey, false))
-                EditorApplication.delayCall += WarmUp;
+                WarmUp();
 
             // A compile without a domain reload after it (deferred in Play Mode, reloads locked) rewrites DLLs
             // the cached references were read from.
@@ -71,9 +97,9 @@ namespace KitWright.Editor.Tools.Scripting
             if (_disabledReason != null)
                 return ScriptCompilationResult.Unavailable(CompilerName, _disabledReason);
 
-            var ignored = AttributesItIgnores.FirstOrDefault(a => code != null && code.Contains(a));
-            if (ignored != null)
-                return ScriptCompilationResult.HandOff(CompilerName, $"Roslyn 3.7 ignores [{ignored}]; compiling with csc.");
+            var different = BuiltDifferently.Match(CSharpMemberEditor.Mask(code ?? ""));
+            if (different.Success)
+                return ScriptCompilationResult.HandOff(CompilerName, $"Roslyn 3.7 does not fully support '{different.Value}'; compiling with csc.");
 
             if (!_warm)
             {
@@ -95,22 +121,27 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        // Paths are resolved on the main thread: EditorApplication.applicationContentsPath is main-thread only.
-        private static void WarmUp()
+        /// <summary>Done when snippets compile in-process, or when that turned out not to work.</summary>
+        internal static Task WarmUp()
         {
-            if (_warm || _disabledReason != null || Interlocked.Exchange(ref _warming, 1) == 1)
-                return;
+            if (_warm || _disabledReason != null || !_warmUp.IsCompleted)
+                return _warmUp;
 
+            // EditorApplication.applicationContentsPath, which the paths start from, is main-thread only.
             var directory = DefaultRoslynDirectory();
-            var paths = ReferencePaths();
-            Task.Run(() =>
+            var monoLibRoot = RoslynCscScriptCompiler.ResolveMonoLibRoot();
+            _defines = UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines;
+            return _warmUp = Task.Run(() =>
             {
+                Builtins.ExecuteCodeSafetyPolicy.TryFindViolation(TypicalSnippet, true, out _, out _);
+                var typical = LoopGuardInjector.Inject(
+                    Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(TypicalSnippet, "KitWrightWarmUp", false, out _));
+                var paths = RoslynCscScriptCompiler.GetReferencePaths(ScriptCompilerReferences.GetLoadedPaths(), monoLibRoot);
+                bool Compiles(string code) =>
+                    CompileLocked(code, directory, paths, load: false, CancellationToken.None).Status == ScriptCompilationStatus.Success;
+
                 lock (Gate)
-                {
-                    var result = CompileLocked("internal static class KitWrightWarmUp {}", directory, paths, load: false, CancellationToken.None);
-                    _warm = result.Status == ScriptCompilationStatus.Success;
-                }
-                Interlocked.Exchange(ref _warming, 0);
+                    _warm = Compiles(typical) || Compiles("internal static class KitWrightWarmUp {}");
             });
         }
 
@@ -178,22 +209,52 @@ namespace KitWright.Editor.Tools.Scripting
 
             if (emitted == null || errors.Count > 0)
             {
+                if (errors.Count > 0 && errors.All(error => IsConclusive(error, code)))
+                    return ScriptCompilationResult.CompilationFailed(CompilerName, errors, "In-process Roslyn reported compilation errors.");
+
                 var first = errors.FirstOrDefault();
                 return ScriptCompilationResult.HandOff(CompilerName,
-                    $"{errors.Count} error(s) in-process, retrying with csc" + (first == null ? "." : $" (first: {first.code} {first.text})."));
+                    $"{errors.Count} error(s) in-process, retrying with csc" + (first == null ? "." : $" (first: {first.code} {first.text})."),
+                    errors);
             }
 
             return ScriptCompilationResult.Success(CompilerName, load ? Assembly.Load(emitted) : null, warnings);
         }
 
-        internal static string DefaultRoslynDirectory() =>
-            Path.Combine(EditorApplication.applicationContentsPath, "MonoBleedingEdge", "lib", "mono", "4.5");
+        internal static string DefaultRoslynDirectory() => RoslynDirectoryIn(RoslynCscScriptCompiler.GetUnityToolRoots());
+
+        // Some Editors keep MonoBleedingEdge under Resources/Scripting; looked for only at the top, every
+        // snippet there went to the slower csc process.
+        internal static string RoslynDirectoryIn(IEnumerable<string> toolRoots)
+        {
+            var candidates = toolRoots.Select(root => Path.Combine(root, "MonoBleedingEdge", "lib", "mono", "4.5")).ToList();
+            return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
+        }
 
         internal struct Diagnostic
         {
             public string Severity;
             public ScriptCompilationError Error;
         }
+
+        // Wrong names, members, overloads and conversions: what 3.7 rejects here, csc rejects with the same code, so
+        // spawning it only made the caller wait. Syntax, inference, definite assignment and lambdas changed in later
+        // C# versions; those codes stay off this list.
+        private static readonly HashSet<string> ConclusiveErrors = new HashSet<string>
+        {
+            "CS0019", "CS0029", "CS0103", "CS0104", "CS0117", "CS0118", "CS0119", "CS0120", "CS0122", "CS0126", "CS0127",
+            "CS0128", "CS0144", "CS0161", "CS0176", "CS0234", "CS0246", "CS0266", "CS0305", "CS0308", "CS0535", "CS0619",
+            "CS0738", "CS1061", "CS1501", "CS1503", "CS1729", "CS1739", "CS1929", "CS1955", "CS4032", "CS4033", "CS7036"
+        };
+
+        // Operands a newer compiler converts where 3.7 cannot, whatever the error code.
+        private static readonly string[] NewerConversions = { "method group", "lambda expression", "anonymous method", "InterpolatedStringHandler" };
+
+        internal static bool IsConclusive(ScriptCompilationError error, string code) =>
+            ConclusiveErrors.Contains(error.code) &&
+            !NewerConversions.Any(operand => error.text.Contains(operand)) &&
+            // C# 11 lets an attribute name its method's parameters.
+            !(error.code == "CS0103" && code.Contains("nameof("));
 
         private sealed class RoslynApi
         {
@@ -203,6 +264,7 @@ namespace KitWright.Editor.Tools.Scripting
             private Type _referenceListType;
             private Type _syntaxTreeType;
             private object _compilationOptions;
+            private object _emitOptions;
             private MethodInfo _create;
 
             public static RoslynApi Load(string directory)
@@ -232,7 +294,8 @@ namespace KitWright.Editor.Tools.Scripting
                                  m.GetParameters()[1].ParameterType == parseOptionsType);
                 // Preview matches csc's -langversion:preview, so the C# 9 that Roslyn 3.7 knows compiles here.
                 api._parseOptions = Invoke(parseOptionsType.GetConstructors().Single(c => c.GetParameters().Length == 4), null,
-                    ("languageVersion", Enum.Parse(csharp.GetType("Microsoft.CodeAnalysis.CSharp.LanguageVersion", true), "Preview")));
+                    ("languageVersion", Enum.Parse(csharp.GetType("Microsoft.CodeAnalysis.CSharp.LanguageVersion", true), "Preview")),
+                    ("preprocessorSymbols", _defines));
 
                 var referenceType = core.GetType("Microsoft.CodeAnalysis.MetadataReference", true);
                 api._createReference = referenceType.GetMethods().Single(m => m.Name == "CreateFromFile");
@@ -243,6 +306,13 @@ namespace KitWright.Editor.Tools.Scripting
                 api._compilationOptions = Invoke(
                     optionsType.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First(), null,
                     ("outputKind", Enum.Parse(core.GetType("Microsoft.CodeAnalysis.OutputKind", true), "DynamicallyLinkedLibrary")));
+                var emitType = core.GetType("Microsoft.CodeAnalysis.Emit.EmitOptions", true);
+                var plain = Invoke(emitType.GetConstructors().Where(c => c.GetParameters().All(p => p.HasDefaultValue))
+                    .OrderByDescending(c => c.GetParameters().Length).First(), null);
+                api._emitOptions = emitType.GetMethod("WithDebugInformationFormat").Invoke(plain, new[]
+                {
+                    Enum.Parse(core.GetType("Microsoft.CodeAnalysis.Emit.DebugInformationFormat", true), "Embedded")
+                });
                 api._create = csharp.GetType("Microsoft.CodeAnalysis.CSharp.CSharpCompilation", true).GetMethods()
                     .Single(m => m.Name == "Create" && m.GetParameters().Length == 4);
                 return api;
@@ -254,7 +324,9 @@ namespace KitWright.Editor.Tools.Scripting
 
             public byte[] Compile(string code, IList references, CancellationToken cancellation, out List<Diagnostic> diagnostics)
             {
-                var tree = Invoke(_parse, null, ("text", code), ("options", _parseOptions), ("cancellationToken", cancellation));
+                // A path and an encoding are what debug information needs; a runtime stack then names the line.
+                var tree = Invoke(_parse, null, ("text", code), ("options", _parseOptions), ("path", "snippet"),
+                    ("encoding", System.Text.Encoding.UTF8), ("cancellationToken", cancellation));
                 var trees = Array.CreateInstance(_syntaxTreeType, 1);
                 trees.SetValue(tree, 0);
                 var compilation = Invoke(_create, null,
@@ -267,7 +339,8 @@ namespace KitWright.Editor.Tools.Scripting
 
                 using (var peStream = new MemoryStream())
                 {
-                    var result = Invoke(emit, compilation, ("peStream", peStream), ("cancellationToken", cancellation));
+                    var result = Invoke(emit, compilation, ("peStream", peStream), ("options", _emitOptions),
+                        ("cancellationToken", cancellation));
                     diagnostics = ReadDiagnostics((IEnumerable)result.GetType().GetProperty("Diagnostics").GetValue(result));
                     return (bool)result.GetType().GetProperty("Success").GetValue(result) ? peStream.ToArray() : null;
                 }

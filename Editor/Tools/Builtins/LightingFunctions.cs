@@ -4,9 +4,7 @@ using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -70,7 +68,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (float.IsNaN(fog_density) || float.IsInfinity(fog_density) || (fog_density < 0f && fog_density != -1f))
                 return Response.Error("INVALID_PARAM",
-                    new { param = "fog_density", provided = fog_density.ToString(), expected = "a finite number >= 0, or -1 to leave unchanged" });
+                    new { param = "fog_density", provided = fog_density.ToString(System.Globalization.CultureInfo.InvariantCulture), expected = "a finite number >= 0, or -1 to leave unchanged" });
 
             if (!parsedAmbientMode.HasValue && !parsedAmbientLight.HasValue && !fog.HasValue &&
                 !parsedFogColor.HasValue && fog_density < 0f)
@@ -79,6 +77,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             // Apply only after every provided value has passed validation, so an invalid later
             // parameter cannot leave RenderSettings partially modified.
+            Undo.RecordObjects(Resources.FindObjectsOfTypeAll<RenderSettings>(), "Set Lighting Settings");
             if (parsedAmbientMode.HasValue)
             {
                 RenderSettings.ambientMode = parsedAmbientMode.Value;
@@ -102,14 +101,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (fog_density >= 0f)
             {
                 RenderSettings.fogDensity = fog_density;
-                applied.Add($"fogDensity={fog_density}");
+                applied.Add(FormattableString.Invariant($"fogDensity={fog_density}"));
             }
-
-            // RenderSettings has no discrete Undo target (it is scene-global state); mark the scene dirty so
-            // the change persists on save.
-            var scene = SceneManager.GetActiveScene();
-            if (scene.IsValid() && !EditorApplication.isPlaying)
-                EditorSceneManager.MarkSceneDirty(scene);
 
             var notes = EffectNotes(parsedAmbientLight.HasValue, RenderSettings.ambientMode, fog_density >= 0f, RenderSettings.fogMode,
                 parsedFogColor.HasValue, RenderSettings.fog);
@@ -136,7 +129,7 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Applied lighting changes: {applied}. " + (playing ? SceneFunctions.DiscardedWithPlayMode : "Save the scene to persist.");
         }
 
-        [Description("Start an asynchronous lightmap bake of the current scene. Low value for a 2D project. " +
+        [Description("Start an asynchronous lightmap bake of the current scene. " +
                      "Fails if a bake is already running; poll get_lighting_settings (is_running) to track progress.")]
         public static object BakeLightmaps()
         {
@@ -209,49 +202,11 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static bool TryParseColor(string value, out Color color, out string error)
         {
-            color = Color.black;
-            error = null;
-
-            if (string.IsNullOrEmpty(value))
-            {
-                error = "empty value";
-                return false;
-            }
-
-            value = value.Trim();
-            if (value.StartsWith("#"))
-            {
-                if (ColorUtility.TryParseHtmlString(value, out color))
-                    return true;
-                error = "invalid hex color";
-                return false;
-            }
-
-            var cleaned = value.Trim('(', ')', ' ');
-            var parts = cleaned.Split(',');
-            if (parts.Length < 3 || parts.Length > 4)
-            {
-                error = $"expected 'r,g,b' or 'r,g,b,a' or '#hex', got {parts.Length} component(s)";
-                return false;
-            }
-
-            if (!ValueConverter.TryFiniteFloat(parts[0], out var r) ||
-                !ValueConverter.TryFiniteFloat(parts[1], out var g) ||
-                !ValueConverter.TryFiniteFloat(parts[2], out var b))
-            {
-                error = "non-numeric or non-finite r/g/b component";
-                return false;
-            }
-
-            float a = 1f;
-            if (parts.Length >= 4 && !ValueConverter.TryFiniteFloat(parts[3], out a))
-            {
-                error = "non-numeric or non-finite alpha component";
-                return false;
-            }
-
-            color = new Color(r, g, b, a);
-            return true;
+            var parsed = ValueConverter.TryParseColor(value, Color.black, out color, out error);
+            // ValueConverter takes a blank for "keep the fallback", which here would set black.
+            if (!string.IsNullOrWhiteSpace(value)) return parsed;
+            error = "empty value";
+            return false;
         }
     }
 }

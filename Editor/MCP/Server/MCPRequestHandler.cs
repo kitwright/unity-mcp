@@ -42,6 +42,8 @@ namespace KitWright.Editor.MCP.Server
         // ~100 KB), and a refused result is a failed call. 64K chars is ~16K tokens, which leaves
         // the rest of the response room under the default cap.
         internal const int MaxInlineTextChars = 64 * 1024;
+        // Claude Code saves a long successful result to a file, but keeps only both ends of an error past about 11k.
+        internal const int MaxInlineErrorChars = 10 * 1024;
         internal const int SpillPreviewChars = 4 * 1024;
         internal const int SpilledOutputsKept = 20;
         private const string SpillDirRelative = "Library/KitWrightMcp/Outputs";
@@ -122,7 +124,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}\n{ex.StackTrace}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}\n{ex.StackTrace}");
                 return CreateErrorResponse(request?.Id, -32603, $"Internal error: {ex.Message}");
             }
         }
@@ -172,7 +174,8 @@ namespace KitWright.Editor.MCP.Server
                     ["resources"] = new Dictionary<string, object>(),
                     ["prompts"] = new Dictionary<string, object>(),
                     ["logging"] = new Dictionary<string, object>()
-                }
+                },
+                ["instructions"] = _toolExporter.BuildInstructions()
             };
 
             PluginDebugLogger.Log("[KitWright MCP Server] Initialized successfully");
@@ -205,51 +208,74 @@ namespace KitWright.Editor.MCP.Server
                 if (!request.Params.TryGetValue("name", out var nameObj) || !(nameObj is string toolName))
                     return CreateErrorResponse(request.Id, -32602, "Invalid params: 'name' is required");
 
-                var arguments = request.Params.ContainsKey("arguments") && request.Params["arguments"] is Dictionary<string, object> args
-                    ? args
-                    : new Dictionary<string, object>();
+                // Running on defaults what was sent in the wrong shape can do what the caller ruled out (save: false).
+                request.Params.TryGetValue("arguments", out var raw);
+                if (raw != null && !(raw is Dictionary<string, object>) && !"".Equals(raw) &&
+                    !(raw is System.Collections.ICollection empty && empty.Count == 0))
+                    return CreateErrorResponse(request.Id, -32602, "Invalid params: 'arguments' must be an object");
+
+                var arguments = raw as Dictionary<string, object> ?? new Dictionary<string, object>();
 
                 PluginDebugLogger.Log($"[KitWright MCP Server] Calling tool: {toolName}");
-                var result = await _executionBridge.ExecuteToolAsync(toolName, arguments, ct);
+                var result = await _executionBridge.ExecuteToolAsync(
+                    toolName, arguments, ct, RequestCancellation.CallKey(request.SessionId, request.Id));
 
-                var content = BuildContentFromResult(result);
-                var spilled = SpillOversizedText(content, toolName, _spillDirectory);
-                var callResult = new Dictionary<string, object>
-                {
-                    ["content"] = content
-                };
-                if (TryParseEnvelope(result, out var envelope, out var isError))
-                {
-                    // Version strings are ISO dates, so ordinal compare is a revision compare.
-                    // structuredContent is the same payload again, so a spilled result drops it.
-                    if (!spilled && string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0)
-                        callResult["structuredContent"] = envelope;
-                    if (isError)
-                        callResult["isError"] = true;
-                }
+                // Version strings are ISO dates, so ordinal compare is a revision compare.
+                var structured = string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0;
 
                 return new MCPResponse
                 {
                     Id = request.Id,
-                    Result = callResult
+                    Result = BuildCallResult(result, structured, toolName, _spillDirectory)
                 };
+            }
+            // The service answers a cancelled or timed out call itself; a queued one ending here is not an error.
+            catch (OperationCanceledException)
+            {
+                return CreateErrorResponse(request.Id, -32800, MCPServerService.CancelledMessage);
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error executing tool: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error executing tool: {ex.Message}");
                 return CreateErrorResponse(request.Id, -32603, $"Tool execution failed: {ex.Message}");
             }
         }
 
+        internal static Dictionary<string, object> BuildCallResult(string result, bool structured, string toolName, string spillDirectory)
+        {
+            var content = BuildContentFromResult(result);
+            var limit = result?.Length > MaxInlineErrorChars && ToolResultFormatter.IsError(result)
+                ? MaxInlineErrorChars
+                : MaxInlineTextChars;
+            var spilled = SpillOversizedText(content, toolName, spillDirectory, limit);
+            var callResult = new Dictionary<string, object> { ["content"] = content };
+
+            // structuredContent is the same payload again, so a spilled result drops it. So does one
+            // with an image block: Codex shows the model structuredContent alone when it is there.
+            if (structured && !spilled && content.Count == 1 && TryParseEnvelope(result, out var envelope, out var isError))
+            {
+                callResult["structuredContent"] = envelope;
+                if (isError)
+                    callResult["isError"] = true;
+            }
+            else if (ToolResultFormatter.IsError(result))
+            {
+                callResult["isError"] = true;
+            }
+
+            return callResult;
+        }
+
         // Only text spills: an image block is sized by the capture tools and is not read as tokens.
-        internal static bool SpillOversizedText(List<Dictionary<string, object>> content, string toolName, string directory)
+        internal static bool SpillOversizedText(List<Dictionary<string, object>> content, string toolName, string directory,
+            int limit = MaxInlineTextChars)
         {
             var spilled = false;
             foreach (var block in content)
             {
                 if (!block.TryGetValue("type", out var type) || !"text".Equals(type) ||
                     !block.TryGetValue("text", out var value) || !(value is string text) ||
-                    text.Length <= MaxInlineTextChars)
+                    text.Length <= limit)
                     continue;
 
                 string path;
@@ -266,11 +292,23 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 var preview = char.IsHighSurrogate(text[SpillPreviewChars - 1]) ? SpillPreviewChars - 1 : SpillPreviewChars;
+                var shown = text.Substring(0, preview);
+                var which = $"The first {preview} characters follow.";
+                if (limit == MaxInlineErrorChars)
+                {
+                    // An error envelope ends with its hint.
+                    var tail = text.Length - SpillPreviewChars;
+                    if (char.IsLowSurrogate(text[tail]))
+                        tail++;
+                    which = $"The first {preview} and last {text.Length - tail} characters follow.";
+                    shown += "\n\n[...]\n\n" + text.Substring(tail);
+                }
+
                 block["text"] =
-                    $"This result is {text.Length} characters, over the {MaxInlineTextChars}-character inline limit, so all of it was written to {path}. " +
+                    $"This result is {text.Length} characters, over the {limit}-character inline limit, so all of it was written to {path}. " +
                     "Read that file with your own file tools (read_file returns only the start of a long file), " +
                     "or repeat the call with the tool's paging or max_* parameters for a smaller answer. " +
-                    $"The first {preview} characters follow.\n\n" + text.Substring(0, preview);
+                    which + "\n\n" + shown;
                 spilled = true;
             }
 
@@ -281,13 +319,15 @@ namespace KitWright.Editor.MCP.Server
         {
             Directory.CreateDirectory(directory);
             var safeName = Regex.Replace(toolName ?? string.Empty, "[^A-Za-z0-9_-]", "_");
-            var path = Path.Combine(directory, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{safeName}.txt");
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
+            var path = Path.Combine(directory, $"{stamp}_{safeName}.txt");
             File.WriteAllText(path, text);
 
-            // The timestamp prefix makes name order creation order.
+            // Name order is creation order unless the clock went back, and the answer names the new file.
             foreach (var stale in Directory.GetFiles(directory, "*.txt")
+                         .Where(file => Path.GetFileName(file) != Path.GetFileName(path))
                          .OrderByDescending(file => file, StringComparer.Ordinal)
-                         .Skip(SpilledOutputsKept))
+                         .Skip(SpilledOutputsKept - 1))
             {
                 try
                 {
@@ -328,11 +368,12 @@ namespace KitWright.Editor.MCP.Server
                 ? args
                 : new Dictionary<string, object>();
 
-            return new MCPResponse
-            {
-                Id = request.Id,
-                Result = _promptProvider.GetPrompt(promptName, arguments)
-            };
+            var prompt = _promptProvider.GetPrompt(promptName, arguments);
+            if (prompt == null)
+                return CreateErrorResponse(request.Id, -32602, $"Invalid params: no prompt '{promptName}'. Prompts: " +
+                    string.Join(", ", _promptProvider.ListPrompts().Select(known => known["name"])));
+
+            return new MCPResponse { Id = request.Id, Result = prompt };
         }
 
         private MCPResponse HandleResourcesList(MCPRequest request)
@@ -357,11 +398,10 @@ namespace KitWright.Editor.MCP.Server
                 return CreateErrorResponse(request.Id, -32602, "Invalid params: 'uri' is required");
             }
 
-            return new MCPResponse
-            {
-                Id = request.Id,
-                Result = _resourceProvider.ReadResource(uri)
-            };
+            var resource = _resourceProvider.ReadResource(uri);
+            return resource == null
+                ? CreateErrorResponse(request.Id, -32002, "Resource not found: " + uri)
+                : new MCPResponse { Id = request.Id, Result = resource };
         }
 
         private MCPResponse HandleResourceTemplatesList(MCPRequest request)
@@ -385,7 +425,7 @@ namespace KitWright.Editor.MCP.Server
         // the closing quote is the end of the value.
         private static readonly System.Text.RegularExpressions.Regex EmbeddedImageDataUri =
             new System.Text.RegularExpressions.Regex(
-                "(?<!\\\\)\"data:(image/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=]*)\"",
+                "(?<!\\\\)\"data:(image/[A-Za-z0-9.+-]+)(?:;note=([^;,\"\\\\]*))?;base64,([A-Za-z0-9+/=]*)\"",
                 System.Text.RegularExpressions.RegexOptions.Compiled);
 
         internal static List<Dictionary<string, object>> BuildContentFromResult(string result)
@@ -401,12 +441,13 @@ namespace KitWright.Editor.MCP.Server
 
             if (marker > 0)
             {
-                content.Add(ImageBlock(
-                    result.Substring("data:".Length, marker - "data:".Length),
-                    result.Substring(marker + Base64Marker.Length)));
+                var header = result.Substring("data:".Length, marker - "data:".Length).Split(new[] { ";note=" }, StringSplitOptions.None);
+                content.Add(ImageBlock(header[0], result.Substring(marker + Base64Marker.Length)));
                 content.Add(new Dictionary<string, object>
                 {
-                    ["type"] = "text", ["text"] = "Screenshot captured successfully."
+                    ["type"] = "text",
+                    ["text"] = "Screenshot captured successfully." +
+                               (header.Length > 1 ? " " + Uri.UnescapeDataString(header[1]) : string.Empty)
                 });
             }
             else
@@ -432,8 +473,11 @@ namespace KitWright.Editor.MCP.Server
             var index = 0;
             return EmbeddedImageDataUri.Replace(result, match =>
             {
-                images?.Add(ImageBlock(match.Groups[1].Value, match.Groups[2].Value));
-                return "{\"image_index\":" + index++ + "}";
+                images?.Add(ImageBlock(match.Groups[1].Value, match.Groups[3].Value));
+                var note = match.Groups[2].Success
+                    ? ",\"note\":" + Newtonsoft.Json.JsonConvert.ToString(Uri.UnescapeDataString(match.Groups[2].Value))
+                    : string.Empty;
+                return "{\"image_index\":" + index++ + note + "}";
             });
         }
 

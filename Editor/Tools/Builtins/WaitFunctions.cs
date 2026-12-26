@@ -31,6 +31,11 @@ namespace KitWright.Editor.Tools.Builtins
             public int IntervalMs;
             public bool TolerateMissing;
             public bool PauseOnMet;
+            // What an earlier poll found, so that later ones do not search for it again.
+            public GameObject Found;
+            public Type StaticType;
+            public int MemberStart;
+            public bool ReadsSceneObject;
         }
 
         private sealed class WaitJob
@@ -146,12 +151,23 @@ namespace KitWright.Editor.Tools.Builtins
             var deadline = DateTime.UtcNow.AddSeconds(spec.TimeoutSeconds);
             object initial = null;
             var hasInitial = false;
+            // isPlaying stays true for a tick after an exit is asked for, as for a wait batched behind exit_play_mode.
+            var startedPlaying = EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode;
+            spec.ReadsSceneObject = spec.Target != null;
 
             try
             {
                 while (true)
                 {
                     job.Cancel.Token.ThrowIfCancellationRequested();
+                    // Outside Play Mode that name finds another object, or none. A static path reads the same in both.
+                    if (startedPlaying && spec.ReadsSceneObject && !EditorApplication.isPlaying)
+                    {
+                        job.State = "error";
+                        job.Detail = "Play Mode ended, so the scene object waited on stopped running; value is the last one read.";
+                        return;
+                    }
+
                     job.Polls++;
 
                     if (TryRead(spec, out var current, out var error, out var missing))
@@ -216,7 +232,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (spec.Target != null)
             {
-                current = ObjectsHelper.FindTarget(spec.Target);
+                current = spec.Found = Retarget(spec.Found, spec.Target);
                 if (current == null)
                 {
                     missing = true;
@@ -226,7 +242,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else if (spec.FindType != null)
             {
-                var type = ReflectionFunctions.Resolve(spec.FindType, out _, out _);
+                var type = ReflectionFunctions.Resolve(spec.FindType, out _, out _, suggest: false);
                 if (type == null || !typeof(UnityEngine.Object).IsAssignableFrom(type))
                 {
                     error = $"'{spec.FindType}' is not a loaded UnityEngine.Object type";
@@ -242,13 +258,20 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 current = found[0];
+                spec.ReadsSceneObject = current is Component || current is GameObject;
             }
             else
             {
-                var split = segments.Length - 1;
-                for (; split >= 1 && staticType == null; split--)
-                    staticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _);
+                // A prefix that names no type costs a scan of every type name, so a found type is kept.
+                if (spec.StaticType == null)
+                {
+                    var split = segments.Length - 1;
+                    for (; split >= 1 && spec.StaticType == null; split--)
+                        spec.StaticType = ReflectionFunctions.Resolve(string.Join(".", segments, 0, split), out _, out _, suggest: false);
+                    spec.MemberStart = split + 1;
+                }
 
+                staticType = spec.StaticType;
                 if (staticType == null)
                 {
                     missing = true;
@@ -256,7 +279,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return false;
                 }
 
-                segments = segments.Skip(split + 1).ToArray();
+                segments = segments.Skip(spec.MemberStart).ToArray();
                 current = null;
             }
 
@@ -293,6 +316,10 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     missing = true;
                     error = $"'{segment}' is not a readable field or property of {owner.Name}";
+                    var holder = (current as GameObject)?.GetComponents<Component>().FirstOrDefault(c => c != null &&
+                        (c.GetType().GetProperty(segment, flags) != null || c.GetType().GetField(segment, flags) != null));
+                    if (holder != null)
+                        error += $"; a component has it: write '{holder.GetType().Name}.{segment}'";
                     return false;
                 }
 
@@ -302,6 +329,11 @@ namespace KitWright.Editor.Tools.Builtins
             value = current is UnityEngine.Object destroyed && destroyed == null ? null : current;
             return true;
         }
+
+        // Finding by name walks every GameObject in memory, too much for ten polls a second. An object that was
+        // destroyed, switched off or renamed (pooling does all three) is searched for again.
+        internal static GameObject Retarget(GameObject found, string target) =>
+            found != null && found.activeInHierarchy && found.name == target ? found : ObjectsHelper.FindTarget(target);
 
         private static Component FindComponent(GameObject go, string name) =>
             go.GetComponents<Component>().FirstOrDefault(c => c != null &&

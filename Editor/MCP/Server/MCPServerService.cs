@@ -426,7 +426,8 @@ namespace KitWright.Editor.MCP.Server
                 using (var clientCts = new CancellationTokenSource())
                 using (var ceilingCts = new CancellationTokenSource())
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(clientCts.Token, ceilingCts.Token))
-                using (RequestCancellation.Register(request?.SessionId, request?.Id, clientCts, callCts.Token, ceilingCts.Token))
+                using (RequestCancellation.Register(request?.SessionId, request?.Id, clientCts, callCts.Token, ceilingCts.Token,
+                           request?.IsBrokerRedelivery == true))
                 {
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     var editorThreadTask = _threadHelper.ExecuteAsyncOnEditorThreadAsync(
@@ -458,10 +459,7 @@ namespace KitWright.Editor.MCP.Server
 
                         // The call may still be running: it keeps the mutation gate until it ends or the
                         // ceiling passes, so the client's next edit cannot land inside a batch's rollback.
-                        var left = ceilingMs - (int)clock.ElapsedMilliseconds;
-                        if (completed != editorThreadTask &&
-                            (left <= 0 || await Task.WhenAny(editorThreadTask, Task.Delay(left)) != editorThreadTask))
-                            ceilingCts.Cancel();
+                        await ExpireCeilingAsync(ceilingCts, ceilingMs - (int)clock.ElapsedMilliseconds);
                         return;
                     }
 
@@ -470,12 +468,14 @@ namespace KitWright.Editor.MCP.Server
                         // Cancelling drops a work item still waiting in the queue; one already mid-flight
                         // keeps running (a sync method.Invoke can't be aborted), but the client stops
                         // hanging on a request that will never return in time.
+                        // Claimed before the cancel, which frees the gate and would let a waiting call start.
+                        var started = MayHaveStarted(request, callCts.Token);
                         ceilingCts.Cancel();
                         sendResponse(new MCPResponse
                         {
                             Id = request?.Id,
                             Error = new MCPError { Code = -32001, Message = ToolTimeoutMessage(GetToolName(request), ceilingMs,
-                                MCPToolExportPolicy.IsToolAllowed("get_execute_code_history", _settings, out _)) }
+                                MCPToolExportPolicy.IsToolAllowed("get_execute_code_history", _settings, out _), started) }
                         });
                         return;
                     }
@@ -499,10 +499,13 @@ namespace KitWright.Editor.MCP.Server
                         return;
                     }
 
-                    var notPumping = EditorNotPumpingResponse(request, editorThreadTask);
+                    var notPumping = EditorNotPumpingResponse(request, editorThreadTask, callCts.Token, ceilingCts);
                     if (notPumping != null)
                     {
                         sendResponse(notPumping);
+                        // Still set only for a call that had already started.
+                        if (!ceilingCts.IsCancellationRequested)
+                            await ExpireCeilingAsync(ceilingCts, ceilingMs - (int)clock.ElapsedMilliseconds);
                         return;
                     }
 
@@ -511,7 +514,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}");
                 sendResponse(new MCPResponse
                 {
                     Id = request?.Id,
@@ -520,14 +523,31 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        // For a call answered early. Its task says nothing about the tool, which may still be running, so
+        // only the clock frees its mutation gate; a tool that finished has dropped the registration.
+        internal static async Task ExpireCeilingAsync(CancellationTokenSource ceiling, int leftMs)
+        {
+            if (leftMs > 0)
+                await Task.Delay(leftMs);
+            ceiling.Cancel();
+        }
+
         internal const string CancelledMessage =
             "Request cancelled. A call still waiting did not run; one already running stops at its next loop check or batch " +
             "step, and what it did before that stays.";
 
+        // A redelivered call may have run before the reload, so it is never reported as not run.
+        internal static bool MayHaveStarted(MCPRequest request, CancellationToken token) =>
+            request?.Method != "tools/call" || request.IsBrokerRedelivery || !RequestCancellation.TryAbandon(token);
+
         // A bare "timed out" read as "nothing happened", so agents ran the same work a second time
         // behind the first.
-        internal static string ToolTimeoutMessage(string toolName, int ceilingMs, bool historyExposed = true)
+        internal static string ToolTimeoutMessage(string toolName, int ceilingMs, bool historyExposed = true, bool started = true)
         {
+            if (!started)
+                return $"Tool call timed out after {ceilingMs}ms while still waiting behind other work, so it did not run " +
+                       "and will not. Call it again once that work has finished.";
+
             var message = $"Tool call timed out after {ceilingMs}ms. A call already running in the editor cannot be cancelled (execute_code and batch_execute stop at their next check) " +
                           "and may still finish, so check what it did before running it again.";
 
@@ -537,16 +557,22 @@ namespace KitWright.Editor.MCP.Server
                   $"{ToolRegistry.MaxExecuteCodeTimeoutSeconds}); " +
                   (historyExposed
                       ? "get_execute_code_history shows whether it finished."
-                      : "set_tool_profile 'full' exposes get_execute_code_history, which shows whether it finished.")
+                      : "set_tool_profile 'extended' exposes get_execute_code_history, which shows whether it finished.")
                 : message;
         }
 
         // The stall watchdog's verdict is an answer, not a crash: left to the generic catch it
         // reads "-32603 Internal error: One or more errors occurred" and logs an error.
-        internal static MCPResponse EditorNotPumpingResponse(MCPRequest request, Task editorThreadTask)
+        internal static MCPResponse EditorNotPumpingResponse(MCPRequest request, Task editorThreadTask,
+            CancellationToken callToken = default, CancellationTokenSource ceiling = null)
         {
             if (editorThreadTask.Exception?.InnerException is not EditorNotPumpingException notPumping)
                 return null;
+
+            // A call waiting for the mutation gate has left the queue the watchdog drops from, so it
+            // would still run once the dialog closes. One already running is left to finish.
+            if (RequestCancellation.TryAbandon(callToken))
+                ceiling?.Cancel();
 
             return new MCPResponse
             {
@@ -623,25 +649,33 @@ namespace KitWright.Editor.MCP.Server
         // domain), fall forward to the next free port instead of failing to start.
         private int ResolveStartupPort(int basePort)
         {
-            if (_settings.MCPBrokerModeEnabled &&
-                MCPBrokerProcessManager.TryGetConnectionInfo(basePort, out _))
+            var port = PickStartupPort(basePort, NormalizePort(_settings.MCPServerPort),
+                candidate => _settings.MCPBrokerModeEnabled && MCPBrokerProcessManager.HoldsPort(candidate),
+                IsPortBindable);
+
+            if (port != basePort)
             {
-                return basePort;
+                Debug.LogWarning(
+                    $"[KitWright MCP Server] Port {basePort} is in use by another process; " +
+                    $"using port {port} instead. Update your MCP client configuration if needed.");
             }
+
+            return port;
+        }
+
+        // basePort is the port last served, or the configured one. Our own broker holds a port as much as a free
+        // one does, also after a fall-forward; once basePort is lost, the configured port gets the first try again.
+        internal static int PickStartupPort(int basePort, int configuredPort,
+            Func<int, bool> holdsOurBroker, Func<int, bool> bindable)
+        {
+            if (holdsOurBroker(basePort) || bindable(basePort))
+                return basePort;
 
             for (var offset = 0; offset < PortFallbackRange; offset++)
             {
-                var candidate = basePort + offset;
-                if (!IsPortBindable(candidate))
-                    continue;
-
-                if (offset > 0)
-                {
-                    Debug.LogWarning(
-                        $"[KitWright MCP Server] Port {basePort} is in use by another process; " +
-                        $"using port {candidate} instead. Update your MCP client configuration if needed.");
-                }
-                return candidate;
+                var candidate = configuredPort + offset;
+                if (holdsOurBroker(candidate) || bindable(candidate))
+                    return candidate;
             }
 
             return basePort;
@@ -674,7 +708,9 @@ namespace KitWright.Editor.MCP.Server
                 if (brokerReady &&
                     MCPBrokerProcessManager.TryGetConnectionInfo(startupPort, out var broker))
                 {
-                    return new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
+                    var transport = new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
+                    transport.OnBrokerLost += () => _threadHelper.ExecuteOnEditorThreadAsync(() => RestartAfterLosingTheBroker(transport));
+                    return transport;
                 }
 
                 Debug.LogWarning(
@@ -692,7 +728,7 @@ namespace KitWright.Editor.MCP.Server
 
         private string BuildToolExposureSetting()
         {
-            var parts = new List<string> { _settings.MCPToolExportProfile ?? string.Empty };
+            var parts = new List<string> { _settings.MCPToolExportProfile ?? string.Empty, _settings.MCPCompactSchemaEnabled ? "compact" : "full-schema" };
             foreach (var profile in MCPToolExportPolicy.AllProfiles)
             {
                 var configured = _settings.IsProfileConfigured(profile);
@@ -741,6 +777,11 @@ namespace KitWright.Editor.MCP.Server
             if (ToolRegistry.IsReplaySafe(toolName))
                 return null;
 
+            // It was still queued when the domain went: it changed nothing, and any record is another call's.
+            // The bridge takes the mark off as it starts the call, so one more reload before that still runs it.
+            if (DomainReloadHandler.IsWaiting(RequestCancellation.CallKey(request.SessionId, request.Id)))
+                return null;
+
             var recovery = DomainReloadHandler.GetLastRecoveryInfo(false);
             string summary;
             bool isError;
@@ -748,19 +789,18 @@ namespace KitWright.Editor.MCP.Server
             if (recovery != null &&
                 (string.IsNullOrEmpty(toolName) ||
                  string.Equals(recovery.ToolName, toolName, StringComparison.OrdinalIgnoreCase)) &&
-                (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10)
+                (DateTime.Now - recovery.Timestamp).TotalMinutes <= 10 &&
+                !(recovery.TimestampUtc < request.BrokerEnqueuedAtUtc))
             {
-                summary =
-                    "Broker mode recovered a tool call that was interrupted by Unity domain reload.\n" +
-                    "Tool: " + recovery.ToolName + "\n" +
-                    "Status: " + recovery.Status + "\n" +
-                    recovery.Summary;
-                isError = string.Equals(recovery.Status, MCPToolCallStatus.Error.ToString(), StringComparison.OrdinalIgnoreCase);
+                summary = "The domain reload came before '" + recovery.ToolName + "' could answer; this is its recorded outcome (" +
+                          recovery.Status + "):\n" + recovery.Summary;
+                isError = !string.Equals(recovery.Status, MCPToolCallStatus.Success.ToString(), StringComparison.OrdinalIgnoreCase);
             }
             else
             {
                 var method = string.IsNullOrEmpty(toolName) ? null : ToolRegistry.GetMethod(toolName);
-                summary = DescribeInterruptedCall(toolName, method != null && ToolRegistry.IsReadOnly(method));
+                summary = DescribeInterruptedCall(toolName, method != null && !MCPExecutionBridge.MarksPendingFunction(method),
+                    method != null && method.IsDefined(typeof(SimulatesInputAttribute), false));
                 isError = true;
             }
 
@@ -783,19 +823,25 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // A read-only call saves no pending marker, so the recovery status has nothing to say about it.
-        internal static string DescribeInterruptedCall(string toolName, bool readOnly)
+        internal static string DescribeInterruptedCall(string toolName, bool readOnly, bool simulatesInput = false)
         {
             var name = string.IsNullOrEmpty(toolName) ? "unknown" : toolName;
+            if (simulatesInput)
+            {
+                return "Tool '" + name + "' was interrupted by Unity domain reload before it could answer and was not re-run " +
+                       "automatically: the input may have reached the game, fully or in part. It left no recovery record: " +
+                       "check the game, and send it again only if nothing happened.";
+            }
+
             if (readOnly)
             {
                 return "Tool '" + name + "' is read-only and was interrupted by Unity domain reload before it could send a response. " +
                        "It changed nothing and left no recovery record, so there is no need to call get_reload_recovery_status: just call it again.";
             }
 
-            return "Tool '" + name + "' was interrupted by Unity domain reload. Broker mode kept the HTTP request alive, " +
-                   "but the original Unity AppDomain was unloaded before it could send a response. " +
-                   "The tool was not re-run automatically to avoid duplicate side effects. " +
-                   "Call get_reload_recovery_status, then retry only if more work is needed.";
+            return "Tool '" + name + "' was interrupted by Unity domain reload before it could answer and was not re-run " +
+                   "automatically: it may have run, fully or in part. Call get_reload_recovery_status or check its effect, " +
+                   "and call it again only if that effect is missing.";
         }
 
         private static string GetToolName(MCPRequest request)
@@ -810,6 +856,20 @@ namespace KitWright.Editor.MCP.Server
         private static int NormalizePort(int port)
         {
             return port > 0 && port <= 65535 ? port : 8765;
+        }
+
+        private bool RestartAfterLosingTheBroker(IMCPTransport lost)
+        {
+            lock (_lifecycleLock)
+            {
+                if (_disposed || !ReferenceEquals(_transport, lost))
+                    return false;
+            }
+
+            Debug.LogWarning("[KitWright MCP Server] The broker process has gone, starting another one.");
+            PreferredStartupPort = Port;
+            ScheduleRestart();
+            return true;
         }
 
         private void ScheduleRestart()
@@ -904,10 +964,15 @@ namespace KitWright.Editor.MCP.Server
             if (interrupted == null)
                 return;
 
+            // A call that reported no progress: all that is known is that it started and never returned.
+            var advice = interrupted.PendingFunction?.Progress == null
+                ? " It had started and not returned, so it may be partly applied: check its effect before calling it again."
+                : string.Empty;
+
             if (!DomainReloadHandler.CanAutoResume())
             {
-                var summary = interrupted.GetDescription() +
-                              " Auto-recovery paused after too many consecutive recompilations. Retry the tool manually.";
+                var summary = interrupted.GetDescription() + advice +
+                              " Auto-recovery paused after too many consecutive recompilations.";
                 PublishRecoverySummary(interrupted, summary, MCPToolCallStatus.Error);
                 DomainReloadHandler.ResetResumeCounter();
                 return;
@@ -930,7 +995,7 @@ namespace KitWright.Editor.MCP.Server
                     return;
                 }
 
-                summary += " The MCP server recovered after reload. Re-run the tool if more work is needed.";
+                summary += advice;
                 PublishRecoverySummary(interrupted, summary, MCPToolCallStatus.Interrupted);
             });
         }
@@ -951,7 +1016,7 @@ namespace KitWright.Editor.MCP.Server
         private (string Summary, MCPToolCallStatus Status) BuildSyncExternalChangesRecoverySummary()
         {
             return CompilationFunctions.DescribeRecoveredCompile(
-                _compilationService.GetCompilationErrors(includeWarnings: true),
+                _compilationService.GetCompilationErrors(),
                 CompilationFunctions.PendingScriptFileCount());
         }
 
@@ -975,24 +1040,20 @@ namespace KitWright.Editor.MCP.Server
                 Debug.LogWarning($"[KitWright MCP Server] Recovery detected for '{toolName}'. {summary}");
         }
 
-        private static void WaitForCompilationThen(Action onReady)
+        // At once when nothing compiles: the redelivered call that needs the record is already on its way.
+        internal static void WaitForCompilationThen(Action onReady)
         {
-            if (!CompilationService.IsActuallyCompiling)
-            {
-                EditorApplication.delayCall += () => onReady();
-                return;
-            }
-
             void CheckCompilation()
             {
                 if (CompilationService.IsActuallyCompiling)
                     return;
 
                 EditorApplication.update -= CheckCompilation;
-                EditorApplication.delayCall += () => onReady();
+                onReady();
             }
 
             EditorApplication.update += CheckCompilation;
+            CheckCompilation();
         }
     }
 }

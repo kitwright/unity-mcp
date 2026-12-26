@@ -42,7 +42,7 @@ namespace KitWright.Editor.Tools.Scripting
         public ScriptCompilationStatus Status { get; private set; }
         public string CompilerName { get; private set; }
         public Assembly Assembly { get; private set; }
-        public List<ScriptCompilationError> Errors { get; private set; }
+        public List<ScriptCompilationError> Errors { get; private set; } = new List<ScriptCompilationError>();
         public List<ScriptCompilationError> Warnings { get; private set; } = new List<ScriptCompilationError>();
         public string Message { get; private set; }
         public List<ScriptCompilerAttempt> Attempts { get; private set; }
@@ -86,10 +86,11 @@ namespace KitWright.Editor.Tools.Scripting
         }
 
         // Not an attempt worth reporting: the next compiler does the same job and its answer is the one that counts.
-        public static ScriptCompilationResult HandOff(string compilerName, string message)
+        public static ScriptCompilationResult HandOff(string compilerName, string message, List<ScriptCompilationError> errors = null)
         {
             var result = Unavailable(compilerName, message);
             result.IsHandOff = true;
+            result.Errors = errors;
             return result;
         }
 
@@ -122,6 +123,7 @@ namespace KitWright.Editor.Tools.Scripting
         {
             var attempts = new List<ScriptCompilerAttempt>();
             ScriptCompilationResult lastUnavailable = null;
+            ScriptCompilationResult handedOff = null;
 
             foreach (var compiler in compilers ?? Array.Empty<IScriptCompiler>())
             {
@@ -165,6 +167,25 @@ namespace KitWright.Editor.Tools.Scripting
 
                 lastUnavailable = result;
                 PluginDebugLogger.Log($"[KitWright MCP Server] {compiler.Name} unavailable for execute_code: {result.Message}");
+
+                if (result.IsHandOff)
+                {
+                    handedOff = result.Errors?.Count > 0 ? result : handedOff;
+                    continue;
+                }
+
+                if (handedOff == null)
+                    continue;
+
+                // csc was the compiler that could still have accepted the snippet. The one after it knows less C# than
+                // the one that already found these errors.
+                attempts.Add(new ScriptCompilerAttempt
+                {
+                    compiler = handedOff.CompilerName,
+                    status = nameof(ScriptCompilationStatus.CompilationFailed),
+                    message = handedOff.Message
+                });
+                return ScriptCompilationResult.CompilationFailed(handedOff.CompilerName, handedOff.Errors).WithAttempts(attempts);
             }
 
             return (lastUnavailable ?? ScriptCompilationResult.Unavailable("none", "No script compiler was configured."))
@@ -184,8 +205,8 @@ namespace KitWright.Editor.Tools.Scripting
             "System.Collections"
         };
 
-        private static string[] _loadedPaths;
-        private static int _fileBackedCount;
+        // The paths and the count they were read at. One reference, since the compiler's warm-up fills it off the main thread.
+        private static Tuple<int, string[]> _loaded;
 
         // Mono loads BCL assemblies lazily, so the set grows between domain reloads. The count of
         // file-backed assemblies says when it did; a compiled snippet is loaded from bytes, has no
@@ -193,8 +214,9 @@ namespace KitWright.Editor.Tools.Scripting
         internal static string[] GetLoadedPaths()
         {
             var assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(IsFileBacked).ToArray();
-            if (_loadedPaths != null && assemblies.Length == _fileBackedCount)
-                return _loadedPaths;
+            var loaded = _loaded;
+            if (loaded?.Item1 == assemblies.Length)
+                return loaded.Item2;
 
             var best = new Dictionary<string, KeyValuePair<Version, string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var assembly in assemblies)
@@ -217,12 +239,12 @@ namespace KitWright.Editor.Tools.Scripting
                 }
             }
 
-            _loadedPaths = best.Values
+            var paths = best.Values
                 .Select(entry => entry.Value)
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            _fileBackedCount = assemblies.Length;
-            return _loadedPaths;
+            _loaded = Tuple.Create(assemblies.Length, paths);
+            return paths;
         }
 
         private static bool IsFileBacked(Assembly assembly)
@@ -254,10 +276,15 @@ namespace KitWright.Editor.Tools.Scripting
     {
         private const int DefaultTimeoutMilliseconds = 15000;
         private const int OutputDrainMilliseconds = 5000;
+        internal const string TimedOut = "Roslyn csc timed out";
 
         // A compile that was killed (editor closed mid-run, domain reload) never reaches its own cleanup.
         private static readonly TimeSpan StaleTempDirAge = TimeSpan.FromHours(1);
         private static int _sweptStaleTempDirs;
+
+        // Not the system temp: on Linux that is /tmp, where another user can own a fixed folder name and swap the
+        // assembly before it is loaded. The names are short for the Windows path limit.
+        internal static string CompileRoot => Path.Combine(Services.ApplicationPaths.ProjectRoot, "Temp", "KwExec");
 
         private readonly string _compilerHostPathOverride;
         private readonly string _cscPathOverride;
@@ -283,11 +310,11 @@ namespace KitWright.Editor.Tools.Scripting
             if (!TryResolveToolchain(out var compilerHostPath, out var cscPath, out var monoLibRoot, out var toolchainError))
                 return ScriptCompilationResult.Unavailable(Name, toolchainError);
 
-            var compileRoot = Path.Combine(Path.GetTempPath(), "KitWrightExecuteCode");
+            var compileRoot = CompileRoot;
             if (System.Threading.Interlocked.Exchange(ref _sweptStaleTempDirs, 1) == 0)
                 Helpers.Housekeeping.DeleteStaleDirectories(compileRoot, StaleTempDirAge);
 
-            var tempRoot = Path.Combine(compileRoot, Guid.NewGuid().ToString("N"));
+            var tempRoot = Path.Combine(compileRoot, Guid.NewGuid().ToString("N").Substring(0, 12));
             Directory.CreateDirectory(tempRoot);
 
             try
@@ -348,7 +375,7 @@ namespace KitWright.Editor.Tools.Scripting
                     {
                         try { process.Kill(); }
                         catch { }
-                        return ScriptCompilationResult.Unavailable(Name, $"Roslyn csc timed out after {_timeoutMilliseconds} ms.");
+                        return ScriptCompilationResult.Unavailable(Name, $"{TimedOut} after {_timeoutMilliseconds} ms.");
                     }
 
                     // The readers reach end-of-stream after the process has exited, not when it does: a
@@ -437,8 +464,11 @@ namespace KitWright.Editor.Tools.Scripting
             sb.AppendLine("-langversion:preview");
             sb.AppendLine("-nostdlib");
             sb.AppendLine("-optimize-");
-            sb.AppendLine("-debug-");
+            // A runtime stack then names the line.
+            sb.AppendLine("-debug:embedded");
             sb.AppendLine("-unsafe-");
+            // Without these a snippet's #if UNITY_EDITOR block is silently left out.
+            sb.AppendLine("-define:" + string.Join(";", UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines));
             // Assembly-unification notes from ~450 mixed netstandard/Mono references; Unity's own rsp mutes them too.
             sb.AppendLine("-nowarn:1701,1702");
             sb.AppendLine("-out:" + QuoteResponseFileValue(outputPath));
@@ -454,9 +484,11 @@ namespace KitWright.Editor.Tools.Scripting
         // editor on this code shared one VBCSCompiler: a sub-second snippet queued behind it past the
         // timeout, and killing the client left the server holding the output file. In-process costs
         // about the same (~0.75s against ~0.6s measured with 448 references).
+        // English, whatever the OS speaks: the error texts are matched on (an added using's CS0104), and a redirected
+        // console garbles other scripts.
         internal static string BuildCompilerArguments(string cscPath, string responsePath)
         {
-            return $"{QuoteArgument(cscPath)} -noconfig @{QuoteArgument(responsePath)}";
+            return $"{QuoteArgument(cscPath)} -noconfig -preferreduilang:en-US @{QuoteArgument(responsePath)}";
         }
 
         private static bool TryResolvePreferredCompilerHost(out string compilerHostPath, out string cscPath)
@@ -502,6 +534,10 @@ namespace KitWright.Editor.Tools.Scripting
             "Microsoft.CSharp"
         };
 
+        // In-process Roslyn loads the implementations beside it, which define Span<T> and IValueTaskSource a second time
+        // next to mscorlib's (CS0433). The profile's facades of the same names forward to mscorlib.
+        private static readonly string[] FacadeAssemblies = { "System.Memory.dll", "System.Threading.Tasks.Extensions.dll" };
+
         internal static string ResolveMonoLibRoot() => FindFirstExisting(GetMonoLibRootCandidates());
 
         // The CodeDom fallback takes this list too, so a snippet resolves the same BCL types with either compiler.
@@ -515,6 +551,13 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 foreach (var name in ProfileAssemblies)
                     AddProfileReferenceIfMissing(references, monoLibRoot, name + ".dll");
+
+                foreach (var name in FacadeAssemblies)
+                {
+                    var facade = Path.Combine(monoLibRoot, "Facades", name);
+                    if (references.ContainsKey(name) && File.Exists(facade))
+                        references[name] = facade;
+                }
             }
 
             return references.Values
@@ -601,7 +644,7 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        private static IEnumerable<string> GetUnityToolRoots()
+        internal static IEnumerable<string> GetUnityToolRoots()
         {
             var roots = new List<string>();
             var applicationContentsPath = EditorApplication.applicationContentsPath;

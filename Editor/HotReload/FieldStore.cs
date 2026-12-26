@@ -23,6 +23,13 @@ namespace KitWright.HotReload.Editor
 
         private static readonly Dictionary<string, string> defaults = new Dictionary<string, string>();
         private static readonly Dictionary<string, MethodInfo> initializers = new Dictionary<string, MethodInfo>();
+        private static readonly HashSet<string> carryOvers = new HashSet<string>();
+
+        // A field whose type changed: an object that already exists starts from the value in its old slot, when that value fits.
+        internal static void SetCarryOver(string key)
+        {
+            lock (defaults) carryOvers.Add(key);
+        }
 
         // An object created before the patch never ran the new field's initializer; it starts from this constant.
         internal static void SetDefault(string key, string value)
@@ -47,13 +54,18 @@ namespace KitWright.HotReload.Editor
                 var fresh = new Box<T>();
                 string text;
                 MethodInfo initializer;
-                bool hasDefault;
+                bool hasDefault, carries;
                 lock (defaults)
                 {
                     hasDefault = defaults.TryGetValue(key, out text);
                     initializers.TryGetValue(key, out initializer);
+                    carries = carryOvers.Contains(key);
                 }
-                if (hasDefault)
+                if (initialize && carries && OldSlot(owner, key) is T old)
+                {
+                    fresh.Value = old;
+                }
+                else if (hasDefault)
                 {
                     try { fresh.Value = (T)Parse(text, typeof(T)); }
                     catch (System.Exception) { }
@@ -66,6 +78,23 @@ namespace KitWright.HotReload.Editor
                 slots[key] = fresh;
                 return fresh;
             }
+        }
+
+        // The key is `DeclaringType::name:FieldType`, with Cecil's '/' between nested types.
+        private static object OldSlot(object owner, string key)
+        {
+            var sep = key.IndexOf("::", System.StringComparison.Ordinal);
+            if (sep <= 0) return null;
+            var declaring = key.Substring(0, sep).Replace('/', '+');
+            var colon = key.IndexOf(':', sep + 2);
+            var name = colon < 0 ? key.Substring(sep + 2) : key.Substring(sep + 2, colon - sep - 2);
+            for (var t = owner.GetType(); t != null; t = t.BaseType)
+            {
+                if (t.FullName != declaring) continue;
+                var field = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                return field?.GetValue(owner);
+            }
+            return null;
         }
 
         // The server sends the IL constant, so bool, char and enum values arrive as integers.

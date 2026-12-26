@@ -484,6 +484,98 @@ namespace KitWright.Editor.Tests
             }
         }
 
+#if KITWRIGHT_ANIMATION
+        // create_asset makes these too, and no other tool reaches their fields.
+        [Test]
+        public void ScriptableObjectTools_ReadAndWriteAnyNativeAssetButNotAnImportedOne()
+        {
+            const string folder = "Assets/__kwNativeAsset";
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", "__kwNativeAsset");
+                var path = folder + "/Clip.anim";
+                AssetDatabase.CreateAsset(new AnimationClip(), path);
+
+                var write = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(
+                    path, @"{""m_SampleRate"": 30, ""m_AnimationClipSettings"": {""m_LoopTime"": true}}"));
+                Assert.IsTrue(write.Value<bool>("success"), write.ToString());
+                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+                Assert.AreEqual(30f, clip.frameRate);
+                Assert.IsTrue(AnimationUtility.GetAnimationClipSettings(clip).loopTime);
+
+                var read = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path, "SampleRate"));
+                Assert.IsTrue(read.Value<bool>("success"), read.ToString());
+                Assert.AreEqual(typeof(AnimationClip).FullName, read["data"].Value<string>("type"));
+
+                var text = folder + "/Note.txt";
+                System.IO.File.WriteAllText(text, "a");
+                AssetDatabase.ImportAsset(text);
+                var refused = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(text, @"{""m_Name"": ""b""}"));
+                Assert.AreEqual("NOT_A_SCRIPTABLE_OBJECT", refused.Value<string>("code"), refused.ToString());
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+#endif
+
+        // The answer said saved, and the next import of the file took the change back.
+        [Test]
+        public void SetScriptableObjectProperties_RefusesAScriptableObjectAnImporterMakes()
+        {
+            const string path = "Assets/__kwImported.uss";
+            try
+            {
+                System.IO.File.WriteAllText(path, "Label { color: red; }");
+                AssetDatabase.ImportAsset(path);
+                Assert.IsInstanceOf<ScriptableObject>(AssetDatabase.LoadMainAssetAtPath(path));
+
+                var write = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(path, @"{""m_Name"": ""b""}"));
+                Assert.AreEqual("IMPORTED_ASSET", write.Value<string>("code"), write.ToString());
+                var read = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path, "Name"));
+                Assert.IsTrue(read.Value<bool>("success"), read.ToString());
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void SetScriptableObjectProperties_NothingApplied_NeitherDirtiesNorSaves()
+        {
+            const string folderName = "__KitWrightScriptableObjectNoWriteTests";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+
+            try
+            {
+                var path = folder + "/Probe.asset";
+                var asset = ScriptableObject.CreateInstance<ScriptableObjectReadProbe>();
+                AssetDatabase.CreateAsset(asset, path);
+                AssetDatabase.SaveAssets();
+                EditorUtility.ClearDirty(asset);
+
+                ComponentSerializer.WriteProperties(asset, new JObject { ["noSuchField"] = 5 });
+                Assert.IsFalse(EditorUtility.IsDirty(asset));
+
+                // An edit the user has not saved yet must not be written out by a call that did nothing.
+                EditorUtility.SetDirty(asset);
+                var response = JObject.FromObject(
+                    ScriptableObjectFunctions.SetScriptableObjectProperties(path, "{\"noSuchField\":5}"));
+
+                Assert.IsFalse(response.Value<bool>("success"), response.ToString());
+                Assert.IsTrue(EditorUtility.IsDirty(asset));
+            }
+            finally
+            {
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         // set_component_property used to be the tool that failed loudly on a bad field name; with it
         // gone, the plural has to fail too when nothing landed, or a typo reads as success.
         [Test]
@@ -506,6 +598,46 @@ namespace KitWright.Editor.Tests
                 Assert.AreEqual(1, partial["data"].Value<int>("successCount"));
                 Assert.AreEqual(1, partial["data"].Value<int>("failCount"),
                     "a partial write stays diagnosable rather than becoming an error");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+#if KITWRIGHT_PARTICLES
+        [Test]
+        public void MinMaxCurveGivenANumber_ShowsTheConstantShape()
+        {
+            var go = new GameObject("__KitWrightCurveProbe", typeof(ParticleSystem));
+            try
+            {
+                var result = ComponentSerializer.WriteProperties(go.GetComponent<ParticleSystem>(),
+                    JObject.Parse(@"{""InitialModule.startSpeed"": 2}"))[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("scalar", result.Error);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+#endif
+
+        [Test]
+        public void ObjectReference_GivenASceneObjectName_SaysHowToPassASceneObject()
+        {
+            var go = new GameObject("__KitWrightNameAsReferenceProbe");
+            try
+            {
+                var result = ComponentSerializer.WriteProperties(go.AddComponent<Camera>(),
+                    JObject.Parse(@"{""m_TargetTexture"": ""SomeSceneObject""}"))[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("fileID", result.Error);
+
+                var property = ComponentSerializer.WriteProperties(go.GetComponent<Camera>(),
+                    JObject.Parse(@"{""targetTexture"": ""SomeSceneObject""}"));
+                StringAssert.Contains("fileID", property[0].Error);
             }
             finally
             {
@@ -555,6 +687,171 @@ namespace KitWright.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(go);
                 if (AssetDatabase.IsValidFolder(folder))
                     AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        private sealed class AnyObjectFixture : ScriptableObject
+        {
+            public UnityEngine.Object Asset;
+        }
+
+        [Test]
+        public void MeshFieldTakesTheMeshUnderAGameObjectAsset_AndRefusesToGuessBetweenTwo()
+        {
+            const string folderName = "__KitWrightSubAssetProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            var go = new GameObject("__KitWrightSubAssetProbe");
+            try
+            {
+                var path = folder + "/Probe.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, path);
+                AssetDatabase.AddObjectToAsset(new Mesh { name = "Lid" }, path);
+                AssetDatabase.SaveAssets();
+
+                var filter = go.AddComponent<MeshFilter>();
+                var write = JObject.Parse($@"{{""m_Mesh"": {{""assetPath"": ""{path}""}}}}");
+                var result = ComponentSerializer.WriteProperties(filter, write)[0];
+                Assert.IsTrue(result.Success, result.Error);
+                Assert.AreEqual("Lid", filter.sharedMesh.name);
+
+                var holder = ScriptableObject.CreateInstance<AnyObjectFixture>();
+                try
+                {
+                    result = ComponentSerializer.WriteProperties(holder,
+                        JObject.Parse($@"{{""Asset"": {{""assetPath"": ""{path}""}}}}"))[0];
+                    Assert.IsTrue(result.Success, result.Error);
+                    Assert.AreEqual(AssetDatabase.LoadMainAssetAtPath(path), holder.Asset);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
+
+                AssetDatabase.AddObjectToAsset(new Mesh { name = "Body" }, path);
+                AssetDatabase.SaveAssets();
+                filter.sharedMesh = null;
+
+                result = ComponentSerializer.WriteProperties(filter, write)[0];
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("Lid", result.Error);
+                StringAssert.Contains("Body", result.Error);
+                Assert.IsNull(filter.sharedMesh);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void AuthoringRoot_ConfinesTheScriptableObjectAndPrefabTools()
+        {
+            const string folderName = "__KitWrightRootProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            var previous = AuthoringRoot.Explicit;
+            var go = new GameObject("__KitWrightRootProbe");
+            try
+            {
+                AssetDatabase.CreateFolder(folder, "Root");
+                var outside = folder + "/Probe.asset";
+                var probe = ScriptableObject.CreateInstance<ScriptableObjectReadProbe>();
+                AssetDatabase.CreateAsset(probe, outside);
+                var prefab = folder + "/Base.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, prefab);
+                AuthoringRoot.Explicit = folder + "/Root";
+
+                foreach (var reply in new[]
+                         {
+                             ScriptableObjectFunctions.GetScriptableObject(outside),
+                             ScriptableObjectFunctions.SetScriptableObjectProperties(outside, @"{""number"": 7}"),
+                             PrefabFunctions.CreatePrefabVariant(prefab, folder + "/Variant.prefab"),
+                             PrefabFunctions.CreatePrefab(go.name, folder + "/")
+                         })
+                    Assert.AreEqual("INVALID_PATH", JObject.FromObject(reply).Value<string>("code"));
+
+                Assert.AreEqual(0, probe.number);
+                Assert.IsFalse(System.IO.File.Exists(folder + "/Variant.prefab"));
+
+                var created = JObject.FromObject(PrefabFunctions.CreatePrefab(go.name));
+                Assert.IsTrue(created.Value<bool>("success"), created.ToString());
+                Assert.IsTrue(System.IO.File.Exists(folder + "/Root/" + go.name + ".prefab"));
+            }
+            finally
+            {
+                AuthoringRoot.Explicit = previous;
+                UnityEngine.Object.DestroyImmediate(go);
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void ReadProperties_AMissingReferenceIsNotReadAsUnassigned()
+        {
+            var go = new GameObject("__KitWrightMissingRefProbe");
+            var mesh = new Mesh();
+            try
+            {
+                var filter = go.AddComponent<MeshFilter>();
+                object Read() => ComponentSerializer.ReadProperties(filter, out _).Single(p => p.Name == "m_Mesh").Value;
+                Assert.IsNull(Read());
+
+                filter.sharedMesh = mesh;
+                UnityEngine.Object.DestroyImmediate(mesh);
+
+                var value = Read();
+                Assert.IsNotNull(value);
+                Assert.IsTrue(JObject.FromObject(value).Value<bool>("missing"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private sealed class TextValueFixture : ScriptableObject
+        {
+            public Color Tint;
+            public Vector3 Offset;
+            public LayerMask Mask;
+        }
+
+        [Test]
+        public void WriteProperties_TakesColorVectorAndLayerNamesAsText()
+        {
+            var asset = ScriptableObject.CreateInstance<TextValueFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Tint"": ""#FF0000"", ""Offset"": ""0,1,0"", ""Mask"": [""Default"", ""Water""]}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(Color.red, asset.Tint);
+                Assert.AreEqual(Vector3.up, asset.Offset);
+                Assert.AreEqual(LayerMask.GetMask("Default", "Water"), asset.Mask.value);
+
+                results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Tint"": """", ""Mask"": ""NoSuchLayer""}"));
+                Assert.IsTrue(results.All(r => !r.Success));
+                StringAssert.Contains("Water", results[1].Error);
+                Assert.AreEqual(Color.red, asset.Tint);
+
+                foreach (var blank in new[] { @"""""", @"[""Default"", """"]", "[null]" })
+                {
+                    var result = ComponentSerializer.WriteProperties(asset, JObject.Parse($@"{{""Mask"": {blank}}}"))[0];
+                    Assert.IsFalse(result.Success, blank);
+                }
+                Assert.AreEqual(LayerMask.GetMask("Default", "Water"), asset.Mask.value);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
             }
         }
 
@@ -631,6 +928,36 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Members left out were written as 0, so {"a":0.5} made a white light black and answered success.
+        [Test]
+        public void WriteProperties_AColorWithAMissingOrMisspeltMemberIsRefused()
+        {
+            var go = new GameObject("KwPartialColor");
+            try
+            {
+                var light = go.AddComponent<Light>();
+                light.color = Color.white;
+
+                var results = ComponentSerializer.WriteProperties(light, new JObject
+                {
+                    ["m_Color"] = new JObject { ["a"] = 0.5f },
+                    ["color"] = new JObject { ["R"] = 1, ["g"] = 0, ["b"] = 0 }
+                });
+
+                Assert.IsFalse(results[0].Success);
+                Assert.IsFalse(results[1].Success);
+                Assert.AreEqual(Color.white, light.color);
+
+                results = ComponentSerializer.WriteProperties(light, new JObject { ["m_Color"] = new JObject { ["r"] = 1, ["g"] = 0, ["b"] = 0 } });
+                Assert.IsTrue(results[0].Success, results[0].Error);
+                Assert.AreEqual(Color.red, light.color);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void WriteProperties_NonFiniteVectorAndQuaternionAreRefusedWithoutTouchingTheTransform()
         {
@@ -679,6 +1006,415 @@ namespace KitWright.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        private sealed class ExactValueFixture : ScriptableObject
+        {
+            public int Count;
+            public bool Flag;
+            public Vector2 Offset;
+            public Vector2Int Cell;
+        }
+
+        // Each of these was stored as something else (2, (1,2), true) and reported as written.
+        [Test]
+        public void WriteProperties_AValueTheFieldCannotHoldExactlyIsRefused()
+        {
+            var asset = ScriptableObject.CreateInstance<ExactValueFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Count"": 1.7, ""Flag"": 2, ""Offset"": [1,2,3], ""Cell"": {""x"": 1.5, ""y"": 0}}"));
+
+                Assert.IsTrue(results.All(r => !r.Success), "every one of the four values has to be refused");
+                Assert.AreEqual(0, asset.Count);
+                Assert.IsFalse(asset.Flag);
+                Assert.AreEqual(Vector2.zero, asset.Offset);
+                Assert.AreEqual(Vector2Int.zero, asset.Cell);
+
+                results = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Count"": 3.0, ""Flag"": 1, ""Offset"": {""x"": 1, ""y"": 2}, ""Cell"": [4, 5]}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(3, asset.Count);
+                Assert.IsTrue(asset.Flag);
+                Assert.AreEqual(new Vector2(1f, 2f), asset.Offset);
+                Assert.AreEqual(new Vector2Int(4, 5), asset.Cell);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        [Serializable]
+        private struct Wave
+        {
+            public int count;
+            public float delay;
+        }
+
+        private sealed class NestedFixture : ScriptableObject
+        {
+            public Wave Single;
+            public System.Collections.Generic.List<Wave> Waves = new System.Collections.Generic.List<Wave> { new Wave { count = 1 } };
+            public Bounds Area;
+            public RectInt Cells;
+            public BoundsInt Volume;
+        }
+
+        [Test]
+        public void ReadProperties_DescendDoesNotRepeatTheMembersOfAWholeValue()
+        {
+            var go = new GameObject("__KitWrightDescendProbe");
+            try
+            {
+                var names = ComponentSerializer.ReadProperties(go.transform, out _, descend: true)
+                    .Select(p => p.Name).ToList();
+                CollectionAssert.Contains(names, "m_LocalPosition");
+                CollectionAssert.DoesNotContain(names, "m_LocalPosition.x");
+                Assert.IsNotNull(ComponentSerializer.ReadProperty(go.transform, "m_LocalPosition.x"),
+                    "a dry_run of a member path still has to find it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void GetScriptableObject_DescendReadsInsideListsAndStructs()
+        {
+            const string folderName = "__KitWrightSoDescendProbe";
+            var folder = "Assets/" + folderName;
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", folderName);
+            try
+            {
+                var path = folder + "/Probe.asset";
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<NestedFixture>(), path);
+
+                var flat = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path));
+                var single = flat["data"]["properties"].First(p => p.Value<string>("Name") == "Single");
+                StringAssert.Contains("descend=true", single.Value<string>("Value"));
+
+                var deep = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(
+                    path, name_filter: "Waves", descend: true));
+                var count = deep["data"]["properties"]
+                    .First(p => p.Value<string>("Name") == "Waves.Array.data[0].count");
+                Assert.AreEqual(1, count.Value<int>("Value"));
+            }
+            finally
+            {
+                if (AssetDatabase.IsValidFolder(folder))
+                    AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void WriteProperties_StructsListsAndBoundsTakeTheShapesTheyReadAs()
+        {
+            var asset = ScriptableObject.CreateInstance<NestedFixture>();
+            try
+            {
+                var results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Single"": {""count"": 3, ""delay"": 1.5}, ""Waves"": [{""count"": 4}, {""count"": 5}],
+                       ""Area"": {""center"": {""x"":1,""y"":2,""z"":3}, ""extents"": {""x"":4,""y"":5,""z"":6}},
+                       ""Cells"": {""x"":1,""y"":2,""width"":3,""height"":4},
+                       ""Volume"": {""position"": {""x"":1,""y"":2,""z"":3}, ""size"": {""x"":4,""y"":5,""z"":6}}}"));
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(3, asset.Single.count);
+                Assert.AreEqual(1.5f, asset.Single.delay);
+                Assert.AreEqual(new[] { 4, 5 }, asset.Waves.Select(w => w.count).ToArray());
+                Assert.AreEqual(new Vector3(4, 5, 6), asset.Area.extents);
+                Assert.AreEqual(new RectInt(1, 2, 3, 4), asset.Cells);
+                Assert.AreEqual(new BoundsInt(1, 2, 3, 4, 5, 6), asset.Volume);
+
+                var read = ComponentSerializer.ReadProperties(asset, out _);
+                var back = new JObject();
+                foreach (var name in new[] { "Area", "Cells", "Volume" })
+                    back[name] = JToken.FromObject(read.Single(p => p.Name == name).Value);
+                results = ComponentSerializer.WriteProperties(asset, back);
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+
+                var bad = ComponentSerializer.WriteProperties(asset,
+                    JObject.Parse(@"{""Waves"": [{""count"": 9}, {""cuont"": 9}]}"))[0];
+                Assert.IsFalse(bad.Success);
+                StringAssert.Contains("cuont", bad.Error);
+                StringAssert.Contains("count, delay", bad.Error);
+                Assert.AreEqual(new[] { 4, 5 }, asset.Waves.Select(w => w.count).ToArray());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        private enum SmallEnum : byte { Low = 0, High = 255 }
+        private enum MaskEnum : uint { None = 0, Top = 0x80000000, All = 0xFFFFFFFF }
+
+        private sealed class NarrowFixture : ScriptableObject
+        {
+            public byte U8;
+            public sbyte I8;
+            public short I16;
+            public ushort U16;
+            public uint U32;
+            public SmallEnum Small;
+        }
+
+        [TestCase("U8", 0L, 255L)]
+        [TestCase("I8", -128L, 127L)]
+        [TestCase("I16", -32768L, 32767L)]
+        [TestCase("U16", 0L, 65535L)]
+        [TestCase("U32", -2147483648L, 4294967295L)]
+        public void WriteProperties_AnIntegerPastTheFieldsRangeIsRefusedNotClamped(string field, long min, long max)
+        {
+            var asset = ScriptableObject.CreateInstance<NarrowFixture>();
+            try
+            {
+                ComponentSerializer.FieldResult Write(long value) =>
+                    ComponentSerializer.WriteProperties(asset, new JObject { [field] = value })[0];
+                long Held() => new SerializedObject(asset).FindProperty(field).longValue;
+
+                foreach (var edge in new[] { min, max })
+                {
+                    var result = Write(edge);
+                    Assert.IsTrue(result.Success, $"{edge}: {result.Error}");
+                }
+
+                var held = Held();
+                foreach (var outside in new[] { min - 1, max + 1 })
+                {
+                    var result = Write(outside);
+                    Assert.IsFalse(result.Success, $"{outside} was taken");
+                    StringAssert.Contains($"{min}..{max}", result.Error);
+                    Assert.AreEqual(held, Held(), $"{outside} changed the field");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        // Unity logs "Array size must be non-negative", keeps the array and reports nothing.
+        [Test]
+        public void WriteProperties_ANegativeArraySizeIsRefused()
+        {
+            var renderer = new GameObject("KwArraySize").AddComponent<MeshRenderer>();
+            try
+            {
+                renderer.sharedMaterials = new Material[2];
+
+                var result = ComponentSerializer.WriteProperties(renderer, new JObject { ["m_Materials.Array.size"] = -1 })[0];
+
+                Assert.IsFalse(result.Success);
+                StringAssert.Contains("-1", result.Error);
+                Assert.AreEqual(2, renderer.sharedMaterials.Length);
+                Assert.IsTrue(ComponentSerializer.WriteProperties(renderer, new JObject { ["m_Materials.Array.size"] = 0 })[0].Success);
+                Assert.AreEqual(0, renderer.sharedMaterials.Length);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(renderer.gameObject);
+            }
+        }
+
+        private sealed class EnumWidthFixture : ScriptableObject
+        {
+            public SmallEnum Small;
+            public MaskEnum Mask;
+        }
+
+        // Unity's intValue and enumValueIndex both store 0 for a uint enum's high-bit value.
+        [Test]
+        public void WriteProperties_AnEnumKeepsAHighBitValueOrIsRefused()
+        {
+            var asset = ScriptableObject.CreateInstance<EnumWidthFixture>();
+            try
+            {
+                ComponentSerializer.FieldResult Write(string field, JToken value) =>
+                    ComponentSerializer.WriteProperties(asset, new JObject { [field] = value })[0];
+
+                foreach (var (value, expected) in new (JToken, MaskEnum)[]
+                {
+                    (2147483648L, MaskEnum.Top), (-1, MaskEnum.All), (4294967295L, MaskEnum.All),
+                    (int.MinValue, MaskEnum.Top), ("None", MaskEnum.None)
+                })
+                {
+                    var result = Write("Mask", value);
+                    Assert.IsTrue(result.Success, $"{value}: {result.Error}");
+                    Assert.AreEqual(expected, asset.Mask, value.ToString());
+
+                    // As get_component_properties shows it, which shortens most enums to their name.
+                    var read = JObject.FromObject(ComponentPropertyFunctions.Lean(
+                        ComponentSerializer.ReadProperties(asset, out _).Single(p => p.Name == "Mask")))["Value"];
+                    asset.Mask = (MaskEnum)7;
+                    Assert.IsTrue(Write("Mask", read).Success, read.ToString());
+                    Assert.AreEqual(expected, asset.Mask, "what was read, written back");
+                }
+
+                asset.Mask = MaskEnum.Top;
+                foreach (var name in new[] { "Top", "All" })
+                {
+                    // Refused while Unity cannot select it by name; should it learn to, the value has to be right.
+                    var result = Write("Mask", name);
+                    if (result.Success)
+                        Assert.AreEqual(Enum.Parse(typeof(MaskEnum), name), asset.Mask);
+                    else
+                    {
+                        StringAssert.Contains("number", result.Error);
+                        Assert.AreEqual(MaskEnum.Top, asset.Mask);
+                    }
+                }
+
+                Assert.IsFalse(Write("Mask", 4294967296L).Success);
+                Assert.IsTrue(Write("Small", 255).Success);
+                Assert.IsFalse(Write("Small", 300).Success);
+                Assert.IsFalse(Write("Small", -1).Success);
+                Assert.AreEqual(SmallEnum.High, asset.Small);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        private sealed class WideIntVectorFixture : ScriptableObject
+        {
+            public Vector2Int Two;
+            public Vector3Int Three;
+            public RectInt Rect;
+            public BoundsInt Box;
+        }
+
+        // Parsed as floats, anything past 2^24 was rounded on the way in.
+        [Test]
+        public void WriteProperties_IntVectorsKeepEveryDigit()
+        {
+            var asset = ScriptableObject.CreateInstance<WideIntVectorFixture>();
+            try
+            {
+                var two = new Vector2Int(16777217, int.MaxValue);
+                var three = new Vector3Int(100000001, -16777219, int.MinValue);
+                var rect = new RectInt(16777217, 33554435, 7, int.MaxValue);
+                var box = new BoundsInt(new Vector3Int(16777217, 2, 3), new Vector3Int(100000001, 5, 6));
+                asset.Two = two;
+                asset.Three = three;
+                asset.Rect = rect;
+                asset.Box = box;
+
+                var read = ComponentSerializer.ReadProperties(asset, out _);
+                var back = new JObject();
+                foreach (var name in new[] { "Two", "Three", "Rect", "Box" })
+                    back[name] = JToken.FromObject(read.Single(p => p.Name == name).Value);
+                asset.Two = default;
+                asset.Three = default;
+                asset.Rect = default;
+                asset.Box = default;
+
+                var results = ComponentSerializer.WriteProperties(asset, back);
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.AreEqual(two, asset.Two);
+                Assert.AreEqual(three, asset.Three);
+                Assert.AreEqual(rect, asset.Rect);
+                Assert.AreEqual(box, asset.Box);
+
+                Assert.IsTrue(ComponentSerializer.WriteProperties(asset, new JObject { ["Two"] = "16777217,-3" })[0].Success);
+                Assert.AreEqual(new Vector2Int(16777217, -3), asset.Two);
+
+                foreach (var bad in new[]
+                {
+                    @"{""Two"": [2147483648, 0]}", @"{""Two"": [16777216.5, 0]}",
+                    @"{""Rect"": {""x"": 1, ""y"": 2, ""width"": 3}}",
+                    @"{""Box"": {""position"": [1, 2, 3], ""size"": [1, 2, 3000000000]}}"
+                })
+                    Assert.IsFalse(ComponentSerializer.WriteProperties(asset, JObject.Parse(bad))[0].Success, bad);
+                Assert.AreEqual(rect, asset.Rect);
+                Assert.AreEqual(box, asset.Box);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        private sealed class InfiniteFixture : ScriptableObject
+        {
+            public float m_BreakForce = 1f;
+            public float Reach = float.PositiveInfinity;
+            public double Floor = double.NegativeInfinity;
+            public float Plain = 1f;
+        }
+
+        // A joint's default break force is Infinity: it was shown but could not be written back or restored.
+        [Test]
+        public void WriteProperties_TakesInfinityForABreakForceAndForAFieldThatHoldsIt()
+        {
+            var asset = ScriptableObject.CreateInstance<InfiniteFixture>();
+            try
+            {
+                var back = new JObject();
+                foreach (var property in ComponentSerializer.ReadProperties(asset, out _))
+                    if (property.Name == "Reach" || property.Name == "Floor")
+                        back[property.Name] = JToken.FromObject(property.Value.ToString());
+                back["m_BreakForce"] = "Infinity";
+
+                var results = ComponentSerializer.WriteProperties(asset, back);
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.IsTrue(float.IsPositiveInfinity(asset.m_BreakForce));
+                Assert.IsTrue(float.IsPositiveInfinity(asset.Reach));
+                Assert.IsTrue(double.IsNegativeInfinity(asset.Floor));
+
+                results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Plain"": ""Infinity"", ""Reach"": ""-Infinity"", ""m_BreakForce"": ""-Infinity"", ""Floor"": ""NaN""}"));
+
+                Assert.IsTrue(results.All(r => !r.Success), "no field may be poisoned by a value it never held");
+                Assert.AreEqual(1f, asset.Plain);
+                Assert.IsTrue(float.IsPositiveInfinity(asset.Reach));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        // "color" goes through the property, "m_Color" through the serialized field.
+        [TestCase("color")]
+        [TestCase("m_Color")]
+        public void WriteProperties_TakesAColorAsTextOrArray(string property)
+        {
+            var go = new GameObject("KwColorText");
+            try
+            {
+                var light = go.AddComponent<Light>();
+                ComponentSerializer.FieldResult Write(JToken value) =>
+                    ComponentSerializer.WriteProperties(light, new JObject { [property] = value })[0];
+
+                foreach (var (value, expected) in new (JToken, Color)[]
+                {
+                    ("#00FFFF", Color.cyan), ("red", Color.red), ("0,0,1", Color.blue),
+                    (new JArray(0, 1, 0), Color.green), (new JArray(1, 0, 0, 0.5f), new Color(1, 0, 0, 0.5f))
+                })
+                {
+                    var result = Write(value);
+                    Assert.IsTrue(result.Success, $"{value}: {result.Error}");
+                    Assert.AreEqual(expected, light.color, value.ToString());
+                }
+
+                foreach (var bad in new JToken[] { "nope", "", new JArray(), new JArray(1, 0), new JArray(1, 0, 0, 1, 1), new JArray("a", 0, 0) })
+                    Assert.IsFalse(Write(bad).Success, bad.ToString());
+                StringAssert.Contains("color name", Write("nope").Error);
+                Assert.AreEqual(new Color(1, 0, 0, 0.5f), light.color, "a refused color must not be written");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
             }
         }
     }

@@ -46,10 +46,19 @@ namespace KitWright.Editor.Tools.Builtins
 
             var animator = go.GetComponent<Animator>();
             if (animator == null)
+            {
+                // A second Animator above the model's own would not drive the rig.
+                var children = AnimatorsBelow(go);
+                if (children.Length > 0)
+                    return ToolResultFormatter.Error("CHILD_HAS_ANIMATOR", new { game_object_name, children },
+                        "Call again with the child. For a second Animator on this object, add_component it first.");
+
                 animator = Undo.AddComponent<Animator>(go);
+            }
 
             Undo.RecordObject(animator, $"Assign animator to {go.name}");
             animator.runtimeAnimatorController = controller;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
             return $"Assigned Animator Controller to '{go.name}'";
         }
 
@@ -144,7 +153,7 @@ namespace KitWright.Editor.Tools.Builtins
                     if (!ValueConverter.TryFiniteFloat(value, out var f))
                         return Response.Error("INVALID_FLOAT", new { value });
                     animator.SetFloat(match.nameHash, f);
-                    return Response.Success($"Set float '{parameter}' = {f}.");
+                    return Response.Success(FormattableString.Invariant($"Set float '{parameter}' = {f}."));
                 case AnimatorControllerParameterType.Int:
                     if (!int.TryParse(value, out var i))
                         return Response.Error("INVALID_INT", new { value });
@@ -180,7 +189,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "state that resets when Play Mode exits.")]
         public static object PlayAnimatorState(
             [ToolParam("GameObject identifier (instance id, name, path, tag…)")] string target,
-            [ToolParam("State name as defined in the Animator Controller (e.g. 'Idle' or 'Base Layer.Idle')")] string state,
+            [ToolParam("State name: 'Idle', 'Sub/State' or 'Base Layer.Idle'")] string state,
             [ToolParam("Layer index; -1 lets Unity pick the first layer containing the state", Required = false)] int layer = -1,
             [ToolParam("Normalized start time 0-1; omit to keep Unity's default", Required = false)] float normalized_time = float.NegativeInfinity,
             [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
@@ -192,14 +201,18 @@ namespace KitWright.Editor.Tools.Builtins
             if (resolved.Error != null) return resolved.Error;
             var animator = resolved.Animator;
 
-            var hash = Animator.StringToHash(state);
+            // Unity knows the listed 'Sub/State' only as 'Layer.Sub.State'.
+            var hash = 0;
+            bool Has(int l) =>
+                animator.HasState(l, hash = Animator.StringToHash(state)) ||
+                animator.HasState(l, hash = Animator.StringToHash(animator.GetLayerName(l) + "." + state.Replace('/', '.')));
             bool found = false;
             var resolvedLayer = layer;
             if (layer >= 0)
             {
                 if (layer >= animator.layerCount)
                     return Response.Error("INVALID_LAYER", new { layer, layerCount = animator.layerCount });
-                found = animator.HasState(layer, hash);
+                found = Has(layer);
             }
             else if (layer < -1)
             {
@@ -209,7 +222,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 for (int l = 0; l < animator.layerCount; l++)
                 {
-                    if (animator.HasState(l, hash))
+                    if (Has(l))
                     {
                         found = true;
                         resolvedLayer = l;
@@ -218,7 +231,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
             if (!found)
-                return Response.Error("STATE_NOT_FOUND", new { state, layer, hint = "Check the state name in the Animator Controller (short name or 'LayerName.StateName')." });
+                return Response.Error("STATE_NOT_FOUND", new { state, layer, hint = "Check the state name in the Animator Controller (short name, 'Sub/State' or 'LayerName.StateName')." });
 
             var editMode = !EditorApplication.isPlaying;
             if (editMode)
@@ -326,7 +339,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Name for the new state")] string state_name,
             [ToolParam("Path to an .anim clip to play in this state", Required = false)] string clip_path = null,
             [ToolParam("Layer index. Default 0.", Required = false)] int layer = 0,
-            [ToolParam("Make this the layer's default (entry) state", Required = false)] bool make_default = false)
+            [ToolParam("Make this the layer's default (entry) state", Required = false)] bool make_default = false,
+            [ToolParam(ClipNameDescription, Required = false)] string clip_name = null)
         {
             // Unity rewrites every '.' in a state name to '_' and renames an empty one, so the state added
             // would not be the one named in the reply, and the duplicate check and FindState compare
@@ -347,10 +361,13 @@ namespace KitWright.Editor.Tools.Builtins
             AnimationClip clip = null;
             if (!string.IsNullOrWhiteSpace(clip_path))
             {
-                clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+                clip = ResolveClip(clip_path, clip_name, out var code, out var detail);
                 if (clip == null)
-                    return ToolResultFormatter.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                    return ToolResultFormatter.Error(code, detail, ClipNameHint);
             }
+            else if (!string.IsNullOrWhiteSpace(clip_name))
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "clip_name", provided = clip_name },
+                    "clip_name picks a clip inside clip_path; pass both.");
 
             var state = stateMachine.AddState(state_name);
             if (clip != null)
@@ -361,18 +378,19 @@ namespace KitWright.Editor.Tools.Builtins
 
             SaveController(controller);
             return $"Added state '{state_name}' to layer {layer} of '{controller_path}'" +
+                   (clip != null ? $" playing clip '{clip.name}'" : string.Empty) +
                    (make_default ? " (now the default state)." : ".");
         }
 
         [Description("Add a transition between two Animator states. from_state also accepts 'any' for an Any State " +
-                     "transition and 'entry' for an entry transition; to_state also accepts 'exit'.\n" +
+                     "transition, to_state 'exit'.\n" +
                      "conditions is a JSON array, e.g. [{\"parameter\":\"Speed\",\"mode\":\"Greater\",\"threshold\":0.1}]. " +
                      "mode is one of If, IfNot, Greater, Less, Equals, NotEqual — If/IfNot are the bool and trigger " +
-                     "forms and ignore threshold. A transition with no conditions and has_exit_time=false fires " +
-                     "immediately, which is almost never what you want.")]
+                     "forms and ignore threshold. Pass conditions or has_exit_time=true: Unity ignores a transition " +
+                     "with neither.")]
         public static string AddAnimatorTransition(
             [ToolParam("Path to the .controller asset")] string controller_path,
-            [ToolParam("Source state name, or 'any' / 'entry'")] string from_state,
+            [ToolParam("Source state name, or 'any'")] string from_state,
             [ToolParam("Destination state name, or 'exit'")] string to_state,
             [ToolParam("JSON array of conditions (see description)", Required = false)] string conditions = null,
             [ToolParam("Layer index. Default 0.", Required = false)] int layer = 0,
@@ -380,7 +398,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Blend duration in seconds. Default 0.25.", Required = false)] float duration = 0.25f)
         {
             if (float.IsNaN(duration) || float.IsInfinity(duration) || duration < 0f)
-                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "duration", provided = duration.ToString() },
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "duration", provided = duration.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                     "duration must be a finite number of seconds, 0 or more.");
 
             var stateMachine = ResolveStateMachine(controller_path, layer, out var controller, out var error);
@@ -404,6 +422,12 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrWhiteSpace(conditions) &&
                 !TryParseConditions(controller, conditions, out parsedConditions, out var conditionError))
                 return conditionError;
+
+            if (!has_exit_time && (parsedConditions == null || parsedConditions.Count == 0) && from != "entry")
+                return ToolResultFormatter.Error("INVALID_TRANSITION", new
+                {
+                    hint = "Unity ignores a transition with no conditions and no exit time. Pass conditions or has_exit_time=true."
+                });
 
             AnimatorStateTransition transition;
             if (from == "any" || from == "anystate")
@@ -429,6 +453,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             transition.hasExitTime = has_exit_time;
+            // AddTransition leaves the raw default, which is short of the clip's end.
+            if (has_exit_time) transition.exitTime = 1f;
             transition.duration = duration;
 
             if (parsedConditions != null)
@@ -439,10 +465,28 @@ namespace KitWright.Editor.Tools.Builtins
 
             SaveController(controller);
             return $"Added transition {from_state} -> {to_state} on layer {layer} of '{controller_path}' " +
-                   $"({conditionCount} condition(s), exitTime={has_exit_time}, duration={duration}).";
+                   FormattableString.Invariant($"({conditionCount} condition(s), exitTime={has_exit_time}, duration={duration}).");
         }
 
         // -------- Helpers --------
+
+        internal const string ClipNameDescription = "Which clip, when the file holds several (e.g. an FBX)";
+        internal const string ClipNameHint = "data.available lists the clips in the file; pass one as clip_name. If it is empty, that path holds no AnimationClip: create one with create_asset type=AnimationClip, or find one with find_assets.";
+
+        // LoadAssetAtPath hands back whichever clip of a model file comes first, so several need a name.
+        internal static AnimationClip ResolveClip(string clipPath, string clipName, out string code, out object detail)
+        {
+            // LoadAllAssetsAtPath logs an error when pointed at a scene.
+            var clips = string.IsNullOrWhiteSpace(clipPath) || clipPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)
+                ? new AnimationClip[0]
+                : AssetDatabase.LoadAllAssetsAtPath(clipPath).OfType<AnimationClip>()
+                    .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToArray();
+            var matches = string.IsNullOrEmpty(clipName) ? clips : clips.Where(c => c.name == clipName).ToArray();
+
+            code = matches.Length == 1 ? null : matches.Length == 0 ? "ANIMATION_CLIP_NOT_FOUND" : "AMBIGUOUS_CLIP";
+            detail = code == null ? null : new { clip_path = clipPath, clip_name = clipName, available = clips.Select(c => c.name).ToArray() };
+            return code == null ? matches[0] : null;
+        }
 
         private static AnimatorController LoadController(string controllerPath, out string error)
         {
@@ -472,12 +516,19 @@ namespace KitWright.Editor.Tools.Builtins
             return controller.layers[layer].stateMachine;
         }
 
+        // 'Sub/State' is how get_animator_controller lists a state inside a sub-state machine.
         private static AnimatorState FindState(AnimatorStateMachine stateMachine, string name)
         {
             foreach (var child in stateMachine.states)
             {
                 if (string.Equals(child.state.name, name, StringComparison.Ordinal))
                     return child.state;
+            }
+            foreach (var sub in stateMachine.stateMachines)
+            {
+                var prefix = sub.stateMachine.name + "/";
+                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal))
+                    return FindState(sub.stateMachine, name.Substring(prefix.Length));
             }
             return null;
         }
@@ -505,7 +556,8 @@ namespace KitWright.Editor.Tools.Builtins
             try { parsed = JsonParse.Array(conditions); }
             catch (Exception ex)
             {
-                error = ToolResultFormatter.Error("INVALID_CONDITIONS_JSON", new { message = ex.Message });
+                error = ToolResultFormatter.Error("INVALID_CONDITIONS_JSON", new { message = ex.Message },
+                    "conditions is a JSON array such as [{\"parameter\":\"Speed\",\"mode\":\"Greater\",\"threshold\":0.1}].");
                 return false;
             }
 
@@ -603,7 +655,9 @@ namespace KitWright.Editor.Tools.Builtins
             out string fullPath, out string error)
         {
             fullPath = null;
-            error = null;
+            error = AssetFunctions.FileAsFolderError(savePath, extension);
+            if (error != null)
+                return false;
 
             if (!AssetFunctions.IsValidAssetName(name))
             {
@@ -652,6 +706,10 @@ namespace KitWright.Editor.Tools.Builtins
             public object Error;
         }
 
+        // An imported model keeps its Animator on the model object. The first few: below a crowd's root there are hundreds.
+        private static object[] AnimatorsBelow(GameObject go) => go.GetComponentsInChildren<Animator>(true).Take(5)
+            .Select(a => (object)new { name = a.name, instanceId = ObjectIdCodec.GetSerializableId(a.gameObject) }).ToArray();
+
         private static ResolvedAnimator ResolveAnimator(string target, string findMethod)
         {
             var go = ObjectsHelper.FindObject(target, findMethod, searchInactive: true);
@@ -660,7 +718,15 @@ namespace KitWright.Editor.Tools.Builtins
 
             var animator = go.GetComponent<Animator>();
             if (animator == null)
-                return new ResolvedAnimator { Error = Response.Error("NO_ANIMATOR_ON_TARGET", new { target = go.name }) };
+            {
+                var children = AnimatorsBelow(go);
+                return new ResolvedAnimator
+                {
+                    Error = children.Length == 0
+                        ? Response.Error("NO_ANIMATOR_ON_TARGET", new { target = go.name })
+                        : Response.Error("NO_ANIMATOR_ON_TARGET", new { target = go.name, children }, "Call again with the child that has it.")
+                };
+            }
 
             if (animator.runtimeAnimatorController == null)
                 return new ResolvedAnimator { Error = Response.Error("NO_CONTROLLER_ASSIGNED", new { target = go.name }) };

@@ -18,13 +18,17 @@ namespace KitWright.Editor.Tools.Builtins
         [ToolProvider("Materials & Shaders")]
         public static string CreateMaterial(
             [ToolParam("Name of the material")] string name,
-            [ToolParam("Color as 'r,g,b,a' or hex '#RRGGBB'", Required = false)] string color = "1,1,1,1",
-            [ToolParam("Shader name (default: Standard)", Required = false)] string shader = "Standard",
+            [ToolParam("0-1 'r,g,b,a', #hex or color name", Required = false)] string color = "1,1,1,1",
+            [ToolParam("Shader name; default Standard = the pipeline's Lit under URP/HDRP", Required = false)] string shader = "Standard",
             [ToolParam("Save path (e.g. 'Assets/Materials/')", Required = false)] string save_path = "Assets/Materials/",
             [ToolParam("Replace the material already at that path instead of refusing", Required = false)] bool overwrite = false)
         {
             // Before anything is allocated, and on the path actually written: the name is part of it,
             // so validating the directory alone leaves "../../x" as a name unchecked.
+            var asFolder = FileAsFolderError(save_path, ".mat");
+            if (asFolder != null)
+                return asFolder;
+
             if (!TryNormalizeAssetPath($"{save_path}/{name}.mat", out var fullPath))
                 return ToolResultFormatter.Error("INVALID_PATH", new { save_path, name }, FolderPathHint);
 
@@ -37,6 +41,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM",
                     new { param = "color", provided = color, detail = colorError },
                     "Use 'r,g,b,a' numbers, a #hex color, or a color name such as 'red'.");
+            if (!UIFunctions.IsUnitColor(c))
+                return ToolResultFormatter.Error("INVALID_PARAM",
+                    new { param = "color", provided = color, detail = UIFunctions.UnitColorDetail(c) });
 
             string actualShader = shader;
             string colorProperty = "_Color";
@@ -82,7 +89,7 @@ namespace KitWright.Editor.Tools.Builtins
             // CreateAsset over an existing path REPLACES the asset's contents but keeps its GUID, so
             // every prefab and scene referencing that material silently gets this new one instead.
             // Refusing is recoverable; a reset material across a project is not.
-            if (!overwrite && AssetDatabase.LoadAssetAtPath<Material>(fullPath) != null)
+            if (!overwrite && File.Exists(materialAbsolute))
             {
                 UnityEngine.Object.DestroyImmediate(material);
                 return ToolResultFormatter.Error("MATERIAL_EXISTS", new { path = fullPath },
@@ -91,7 +98,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             AssetDatabase.CreateAsset(material, fullPath);
-            AssetDatabase.Refresh();
 
             string pipelineInfo = actualShader != shader ? $" (auto-detected: {actualShader})" : "";
             return $"Created material '{name}' at {fullPath}{pipelineInfo}";
@@ -117,17 +123,18 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(renderer, $"Assign material to {go.name}");
             renderer.sharedMaterial = mat;
+            // Without this a prefab instance has no override for the reference until a save, and redo drops it.
+            PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             return $"Assigned material '{mat.name}' to '{go.name}'";
         }
 
-        [Description("Search for assets by type and name (e.g. 't:Shader', 't:SpriteAtlas', 't:Scene'), optionally in one folder. " +
-                     "Paths come back sorted, and a page cut short by max reports a next_cursor to pass back as cursor for the rest.")]
+        [Description("Search assets by type and name; returns sorted paths. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static string FindAssets(
-            [ToolParam("Search filter (e.g. 't:Material red', 't:Prefab Player', 't:Texture')")] string filter,
-            [ToolParam("Maximum paths to return (1-500). Default 50.", Required = false)] int max = 50,
+            [ToolParam("e.g. 't:Material red', 't:SpriteAtlas'")] string filter,
+            [ToolParam("Page size 1-500, default 50.", Required = false)] int max = 50,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0,
-            [ToolParam("Folder to search in (e.g. 'Assets/Atlases'). Omit for the whole project.", Required = false)] string folder = null)
+            [ToolParam("e.g. 'Assets/Atlases'. Default: whole project.", Required = false)] string folder = null)
         {
             string[] searchFolders = null;
             if (!string.IsNullOrWhiteSpace(folder))
@@ -175,6 +182,17 @@ namespace KitWright.Editor.Tools.Builtins
             if (!File.Exists(absolutePath) && !Directory.Exists(absolutePath))
                 return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { path });
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(normalized);
+            if (dirtyStage != null)
+                return dirtyStage;
+
+            // Left open, the stage would stand on an asset that is gone.
+            var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+            var closed = stage != null && (string.Equals(stage.assetPath, normalized, StringComparison.OrdinalIgnoreCase) ||
+                                           stage.assetPath.StartsWith(normalized + "/", StringComparison.OrdinalIgnoreCase));
+            if (closed)
+                UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+
             bool deleted = AssetDatabase.MoveAssetToTrash(normalized);
             if (!deleted)
             {
@@ -183,7 +201,8 @@ namespace KitWright.Editor.Tools.Builtins
                 AssetDatabase.ImportAsset(normalized, ImportAssetOptions.ForceSynchronousImport);
                 deleted = AssetDatabase.MoveAssetToTrash(normalized);
             }
-            return deleted ? $"Moved asset to OS trash: {normalized}" : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path });
+            return deleted ? $"Moved asset to OS trash: {normalized}" + (closed ? " (closed its Prefab Mode)" : "") : ToolResultFormatter.Error("ASSET_DELETE_FAILED", new { path },
+                "Unity could not move it to the OS trash. For a folder, delete the assets in it one by one.");
         }
 
         [Description("Copy an asset to a new location. Refuses to replace an existing asset unless overwrite=true.")]
@@ -214,6 +233,10 @@ namespace KitWright.Editor.Tools.Builtins
                     "An asset is already at destination_path and a copy would replace it under a new GUID, breaking every reference to it. " +
                     "Pass overwrite=true to replace it, or choose another path.");
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(destination);
+            if (dirtyStage != null)
+                return dirtyStage;
+
             var dir = Path.GetDirectoryName(destinationAbsolute);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
@@ -238,7 +261,14 @@ namespace KitWright.Editor.Tools.Builtins
             if (!File.Exists(sourceAbsolute) && !Directory.Exists(sourceAbsolute))
                 return ToolResultFormatter.Error("ASSET_NOT_FOUND", new { source_path });
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(source);
+            if (dirtyStage != null)
+                return dirtyStage;
+
             var dir = destination.Substring(0, destination.LastIndexOf('/'));
+            var blocked = FileInTheWayError(dir);
+            if (blocked != null)
+                return blocked;
             if (!AssetDatabase.IsValidFolder(dir))
                 CreateFolderRecursive(dir);
 
@@ -270,30 +300,66 @@ namespace KitWright.Editor.Tools.Builtins
             if (AssetDatabase.IsValidFolder(folder))
                 return $"Folder already exists: {path}";
 
+            var blocked = FileInTheWayError(folder);
+            if (blocked != null)
+                return blocked;
+
+            var onDisk = Directory.Exists(folder);
             CreateFolderRecursive(folder);
             return AssetDatabase.IsValidFolder(folder)
-                ? $"Created folder: {path}"
+                ? onDisk ? $"Folder already exists: {path}" : $"Created folder: {path}"
                 : ToolResultFormatter.Error("FOLDER_CREATE_FAILED", new { path });
         }
 
-        private static readonly char[] InvalidNameChars =
+        internal static readonly char[] InvalidNameChars =
             Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\' }).Distinct().ToArray();
+
+        // save_path is a folder, so a file path there would make a folder named like the asset.
+        internal static string FileAsFolderError(string savePath, string extension)
+        {
+            var folder = (savePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            // An existing folder may end that way: 'Assets/Some.Unity'.
+            if (!folder.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || Directory.Exists(folder))
+                return null;
+
+            var cut = folder.LastIndexOf('/') + 1;
+            return ToolResultFormatter.Error("INVALID_PATH", new { save_path = savePath },
+                $"save_path is a folder: pass save_path='{folder.Substring(0, cut)}' and " +
+                $"name='{folder.Substring(cut, folder.Length - cut - extension.Length)}'.");
+        }
+
+        // A file name holds 255 and Unity adds ".meta"; past that it raises a modal dialog instead of failing.
+        private const int MaxNameLength = 250;
+
+        // NTFS counts UTF-16 characters; macOS and Linux count UTF-8 bytes.
+        internal static bool IsNameTooLong(string name, bool countsBytes) =>
+            (countsBytes ? System.Text.Encoding.UTF8.GetByteCount(name) : name.Length) > MaxNameLength;
+
+        private static bool IsNameTooLong(string name) =>
+            IsNameTooLong(name, Application.platform != RuntimePlatform.WindowsEditor);
+
+        internal static string LongNameError(string path) =>
+            path != null && path.Split('/', '\\').Any(IsNameTooLong)
+                ? ToolResultFormatter.Error("INVALID_PATH", new { path },
+                    $"A file or folder name may hold at most {MaxNameLength} characters (UTF-8 bytes on macOS and Linux).")
+                : null;
 
         // Unity renames or hides an asset whose name has a leading or trailing dot or space or a
         // character a file name cannot hold, so the one that appears is not the one asked for.
         internal static bool IsValidAssetName(string name) =>
-            !string.IsNullOrEmpty(name) && name.Trim(' ', '.') == name && name.IndexOfAny(InvalidNameChars) < 0;
+            !string.IsNullOrEmpty(name) && !IsNameTooLong(name) && name.Trim(' ', '.') == name &&
+            name.IndexOfAny(InvalidNameChars) < 0;
 
         // Unity skips a folder ending in '~' on import, so an asset saved inside one never shows up.
         internal static bool IsValidFolderName(string name) =>
             IsValidAssetName(name) && !name.EndsWith("~", StringComparison.Ordinal);
 
         private const string AssetPathHint =
-            "The path must be an asset under Assets/ or Packages/ (not those folders themselves), with no '..' segments.";
+            "The path must be an asset under Assets/ or Packages/ (not those folders themselves), with no '..' segments and no name over 250 characters.";
 
         private const string FolderPathHint =
             "save_path must be a folder under Assets/ with no '..' segments, and no folder or file name that starts or ends " +
-            "with a dot or space, ends with '~', or holds a character a file name cannot.";
+            "with a dot or space, ends with '~', is over 250 characters or holds a character a file name cannot.";
 
         // The one spelling that reaches Unity: forward slashes, no empty segments, no trailing '.' or
         // space (Windows drops them, so a check for ".meta" on the raw text would miss ".meta."). A path
@@ -343,6 +409,19 @@ namespace KitWright.Editor.Tools.Builtins
                 || PathSafety.IsInsideDirectory(absolutePath, Path.Combine(root, "Packages"));
         }
 
+        // CreateFolder over a file makes a renamed 'name 1' folder instead of failing.
+        internal static string FileInTheWayError(string folder)
+        {
+            var parts = folder.Replace('\\', '/').Split('/');
+            for (int i = 2; i <= parts.Length; i++)
+            {
+                var file = string.Join("/", parts, 0, i);
+                if (File.Exists(file))
+                    return ToolResultFormatter.Error("FILE_IN_THE_WAY", new { file }, "A file is where a folder is needed.");
+            }
+            return null;
+        }
+
         internal static void CreateFolderRecursive(string folder)
         {
             folder = folder.Replace('\\', '/');
@@ -351,8 +430,14 @@ namespace KitWright.Editor.Tools.Builtins
             for (int i = 1; i < parts.Length; i++)
             {
                 var next = $"{current}/{parts[i]}";
+                // CreateFolder beside a folder made outside Unity and not imported yet makes 'name 1'.
                 if (!AssetDatabase.IsValidFolder(next))
-                    AssetDatabase.CreateFolder(current, parts[i]);
+                {
+                    if (Directory.Exists(next))
+                        AssetDatabase.ImportAsset(next);
+                    else
+                        AssetDatabase.CreateFolder(current, parts[i]);
+                }
                 current = next;
             }
         }

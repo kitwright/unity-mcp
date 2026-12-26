@@ -1,7 +1,10 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using KitWright.Editor.Api.Models;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Tools;
 using NUnit.Framework;
+using UnityEditor;
 
 namespace KitWright.Editor.Tests
 {
@@ -52,6 +55,42 @@ namespace KitWright.Editor.Tests
 
             while (MCPToolListChangeNotifier.TryConsumePending())
             {
+            }
+        }
+
+        // A client keeps calling by the schema it listed, so a new parameter under an old name is a change.
+        [Test]
+        public void CheckForChanges_NotifiesWhenOnlyASchemaChanged()
+        {
+            const string hashKey = "KitWright.MCP.ExposedToolsHash";
+            var name = "kw_schema_probe_" + System.Guid.NewGuid().ToString("N");
+            var session = "kw-schema-" + System.Guid.NewGuid().ToString("N");
+            var savedHash = SessionState.GetString(hashKey, string.Empty);
+            var exporter = new MCPToolExporter(null);
+
+            void Register(params string[] parameters)
+            {
+                var definition = new ToolDefinition { name = name, description = "Probe.", parameters = new ToolParametersDef() };
+                foreach (var parameter in parameters)
+                    definition.parameters.properties[parameter] = new ToolPropertyDef { type = "string" };
+                ToolRegistry.Register(name, definition, _ => string.Empty);
+            }
+
+            try
+            {
+                Register("first");
+                MCPToolListChangeNotifier.CheckForChanges(exporter);
+                MCPToolListChangeNotifier.Observe(session);
+
+                Register("first", "second");
+                MCPToolListChangeNotifier.CheckForChanges(exporter);
+
+                Assert.IsTrue(MCPToolListChangeNotifier.TryConsumePending(session));
+            }
+            finally
+            {
+                ToolRegistry.Unregister(name);
+                SessionState.SetString(hashKey, savedHash);
             }
         }
 

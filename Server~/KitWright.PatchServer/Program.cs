@@ -47,7 +47,7 @@ namespace KitWright.PatchServer
                 return new PatchServer(args[1]).Run(args.Length > 2 ? int.Parse(args[2]) : 0);
             if (args.Length >= 2 && args[0] == "slim")
                 return SlimCheck.Run(args.Skip(1).ToArray());
-            Console.Error.WriteLine("usage: KitWright.PatchServer serve <projectRoot> [unityPid]\n       KitWright.PatchServer slim <projectRoot> [assembly=Assembly-CSharp] [edits=6] [random:N|editFile]");
+            Console.Error.WriteLine("usage: KitWright.PatchServer serve <projectRoot> [unityPid]\n       KitWright.PatchServer slim <projectRoot> [assembly=Assembly-CSharp] [edits=6] [random:N|editFile;editFile]");
             return 2;
         }
     }
@@ -71,9 +71,10 @@ namespace KitWright.PatchServer
                 var random = new Random(7);
                 targets.AddRange(rsp.Sources.OrderBy(_ => random.Next()).Take(int.Parse(pick.Substring(7))));
             }
+            else if (pick != null) targets.AddRange(pick.Split(';'));
             else
             {
-                targets.Add(pick ?? rsp.Sources.FirstOrDefault(s => s.EndsWith("/GamePlayController.cs", StringComparison.OrdinalIgnoreCase))
+                targets.Add(rsp.Sources.FirstOrDefault(s => s.EndsWith("/GamePlayController.cs", StringComparison.OrdinalIgnoreCase))
                     ?? rsp.Sources.OrderByDescending(s => new FileInfo(rsp.Resolve(s)).Length).First());
             }
 

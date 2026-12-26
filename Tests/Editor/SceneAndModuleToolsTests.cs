@@ -2,6 +2,7 @@
 
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
@@ -240,6 +241,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ColoursAreReadTheSameWayByEveryTool()
+        {
+            Assert.AreEqual("INVALID_PARAM", Code("create_material", "name", "KwNeverMade", "color", "255,0,0"));
+            Assert.AreEqual("INVALID_PARAM", Code("set_lighting_settings", "fog_color", "  "));
+
+            var fog = RenderSettings.fogColor;
+            try
+            {
+                Ok("set_lighting_settings", "fog_color", "red");
+                Assert.AreEqual(Color.red, RenderSettings.fogColor);
+            }
+            finally
+            {
+                RenderSettings.fogColor = fog;
+            }
+        }
+
+        [Test]
         public void TimeScaleIsWrittenAndTheFrameStepperNeedsPlayMode()
         {
             // Outside Play Mode the value would be the project's TimeManager setting, which carries into the next run.
@@ -278,6 +297,82 @@ namespace KitWright.Editor.Tests
             AnsweredOrSaidNotInstalled("set_addressable_address", "path", path, "address", "kw/test");
             AnsweredOrSaidNotInstalled("set_addressable_label", "path", path, "label", "kw", "add", "true");
             AnsweredOrSaidNotInstalled("unmark_addressable", "path", path);
+        }
+
+        [Test]
+        public void TheAddressableToolsKeepAnEntryAndSeeAFolderEntry()
+        {
+            const string folder = "Assets/__KitWrightAddressables";
+            const string marked = folder + "/marked.mat";
+            const string inFolder = folder + "/inFolder.mat";
+            const string group = "KitWrightTestGroup";
+            const string label = "KitWrightTestLabel";
+            AssetDatabase.CreateFolder("Assets", "__KitWrightAddressables");
+            try
+            {
+                var shader = Shader.Find("Sprites/Default");
+                AssetDatabase.CreateAsset(new Material(shader), marked);
+                var unrelated = new Material(shader);
+                AssetDatabase.CreateAsset(unrelated, inFolder);
+                EditorUtility.SetDirty(unrelated);
+
+                var first = Call("mark_addressable", "path", marked, "group", group, "address", "kw/a");
+                if (!(bool)first["success"])
+                {
+                    var code = (string)first["code"];
+                    if (code == "ADDRESSABLES_REQUIRED" || code == "NO_ADDRESSABLE_SETTINGS" || code == "UNKNOWN_FUNCTION")
+                        Assert.Ignore(code);
+                    Assert.Fail(first.ToString());
+                }
+
+                var again = Ok("mark_addressable", "path", marked)["data"];
+                Assert.AreEqual("kw/a", (string)again["address"]);
+                Assert.AreEqual(group, (string)again["group"]);
+                Assert.IsTrue(EditorUtility.IsDirty(unrelated), "An unrelated unsaved asset must stay unsaved.");
+
+                Ok("mark_addressable", "path", folder, "group", group, "address", "kw/folder");
+                var info = Ok("get_addressable_info", "path", inFolder)["data"];
+                Assert.IsTrue((bool)info["addressable"], info.ToString());
+                Assert.AreEqual("kw/folder/inFolder.mat", (string)info["address"]);
+                Assert.AreEqual("INHERITED_FROM_FOLDER", Code("set_addressable_address", "path", inFolder, "address", "kw/b"));
+                Assert.AreEqual("INHERITED_FROM_FOLDER", Code("unmark_addressable", "path", inFolder));
+                Assert.AreEqual(folder, (string)Ok("mark_addressable", "path", inFolder)["data"]["inherited_from_folder"]);
+
+                Ok("set_addressable_label", "path", folder, "label", label);
+                Ok("mark_addressable", "path", inFolder, "address", "kw/own");
+                var own = Ok("get_addressable_info", "path", inFolder)["data"];
+                CollectionAssert.Contains(own["labels"].Values<string>(), label, "A file split out of a folder keeps its labels.");
+                Assert.AreEqual(folder, (string)Ok("unmark_addressable", "path", inFolder)["data"]["inherited_from_folder"]);
+            }
+            finally
+            {
+                Call("unmark_addressable", "path", marked);
+                Call("unmark_addressable", "path", folder);
+                RemoveAddressableGroup(group);
+                RemoveAddressableLabel(label);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        // Reflection, so the fixture compiles in a project without the Addressables package.
+        private static object AddressableSettings() =>
+            TypeResolver.Resolve("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject")
+                ?.GetProperty("Settings")?.GetValue(null);
+
+        private static void RemoveAddressableLabel(string label)
+        {
+            var settings = AddressableSettings();
+            settings?.GetType().GetMethod("RemoveLabel", new[] { typeof(string), typeof(bool) })
+                ?.Invoke(settings, new object[] { label, true });
+        }
+
+        private static void RemoveAddressableGroup(string name)
+        {
+            var settings = AddressableSettings();
+            var group = settings?.GetType().GetMethod("FindGroup", new[] { typeof(string) })
+                ?.Invoke(settings, new object[] { name });
+            if (group != null)
+                settings.GetType().GetMethod("RemoveGroup", new[] { group.GetType() })?.Invoke(settings, new[] { group });
         }
     }
 }

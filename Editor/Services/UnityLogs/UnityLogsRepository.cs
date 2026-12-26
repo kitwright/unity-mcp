@@ -6,8 +6,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Helpers;
-using Newtonsoft.Json;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 
 namespace KitWright.Editor.Services.UnityLogs
@@ -34,6 +34,9 @@ namespace KitWright.Editor.Services.UnityLogs
         private int _errorCount;
         private int _warningCount;
         private int _logCount;
+        // What tool results still owe the agent: errors after _errorMark that no result has shown. 0 = no call yet.
+        private long _errorMark;
+        private int _unreportedErrors;
 
         public UnityLogsRepository()
         {
@@ -49,9 +52,10 @@ namespace KitWright.Editor.Services.UnityLogs
             _isListening = true;
             // A blob that no longer parses only costs the old entries; throwing here would stop the listener.
             try { Restore(SessionState.GetString(StateKey, null)); }
-            catch (JsonException) { }
+            catch (ArgumentException) { }
             SessionState.EraseString(StateKey);
             AssemblyReloadEvents.beforeAssemblyReload += Persist;
+            CompilationPipeline.compilationStarted += HandleCompilationStarted;
             // Threaded, so a log raised while a modal owns the main thread still reaches subscribers.
             Application.logMessageReceivedThreaded += OnLogReceived;
         }
@@ -63,6 +67,7 @@ namespace KitWright.Editor.Services.UnityLogs
 
             _isListening = false;
             AssemblyReloadEvents.beforeAssemblyReload -= Persist;
+            CompilationPipeline.compilationStarted -= HandleCompilationStarted;
             Application.logMessageReceivedThreaded -= OnLogReceived;
         }
 
@@ -72,13 +77,15 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
             {
-                return JsonConvert.SerializeObject(new State
+                return JsonUtility.ToJson(new State
                 {
                     SessionBase = _sessionBase,
                     NextSeq = _nextSeq,
                     Errors = _errorCount,
                     Warnings = _warningCount,
                     Logs = _logCount,
+                    ErrorMark = _errorMark,
+                    UnreportedErrors = _unreportedErrors,
                     Entries = PersistedEntries()
                 });
             }
@@ -95,7 +102,7 @@ namespace KitWright.Editor.Services.UnityLogs
                 var entry = _logs[i];
                 entries.Add(i >= keepStacksFrom || string.IsNullOrEmpty(entry.StackTrace)
                     ? entry
-                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Timestamp = entry.Timestamp });
+                    : new LogEntry { Seq = entry.Seq, Message = entry.Message, Type = entry.Type, Ticks = entry.Ticks, Shown = entry.Shown });
             }
 
             return entries;
@@ -105,7 +112,7 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
             {
-                var state = string.IsNullOrEmpty(snapshot) ? null : JsonConvert.DeserializeObject<State>(snapshot);
+                var state = string.IsNullOrEmpty(snapshot) ? null : JsonUtility.FromJson<State>(snapshot);
                 if (state == null)
                     return;
 
@@ -113,6 +120,8 @@ namespace KitWright.Editor.Services.UnityLogs
                 _errorCount = state.Errors;
                 _warningCount = state.Warnings;
                 _logCount = state.Logs;
+                _errorMark = state.ErrorMark;
+                _unreportedErrors = state.UnreportedErrors;
                 _logs.Clear();
                 if (state.Entries != null)
                     _logs.AddRange(state.Entries);
@@ -126,6 +135,110 @@ namespace KitWright.Editor.Services.UnityLogs
         {
             lock (_lock)
                 return $", this session: {_errorCount} error(s), {_warningCount} warning(s), {_logCount} log(s)";
+        }
+
+        // The first tool call of a session only sets the baseline: there is no previous call to report against.
+        internal void WatchErrors()
+        {
+            lock (_lock)
+            {
+                if (_errorMark == 0)
+                    AbsorbErrors();
+            }
+        }
+
+        internal void AbsorbErrors()
+        {
+            lock (_lock)
+            {
+                _errorMark = _nextSeq - 1;
+                _unreportedErrors = 0;
+            }
+        }
+
+        internal bool HasNewErrors
+        {
+            get { lock (_lock) return _errorMark != 0 && _unreportedErrors > 0; }
+        }
+
+        // One line for the errors no result has shown yet, each of them once; null when there is none.
+        internal string TakeNewErrors()
+        {
+            lock (_lock)
+            {
+                if (_errorMark == 0 || _unreportedErrors <= 0)
+                    return null;
+
+                var first = _logs.Find(IsUnreported);
+                var note = _unreportedErrors == 1 ? "1 new Console error" : $"{_unreportedErrors} new Console errors";
+                note += " since your previous call";
+                if (first != null)
+                {
+                    var line = StripRichText(first.Message).Split('\n')[0].TrimEnd();
+                    // Half a surrogate pair would make the image note's URI escaping throw.
+                    if (line.Length > 200)
+                        line = line.Substring(0, char.IsHighSurrogate(line[199]) ? 199 : 200) + "...";
+                    note += ", first: " + line;
+                }
+
+                note += $" (get_console_logs log_type=error since_seq={_errorMark})";
+                AbsorbErrors();
+                return note;
+            }
+        }
+
+        private bool IsUnreported(LogEntry entry) =>
+            entry.Seq > _errorMark && !entry.Shown && MatchesFilter(entry.Type, "error");
+
+        // "Foo.cs(12,5): error CS0246", without the folder: JSON escapes its separators.
+        private static readonly Regex CompileError = new Regex(@"^(?:[^\n]*[\\/])?([^\\/\n]+\(\d+,\d+\): error \w+)");
+
+        // The compile tools list these in their own answer.
+        internal void AbsorbCompileErrorsIn(string answer)
+        {
+            lock (_lock)
+            {
+                if (_unreportedErrors <= 0)
+                    return;
+
+                foreach (var entry in _logs)
+                {
+                    if (!IsUnreported(entry))
+                        continue;
+                    var error = CompileError.Match(entry.Message);
+                    if (!error.Success || !answer.Contains(error.Groups[1].Value))
+                        continue;
+                    entry.Shown = true;
+                    _unreportedErrors--;
+                }
+            }
+        }
+
+        // As the Console does: a compile logs again whatever is still wrong, so the errors of the one before are history.
+        internal void DropCompileErrors()
+        {
+            lock (_lock)
+            {
+                bool IsCompileError(LogEntry entry) => entry.Type == LogType.Error && CompileError.IsMatch(entry.Message);
+                _unreportedErrors -= _logs.FindAll(entry => IsUnreported(entry) && IsCompileError(entry)).Count;
+                _errorCount -= _logs.RemoveAll(IsCompileError);
+            }
+        }
+
+        private void HandleCompilationStarted(object context) => DropCompileErrors();
+
+        private void MarkShown(List<(LogEntry entry, string body)> page)
+        {
+            lock (_lock)
+            {
+                foreach (var (entry, _) in page)
+                {
+                    if (!IsUnreported(entry))
+                        continue;
+                    entry.Shown = true;
+                    _unreportedErrors--;
+                }
+            }
         }
 
         public string GetRecentLogs(string logType = "all", int count = 30, int sinceSeconds = 0,
@@ -220,11 +333,15 @@ namespace KitWright.Editor.Services.UnityLogs
                 pageSuffix = Paging.Suffix(cursor, page.Count, total);
             }
 
+            MarkShown(page);
+
             var pagedLines = new List<string>(page.Count);
             var pagedStamps = includeTimestamps ? new List<string>(page.Count) : null;
             foreach (var (entry, body) in page)
             {
-                var stackSuffix = includeStackTrace ? FormatStackTrace(entry.StackTrace) : string.Empty;
+                var stackSuffix = includeStackTrace ? FormatStackTrace(entry.StackTrace)
+                    : MatchesFilter(entry.Type, "error") ? FirstProjectFrame(entry.StackTrace)
+                    : string.Empty;
                 pagedLines.Add($"[{ToLabel(entry.Type)}] {TruncateLine(body)}{stackSuffix}");
                 pagedStamps?.Add(entry.Timestamp.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " ");
             }
@@ -311,19 +428,39 @@ namespace KitWright.Editor.Services.UnityLogs
         // for it specifically to see those frames -- still capped so one giant trace can't
         private const int MaxStackTraceLength = 2000;
 
-        internal static string FormatStackTrace(string stackTrace)
+        // A runtime exception's location is only in its trace; without this one line the agent has
+        // to ask again, for every entry's whole trace.
+        private static string FirstProjectFrame(string stackTrace)
         {
-            if (string.IsNullOrWhiteSpace(stackTrace))
+            if (string.IsNullOrEmpty(stackTrace))
                 return string.Empty;
 
-            var trimmed = stackTrace.TrimEnd();
+            var lines = stackTrace.Split('\n');
+            var frame = Array.Find(lines, line => line.Contains("(at Assets/"))
+                        ?? Array.Find(lines, line => line.Contains("(at Packages/"));
+            return frame == null ? string.Empty : "\n    " + TruncateLine(frame.Trim());
+        }
+
+        // The log call's own frames and a precompiled assembly's hash name no file.
+        private static readonly Regex StackNoise = new Regex(
+            @"^UnityEngine\.(?:Debug|Logger|DebugLogHandler):.*\n?| \(at <[0-9a-f]{32}>:0\)",
+            RegexOptions.Multiline | RegexOptions.Compiled);
+
+        internal static string FormatStackTrace(string stackTrace)
+        {
+            if (string.IsNullOrEmpty(stackTrace))
+                return string.Empty;
+
+            var trimmed = StackNoise.Replace(stackTrace.Replace("\r\n", "\n").Replace('\r', '\n'), string.Empty).TrimEnd();
+            if (trimmed.Length == 0)
+                return string.Empty;
+
             var truncated = trimmed.Length > MaxStackTraceLength
                 ? trimmed.Substring(0, MaxStackTraceLength) + $"... (+{trimmed.Length - MaxStackTraceLength} chars)"
                 : trimmed;
 
             var sb = new StringBuilder();
-            var normalized = truncated.Replace("\r\n", "\n").Replace('\r', '\n');
-            foreach (var line in normalized.Split('\n'))
+            foreach (var line in truncated.Split('\n'))
             {
                 sb.Append('\n');
                 sb.Append("    ");
@@ -381,6 +518,7 @@ namespace KitWright.Editor.Services.UnityLogs
             lock (_lock)
             {
                 _logs.Clear();
+                AbsorbErrors();
             }
         }
 
@@ -397,18 +535,25 @@ namespace KitWright.Editor.Services.UnityLogs
 
             lock (_lock)
             {
+                // log_message's "[MCP] " errors are ones the agent wrote itself.
+                var ownMessage = message.StartsWith("[MCP] ", StringComparison.Ordinal);
                 _logs.Add(new LogEntry
                 {
+                    Shown = ownMessage,
                     Seq = _nextSeq++,
                     Message = Cap(message, MaxStoredMessageChars),
                     StackTrace = Cap(stackTrace, MaxStoredStackChars),
                     Type = type,
-                    Timestamp = DateTime.Now
+                    Ticks = DateTime.Now.Ticks
                 });
 
                 if (type == LogType.Warning) _warningCount++;
                 else if (type == LogType.Log) _logCount++;
-                else _errorCount++;
+                else
+                {
+                    _errorCount++;
+                    if (!ownMessage) _unreportedErrors++;
+                }
 
                 if (_logs.Count > MaxLogs)
                     _logs.RemoveRange(0, _logs.Count - MaxLogs);
@@ -458,23 +603,30 @@ namespace KitWright.Editor.Services.UnityLogs
         private static string Cap(string text, int max) =>
             text == null || text.Length <= max ? text : text.Substring(0, max);
 
+        // JsonUtility, not Newtonsoft: building its contracts for these cost about 150 ms in every new domain.
+        [Serializable]
         private sealed class State
         {
-            public long SessionBase { get; set; }
-            public long NextSeq { get; set; }
-            public int Errors { get; set; }
-            public int Warnings { get; set; }
-            public int Logs { get; set; }
-            public List<LogEntry> Entries { get; set; }
+            public long SessionBase;
+            public long NextSeq;
+            public int Errors;
+            public int Warnings;
+            public int Logs;
+            public long ErrorMark;
+            public int UnreportedErrors;
+            public List<LogEntry> Entries;
         }
 
+        [Serializable]
         private sealed class LogEntry
         {
-            public long Seq { get; set; }
-            public string Message { get; set; }
-            public string StackTrace { get; set; }
-            public LogType Type { get; set; }
-            public DateTime Timestamp { get; set; }
+            public long Seq;
+            public string Message;
+            public string StackTrace;
+            public LogType Type;
+            public long Ticks;
+            public DateTime Timestamp => new DateTime(Ticks);
+            public bool Shown;
         }
     }
 }

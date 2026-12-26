@@ -80,6 +80,13 @@ namespace KitWright.Editor.Tests
             Ok("adjust_terrain_height", "target", Subject, "delta", "-100");
             Assert.AreEqual(0f, Data().GetHeights(0, 0, 1, 1)[0, 0], 0.001f);
 
+            using (new CommaCulture())
+            {
+                StringAssert.Contains("to 5.5 units", (string)Ok("flatten_terrain", "target", Subject, "height", "5.5")["message"]);
+                StringAssert.Contains("requested 100.5", (string)Ok("flatten_terrain", "target", Subject, "height", "100.5")["message"]);
+                StringAssert.Contains("by -0.5 units", (string)Ok("adjust_terrain_height", "target", Subject, "delta", "-0.5")["message"]);
+            }
+
             var plain = new GameObject("KwTerrainlessObject");
             try
             {
@@ -111,6 +118,22 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("LAYER_INDEX_OUT_OF_RANGE",
                 Code("paint_terrain_layer", "target", Subject, "layer_index", "7"));
+        }
+
+        [Test]
+        public void UndoBringsBackThePaintingThatAFillReplaced()
+        {
+            var second = Folder + "/KwSecond.terrainlayer";
+            AssetDatabase.CreateAsset(new TerrainLayer(), second);
+            Ok("add_terrain_layer", "target", Subject, "asset_path", LayerPath);
+            Ok("add_terrain_layer", "target", Subject, "asset_path", second);
+            Ok("paint_terrain_layer", "target", Subject, "layer_index", "0");
+
+            Undo.IncrementCurrentGroup();
+            Ok("paint_terrain_layer", "target", Subject, "layer_index", "1");
+            Undo.PerformUndo();
+
+            Assert.AreEqual(1f, Data().GetAlphamaps(0, 0, 1, 1)[0, 0, 0], 0.001f);
         }
 
         [Test]

@@ -10,8 +10,8 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Asset")]
     internal static class AuthoringRootFunctions
     {
-        [Description("Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against and " +
-                     "that the asset tools are confined to. 'Assets' (the default) means the whole project and leaves bare paths refused.")]
+        [Description("Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against; " +
+                     "set_authoring_root says which tools it confines. 'Assets' (default) is the whole project, bare paths refused.")]
         [ReadOnlyTool]
         public static object GetAuthoringRoot()
         {
@@ -20,10 +20,10 @@ namespace KitWright.Editor.Tools.Builtins
                 new { root = explicitRoot ?? AuthoringRoot.Default, confined = explicitRoot != null });
         }
 
-        [Description("Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against, " +
-                     "and that every asset tool taking a path is then confined to, including its reads: a path outside it is refused " +
-                     "as INVALID_PATH. The folder must exist. 'Assets' lifts the confinement. The setting is kept per project and " +
-                     "per user (Library/EditorUserSettings), not in version control.")]
+        [Description("Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against. " +
+                     "Prefab, ScriptableObject and create/copy/move/delete_asset tools then refuse a path outside it (INVALID_PATH), " +
+                     "reads too; folder, script, file, scene and import-setting tools do not. The folder must exist. 'Assets' lifts it. " +
+                     "Kept per project and user (Library/EditorUserSettings), not in git.")]
         public static object SetAuthoringRoot(
             [ToolParam("Project-relative folder under Assets/, or 'Assets' for the whole project")] string root)
         {
@@ -78,6 +78,23 @@ namespace KitWright.Editor.Tools.Builtins
             return text.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || text.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
                 ? path
                 : root + "/" + text;
+        }
+
+        /// <summary>
+        /// For tools that hand a path straight to Unity. Without an explicit root it changes nothing; with one it answers
+        /// the refusal for a path outside it, or null after rewriting a bare path to the one under the root.
+        /// </summary>
+        internal static object Refuse(ref string path, string param)
+        {
+            if (Explicit == null || string.IsNullOrWhiteSpace(path))
+                return null;
+
+            if (!AssetFunctions.TryNormalizeAssetPath(path, out var normalized))
+                return Response.Error("INVALID_PATH", new { param, path, authoringRoot = Explicit },
+                    "The path is outside the authoring root. Use one under it, or change it with set_authoring_root.");
+
+            path = normalized;
+            return null;
         }
 
         internal static bool Contains(string normalizedPath)

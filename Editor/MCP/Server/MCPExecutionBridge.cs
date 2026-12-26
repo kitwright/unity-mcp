@@ -3,9 +3,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using KitWright.Editor.Services.UnityLogs;
 using KitWright.Editor.Settings;
 using KitWright.Editor.State;
 using KitWright.Editor.Threading;
@@ -31,13 +33,29 @@ namespace KitWright.Editor.MCP.Server
         private readonly FunctionInvoker _invoker;
         private readonly MCPInteractionLog _interactionLog;
 
-        internal static string NotExposedHint(SettingsController settings) =>
-            MCPToolExportPolicy.IsToolAllowed("set_tool_profile", settings, out _)
-                ? "Call set_tool_profile 'full', then retry."
-                : null;
+        // Smallest first, since the choice persists and a bigger list costs every later session; minimal
+        // last, as leaving for it drops tools. A saved list replaces a profile's defaults, so ask each one.
+        private static readonly string[] HintOrder = { "core", "extended", "full", "minimal" };
+
+        internal static string NotExposedHint(SettingsController settings, string toolName)
+        {
+            if (!MCPToolExportPolicy.IsToolAllowed("set_tool_profile", settings, out var current))
+                return null;
+
+            foreach (var profile in HintOrder)
+            {
+                if (profile != current && MCPToolExportPolicy.IsToolAllowed(toolName, MCPToolExportPolicy.Parse(profile),
+                        settings?.IsProfileConfigured(profile) ?? false, settings?.GetProfileTools(profile)))
+                    return $"Call set_tool_profile '{profile}', then retry. The choice persists: switch back to '{current}' afterwards.";
+            }
+
+            return "No profile's tool list has it, so switching will not help. " +
+                   "Ask the user to enable it in the KitWright MCP window > Tool Exposure.";
+        }
 
         private string WithheldToolError(string toolName, string profileKey) =>
-            WithheldToolError(toolName, profileKey, ToolPackageGate.MissingPackageFor(toolName), NotExposedHint(_settings));
+            WithheldToolError(toolName, profileKey, ToolPackageGate.MissingPackageFor(toolName),
+                NotExposedHint(_settings, toolName));
 
         // A tool whose package is missing is withheld under every profile, including full, so telling
         // the caller to switch profile sends it round in a circle: name the package instead.
@@ -53,6 +71,30 @@ namespace KitWright.Editor.MCP.Server
                 "install_package is not listed under the minimal and core profiles; the extended and full profiles list it. " +
                 "A profile alone does not make this tool appear.");
         }
+
+        internal static string UnknownToolError(string toolName)
+        {
+            var closest = SuggestTool(toolName, ToolRegistry.MethodCache.Keys.Concat(ToolRegistry.ManualTools.Keys));
+            return ToolResultFormatter.Error("UNKNOWN_TOOL",
+                closest == null ? (object)new { tool = toolName } : new { tool = toolName, did_you_mean = closest },
+                "No tool has this name. Use a name from tools/list.");
+        }
+
+        // The one name holding every word typed (get_logs, episode_stop), else a near spelling.
+        internal static string SuggestTool(string typed, IEnumerable<string> names)
+        {
+            var words = (typed ?? string.Empty).Split(new[] { '_' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+                return null;
+
+            var all = names.ToArray();
+            var holding = all.Where(name => words.All(word => name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0))
+                .Take(2).ToArray();
+            return holding.Length == 1 ? holding[0] : FunctionInvoker.SuggestParameter(typed, all);
+        }
+
+        // Null in batch mode, where the root services are not built; tests set their own.
+        internal UnityLogsRepository Logs { get; set; }
 
         public MCPExecutionBridge(
             EditorThreadHelper threadHelper,
@@ -71,7 +113,8 @@ namespace KitWright.Editor.MCP.Server
         public async Task<string> ExecuteToolAsync(
             string toolName,
             Dictionary<string, object> arguments,
-            CancellationToken ct)
+            CancellationToken ct,
+            string callKey = null)
         {
             // Read before the branch: the off-editor-thread path skips the body below, and a tool the
             // profile withholds must not be reachable just because it answers from another thread.
@@ -90,8 +133,8 @@ namespace KitWright.Editor.MCP.Server
             // mutating one just to be told no.
             var method = ToolRegistry.GetMethod(toolName);
             var answersWithoutRunning = !isAllowed || (method == null && !ToolRegistry.IsManualTool(toolName));
-            if (answersWithoutRunning || (method != null && ToolRegistry.IsReadOnly(method)))
-                return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct);
+            if (answersWithoutRunning || (method != null && RunsBesideChanges(method)))
+                return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct, callKey);
 
             // Calls run side by side in both transports, and a tool that awaits lets another one run
             // in the gap: batch_execute's undo collapse would swallow the other call's undo entries.
@@ -99,6 +142,7 @@ namespace KitWright.Editor.MCP.Server
             // the next request then, so a tool that never returns cannot lock every mutation out
             // until the next domain reload.
             await MutatingToolGate.WaitAsync(ct);
+
             var released = 0;
             void Release()
             {
@@ -110,7 +154,7 @@ namespace KitWright.Editor.MCP.Server
             {
                 try
                 {
-                    return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct);
+                    return await InvokeOnEditorThreadAsync(toolName, arguments, isAllowed, profileKey, ct, callKey);
                 }
                 finally
                 {
@@ -148,20 +192,101 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Read-only calls run beside a mutating one, which owns the single pending marker: a read
-        // that finished would clear it, and a reload would then find nothing interrupted.
+        // The Editor console keeps no seqs, so a read of it that lists errors counts as having shown them all. A read
+        // of other levels, a text search or a refused call did not.
+        internal static bool ConsoleReadShowedErrors(string toolName, Dictionary<string, string> parameters, string resultText) =>
+            toolName == "get_console_logs" &&
+            parameters.TryGetValue("source", out var source) &&
+            string.Equals(source, "console", StringComparison.OrdinalIgnoreCase) &&
+            !parameters.ContainsKey("filter_text") &&
+            resultText.Contains("[ERROR] ");
+
+        // A new field rather than text in "message": error envelopes have none, and it survives in structuredContent.
+        // The errors are taken only once the result is known to have room for them.
+        internal static string AppendConsoleErrors(string resultText, UnityLogsRepository logs)
+        {
+            if (logs == null || string.IsNullOrEmpty(resultText))
+                return resultText;
+
+            try
+            {
+                if (resultText.StartsWith("data:image/", StringComparison.Ordinal))
+                {
+                    var end = resultText.IndexOf(";base64,", StringComparison.Ordinal);
+                    var errors = end < 0 ? null : logs.TakeNewErrors();
+                    if (errors == null)
+                        return resultText;
+                    var header = resultText.Substring(0, end);
+                    var joint = header.Contains(";note=") ? "%20" : ";note=";
+                    return header + joint + Uri.EscapeDataString(errors) + resultText.Substring(end);
+                }
+
+                if (resultText[0] != '{' || !logs.HasNewErrors)
+                    return resultText;
+
+                var envelope = JsonParse.Object(resultText);
+                var success = envelope.Property("success");
+                var note = success == null ? null : logs.TakeNewErrors();
+                if (note == null)
+                    return resultText;
+
+                // After "success", not at the end: an oversized result is cut to its head.
+                success.AddAfterSelf(new JProperty("console_errors", note));
+                return envelope.ToString(Newtonsoft.Json.Formatting.None);
+            }
+            catch (Exception)
+            {
+                return resultText;
+            }
+        }
+
+        // Results are read by a program: under a comma-decimal culture "F1" turns two coordinates into four
+        // numbers and "N0" reads a thousand times too small. Read-only tools alone: game code that another tool
+        // runs, a click handler saving a file say, must see the user's culture.
+        internal static Task<string> InvokeTool(FunctionInvoker invoker, FunctionCall call)
+        {
+            var method = ToolRegistry.GetMethod(call.FunctionName);
+            return method != null && ToolRegistry.IsReadOnly(method)
+                ? InInvariantCulture(() => invoker.InvokeAsync(call))
+                : invoker.InvokeAsync(call);
+        }
+
+        // An async method keeps the culture it was started under, so the start is all that needs it.
+        internal static T InInvariantCulture<T>(Func<T> start)
+        {
+            var culture = Thread.CurrentThread.CurrentCulture;
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            try { return start(); }
+            finally { Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        // wait_for and wait_cancel change nothing a changing tool could collide with, and a wait holding the gate blocks
+        // the very call that would satisfy it. They are not [ReadOnlyTool]: that would tell clients to auto-approve them.
+        internal static bool RunsBesideChanges(MethodInfo method) =>
+            ToolRegistry.IsReadOnly(method) ||
+            method.IsDefined(typeof(Tools.SimulatesInputAttribute), false) ||
+            method.DeclaringType == typeof(Tools.Builtins.WaitFunctions) &&
+            (method.Name == nameof(Tools.Builtins.WaitFunctions.WaitFor) || method.Name == nameof(Tools.Builtins.WaitFunctions.WaitCancel));
+
+        // Such calls run beside a mutating one, which owns the single pending marker: one that
+        // finished would clear it, and a reload would then find nothing interrupted.
         internal static bool MarksPendingFunction(MethodInfo method) =>
-            method == null || !ToolRegistry.IsReadOnly(method);
+            method == null || !RunsBesideChanges(method);
 
         private Task<string> InvokeOnEditorThreadAsync(string toolName, Dictionary<string, object> arguments,
-            bool isAllowed, string profileKey, CancellationToken ct)
+            bool isAllowed, string profileKey, CancellationToken ct, string callKey)
         {
             return _threadHelper.ExecuteAsyncOnEditorThreadAsync(async () =>
             {
+                // Outside the try: a call given up on before it ran is not a tool error.
+                ct.ThrowIfCancellationRequested();
+                if (!RequestCancellation.TryStart(ct))
+                    throw new OperationCanceledException(ct);
+                DomainReloadHandler.SetWaiting(callKey, false);
+
                 var marksPending = false;
                 try
                 {
-                    ct.ThrowIfCancellationRequested();
                     var functionCall = new FunctionCall
                     {
                         FunctionName = toolName,
@@ -172,7 +297,7 @@ namespace KitWright.Editor.MCP.Server
                     var method = ToolRegistry.GetMethod(toolName);
                     if (method == null && manualTool == null)
                     {
-                        var error = ToolResultFormatter.Error("UNKNOWN_TOOL", new { tool = toolName });
+                        var error = UnknownToolError(toolName);
                         _interactionLog?.Add(toolName, MCPToolCallStatus.Error, error);
                         return error;
                     }
@@ -190,18 +315,33 @@ namespace KitWright.Editor.MCP.Server
                     {
                         _stateController.SetState(KitWrightState.ExecutingFunction);
                         DomainReloadHandler.SavePendingFunction(functionCall);
+                        // Unity opens a new undo group on user input only, so without this one Ctrl+Z
+                        // reverts every call made since the last click.
+                        UnityEditor.Undo.FlushUndoRecordObjects();
+                        UnityEditor.Undo.IncrementCurrentGroup();
                     }
 
                     PluginDebugLogger.Log($"[KitWright MCP Server] Executing tool: {toolName}");
+                    var logs = Logs ??
+                               KitWright.Editor.DI.RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
+                    logs?.WatchErrors();
                     Task<string> invocation;
-                    using (RequestCancellation.Enter(ct))
-                        invocation = _invoker.InvokeAsync(functionCall);
+                    using (RequestCancellation.Enter(ct, callKey))
+                        invocation = InvokeTool(_invoker, functionCall);
                     var result = await invocation;
                     if (marksPending)
                         DomainReloadHandler.CompletePendingFunction(_stateController);
 
                     var resultText = AppendPlayModeNote(
                         result ?? "Completed successfully", toolName, UnityEditor.EditorApplication.isPlaying);
+                    // A call answered as cancelled or timed out drops this result, and the errors with it.
+                    if (!ct.IsCancellationRequested)
+                    {
+                        if (ConsoleReadShowedErrors(toolName, functionCall.Parameters, resultText))
+                            logs?.AbsorbErrors();
+                        logs?.AbsorbCompileErrorsIn(resultText);
+                        resultText = AppendConsoleErrors(resultText, logs);
+                    }
                     _interactionLog?.Add(toolName,
                         ToolResultFormatter.IsError(resultText) ? MCPToolCallStatus.Error : MCPToolCallStatus.Success,
                         resultText);
@@ -216,7 +356,7 @@ namespace KitWright.Editor.MCP.Server
                     }
                     var exError = ToolResultFormatter.Error("TOOL_EXCEPTION",
                         new { tool = toolName, message = ex.Message });
-                    Debug.LogError($"[KitWright MCP Server] Error executing tool '{toolName}': {ex.Message}\n{ex.StackTrace}");
+                    Debug.LogWarning($"[KitWright MCP Server] Error executing tool '{toolName}': {ex.Message}\n{ex.StackTrace}");
                     _interactionLog?.Add(toolName, MCPToolCallStatus.Error, exError);
                     return exError;
                 }
@@ -236,7 +376,7 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                return await _invoker.InvokeAsync(functionCall) ?? "Completed successfully";
+                return await InvokeTool(_invoker, functionCall) ?? "Completed successfully";
             }
             catch (Exception ex)
             {

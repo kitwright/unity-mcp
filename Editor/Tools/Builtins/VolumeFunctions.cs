@@ -10,7 +10,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using UnityEditor.SceneManagement;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 #endif
 
 namespace KitWright.Editor.Tools.Builtins
@@ -52,10 +54,11 @@ namespace KitWright.Editor.Tools.Builtins
                 UnityEngine.Object.DestroyImmediate(profile);
                 return Response.Error("ASSET_CREATE_FAILED", new { name, message = ex.Message });
             }
+            // Not registered with Undo: undoing it would empty the file and leave an asset that does not load.
             AssetDatabase.SaveAssetIfDirty(profile);
-            Undo.RegisterCreatedObjectUndo(profile, $"Create {name}");
 
             var go = new GameObject(name);
+            StageUtility.PlaceGameObjectInCurrentStage(go);
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
             var volume = Undo.AddComponent<Volume>(go);
             volume.isGlobal = global;
@@ -79,7 +82,7 @@ namespace KitWright.Editor.Tools.Builtins
                 profilePath = path,
                 global,
                 priority,
-                warning
+                warning = warning ?? PostProcessingWarning(Camera.allCameras, go.layer)
             });
 #else
             return UrpRequired();
@@ -125,8 +128,8 @@ namespace KitWright.Editor.Tools.Builtins
             profile.components.RemoveAll(c => c == null);
             var comp = (VolumeComponent)profile.Add(type, overrides: override_all_parameters);
             comp.active = true;
-            Undo.RegisterCreatedObjectUndo(comp, "Add Volume Override");
 
+            // No RegisterCreatedObjectUndo: its redo brings the object back outside the asset, a null entry.
             // The override is a ScriptableObject of its own. Unless it is stored inside the profile
             // asset, no file owns it: the profile serializes a reference to an object that is
             // nowhere on disk, that reads back as null, and the override is gone after a reload -
@@ -141,7 +144,7 @@ namespace KitWright.Editor.Tools.Builtins
             EditorUtility.SetDirty(profile);
 
             return Response.Success($"Added '{type.Name}' to '{target}'.",
-                new { override_type = type.Name, allParametersOverridden = override_all_parameters });
+                new { override_type = type.Name, allParametersOverridden = override_all_parameters, warning = PostProcessingWarning(Camera.allCameras, ObjectsHelper.FindTarget(target).layer) });
 #else
             return UrpRequired();
 #endif
@@ -248,6 +251,23 @@ namespace KitWright.Editor.Tools.Builtins
         // Remove throw on it too, so the two writers drop null entries before calling them.
         private static IEnumerable<VolumeComponent> Present(VolumeProfile profile) =>
             profile.components.Where(c => c != null);
+
+        // TryGetComponent: URP's GetUniversalAdditionalCameraData would add the missing component to the scene.
+        internal static string PostProcessingWarning(Camera[] cameras, int volumeLayer)
+        {
+            var rendering = cameras.Where(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing).ToArray();
+            if (cameras.Length == 0 || rendering.Any(c => (c.GetComponent<UniversalAdditionalCameraData>().volumeLayerMask & 1 << volumeLayer) != 0))
+                return null;
+            if (rendering.Length > 0)
+                return $"No camera that renders post-processing takes volumes of layer {volumeLayer} '{LayerMask.LayerToName(volumeLayer)}', so this does not show: " +
+                       $"add that layer to m_VolumeLayerMask on the UniversalAdditionalCameraData of '{rendering[0].name}' (set_component_properties), " +
+                       "or move the volume to a layer in it.";
+            var first = cameras[0].TryGetComponent<UniversalAdditionalCameraData>(out _)
+                ? ""
+                : "add_component UniversalAdditionalCameraData to it, then ";
+            return $"No enabled camera renders post-processing, so this does not show: on '{cameras[0].name}' {first}" +
+                   "set m_RenderPostProcessing to true on its UniversalAdditionalCameraData (set_component_properties).";
+        }
 
         // A name shared by a URP type and an HDRP or project type resolves to the URP one, since this
         // tool is for URP; any other tie is refused rather than settled by assembly load order.

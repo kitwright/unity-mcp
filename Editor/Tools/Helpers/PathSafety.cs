@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using KitWright.Editor.Services;
 
 namespace KitWright.Editor.Tools.Helpers
@@ -15,19 +16,28 @@ namespace KitWright.Editor.Tools.Helpers
 
     internal static class PathSafety
     {
+        // Linux file systems tell "Project" from "project"; Windows and a default macOS volume do not.
+        private static readonly StringComparison RootComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+
         public static bool IsInsideDirectory(string path, string directory)
         {
             var normalizedPath = Path.GetFullPath(path);
             var normalizedDirectory = EnsureTrailingSeparator(Path.GetFullPath(directory));
-            return normalizedPath.StartsWith(normalizedDirectory, StringComparison.OrdinalIgnoreCase);
+            return normalizedPath.StartsWith(normalizedDirectory, RootComparison);
         }
 
+        /// Unity's GetFullPath turns "Packages/<name>/..." into the folder the package is served from: Library/PackageCache
+        /// for a registry or Git package, and outside the project, so refused, for most file: ones.
         public static string ResolveProjectPath(string path)
         {
             var root = Path.GetFullPath(ApplicationPaths.ProjectRoot);
-            var resolved = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+            // Off Windows '\\' is a filename character: "Assets\\a.cs" would make one oddly named file in the root.
+            var normalized = path?.Replace('\\', '/');
+            var resolved = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(root, normalized));
 
-            if (!string.Equals(resolved, root, StringComparison.OrdinalIgnoreCase)
+            if (!string.Equals(resolved, root, RootComparison)
                 && !IsInsideDirectory(resolved, root))
                 throw new PathOutsideProjectException(
                     $"Path '{path}' resolves to '{resolved}', which escaped the project. " +
@@ -70,7 +80,7 @@ namespace KitWright.Editor.Tools.Helpers
         /// project that deliberately links a shared folder into Assets the use of these tools on it,
         /// and the message says which segment did it so that is diagnosable rather than mysterious.
         /// </summary>
-        private static void RefuseLinkedSegment(string resolved, string root, string requested)
+        internal static void RefuseLinkedSegment(string resolved, string root, string requested)
         {
             var rootLength = EnsureTrailingSeparator(root).Length;
 

@@ -39,16 +39,24 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                // The only one of the three that writes the camera directly, so it is the only one whose
-                // result can be read back in the same call: FrameSelected and AlignViewToObject both
-                // hand the camera to Unity's animated transition, which has not moved yet when the
-                // tool describes the view. Those two are checked for answering, not for arriving.
+                // Each answer is read back in the same call: a capture can follow at once, so none of
+                // them may leave the view half way through an animation.
                 var placed = Ok("set_scene_view_camera", "pivot", "1,2,3", "rotation", "30,45,0", "size", "12");
                 Assert.AreEqual("1,2,3", Vector(placed["data"]["pivot"]));
                 Assert.AreEqual(12f, (float)placed["data"]["size"], 0.01f);
 
-                Ok("frame_object", "target", Subject);
-                Ok("align_view_to_object", "target", Subject);
+                var framed = Ok("frame_object", "target", Subject);
+                Assert.AreEqual(12f, (float)framed["data"]["pivot"]["x"], 0.01f);
+                Assert.AreEqual(3f, (float)framed["data"]["pivot"]["y"], 0.01f);
+
+                subject.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                var aligned = Ok("align_view_to_object", "target", Subject);
+                Assert.AreEqual(90f, (float)aligned["data"]["rotation"]["y"], 0.1f);
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                {
+                    Assert.AreEqual(12f, (float)aligned["data"]["cameraPosition"]["x"], 0.05f);
+                    Assert.AreEqual(-4f, (float)aligned["data"]["cameraPosition"]["z"], 0.05f);
+                }
 
                 Assert.AreEqual("GAME_OBJECT_NOT_FOUND", Code("frame_object", "target", "KwNothingCalledThis"));
                 Assert.AreEqual("GAME_OBJECT_NOT_FOUND", Code("align_view_to_object", "target", "KwNothingCalledThis"));

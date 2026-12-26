@@ -91,6 +91,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CompareScreenshots_AnswersWithADotUnderACommaCulture()
+        {
+            var a = WritePng("a.png", 4, 4, new Color32(0, 0, 0, 255));
+            var b = WritePng("b.png", 4, 4, new Color32(0, 0, 0, 255), (0, 0, new Color32(255, 255, 255, 255)));
+            using (new CommaCulture())
+            {
+                StringAssert.Contains("6.25% of pixels", (string)Compare(a, b, 0f)["message"]);
+                StringAssert.Contains("tolerance 0.5 ", (string)Compare(a, a, 0.5f)["message"]);
+            }
+        }
+
+        [Test]
         public void CompareScreenshots_DifferentSizesAreAnErrorNotAPartialComparison()
         {
             var a = WritePng("a.png", 8, 8, Color.black);

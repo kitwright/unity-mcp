@@ -25,30 +25,21 @@ namespace KitWright.Editor.Tests
         // write the test, because TheUntestedBaselineHasNoStaleEntries fails if you do not.
         private static readonly string[] KnownUntestedTools =
         {
-            // a recursive test run
-            "cancel_test_run",
-            "run_tests",
             // The .asmdef writers left this list when their path refusals got tests; a write that
             // lands still recompiles and reloads the domain, so only the refusals run.
             // arbitrary code or a script edit, same reason
             // batch_execute left this list when CoreProfileCoversWhatTheShippedSkillsCall started
             // naming it; running it in a test is still off the table for the reason above.
             "clear_execute_code_history",
-            "edit_script_members",
-            // minutes of work, or a file the size of the heap
+            // minutes of work
             "bake_lightmaps",
-            "memory_take_full_snapshot",
             // pins rendering, or drives the real editor GUI
             "frame_debugger_enable",
             // replaces the scene the run is in
-            "close_scene",
-            "open_scene",
-            "set_active_scene",
             // wipes state that belongs to whoever owns the project
             // clear_console is named by CoreProfileCoversWhatTheShippedSkillsCall now, so it is off
             // this list; nothing calls it in a test, and nothing should.
-            "delete_all_player_prefs",
-            "set_tool_profile"
+            "delete_all_player_prefs"
 
             // Nothing is pending here: every other registered tool is named by a test.
         };

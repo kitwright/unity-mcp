@@ -27,11 +27,22 @@ namespace KitWright.HotReload.Editor
         private const string HistoryKey = "KitWright.HotReload.History";
         private const string SavedAutoRefreshKey = "KitWright.HotReload.SavedAutoRefresh";
         private const string RecompileWantedKey = "KitWright.HotReload.RecompileWanted";
+        private const string ServerStartKey = "KitWright.HotReload.ServerStart";
         private const double PollSeconds = 0.1;
         private const long SlowMs = 3000;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
 
+        // One file per Editor process, not an EditorPrefs list: an Editor keeps returning the string it last read or wrote there.
+        private static readonly string HoldersDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KitWright", "AutoRefreshHolders");
+
         private static readonly string OutDir = Path.GetFullPath(Path.Combine("Library", "KitWright", "HotReload"));
+        private static readonly string AssembliesDir = Path.Combine("Library", "ScriptAssemblies");
+        // Taken at domain load: Unity can write a dll again without loading it (a reload lock), and a patch built against
+        // that one must not go into the code that still runs.
+        private static readonly Dictionary<string, string> loadedStamps = StampsIn(AssembliesDir);
+        // What ReapplyAfterReload put in before its outcome was handled, by assembly: Handle must not apply that or an older one again.
+        private static readonly Dictionary<string, (int seq, List<string> inlined)> reapplied = new Dictionary<string, (int, List<string>)>();
         private static readonly List<Outcome> history = new List<Outcome>();
         private static readonly object applyLock = new object();
         private static readonly object historyLock = new object();
@@ -44,7 +55,8 @@ namespace KitWright.HotReload.Editor
         private static volatile bool recompileWanted;
         private static long recompileDueTicks;
 
-        private const string OffKey = "KitWright.HotReload.Off";
+        public const string OffKey = "KitWright.HotReload.Off";
+        private const string WarnedOffKey = "KitWright.HotReload.WarnedOff";
         private const string AutoRecompileKey = "KitWright.HotReload.AutoRecompile";
         private static readonly string ApplyingFlag = Path.Combine(OutDir, "applying.flag");
         private static volatile string whyOff;
@@ -56,6 +68,12 @@ namespace KitWright.HotReload.Editor
         private static string CheckOff()
         {
             if (EditorPrefs.GetBool(OffKey, false)) return $"EditorPrefs {OffKey} is set.";
+            if (!File.Exists(ServerPath()))
+                return Directory.Exists(Path.GetDirectoryName(Path.GetDirectoryName(ServerPath())))
+                    ? "Patch server not built: " + ServerPath()
+                    : "This copy of KitWright came without the patch server, which a .unitypackage cannot carry; install the package from git to have it.";
+            if (FindDotnet(EditorApplication.applicationContentsPath) == null)
+                return "Unity's own dotnet was not found under " + EditorApplication.applicationContentsPath;
             if (File.Exists(ApplyingFlag))
             {
                 var lines = File.ReadAllLines(ApplyingFlag);
@@ -93,17 +111,18 @@ namespace KitWright.HotReload.Editor
 
         static HotReloadEngine()
         {
+            // A worker does not see the package folder, so it would take the server for missing and hand Auto Refresh back under the Editor.
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             whyOff = CheckOff();
             if (whyOff != null)
             {
-                Debug.LogWarning($"[KitWright Hot Reload] Off, code changes compile as usual. {whyOff}");
-                RestoreAutoRefresh();
-                return;
-            }
-            if (!Enabled)
-            {
-                Debug.LogWarning("[KitWright Hot Reload] Patch server not built: " + ServerPath());
-                RestoreAutoRefresh();
+                // Every domain reload comes here: said once a session, and never about the user's own switch.
+                if (!EditorPrefs.GetBool(OffKey, false) && SessionState.GetString(WarnedOffKey, "") != whyOff)
+                {
+                    SessionState.SetString(WarnedOffKey, whyOff);
+                    Debug.LogWarning($"[KitWright Hot Reload] Off, code changes compile as usual. {whyOff}");
+                }
+                ReleaseAutoRefresh();
                 return;
             }
             // A new Editor session starts past the outcomes on disk; ReapplyAfterReload below already used them.
@@ -143,7 +162,6 @@ namespace KitWright.HotReload.Editor
                 if (running) return null;
                 whyOff = CheckOff();
                 if (whyOff != null) return whyOff;
-                if (!File.Exists(ServerPath())) return "Patch server not built: " + ServerPath();
                 // What was saved while the engine was off is Unity's to compile, not the server's to patch.
                 lastSeq = LatestSeqOnDisk();
                 deferredSeq = 0;
@@ -165,7 +183,7 @@ namespace KitWright.HotReload.Editor
                 AssemblyReloadEvents.beforeAssemblyReload -= BeforeReload;
             }
             StopServer();
-            RestoreAutoRefresh();
+            ReleaseAutoRefresh();
             EditorApplication.delayCall += () => AssetDatabase.Refresh();
             return whyOff;
         }
@@ -181,16 +199,6 @@ namespace KitWright.HotReload.Editor
             SessionState.SetInt(ServerPidKey, 0);
             SessionState.SetInt(ServerRestartsKey, 0);
             SessionState.SetBool(ServerGaveUpKey, false);
-        }
-
-        /// <summary>The first verdict recorded for an edit at or after <paramref name="sinceUtcIso"/>, as JSON; null while none.</summary>
-        public static string OutcomeSince(string sinceUtcIso)
-        {
-            var since = ParseUtc(sinceUtcIso);
-            Outcome hit;
-            lock (historyLock)
-                hit = history.FirstOrDefault(o => ParseUtc(o.created_at) >= since);
-            return hit == null ? null : JsonUtility.ToJson(hit);
         }
 
         /// <summary>Every verdict recorded at or after <paramref name="sinceUtcIso"/>, oldest first, as {"items":[...]}; null while none.</summary>
@@ -253,9 +261,8 @@ namespace KitWright.HotReload.Editor
             if (!Enabled) status = "off";
             else if (server != "" && server != "ready") status = "busy";
             else if (!current || last.verdict == "no_change") status = "idle";
-            else if (last.verdict == "applied") status = "patched";
             else if (last.verdict == "compile_error") status = "compile_error";
-            else status = "needs_recompile";
+            else status = NeedsRecompile(last) ? "needs_recompile" : "patched";
             return JsonUtility.ToJson(new StatusData
             {
                 status = status,
@@ -300,6 +307,7 @@ namespace KitWright.HotReload.Editor
             {
                 if (SessionState.GetBool(ServerGaveUpKey, false)) return;
                 SessionState.SetBool(ServerGaveUpKey, true);
+                RecompileIfSavedUnanswered();
                 Debug.LogWarning($"[KitWright Hot Reload] The patch server stopped again after {MaxServerRestarts} restarts and is not started any more this session, so script edits are no longer patched or compiled on their own: use Assets > Refresh, or restart the Editor. Its log is Library/KitWright/HotReload/server.log.");
                 return;
             }
@@ -307,6 +315,21 @@ namespace KitWright.HotReload.Editor
             Debug.LogWarning($"[KitWright Hot Reload] The patch server stopped; starting it again ({restarts}/{MaxServerRestarts}). Its log is Library/KitWright/HotReload/server.log.");
             EnsureServer();
         }
+
+        // Nothing answers for a script saved while the server was down, so only a compile brings it into the running code.
+        private static void RecompileIfSavedUnanswered()
+        {
+            long.TryParse(SessionState.GetString(ServerStartKey, ""), out var started);
+            var answered = OutcomeFiles().Select(f => File.GetLastWriteTimeUtc(f.path))
+                .Concat(loadedStamps.Keys.Select(name => File.GetLastWriteTimeUtc(Path.Combine(AssembliesDir, name + ".dll"))))
+                .Append(new DateTime(started, DateTimeKind.Utc))
+                .Max();
+            if (ScriptSavedSince(answered, "Assets", "Packages")) RequestRecompile();
+        }
+
+        internal static bool ScriptSavedSince(DateTime utc, params string[] dirs) => dirs.Where(Directory.Exists)
+            .Any(dir => new DirectoryInfo(dir).EnumerateFiles("*.cs", SearchOption.AllDirectories)
+                .Any(f => f.LastWriteTimeUtc > utc && !AssetChanges.IsHidden(Path.GetFullPath(dir), f.FullName)));
 
         internal static void RequestRecompile()
         {
@@ -354,10 +377,24 @@ namespace KitWright.HotReload.Editor
         private static bool MainThreadAsleep() => Stopwatch.GetTimestamp() - Volatile.Read(ref lastPollTicks) > Stopwatch.Frequency / 2;
 
         // The files themselves, not the directory's write time, which can lag behind a new file.
-        private static bool HasNewOutcome() => OutcomeFiles().Any(f => f.seq > lastSeq && f.seq > deferredSeq);
+        private static bool HasNewOutcome() => WorthListing() && OutcomeFiles().Any(f => f.seq > lastSeq && f.seq > deferredSeq);
+
+        private static long nextListingTicks;
+
+        // Listing a hundred files takes over a millisecond, ten times a second for as long as the Editor is open. The next numbers
+        // are asked for by name instead; one that skipped further ahead is found by the listing each second still makes.
+        private static bool WorthListing()
+        {
+            if (Enumerable.Range(lastSeq + 1, 3).Any(seq => File.Exists(Path.Combine(OutDir, $"outcome-{seq:D6}.json")))) return true;
+            var now = Stopwatch.GetTimestamp();
+            if (now < Volatile.Read(ref nextListingTicks)) return false;
+            Volatile.Write(ref nextListingTicks, now + Stopwatch.Frequency);
+            return true;
+        }
 
         private static void ProcessOutcomes(bool onMainThread)
         {
+            if (onMainThread && !WorthListing()) return;
             // A cold patch takes seconds in the background thread; the main thread must not freeze waiting for it.
             if (!Monitor.TryEnter(applyLock, onMainThread ? 0 : Timeout.Infinite)) return;
             try
@@ -368,7 +405,7 @@ namespace KitWright.HotReload.Editor
                     try { outcome = JsonUtility.FromJson<Outcome>(File.ReadAllText(path)); }
                     catch (IOException) { return; }
                     // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the job system.
-                    if (!onMainThread && (outcome.run_once.Length > 0 || outcome.static_inits.Length > 0 || EditsBurstCode(outcome)))
+                    if (!onMainThread && (outcome.static_inits.Length > 0 || EditsBurstCode(outcome)))
                     {
                         deferredSeq = seq;
                         return;
@@ -407,7 +444,10 @@ namespace KitWright.HotReload.Editor
         {
             var started = Stopwatch.GetTimestamp();
             outcome.delay_ms = (long)(DateTime.UtcNow - ParseUtc(outcome.created_at)).TotalMilliseconds;
-            if (!string.IsNullOrEmpty(outcome.patch))
+            reapplied.TryGetValue(outcome.assembly ?? "", out var done);
+            // Older than what is already in: applying or reverting it would undo the newer patch.
+            var superseded = outcome.seq < done.seq;
+            if (!superseded && !string.IsNullOrEmpty(outcome.patch))
             {
                 if (outcome.baseline != BaselineStamp(outcome.assembly))
                 {
@@ -424,12 +464,14 @@ namespace KitWright.HotReload.Editor
                 {
                     try
                     {
-                        var inlined = ApplyGuarded(outcome);
+                        var inlined = done.seq == outcome.seq && done.inlined != null ? done.inlined : ApplyGuarded(outcome);
+                        var stale = inlined.Select(m => "Inlined into its callers, which keep the old code: " + m);
                         if (inlined.Count > 0 && outcome.verdict == "applied")
                         {
                             outcome.verdict = "inlined";
-                            outcome.details = outcome.details.Concat(inlined.Select(m => "Inlined into its callers, which keep the old code: " + m)).ToArray();
+                            outcome.details = outcome.details.Concat(stale).ToArray();
                         }
+                        else if (outcome.verdict == "partial") outcome.partial = outcome.partial.Concat(stale).ToArray();
                     }
                     catch (Exception e)
                     {
@@ -439,16 +481,17 @@ namespace KitWright.HotReload.Editor
                     }
                 }
             }
-            else if (outcome.verdict == "no_change" && outcome.baseline == BaselineStamp(outcome.assembly))
+            else if (!superseded && outcome.verdict == "no_change" && outcome.baseline == BaselineStamp(outcome.assembly))
                 PatchApplier.Revert(outcome.assembly);
             // The check of a fast patch found that the whole assembly does not build (or not against the loaded code):
             // the patch that was applied on the strength of the fast build must not stay.
-            else if (outcome.mode == "corrected" && (outcome.verdict == "compile_error" || outcome.verdict == "not_applied"))
+            else if (!superseded && outcome.mode == "corrected" && (outcome.verdict == "compile_error" || outcome.verdict == "not_applied"))
                 PatchApplier.Revert(outcome.assembly);
             outcome.apply_ms = (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency;
             if (outcome.delay_ms > SlowMs || outcome.apply_ms > SlowMs)
                 Debug.LogWarning($"[KitWright Hot Reload] Slow patch #{outcome.seq}: it waited {outcome.delay_ms / 1000.0:F1} s for the Editor and took {outcome.apply_ms / 1000.0:F1} s to apply.");
             if (string.IsNullOrEmpty(outcome.message)) outcome.message = Describe(outcome);
+            outcome.needs_recompile = NeedsRecompile(outcome);
             lock (historyLock)
             {
                 history.Add(outcome);
@@ -456,13 +499,27 @@ namespace KitWright.HotReload.Editor
             }
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
-            // The running code then differs from the file somewhere the patch could not reach; Unity compiles it once
-            // that is safe (Play Mode waits for its end).
-            if (outcome.verdict == "not_applied" || outcome.verdict == "partial" || outcome.verdict == "inlined"
-                || (outcome.mode == "corrected" && outcome.verdict == "compile_error")) RequestRecompile();
+            if (outcome.needs_recompile) RequestRecompile();
             try { OutcomeRecorded?.Invoke(outcome.verdict, ActivityText(outcome), outcome.created_at); }
             catch (Exception) { }
         }
+
+        // An async method or coroutine already running finishes on the old code while every later call runs the new one,
+        // which is not worth a domain reload.
+        private static readonly string[] LimitsOfRunningCalls = { "EditAsyncMethod:", "EditCoroutine:" };
+
+        /// <summary>
+        /// Whether the running code differs from the file somewhere the patch could not reach; Unity compiles it once
+        /// that is safe (Play Mode waits for its end).
+        /// </summary>
+        internal static bool NeedsRecompile(Outcome outcome) => outcome.verdict switch
+        {
+            "not_applied" => true,
+            "inlined" => true,
+            "partial" => !outcome.partial.All(p => LimitsOfRunningCalls.Any(limit => p.StartsWith(limit, StringComparison.Ordinal))),
+            "compile_error" => outcome.mode == "corrected",
+            _ => false,
+        };
 
         private static string ActivityText(Outcome o)
         {
@@ -472,7 +529,7 @@ namespace KitWright.HotReload.Editor
             {
                 case "applied": return "Patched " + members + file;
                 case "inlined": return "Patched " + members + ", callers that inlined it keep the old code" + file + " · Unity will recompile";
-                case "partial": return "Patched with limits: " + string.Join("; ", o.partial.Take(2).Select(HotReloadReasons.Explain)) + file + " · Unity will recompile";
+                case "partial": return "Patched with limits: " + string.Join("; ", o.partial.Take(2).Select(HotReloadReasons.Explain)) + file + (NeedsRecompile(o) ? " · Unity will recompile" : "");
                 case "no_change": return "No code change to patch" + file;
                 case "compile_error": return "Compile error: " + (o.details.FirstOrDefault() ?? o.message) + file;
                 case "not_applied": return o.message + file + " · Unity will recompile";
@@ -524,7 +581,11 @@ namespace KitWright.HotReload.Editor
             }
             foreach (var o in patches)
             {
-                try { ApplyGuarded(o); }
+                try
+                {
+                    var inlined = ApplyGuarded(o);
+                    if (o.seq > lastSeq) reapplied[o.assembly] = (o.seq, inlined);
+                }
                 catch (Exception e)
                 {
                     Debug.LogWarning($"[KitWright Hot Reload] Could not re-apply patch {o.seq} after the reload: {e.Message}");
@@ -543,44 +604,58 @@ namespace KitWright.HotReload.Editor
 
         private static int LatestSeqOnDisk() => OutcomeFiles().Select(f => f.seq).DefaultIfEmpty(0).Max();
 
-        private static string BaselineStamp(string assembly)
-        {
-            var dll = Path.Combine("Library", "ScriptAssemblies", assembly + ".dll");
-            return File.Exists(dll) ? File.GetLastWriteTimeUtc(dll).Ticks.ToString(CultureInfo.InvariantCulture) : "";
-        }
+        private static string BaselineStamp(string assembly) =>
+            assembly != null && loadedStamps.TryGetValue(assembly, out var stamp) ? stamp : "";
+
+        // The patch server stamps its baseline the same way: the write time of the dll, in ticks.
+        internal static Dictionary<string, string> StampsIn(string dir) => Directory.Exists(dir)
+            ? new DirectoryInfo(dir).EnumerateFiles("*.dll").ToDictionary(
+                f => Path.GetFileNameWithoutExtension(f.Name), f => f.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>();
 
         private static void EnsureServer()
         {
             var pid = SessionState.GetInt(ServerPidKey, 0);
             if (pid != 0 && IsAlive(pid)) return;
+            // A server of this session that is gone without StopServer died.
+            if (pid != 0) RecompileIfSavedUnanswered();
 
-            var serverDll = ServerPath();
-            var dotnet = Path.Combine(EditorApplication.applicationContentsPath, "NetCoreRuntime",
-                Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet");
             var root = Path.GetFullPath(".");
-            var info = new ProcessStartInfo(dotnet, $"\"{serverDll}\" serve \"{root}\" {Process.GetCurrentProcess().Id}")
+            var info = new ProcessStartInfo(FindDotnet(EditorApplication.applicationContentsPath), $"\"{ServerPath()}\" serve \"{root}\" {Process.GetCurrentProcess().Id}")
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root,
             };
-            var process = Process.Start(info);
+            SessionState.SetString(ServerStartKey, DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture));
+            Process process = null;
+            // The static constructor comes through here: thrown on, this would fail every tool that asks whether hot reload is on.
+            try { process = Process.Start(info); }
+            catch (System.ComponentModel.Win32Exception e) { Debug.LogWarning("[KitWright Hot Reload] Cannot start the patch server: " + e.Message); }
             SessionState.SetInt(ServerPidKey, process?.Id ?? 0);
         }
 
-        private static string ServerPath()
-        {
-            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(HotReloadEngine).Assembly);
-            var root = package != null ? package.resolvedPath : Path.GetFullPath(".");
-            return Path.Combine(root, "Server~", "bin", "KitWright.PatchServer.dll");
-        }
+        // On macOS, Unity 6000.3 moved its tools into Contents/Resources/Scripting.
+        internal static string FindDotnet(string contents) => new[] { "", Path.Combine("Resources", "Scripting") }
+            .Select(dir => Path.Combine(contents, dir, "NetCoreRuntime", Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet"))
+            .FirstOrDefault(File.Exists);
 
-        // Process 0 is Windows' idle process, and a pid is reused once its process has gone: the name has to be the server's host.
-        private static bool IsAlive(int pid)
+        private static string serverPath;
+
+        private static string ServerPath() => serverPath ??= Path.Combine(
+            UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(HotReloadEngine).Assembly)?.resolvedPath
+                ?? RootAbove(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("KitWright.HotReload.Editor")),
+            "Server~", "bin", "KitWright.PatchServer.dll");
+
+        // A copy under Assets belongs to no package; its asmdef says where it is.
+        internal static string RootAbove(string asmdef) => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(asmdef) ?? "", "..", ".."));
+
+        // Process 0 is Windows' idle process, and a pid is reused once its process has gone: the name has to match, by default the server's host.
+        private static bool IsAlive(int pid, string name = "dotnet")
         {
             if (pid <= 0) return false;
             try
             {
                 using (var process = Process.GetProcessById(pid))
-                    return !process.HasExited && process.ProcessName.StartsWith("dotnet", StringComparison.OrdinalIgnoreCase);
+                    return !process.HasExited && process.ProcessName.StartsWith(name, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) { return false; }
         }
@@ -595,8 +670,38 @@ namespace KitWright.HotReload.Editor
                     string.Join(",", AutoRefreshKeys.Select(k => EditorPrefs.HasKey(k) ? EditorPrefs.GetInt(k).ToString() : "-")));
             foreach (var key in AutoRefreshKeys)
                 EditorPrefs.SetInt(key, 0);
-            EditorApplication.quitting -= RestoreAutoRefresh;
-            EditorApplication.quitting += RestoreAutoRefresh;
+            Directory.CreateDirectory(HoldersDir);
+            File.WriteAllText(HoldFile(HoldersDir), "");
+            EditorApplication.quitting -= ReleaseAutoRefresh;
+            EditorApplication.quitting += ReleaseAutoRefresh;
+        }
+
+        // Another open Editor still patches under the same machine-wide prefs: the last one to let go hands them back.
+        private static void ReleaseAutoRefresh()
+        {
+            if (Directory.Exists(HoldersDir))
+            {
+                File.Delete(HoldFile(HoldersDir));
+                if (AnotherEditorHolds(HoldersDir))
+                {
+                    Debug.LogWarning("[KitWright Hot Reload] Auto Refresh stays off while another open Editor patches code; use Assets > Refresh in this one.");
+                    return;
+                }
+            }
+            RestoreAutoRefresh();
+        }
+
+        internal static string HoldFile(string dir) => Path.Combine(dir, Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture));
+
+        internal static bool AnotherEditorHolds(string dir)
+        {
+            var held = false;
+            foreach (var file in Directory.GetFiles(dir))
+            {
+                if (int.TryParse(Path.GetFileName(file), out var pid) && IsAlive(pid, "Unity")) held = true;
+                else File.Delete(file);
+            }
+            return held;
         }
 
         private static void RestoreAutoRefresh()

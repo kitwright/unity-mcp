@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 #if KITWRIGHT_ANIMATION
+using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using UnityEditor;
@@ -53,6 +54,30 @@ namespace KitWright.Editor.Tests
             AssetDatabase.DeleteAsset(Folder);
         }
 
+        [Test]
+        public void AssignAnimator_AChildHoldsTheAnimator_IsRefusedByName_AndTheChildTakesIt()
+        {
+            var child = new GameObject("KwModel", typeof(Animator));
+            child.transform.SetParent(subject.transform);
+
+            var refusal = AnimationFunctions.AssignAnimator(Subject, ControllerPath);
+
+            StringAssert.Contains("CHILD_HAS_ANIMATOR", refusal);
+            StringAssert.Contains("KwModel", refusal);
+            Assert.IsNull(subject.GetComponent<Animator>());
+
+            var state = ServerJson.ObjectFrom(AnimationFunctions.GetAnimatorState(Subject));
+            Assert.AreEqual("NO_ANIMATOR_ON_TARGET", (string)state["code"]);
+            Assert.AreEqual("KwModel", (string)state["data"]["children"][0]["name"]);
+
+            for (var i = 0; i < 8; i++)
+                new GameObject("KwCrowd", typeof(Animator)).transform.SetParent(subject.transform);
+            Assert.AreEqual(5, ServerJson.ObjectFrom(AnimationFunctions.GetAnimatorState(Subject))["data"]["children"].Count());
+
+            AnimationFunctions.AssignAnimator(Subject + "/KwModel", ControllerPath);
+            Assert.IsNotNull(child.GetComponent<Animator>().runtimeAnimatorController);
+        }
+
         private Animator Assigned()
         {
             Ok("assign_animator", "game_object_name", Subject, "controller_path", ControllerPath);
@@ -103,6 +128,26 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PlayAnimatorState_TakesTheSubStateNameTheControllerListingGives()
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<UnityEditor.Animations.AnimatorController>(ControllerPath);
+            var sub = controller.layers[0].stateMachine.AddStateMachine("Sub");
+            sub.AddState("Deep");
+            sub.AddStateMachine("In").AddState("Deeper");
+            AssetDatabase.SaveAssets();
+            var animator = Assigned();
+
+            foreach (var (name, full) in new[] { ("Sub/Deep", "Base Layer.Sub.Deep"), ("Sub/In/Deeper", "Base Layer.Sub.In.Deeper") })
+            {
+                foreach (var layer in new[] { "-1", "0" })
+                    Ok("play_animator_state", "target", Subject, "state", name, "layer", layer);
+                Assert.AreEqual(Animator.StringToHash(full), animator.GetCurrentAnimatorStateInfo(0).fullPathHash, name);
+            }
+
+            Assert.AreEqual("STATE_NOT_FOUND", Code("play_animator_state", "target", Subject, "state", "Sub/Ghost"));
+        }
+
+        [Test]
         public void SetAnimatorParameterWritesEachTypeAndRefusesAValueOfTheWrongOne()
         {
             var animator = Assigned();
@@ -110,6 +155,8 @@ namespace KitWright.Editor.Tests
 
             Ok("set_animator_parameter", "target", Subject, "parameter", "Speed", "value", "1.25");
             Assert.AreEqual(1.25f, animator.GetFloat("Speed"), 0.001f);
+            using (new CommaCulture())
+                StringAssert.Contains("= 1.25.", (string)Ok("set_animator_parameter", "target", Subject, "parameter", "Speed", "value", "1.25")["message"]);
 
             Ok("set_animator_parameter", "target", Subject, "parameter", "Grounded", "value", "true");
             Assert.IsTrue(animator.GetBool("Grounded"));

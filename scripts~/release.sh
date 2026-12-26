@@ -535,7 +535,7 @@ pack_wrapper() {
 # "vX.Y.Z" tag itself on this branch instead of on main.
 build_upm_branch() {
   require_command git
-  info "Building $UPM_BRANCH branch (Tests/ stripped) for v$VERSION"
+  info "Building $UPM_BRANCH branch (Tests/ and README media stripped) for v$VERSION"
 
   # bump_versions edits package.json/README in place and never commits — capture the
   # working tree as it stands (tracked changes included) rather than HEAD, or a release
@@ -550,7 +550,7 @@ build_upm_branch() {
 
   (
     cd "$worktree_dir"
-    git rm -rq Tests
+    git rm -rq Tests Tests.meta Documentation~/{demo.gif,demo.mp4,Video_Logo.gif,demo-thumb.png}
     git commit -q -m "chore(upm): strip the package-maintainer test suite for v$VERSION"
   )
 

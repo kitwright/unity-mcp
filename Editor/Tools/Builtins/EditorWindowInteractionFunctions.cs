@@ -19,7 +19,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal const int MaxClickCount = 10;
 
         [Description("Click inside any open EditorWindow (Inspector, Console, Project, custom tool windows...) as a real user would. " +
-                     "Coordinates are in pixels with 0,0 at the TOP-LEFT of the window, matching what capture_editor_window returns. " +
+                     "Coordinates are in pixels with 0,0 at the TOP-LEFT of the window; for a point read off a capture_editor_window image also pass image_width. " +
                      "Dispatches pointer-down + pointer-up into the window's UI Toolkit panel, so UI Toolkit controls react. " +
                      "A point that lands on legacy IMGUI is refused with IMGUI_CLICK_UNSUPPORTED, and one outside the window's panel with NOTHING_AT_POINT, rather than reported as a click that did nothing.")]
         public static string SimulateEditorWindowClick(
@@ -28,8 +28,11 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Y coordinate in pixels from the window's top edge")] int y,
             [ToolParam("Mouse button: left, right, or middle", Required = false)] string button = "left",
             [ToolParam("Number of clicks, 1 to 10 (2 for a double-click)", Required = false)] int click_count = 1,
-            [ToolParam("Focus the window before clicking", Required = false)] bool focus = true)
+            [ToolParam("Focus the window before clicking", Required = false)] bool focus = true,
+            [ToolParam(InputInteractionFunctions.ImageWidthText, Required = false)] int image_width = 0)
         {
+            if (image_width < 0)
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "image_width", provided = image_width, valid = "0 or a positive width" });
             if (click_count < 1 || click_count > MaxClickCount)
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "click_count", provided = click_count, valid = $"1 to {MaxClickCount}" });
             if (!TryParseButton(button, out var mouseButton))
@@ -41,7 +44,8 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
-                var point = new Vector2(x / pixelsPerPoint, y / pixelsPerPoint);
+                var pointsPerPixel = image_width > 0 ? target.position.width / image_width : 1f / pixelsPerPoint;
+                var point = new Vector2(x, y) * pointsPerPixel;
 
                 // Panel coordinates belong to the whole host view, so a docked window's own origin sits
                 // below the tab bar: (0,0) in the window is not (0,0) in the panel.
@@ -63,10 +67,20 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("IMGUI_CLICK_UNSUPPORTED", new
                     {
                         window = target.titleContent.text,
-                        element = string.IsNullOrEmpty(imgui.name) ? nameof(IMGUIContainer) : imgui.name,
+                        element = NameOf(imgui),
                         hint = "That point lands on legacy IMGUI, which reads the real OS cursor rather than the " +
                                "position of a synthesized event, so the control would not react. Drive this window " +
                                "through its UI Toolkit controls, or through a menu item."
+                    });
+                }
+
+                if (RefusesClick(picked, root))
+                {
+                    return ToolResultFormatter.Error("ELEMENT_DISABLED", new
+                    {
+                        window = target.titleContent.text,
+                        element = NameOf(picked),
+                        hint = "That point is on a disabled element, so no click was sent."
                     });
                 }
 
@@ -81,6 +95,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // so a click followed by simulate_editor_window_key would type into nothing.
                 FocusPicked(picked);
 
+                var clicked = NameOf(picked);
                 for (var i = 0; i < click_count; i++)
                 {
                     using (var down = PointerDownEvent.GetPooled(MakeMouseEvent(EventType.MouseDown, world, mouseButton, i + 1)))
@@ -90,7 +105,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 target.Repaint();
 
-                return $"{ButtonNames[mouseButton]} click x{click_count} at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'";
+                return FormattableString.Invariant($"{ButtonNames[mouseButton]} click x{click_count} on '{clicked}' at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'");
             }
             catch (Exception ex)
             {
@@ -120,7 +135,8 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 // Keys go to whatever holds focus, and only fall back to the tree when nothing does.
-                var keyTarget = root.panel.focusController?.focusedElement as VisualElement ?? root.panel.visualTree;
+                var focused = root.panel.focusController?.focusedElement as VisualElement;
+                var keyTarget = focused ?? root.panel.visualTree;
 
                 var sent = 0;
                 if (!string.IsNullOrEmpty(text))
@@ -140,7 +156,10 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 target.Repaint();
-                return $"Sent {sent} key event(s) to '{target.titleContent.text}'";
+                var nowhere = focused == null && !string.IsNullOrEmpty(text)
+                    ? ". No element had keyboard focus, so no field received the text: click one first"
+                    : string.Empty;
+                return $"Sent {sent} key event(s) to '{target.titleContent.text}'{nowhere}";
             }
             catch (Exception ex)
             {
@@ -219,6 +238,26 @@ namespace KitWright.Editor.Tools.Builtins
                     break;
             }
             return null;
+        }
+
+        internal static string NameOf(VisualElement element) => string.IsNullOrEmpty(element.name) ? element.GetType().Name : element.name;
+
+        // A disabled label or icon does not stop the press from reaching the enabled row or button it lies in; a disabled
+        // control only lets it through to a button.
+        internal static bool RefusesClick(VisualElement picked, VisualElement root)
+        {
+            var control = false;
+            for (var e = picked; e != null; e = e.parent)
+            {
+                if (!e.enabledInHierarchy)
+                    control |= e is UnityEngine.UIElements.Button || e.ClassListContains(BaseField<bool>.ussClassName);
+                else if (!control || e is UnityEngine.UIElements.Button || e is UnityEngine.UIElements.Toggle)
+                    return false;
+                if (e == root)
+                    break;
+            }
+
+            return true;
         }
 
         private static void FocusPicked(VisualElement element)

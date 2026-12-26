@@ -1,11 +1,14 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -15,6 +18,7 @@ using KitWright.Editor.Settings;
 using KitWright.Editor.Tools.Helpers;
 using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -28,40 +32,34 @@ namespace KitWright.Editor.Tools.Builtins
         private const int HistoryMaxCodeChars = 32 * 1024;
         private const string KitWrightScriptingNamespace = "KitWright.Editor.Tools.Scripting";
         private const string RefreshDidNotStartCompilationCode = "REFRESH_DID_NOT_START_COMPILATION";
+        private const int WarmUpWaitMilliseconds = 5000;
 
-        [Description("Primary high-flexibility execution tool. Compiles a C# snippet with Unity's Roslyn csc first " +
-                     "while preserving the in-memory compilation/execution flow, then runs the compiled assembly on the editor thread. " +
-                     "Three templates are supported:\n" +
-                     "  1) Shortest: a bare method body, no class — the common usings (UnityEngine, UnityEditor, System.Linq, " +
-                     "SceneManagement, ...) are added for you, and `return <anything>` becomes the response message.\n" +
-                     "  2) Recommended for edits: implement IKitWrightCommand on a class — receives an ExecutionContext (ctx) " +
-                     "with RegisterObjectCreation/RegisterObjectModification/DestroyObject (auto-Undo + tracked) and " +
-                     "Log/LogWarning/LogError (returned in the response). When a snippet mutates a scene object or asset, " +
-                     "call ctx.RegisterObjectModification(obj) BEFORE changing it — a bare EditorUtility.SetDirty marks the " +
-                     "change for saving but leaves the user with no Ctrl+Z.\n" +
-                     "  3) Legacy: any class with `public static` Run() — return value becomes the response message.\n" +
-                     "Before compiling, the editor's AssetDatabase is refreshed and pending compilation is awaited, " +
-                     "so external file edits are picked up automatically without a separate request_recompile " +
-                     "(pass skip_refresh=true to bypass this for read-only snippets). " +
-                     "The refresh is skipped while Play Mode runs, so a snippet then runs against whatever is already compiled. " +
-                     "When a full-class snippet implements IKitWrightCommand, the required KitWright.Editor.Tools.Scripting using is added automatically if omitted. " +
-                     "safety_checks blocks a small set of obviously dangerous patterns " +
-                     "(File.Delete, Process.Start, while(true), Environment.Exit, AssetDatabase.DeleteAsset, etc) " +
-                     "plus broad System.IO writes and obvious absolute/system/traversal paths. " +
-                     "This catches accidents, not intent: safety_checks is an argument you control, so it is neither a sandbox nor a security boundary. " +
-                     "If omitted, the MCP Settings window's default safety-check setting is used (enabled by default); " +
-                     "explicitly passing true or false overrides that default. Project namespaces are not auto-injected " +
-                     "by default; add `using` directives in the snippet, or enable the ScriptAssemblies-based convenience toggle in the MCP Settings window. " +
-                     "Every invocation is appended to a session-scoped history (see get_execute_code_history / replay_execute_code). " +
-                     "A call is cut off after about 170 s while the work already running in the editor goes on; " +
-                     "pass timeout_seconds for work that legitimately takes longer.")]
+        [Description("Run a C# snippet in the Editor (compiled in memory, on the main thread); use it when no dedicated " +
+                     "tool does it. Write one of:\n" +
+                     "1) a bare method body: may use `await` and open with `using` lines; common usings (UnityEngine, UnityEditor, " +
+                     "System.Linq, SceneManagement...) are added. `return x` is the answer (collections and objects as JSON, " +
+                     "1000 items max; a returned task is awaited).\n" +
+                     "2) for edits, a class implementing IKitWrightCommand, `void Execute(ExecutionContext ctx)`: set ctx.ReturnValue " +
+                     "to answer; ctx.Log/LogWarning/LogError; ctx.RegisterObjectCreation / RegisterObjectModification / " +
+                     "DestroyObject (Undo, tracked). Call RegisterObjectModification(obj) BEFORE changing an object; SetDirty " +
+                     "alone gives no Ctrl+Z.\n" +
+                     "3) a class with `public static` Run().\n" +
+                     "A using left out is added when only one namespace fits (answer: added_usings). Saved file edits are imported " +
+                     "and compiled first, except in Play Mode, where the code already loaded runs. Cut off after ~170 s; the " +
+                     "Editor works on (see timeout_seconds).")]
         public static async Task<object> ExecuteCode(
-            [ToolParam("C# code to execute: a bare method body, or a full class (IKitWrightCommand or static Run()).")] string code,
-            [ToolParam("If true, reject the call before compile when the code contains obviously dangerous patterns. Guards against accidents only — you can pass false yourself, so it never holds against a caller that wants through. If omitted, uses the MCP Settings window default.", Required = false)] bool? safety_checks = null,
-            [ToolParam("If true, skip the pre-compile AssetDatabase.Refresh + wait-for-ready. Use only when the editor is already up to date -- e.g. a read-only inspection snippet. The default refresh can trigger an import/domain reload (from your own OR another actor's pending changes in a shared editor), which is why it is skipped automatically while Play Mode runs. When skipped, external file edits made since the last compile are NOT picked up.", Required = false)] bool skip_refresh = false,
-            [ToolParam("Seconds the snippet may run, for work that legitimately outlasts the ~170 s call ceiling (up to 1680). Raises the call ceiling to this plus 120 s and the budget for the snippet's loops from 20 s to this, so a runaway loop is stopped only after this long. 0 (default) keeps both ordinary limits; a value never narrows them.", Required = false)] int timeout_seconds = 0)
+            [ToolParam("Method body, or full class (IKitWrightCommand or static Run()).")] string code,
+            [ToolParam("Reject dangerous code (file deletes, System.IO writes, absolute or traversal paths, Process.Start, DeleteAsset, " +
+                       "while(true)...). An accident guard, not a sandbox. Default: the MCP Settings value (on). Only the user decides " +
+                       "to pass false.", Required = false)] bool? safety_checks = null,
+            [ToolParam("Skip the asset refresh and compile wait, for read-only snippets; file edits since the last compile are then " +
+                       "not picked up. Default false.", Required = false)] bool skip_refresh = false,
+            [ToolParam("For long work: seconds the snippet may run, up to 1680. Also delays stopping a runaway loop (normally 20 s). " +
+                       "Default 0 = normal limits.", Required = false)] int timeout_seconds = 0)
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var cancellation = MCP.Server.RequestCancellation.EntryToken;
+            var callKey = MCP.Server.RequestCancellation.EntryCallKey;
             var effectiveSafetyChecks = safety_checks ?? ResolveSafetyChecksDefault();
             if (effectiveSafetyChecks)
             {
@@ -73,21 +71,35 @@ namespace KitWright.Editor.Tools.Builtins
                             pattern,
                             reason,
                             alternative,
-                            hint = "Rewrite the snippet to avoid the pattern. If the alternative names a tool that answers TOOL_NOT_EXPOSED, set_tool_profile 'full' exposes it. safety_checks=false lifts this, but that is the user's call to make — do not retry with it on your own."
+                            hint = "Rewrite the snippet to avoid the pattern. If the alternative names a tool that answers TOOL_NOT_EXPOSED, its error names the profile that exposes it. safety_checks=false lifts this, but that is the user's call to make — do not retry with it on your own."
                         });
                     AppendHistory(code, false, $"Blocked: {reason}");
                     return blocked;
                 }
             }
 
+            // The awaits below are the only places a reload can cut this call short: the run itself is synchronous. The
+            // broker's redelivery then runs it from the start; a client connected without the broker reads the progress.
+            State.DomainReloadHandler.SetWaiting(callKey, true);
+            RecordProgress("The snippet had not run: the reload came first, so call it again.");
+
             // The refresh can trigger an import and a domain reload, which tears down Play Mode
             // and never returns to the caller. The parameter doc has always promised this is
             // skipped while playing; only the check was missing.
+            string[] reloaded = null;
+            string staleCode = null;
             if (!skip_refresh && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
+                var refusal = OpenFileSync.Sync(out reloaded);
+                if (refusal != null)
+                {
+                    AppendHistory(code, false, "Blocked: an open file changed on disk");
+                    return refusal;
+                }
+
                 try
                 {
-                    await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
+                    staleCode = await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
                 }
                 catch (TimeoutException)
                 {
@@ -102,6 +114,16 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            if (!skip_refresh && Interop.KitWrightEngine.IsEnabled)
+                staleCode = await CompilationFunctions.WaitForPatchBeforeSnippetAsync();
+            staleCode = WithCompileFailure(staleCode,
+                EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
+
+            // csc, which compiles until Roslyn is warm, takes longer than the rest of the warm-up and holds the editor meanwhile.
+            var warmUp = InProcessRoslynScriptCompiler.WarmUp();
+            if (!warmUp.IsCompleted)
+                await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
+
             var className = "TempScript_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
                 code,
@@ -109,18 +131,30 @@ namespace KitWright.Editor.Tools.Builtins
                 ResolveProjectNamespaceInjection(),
                 out var actualClassName);
 
+            // The client was told at the cancel that a call still waiting did not run.
+            if (cancellation.IsCancellationRequested)
+                return Response.Error("CANCELLED", hint: "The call was given up on while it waited for the compile, so the snippet did not run.");
+
+            State.DomainReloadHandler.SetWaiting(callKey, false);
+            RecordProgress("The snippet had been started: check what it changed before calling it again.");
+
             try
             {
+                var loopBudget = LoopBudgetFor(timeout_seconds);
                 var result = RunInSingleUndoGroup(UndoGroupName(code),
                     () => CompileAndExecute(fullCode, actualClassName, effectiveSafetyChecks, SnippetPlacement.Of(code, fullCode),
-                        LoopBudgetFor(timeout_seconds), cancellation));
+                        loopBudget, cancellation));
+                if (result is PendingRun pending)
+                    result = await FinishAsync(pending, TaskLimitFor(timeout_seconds, clock.Elapsed), loopBudget, cancellation);
                 AppendHistory(code, IsSuccess(result), SummarizeResult(result));
-                return result;
+                if (reloaded != null)
+                    result = WithField(result, "reloaded_scenes", new JArray(reloaded));
+                return staleCode == null ? result : WithStaleCode(result, staleCode);
             }
             catch (Exception ex)
             {
                 var root = UnwrapTargetInvocationException(ex);
-                Debug.LogError($"[KitWright] ExecuteCode failed: {root.GetType().FullName}: {root.Message}\n{root.StackTrace}");
+                Debug.LogWarning($"[KitWright] ExecuteCode failed: {root.GetType().FullName}: {root.Message}\n{root.StackTrace}");
                 AppendHistory(code, false, $"{root.GetType().Name}: {root.Message}");
                 return Response.Error("EXECUTE_CODE_FAILED", new
                 {
@@ -130,6 +164,32 @@ namespace KitWright.Editor.Tools.Builtins
                     outer_exception_type = ReferenceEquals(root, ex) ? null : ex.GetType().FullName,
                     outer_message = ReferenceEquals(root, ex) ? null : ex.Message
                 });
+            }
+        }
+
+        private static void RecordProgress(string progress) =>
+            State.DomainReloadHandler.SetPendingProgress(progress, "execute_code", ToolRegistry.ReplayExecuteCodeToolName);
+
+        internal static string WithCompileFailure(string staleCode, bool compileFailed) =>
+            staleCode ?? (compileFailed
+                ? "Scripts have compile errors: the snippet is compiled and run against the last build that compiled, " +
+                  "without the edits since. request_recompile lists the errors."
+                : null);
+
+        internal static object WithStaleCode(object result, string staleCode) => WithField(result, "stale_code", staleCode);
+
+        private static object WithField(object result, string name, JToken value)
+        {
+            try
+            {
+                var response = ServerJson.ObjectFrom(result);
+                response[name] = value;
+                return response;
+            }
+            catch (JsonException)
+            {
+                // A return value Json.NET cannot walk is described by the invoker; the note is not worth losing it.
+                return result;
             }
         }
 
@@ -143,6 +203,57 @@ namespace KitWright.Editor.Tools.Builtins
 
             return exception;
         }
+
+        // message is the outermost exception's only; the cause is often the one that says what to fix.
+        private static string ExceptionChain(Exception exception)
+        {
+            var chain = exception.GetType().Name;
+            for (var cause = exception.InnerException; cause != null; cause = cause.InnerException)
+                chain += $" <- {cause.GetType().Name}: {cause.Message}";
+            return chain;
+        }
+
+        // The frames under the snippet's last one are how it was started, hundreds of bytes of nothing.
+        internal static string CutBelowSnippet(string stack, IEnumerable<string> snippetTypes)
+        {
+            if (stack == null)
+                return null;
+
+            var frames = snippetTypes.Select(type => "at " + type).ToList();
+            var lines = stack.Split('\n');
+            var last = Array.FindLastIndex(lines, line =>
+            {
+                var at = line.TrimStart();
+                return frames.Any(frame => at.Length > frame.Length && at.StartsWith(frame, StringComparison.Ordinal) &&
+                                           ".+[".IndexOf(at[frame.Length]) >= 0);
+            });
+            if (last >= 0)
+                return JoinFrames(lines.Take(last + 1).ToList());
+
+            // A returned task can fault without one snippet frame; what is left then is how its result was read.
+            var own = Array.FindIndex(lines, line => line.Contains("System.Reflection.RuntimeMethodInfo.InternalInvoke") ||
+                                                     line.Contains("KitWright.Editor.Tools.Builtins.ScriptExecutionFunctions"));
+            if (own < 0)
+                return stack;
+            return own == 0 ? null : string.Join("\n", lines.Take(own)).TrimEnd();
+        }
+
+        // A recursion's thousands of frames all say the same.
+        private static string JoinFrames(List<string> lines)
+        {
+            const int head = 20, tail = 10;
+            if (lines.Count > head + tail + 1)
+            {
+                var cut = lines.Count - head - tail;
+                lines.RemoveRange(head, cut);
+                lines.Insert(head, $"  ... {cut} more frames ...");
+            }
+
+            return string.Join("\n", lines).TrimEnd();
+        }
+
+        private static string SnippetStack(Exception exception, Assembly snippet) =>
+            CutBelowSnippet(exception.StackTrace, GetLoadableTypes(snippet).Where(t => !t.IsNested).Select(t => t.FullName));
 
         // The code request_recompile and wait_for_compilation already answer for the same condition.
         internal static object RefreshDidNotStartCompilationError(EditorRefreshDidNotStartCompilationException exception)
@@ -193,7 +304,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "without risking an import or domain reload); timeout_seconds raises the budget for the snippet's loops.")]
         public static async Task<object> ReplayExecuteCode(
             [ToolParam("History entry id to replay: the `id` field returned by get_execute_code_history. It is an id, not a list position.")] int index,
-            [ToolParam("If true, re-evaluate the safety blocklist before re-running. Guards against accidents only — you can pass false yourself, so it never holds against a caller that wants through. If omitted, uses the MCP Settings window default.", Required = false)] bool? safety_checks = null,
+            [ToolParam("As for execute_code; only the user decides to pass false.", Required = false)] bool? safety_checks = null,
             [ToolParam("If true, skip the pre-compile AssetDatabase.Refresh + wait-for-ready, as for execute_code. Use only when the editor is already up to date, e.g. replaying a read-only inspection snippet: the default refresh can trigger an import/domain reload on a shared editor.", Required = false)] bool skip_refresh = false,
             [ToolParam("Seconds the snippet may run, as for execute_code (up to 1680): raises the budget for the snippet's loops from 20 s to this. 0 (default) keeps the ordinary limit; a value never narrows it.", Required = false)] int timeout_seconds = 0)
         {
@@ -232,7 +343,7 @@ namespace KitWright.Editor.Tools.Builtins
             var before = box.entries.Count;
             // lastId stays, so an id handed out before the clear is never given to a new entry.
             box.entries.Clear();
-            SessionState.SetString(HistorySessionKey, JsonConvert.SerializeObject(box));
+            SessionState.SetString(HistorySessionKey, ServerJson.Serialize(box));
             return Response.Success($"Cleared {before} history entr{(before == 1 ? "y" : "ies")}.",
                 new { cleared = before });
         }
@@ -259,6 +370,7 @@ namespace KitWright.Editor.Tools.Builtins
             public string code;
             public bool success;
             public string summary;
+            [NonSerialized] internal string json;
         }
 
         [Serializable]
@@ -282,7 +394,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return NewHistoryBox();
             try
             {
-                var box = JsonConvert.DeserializeObject<HistoryBox>(raw) ?? NewHistoryBox();
+                var box = ServerJson.Deserialize<HistoryBox>(raw) ?? NewHistoryBox();
                 // Entries written before ids existed all read as 0, which would make them share one id.
                 foreach (var entry in box.entries)
                     if (entry.id <= 0)
@@ -314,13 +426,28 @@ namespace KitWright.Editor.Tools.Builtins
             return entry;
         }
 
+        // Only a cache of SessionState, checked against it before use, so it needs no reset.
+        private static string _writtenHistory;
+        private static HistoryBox _writtenBox;
+
+        // An entry never changes once it is in the list, so each is serialized once.
+        internal static string SerializeHistory(HistoryBox box) =>
+            "{\"entries\":[" +
+            string.Join(",", box.entries.Select(entry => entry.json ?? (entry.json = ServerJson.Serialize(entry)))) +
+            "],\"lastId\":" + box.lastId.ToString(CultureInfo.InvariantCulture) + "}";
+
         private static void AppendHistory(string code, bool success, string summary)
         {
             try
             {
-                var box = LoadHistory();
+                // Parsing and rewriting all 50 entries cost each call milliseconds, so what was written last is reused.
+                var box = SessionState.GetString(HistorySessionKey, null) == _writtenHistory && _writtenBox != null
+                    ? _writtenBox
+                    : LoadHistory();
                 AddHistoryEntry(box, code, success, summary);
-                SessionState.SetString(HistorySessionKey, JsonConvert.SerializeObject(box));
+                _writtenHistory = SerializeHistory(box);
+                _writtenBox = box;
+                SessionState.SetString(HistorySessionKey, _writtenHistory);
             }
             catch (Exception ex)
             {
@@ -362,6 +489,9 @@ namespace KitWright.Editor.Tools.Builtins
         {
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
+            // A record still pending when the snippet saves its scene marks it dirty again when flushed later.
+            UnityEditor.SceneManagement.EditorSceneManager.SceneSavingCallback flush = (_, __) => Undo.FlushUndoRecordObjects();
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += flush;
             try
             {
                 return execute();
@@ -370,22 +500,220 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 // RecordObject entries are finalized at end of frame, so without the flush every
                 // component mutation the snippet made lands in a group created after the collapse.
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= flush;
                 Undo.FlushUndoRecordObjects();
-                Undo.SetCurrentGroupName(groupName);
+                NameUndoGroup(groupName);
                 Undo.CollapseUndoOperations(group);
             }
         }
 
+        private static readonly System.Reflection.MethodInfo UndoRecords = typeof(Undo).GetMethod("GetRecords",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, null,
+            new[] { typeof(List<string>), typeof(List<string>) }, null);
+
+        // Naming a group that recorded nothing still empties the redo stack. A group that did record has emptied it already,
+        // so a redo stack with entries means there is nothing to name.
+        internal static void NameUndoGroup(string name)
+        {
+            var redo = new List<string>();
+            UndoRecords?.Invoke(null, new object[] { new List<string>(), redo });
+            if (redo.Count == 0)
+                Undo.SetCurrentGroupName(name);
+        }
+
         internal static string UndoGroupName(string code)
         {
-            var match = Regex.Match(code ?? string.Empty, @"class\s+(\w+)");
-            if (match.Success)
-                return "execute_code: " + match.Groups[1].Value;
+            var declaredClass = DeclaredClassName(code);
+            if (declaredClass != null)
+                return "execute_code: " + declaredClass;
 
             var firstLine = (code ?? string.Empty).Split('\n')
                 .Select(line => line.Trim())
                 .FirstOrDefault(line => line.Length > 0);
             return "execute_code: " + Preview(firstLine, 60);
+        }
+
+        // The first class the snippet declares; null for a bare body, also one that only mentions the word.
+        internal static string DeclaredClassName(string code)
+        {
+            var match = Regex.Match(CSharpMemberEditor.Mask(code ?? string.Empty), @"\bclass\s+(\w+)");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        private const int MaxReturnedItems = 1000;
+        private const int MaxReturnedValues = 10000;
+        private const int MaxReturnedDepth = 8;
+
+        // What a bare body without a return hands back, told apart from a null the snippet returned.
+        private const string NothingSource = "global::System.Reflection.Missing.Value";
+        private static readonly object Nothing = System.Reflection.Missing.Value;
+
+        /// <summary>
+        /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
+        /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
+        /// </summary>
+        internal static object DescribeReturnValue(object value)
+        {
+            if (value == Nothing)
+                return "OK";
+            if (value == null)
+                return JValue.CreateNull();
+
+            var token = new ReturnValueReader(ownTextFirst: true).Read(value);
+            return token is JContainer ? token : (object)TextOf(value);
+        }
+
+        // ctx.ReturnValue has always come back as JSON, so a snippet's own type keeps its members even when it overrides ToString.
+        internal static object DescribeCommandValue(object value) =>
+            value == Nothing ? null
+            : value == null || value is string || value.GetType().IsPrimitive
+                ? value
+                : new ReturnValueReader(ownTextFirst: false).Read(value);
+
+        // Invariant: on a comma-decimal system 1.5 otherwise reads "1,5".
+        private static string TextOf(object value)
+        {
+            if (value is UnityEngine.Object obj && obj != null)
+            {
+                // A TextAsset (a MonoScript is one) prints its whole file.
+                var text = obj is TextAsset ? $"{obj.name} ({obj.GetType().FullName})" : obj.ToString();
+                return $"{text} instanceId={ObjectIdCodec.GetSerializableId(obj)}";
+            }
+
+            return value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
+        }
+
+        /// <summary>
+        /// Reads a returned object into JSON. Not Json.NET's own walk: that one follows a Unity object into the whole
+        /// scene, blocks the editor on the Result of an unfinished task, and gives up on the first getter that throws.
+        /// </summary>
+        private sealed class ReturnValueReader
+        {
+            private readonly bool _ownTextFirst;
+            private readonly List<object> _parents = new List<object>();
+            private int _values;
+
+            public ReturnValueReader(bool ownTextFirst)
+            {
+                _ownTextFirst = ownTextFirst;
+            }
+
+            public JToken Read(object value)
+            {
+                _values++;
+                if (value == null)
+                    return JValue.CreateNull();
+                if (value is JToken json)
+                    return json is JProperty ? new JObject(json) : json;
+
+                var type = value.GetType();
+                if (value is string || value is decimal || (type.IsPrimitive && type != typeof(IntPtr) && type != typeof(UIntPtr)))
+                    return new JValue(value);
+                if (value is UnityEngine.Object || value is SerializedProperty || value is Delegate || value is Task || type.IsEnum ||
+                    _parents.Count > MaxReturnedDepth || _parents.Any(parent => ReferenceEquals(parent, value)))
+                    return TextOf(value);
+
+                _parents.Add(value);
+                try
+                {
+                    if (value is IDictionary map)
+                        return ReadMap(map);
+                    if (value is ITuple tuple)
+                        return ReadItems(Enumerable.Range(0, tuple.Length).Select(i => tuple[i]));
+                    if (value is IEnumerable items)
+                        return ReadItems(items);
+                    if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                        return ReadItems(new[] { type.GetProperty("Key").GetValue(value), type.GetProperty("Value").GetValue(value) });
+
+                    return HasOwnText(value, type) ? TextOf(value) : ReadMembers(value, type);
+                }
+                finally
+                {
+                    _parents.RemoveAt(_parents.Count - 1);
+                }
+            }
+
+            private JToken ReadMap(IDictionary map)
+            {
+                var result = new JObject();
+                foreach (DictionaryEntry entry in map)
+                {
+                    if (result.Count == MaxReturnedItems || _values >= MaxReturnedValues)
+                    {
+                        result["…"] = $"{map.Count - result.Count} more";
+                        break;
+                    }
+
+                    // Two keys can print alike (same-named objects), and setting one again would drop an entry.
+                    var text = TextOf(entry.Key);
+                    var key = text;
+                    for (var n = 2; result.Property(key) != null; n++)
+                        key = $"{text} #{n}";
+                    result[key] = Read(entry.Value);
+                }
+
+                return result;
+            }
+
+            private JToken ReadItems(IEnumerable items)
+            {
+                var result = new JArray();
+                foreach (var item in items)
+                {
+                    if (result.Count == MaxReturnedItems || _values >= MaxReturnedValues)
+                    {
+                        result.Add($"… cut at {result.Count} items");
+                        break;
+                    }
+
+                    result.Add(Read(item));
+                }
+
+                return result;
+            }
+
+            private bool HasOwnText(object value, Type type)
+            {
+                // The generated ToString of an anonymous type prints the type names of the lists in it.
+                if (type.Name.Contains("Anon") && type.IsDefined(typeof(CompilerGeneratedAttribute), false))
+                    return false;
+
+                var ns = type.Namespace ?? string.Empty;
+                return (_ownTextFirst || ns.StartsWith("System", StringComparison.Ordinal) || ns.StartsWith("Unity", StringComparison.Ordinal)) &&
+                       TextOf(value) != type.ToString();
+            }
+
+            private JToken ReadMembers(object value, Type type)
+            {
+                var result = new JObject();
+                foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                    ReadMember(result, field, () => field.GetValue(value));
+                foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (property.GetGetMethod() != null && property.GetIndexParameters().Length == 0)
+                        ReadMember(result, property, () => property.GetValue(value));
+                }
+
+                if (_values >= MaxReturnedValues)
+                    result["…"] = $"cut at {MaxReturnedValues} values";
+                return result.Count > 0 ? result : (JToken)TextOf(value);
+            }
+
+            private void ReadMember(JObject result, MemberInfo member, Func<object> read)
+            {
+                if (_values >= MaxReturnedValues || member.IsDefined(typeof(ObsoleteAttribute), true))
+                    return;
+
+                try
+                {
+                    result[member.Name] = Read(read());
+                }
+                catch (Exception ex)
+                {
+                    var root = UnwrapTargetInvocationException(ex);
+                    result[member.Name] = $"<{root.GetType().Name}: {root.Message}>";
+                }
+            }
         }
 
         internal static TimeSpan LoopBudgetFor(int timeoutSeconds)
@@ -398,21 +726,33 @@ namespace KitWright.Editor.Tools.Builtins
             SnippetPlacement placement = default, TimeSpan? loopBudget = null,
             System.Threading.CancellationToken cancellation = default)
         {
-            var compilation = ScriptCompilerPipeline.Compile(LoopGuardInjector.Inject(code));
+            var source = "";
+            var unplaced = placement;
+            ScriptCompilationResult compilation = null;
+            List<string> addedUsings = null;
+            foreach (var attempt in LoopGuardInjector.CompileOrder(LoopGuardInjector.Inject(code)))
+            {
+                source = attempt;
+                placement = unplaced;
+                compilation = CompileAddingUsings(ref source, ref placement, out addedUsings);
+                if (compilation.Status == ScriptCompilationStatus.Success)
+                    break;
+            }
             if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
             {
-                var errors = compilation.Errors.Select(placement.ToSnippet).ToList();
-                var hint = HintForCompileErrors(errors);
+                var data = new Dictionary<string, object>
+                {
+                    ["compiler"] = compilation.CompilerName,
+                    ["errors"] = compilation.Errors.Select(placement.ToSnippet).ToList()
+                };
+                if (addedUsings.Count > 0)
+                    data["added_usings"] = addedUsings;
                 // The attempts only say something when one compiler failed over to another; a lone
                 // Roslyn attempt repeated what "compiler" already says, on every compile error.
-                return compilation.Attempts.Count > 1
-                    ? Response.Error("COMPILATION_FAILED", new
-                    {
-                        compiler = compilation.CompilerName,
-                        errors,
-                        compiler_attempts = compilation.Attempts
-                    }, hint)
-                    : Response.Error("COMPILATION_FAILED", new { compiler = compilation.CompilerName, errors }, hint);
+                if (compilation.Attempts.Count > 1)
+                    data["compiler_attempts"] = compilation.Attempts;
+                return Response.Error("COMPILATION_FAILED", data,
+                    WithCscTimeout(CompileErrorHelp.Hint(source, compilation.Errors), compilation.Attempts));
             }
 
             if (compilation.Status != ScriptCompilationStatus.Success || compilation.Assembly == null)
@@ -446,8 +786,14 @@ namespace KitWright.Editor.Tools.Builtins
             LoopBudgetGuard.Begin(loopBudget ?? LoopBudgetGuard.DefaultBudget, cancellation);
             try
             {
-                var warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList();
-                return ExecuteCompiledAssembly(compilation.Assembly, className, compilation.CompilerName, compilation.Attempts, warnings);
+                return ExecuteCompiledAssembly(className, new CompiledSnippet
+                {
+                    Assembly = compilation.Assembly,
+                    Placement = placement,
+                    Compiler = compilation.CompilerName,
+                    AddedUsings = addedUsings,
+                    Warnings = compilation.Warnings.Select(placement.ToSnippet).Where(placement.IsInSnippet).ToList()
+                });
             }
             finally
             {
@@ -455,18 +801,131 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        private static object ExecuteCompiledAssembly(
-            Assembly compiledAssembly,
-            string className,
-            string compilerName,
-            List<ScriptCompilerAttempt> compilerAttempts,
-            List<ScriptCompilationError> warnings)
+        internal static string WithCscTimeout(string hint, List<ScriptCompilerAttempt> attempts) =>
+            attempts?.Any(a => a.message != null && a.message.StartsWith(RoslynCscScriptCompiler.TimedOut, StringComparison.Ordinal)) == true
+                ? "csc, which knows the newest C#, timed out and these errors are from an older compiler: retry before changing the code. " + hint
+                : hint;
+
+        private const int MaxUsingRounds = 3;
+
+        // A name with one possible namespace does not cost the caller a round trip. More than one round because a name is
+        // looked for in the members of a type only once that type is found.
+        private static ScriptCompilationResult CompileAddingUsings(
+            ref string source, ref SnippetPlacement placement, out List<string> added)
+        {
+            added = new List<string>();
+            var compilation = ScriptCompilerPipeline.Compile(source);
+            var returning = ReturnNothing(source, compilation.Errors);
+            if (returning != source)
+                compilation = ScriptCompilerPipeline.Compile(source = returning);
+            for (var round = 0; round < MaxUsingRounds && compilation.Status == ScriptCompilationStatus.CompilationFailed; round++)
+            {
+                var missing = CompileErrorHelp.MissingNamespaces(source, compilation.Errors);
+                if (missing.Count == 0)
+                    break;
+
+                var namespaces = missing.Select(found => found.Namespace).Distinct().ToList();
+                var usings = string.Concat(namespaces.Select(ns => $"using {ns};\n"));
+                if (NeedsObjectAlias(usings + source))
+                    usings = "using Object = UnityEngine.Object;\n" + usings;
+                var retry = ScriptCompilerPipeline.Compile(usings + source);
+
+                // An added using can make a name the snippet already had ambiguous (Debug, Random): keep the one it meant.
+                var aliases = string.Concat(retry.Errors.Select(e => AliasFor(e, namespaces)).Where(alias => alias != null).Distinct());
+                if (aliases.Length > 0)
+                {
+                    usings = aliases + usings;
+                    retry = ScriptCompilerPipeline.Compile(usings + source);
+                }
+
+                var lines = usings.Count(c => c == '\n');
+                bool IsStillThere(ScriptCompilationError error) => retry.Errors.Any(e =>
+                    e.code == error.code && e.line == error.line + lines && e.column == error.column);
+                if (retry.Status != ScriptCompilationStatus.Success &&
+                    (retry.Status != ScriptCompilationStatus.CompilationFailed || missing.All(found => IsStillThere(found.Error))))
+                    break;
+
+                compilation = retry;
+                source = usings + source;
+                placement = placement.Below(lines);
+                added.AddRange(namespaces);
+            }
+
+            return compilation;
+        }
+
+        // A guard clause's bare `return;` does not compile in the wrapper's Run(), which returns object.
+        private static string ReturnNothing(string source, IEnumerable<ScriptCompilationError> errors)
+        {
+            var lines = source.Split('\n');
+            // Only where object is wanted: in an int function the added value would replace the error with a wrong one.
+            foreach (var error in errors.Where(e => e.code == "CS0126" && e.text.Contains("object'")).OrderByDescending(e => e.column))
+            {
+                if (error.line < 1 || error.line > lines.Length || error.column < 1 || error.column > lines[error.line - 1].Length)
+                    continue;
+                var line = lines[error.line - 1];
+                var bare = new Regex(@"\Greturn(?=\s*;)").Match(line, error.column - 1);
+                if (bare.Success)
+                    lines[error.line - 1] = line.Insert(bare.Index + bare.Length, " " + NothingSource);
+            }
+
+            return string.Join("\n", lines);
+        }
+
+        private static string AliasFor(ScriptCompilationError error, List<string> addedNamespaces)
+        {
+            if (error.code != "CS0104")
+                return null;
+
+            var clash = Regex.Match(error.text, @"'(\w+)' is an ambiguous reference between '([\w.]+)' and '([\w.]+)'");
+            if (!clash.Success)
+                return null;
+
+            bool IsAdded(string type) => addedNamespaces.Any(ns => type == $"{ns}.{clash.Groups[1].Value}");
+            var first = clash.Groups[2].Value;
+            var second = clash.Groups[3].Value;
+            if (IsAdded(first) == IsAdded(second))
+                return null;
+
+            return $"using {clash.Groups[1].Value} = {(IsAdded(first) ? second : first)};\n";
+        }
+
+        private sealed class CompiledSnippet
+        {
+            public Assembly Assembly;
+            public SnippetPlacement Placement;
+            public string Compiler;
+            public List<string> AddedUsings;
+            public List<ScriptCompilationError> Warnings;
+
+            // Only what has something to say: a clean command's answer carried seven empty fields on every call.
+            // A JToken is what the snippet returned, where an empty list is an answer.
+            public Dictionary<string, object> Data(params (string, object)[] fields)
+            {
+                var data = new Dictionary<string, object>();
+                foreach (var (name, value) in fields.Concat(new (string, object)[]
+                {
+                    ("compiler", Compiler),
+                    ("added_usings", AddedUsings),
+                    ("warnings", Capped(Warnings)),
+                    ("warning_count", Warnings.Count > MaxWarnings ? (object)Warnings.Count : null)
+                }))
+                {
+                    if (value is JToken || (value != null && !(value is ICollection items && items.Count == 0)))
+                        data[name] = value;
+                }
+
+                return data;
+            }
+        }
+
+        private static object ExecuteCompiledAssembly(string className, CompiledSnippet snippet)
         {
             // Prefer IKitWrightCommand path: any class in the compiled assembly that implements it
             Type commandType = null;
             try
             {
-                commandType = compiledAssembly.GetTypes()
+                commandType = snippet.Assembly.GetTypes()
                     .FirstOrDefault(t => typeof(IKitWrightCommand).IsAssignableFrom(t)
                                          && !t.IsInterface && !t.IsAbstract);
             }
@@ -475,89 +934,211 @@ namespace KitWright.Editor.Tools.Builtins
                 // Fall through to legacy Run() path
             }
             if (commandType != null)
-                return ExecuteAsCommand(commandType, compilerName, warnings);
+                return ExecuteAsCommand(commandType, snippet);
 
-            // Legacy path: class with `static Run()`
-            var type = compiledAssembly.GetType(className);
-            if (type == null)
-                return Response.Error("CLASS_NOT_FOUND",
-                    new { className, available = GetTypeNames(compiledAssembly), compiler = compilerName, compiler_attempts = compilerAttempts });
-
-            var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+            // Legacy path: class with `static Run()`. The first class may be a helper, with Run() in a later one or in a namespace.
+            var method = GetLoadableTypes(snippet.Assembly).Prepend(snippet.Assembly.GetType(className))
+                .Select(t => t?.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null))
+                .FirstOrDefault(m => m != null && !m.ContainsGenericParameters);
             if (method == null)
-                return Response.Error("RUN_METHOD_NOT_FOUND", new { className, compiler = compilerName });
+                return Response.Error("RUN_METHOD_NOT_FOUND",
+                    snippet.Data(("available", GetLoadableTypes(snippet.Assembly).Select(t => t.FullName).ToList())),
+                    "Send a bare method body, a class with `public static object Run()`, or one that implements IKitWrightCommand.");
 
+            object Answer(object returned) =>
+                Response.Success("Executed (legacy Run()).", snippet.Data(("result", DescribeReturnValue(returned))));
+
+            object Fail(Exception ex)
+            {
+                var inner = UnwrapTargetInvocationException(ex);
+                return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner, snippet.Assembly)))));
+            }
+
+            // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
             try
             {
-                var result = method.Invoke(null, null)?.ToString() ?? "OK";
-                return Response.Success("Executed (legacy Run()).", warnings.Count == 0
-                    ? (object)new { result, compiler = compilerName }
-                    : new { result, compiler = compilerName, warnings = Capped(warnings), warning_count = warnings.Count });
+                var returned = method.Invoke(null, null);
+                return AnswerOrWait(method.ReturnType == typeof(void) ? Nothing : returned, Answer, Fail);
             }
-            catch (TargetInvocationException ex)
+            catch (Exception ex)
             {
-                var inner = ex.InnerException ?? ex;
-                return Response.Error("RUNTIME_ERROR",
-                    new { message = inner.Message, stack = inner.StackTrace, compiler = compilerName });
+                return Fail(ex);
             }
         }
 
-        private static object ExecuteAsCommand(Type commandType, string compilerName, List<ScriptCompilationError> warnings)
+        /// <summary>A snippet whose work goes on after it returned: what to wait for, and how to answer then.</summary>
+        internal sealed class PendingRun
+        {
+            public Task<object> Work;
+            public Func<object, object> Answer;
+            public Func<Exception, object> Fail;
+        }
+
+        private static object AnswerOrWait(object returned, Func<object, object> answer, Func<Exception, object> fail)
+        {
+            var work = AsTask(returned);
+            return work == null ? answer(returned) : new PendingRun { Work = work, Answer = answer, Fail = fail };
+        }
+
+        // Task, ValueTask, Awaitable and UniTask are all awaited through this shape; null for anything else.
+        private static Task<object> AsTask(object returned)
+        {
+            var awaiter = returned?.GetType().GetMethod("GetAwaiter", Type.EmptyTypes)?.Invoke(returned, null);
+            if (!(awaiter is INotifyCompletion notifier))
+                return null;
+
+            var completion = new TaskCompletionSource<object>();
+            void Complete()
+            {
+                try
+                {
+                    var getResult = awaiter.GetType().GetMethod("GetResult", Type.EmptyTypes);
+                    var result = getResult.Invoke(awaiter, null);
+                    // VoidTaskResult is what an `async Task` method hands back through its Task<VoidTaskResult>.
+                    completion.TrySetResult(getResult.ReturnType == typeof(void) || result?.GetType().Name == "VoidTaskResult"
+                        ? Nothing
+                        : result);
+                }
+                catch (Exception ex)
+                {
+                    completion.TrySetException(UnwrapTargetInvocationException(ex));
+                }
+            }
+
+            if ((bool)awaiter.GetType().GetProperty("IsCompleted").GetValue(awaiter))
+                Complete();
+            else
+                notifier.OnCompleted(Complete);
+            return completion.Task;
+        }
+
+        // Awaited, never read: the task's own continuations need the main thread that reading its Result would hold.
+        internal static async Task<object> FinishAsync(PendingRun run, TimeSpan limit, TimeSpan loopBudget,
+            System.Threading.CancellationToken cancellation)
+        {
+            // Again on every editor update: a loop that awaits may go on, one that holds the editor still runs into its budget.
+            void RenewLoopBudget() => LoopBudgetGuard.Begin(loopBudget, cancellation);
+            RenewLoopBudget();
+            EditorApplication.update += RenewLoopBudget;
+            Task unfinished = null;
+            try
+            {
+                // Not linked to the client's cancel: the call's end frees the edit gate, and the snippet may still be running.
+                using (var timer = new System.Threading.CancellationTokenSource())
+                {
+                    var timeout = Task.Delay(limit, timer.Token);
+                    try
+                    {
+                        object value = null;
+                        // `return F();` in a body that awaits hands over F's task, not its result.
+                        for (var work = run.Work; work != null; work = AsTask(value))
+                        {
+                            if (await Task.WhenAny(work, timeout) != work)
+                            {
+                                unfinished = work;
+                                return Response.Error("RUN_TIMEOUT", new { waited_seconds = (int)limit.TotalSeconds },
+                                    "The snippet's task has not finished and goes on in the editor. Pass timeout_seconds for work that takes longer.");
+                            }
+
+                            value = await work;
+                        }
+
+                        return run.Answer(value);
+                    }
+                    finally
+                    {
+                        timer.Cancel();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return run.Fail(ex);
+            }
+            finally
+            {
+                EditorApplication.update -= RenewLoopBudget;
+                EndLoopGuard(unfinished, loopBudget);
+            }
+        }
+
+        // A task answered as timed out goes on in the editor, so its loops stay guarded until it ends. Not by the call's
+        // cancel: the guard is shared, and a task that never ends would stop every later loop as cancelled.
+        // shortcut: one guard for all runs, so this budget also covers an execute_code_file entry's later awaits; per-run state if that bites.
+        internal static void EndLoopGuard(Task unfinished, TimeSpan loopBudget)
+        {
+            LoopBudgetGuard.End();
+            if (unfinished == null)
+                return;
+
+            long armed = 0;
+            void Renew()
+            {
+                if (!unfinished.IsCompleted)
+                {
+                    LoopBudgetGuard.Begin(loopBudget);
+                    armed = LoopBudgetGuard.Deadline;
+                    return;
+                }
+
+                EditorApplication.update -= Renew;
+                // Armed again since by a later run: that one's to end.
+                if (LoopBudgetGuard.Deadline == armed)
+                    LoopBudgetGuard.End();
+            }
+
+            Renew();
+            EditorApplication.update += Renew;
+        }
+
+        // Up to the call ceiling but not over it, so the caller hears that the task goes on instead of a bare timeout.
+        internal static TimeSpan TaskLimitFor(int timeoutSeconds, TimeSpan elapsed)
+        {
+            var left = MCP.Server.MCPServerService.ToolCallTimeoutMs / 1000 - 10 - elapsed.TotalSeconds;
+            return TimeSpan.FromSeconds(Math.Max(1, Math.Max(left, ToolRegistry.ClampExecuteCodeTimeout(timeoutSeconds))));
+        }
+
+        private static object ExecuteAsCommand(Type commandType, CompiledSnippet snippet)
         {
             IKitWrightCommand instance;
             try { instance = (IKitWrightCommand)Activator.CreateInstance(commandType); }
             catch (Exception ex)
             {
                 return Response.Error("COMMAND_INSTANTIATION_FAILED",
-                    new { type = commandType.FullName, error = ex.Message, compiler = compilerName });
+                    snippet.Data(("type", commandType.FullName), ("error", UnwrapTargetInvocationException(ex).Message)));
             }
 
             var ctx = new ExecutionContext();
+
+            Dictionary<string, object> Data(params (string, object)[] fields) => snippet.Data(fields.Concat(new (string, object)[]
+            {
+                ("logs", ctx.Logs),
+                ("created", ctx.CreatedInstanceIds),
+                ("modified", ctx.ModifiedInstanceIds),
+                ("destroyed", ctx.DestroyedInstanceIds)
+            }).ToArray());
+
+            object Answer(object returned)
+            {
+                var data = Data(("returnValue", DescribeCommandValue(returned)));
+                return Response.Success(DescribeCommandOutcome(ctx.Logs, out _, out _), data);
+            }
+
+            object Fail(Exception ex)
+            {
+                var inner = UnwrapTargetInvocationException(ex);
+                return Response.Error("COMMAND_RUNTIME_ERROR", Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner, snippet.Assembly)))));
+            }
+
             try
             {
                 instance.Execute(ctx);
+                return AnswerOrWait(ctx.ReturnValue, Answer, Fail);
             }
             catch (Exception ex)
             {
-                return Response.Error("COMMAND_RUNTIME_ERROR", new
-                {
-                    message = ex.Message,
-                    stack = ex.StackTrace,
-                    compiler = compilerName,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds
-                });
+                return Fail(ex);
             }
-
-            var message = DescribeCommandOutcome(ctx.Logs, out var loggedErrors, out var firstError);
-            // Two shapes so a clean snippet's answer does not grow a warnings field on every call.
-            return Response.Success(message, warnings.Count == 0
-                ? (object)new
-                {
-                    compiler = compilerName,
-                    logged_error_count = loggedErrors,
-                    first_logged_error = firstError,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds,
-                    returnValue = ctx.ReturnValue
-                }
-                : new
-                {
-                    compiler = compilerName,
-                    logged_error_count = loggedErrors,
-                    first_logged_error = firstError,
-                    logs = ctx.Logs,
-                    created = ctx.CreatedInstanceIds,
-                    modified = ctx.ModifiedInstanceIds,
-                    destroyed = ctx.DestroyedInstanceIds,
-                    returnValue = ctx.ReturnValue,
-                    warnings = Capped(warnings),
-                    warning_count = warnings.Count
-                });
         }
 
         private const int MaxWarnings = 20;
@@ -590,18 +1171,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : $"[{errorCount} logged error{(errorCount == 1 ? "" : "s")}] Command executed. First error: {firstError}";
         }
 
-        private static string[] GetTypeNames(Assembly assembly)
-        {
-            try
-            {
-                return Array.ConvertAll(assembly.GetTypes(), t => t.FullName);
-            }
-            catch
-            {
-                return new[] { "(unable to list types)" };
-            }
-        }
-
         internal static string BuildCodeForCompilation(
             string code,
             string className,
@@ -611,12 +1180,10 @@ namespace KitWright.Editor.Tools.Builtins
             actualClassName = className;
             var projectUsings = injectProjectNamespaces ? GetReachableProjectNamespaceUsings() : string.Empty;
 
-            if (code.Contains("class "))
+            var declaredClass = DeclaredClassName(code);
+            if (declaredClass != null)
             {
-                var match = Regex.Match(code, @"class\s+(\w+)");
-                if (match.Success)
-                    actualClassName = match.Groups[1].Value;
-
+                actualClassName = declaredClass;
                 var requiredUsings = GetRequiredSnippetUsings(code);
                 var withUsings = PrependMissingUsings(code, requiredUsings + projectUsings);
                 return NeedsObjectAlias(code) ? "using Object = UnityEngine.Object;\n" + withUsings : withUsings;
@@ -647,6 +1214,8 @@ namespace KitWright.Editor.Tools.Builtins
             internal static SnippetPlacement Of(string snippet, string compiled)
             {
                 var at = string.IsNullOrEmpty(snippet) ? -1 : compiled.IndexOf(snippet, StringComparison.Ordinal);
+                if (at < 0 && !string.IsNullOrEmpty(snippet))
+                    at = compiled.IndexOf(WithoutLeadingUsings(snippet, out _), StringComparison.Ordinal);
                 if (at < 0)
                     return default;
 
@@ -659,10 +1228,28 @@ namespace KitWright.Editor.Tools.Builtins
                 return new SnippetPlacement(linesBefore, at - lineStart, snippetLines);
             }
 
-            // The wrapper adds code after a bare body too (its trailing "return null;" is unreachable behind the
+            internal SnippetPlacement Below(int lines) => new SnippetPlacement(_linesBefore + lines, _firstLineIndent, _snippetLines);
+
+            // The wrapper adds code after a bare body too (its trailing return is unreachable behind the
             // snippet's own return, CS0162), so a mapped line past the snippet is not the caller's either.
             internal bool IsInSnippet(ScriptCompilationError mapped) =>
                 mapped.line >= 1 && (_snippetLines == 0 || mapped.line <= _snippetLines);
+
+            // A stack names lines of the compiled source, which starts above the snippet with the wrapper and its usings.
+            internal string ToSnippetStack(string stack)
+            {
+                if (stack == null || _snippetLines == 0)
+                    return stack;
+
+                var linesBefore = _linesBefore;
+                var snippetLines = _snippetLines;
+                // In-process Roslyn names the source "snippet"; csc names the file it read.
+                return Regex.Replace(stack, @" in (?:snippet|[^\r\n]*?[\\/]KwExec[\\/]\w+[\\/]Snippet\.cs):(\d+)", match =>
+                {
+                    var line = int.Parse(match.Groups[1].Value) - linesBefore;
+                    return line >= 1 && line <= snippetLines ? $" in snippet:{line}" : string.Empty;
+                });
+            }
 
             // Lines inside the generated wrapper come back as 0: there is no snippet line to point at.
             internal ScriptCompilationError ToSnippet(ScriptCompilationError error)
@@ -678,27 +1265,48 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        private static readonly Regex LeadingUsings = new Regex(
+            @"\A(?:\s+|//[^\n]*|/\*.*?\*/|(?<directive>using\s+(?:static\s+[\w.:]+|\w+\s*=\s*[^;(]+|[\w.:]+)\s*;))*", RegexOptions.Singleline);
+
+        // A bare body may open with using directives, as a script does. Inside the wrapper's method they do not compile, so
+        // they move above its class; spaces take their place, which leaves every line and column where the caller wrote it.
+        internal static string WithoutLeadingUsings(string body, out List<string> directives)
+        {
+            directives = new List<string>();
+            var rest = new StringBuilder(body);
+            foreach (Capture directive in LeadingUsings.Match(body).Groups["directive"].Captures)
+            {
+                directives.Add(Regex.Replace(directive.Value, @"\s+", " "));
+                for (var i = directive.Index; i < directive.Index + directive.Length; i++)
+                {
+                    if (rest[i] != '\n' && rest[i] != '\r')
+                        rest[i] = ' ';
+                }
+            }
+
+            return rest.ToString();
+        }
+
         private static string WrapCode(string code, string className, string projectUsings)
         {
-            return $@"using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Text;
-using UnityEngine;
-using UnityEngine.SceneManagement;
-using UnityEditor;
-using UnityEditor.SceneManagement;
-using Object = UnityEngine.Object;
+            code = WithoutLeadingUsings(code ?? string.Empty, out var directives);
+            projectUsings += string.Join("\n", directives);
+            var objectAlias = directives.Any(directive => Regex.IsMatch(directive, @"^using Object\s*="))
+                ? string.Empty
+                : "using Object = UnityEngine.Object;";
+            // The mask blanks the holes of an interpolated string with its text; a false hit only makes Run async for nothing.
+            var awaits = Regex.IsMatch(CSharpMemberEditor.Mask(code), @"\bawait\b") ||
+                         Regex.IsMatch(code, @"\$@?""[^""\n]*\{[^{}""\n]*\bawait\b");
+            return $@"{string.Join("\n", CompileErrorHelp.CommonNamespaces.Select(ns => $"using {ns};"))}
+{objectAlias}
 using {KitWrightScriptingNamespace};
 {projectUsings}
 public static class {className}
 {{
-    public static object Run()
+    public static {(awaits ? "async System.Threading.Tasks.Task<object>" : "object")} Run()
     {{
         {code}
-        return null;
+        return {NothingSource};
     }}
 }}";
         }
@@ -837,18 +1445,6 @@ public static class {className}
                    Regex.IsMatch(code, @"^\s*using\s+System\s*;", RegexOptions.Multiline) &&
                    Regex.IsMatch(code, @"^\s*using\s+UnityEngine\s*;", RegexOptions.Multiline) &&
                    !Regex.IsMatch(code, @"^\s*using\s+Object\s*=", RegexOptions.Multiline);
-        }
-
-        internal static string HintForCompileErrors(IEnumerable<ScriptCompilationError> errors)
-        {
-            foreach (var error in errors)
-            {
-                if ((error.code == "CS0535" || error.code == "CS0738") &&
-                    error.text != null && error.text.Contains("IKitWrightCommand"))
-                    return "IKitWrightCommand requires `void Execute(ExecutionContext ctx)`; return data through ctx.ReturnValue.";
-            }
-
-            return null;
         }
 
         internal static bool UsesUnqualifiedIKitWrightCommand(string code)

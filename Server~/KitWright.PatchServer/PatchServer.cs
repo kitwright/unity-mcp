@@ -7,8 +7,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 
@@ -25,7 +27,13 @@ namespace KitWright.PatchServer
         private readonly ConcurrentQueue<string> changes = new ConcurrentQueue<string>();
         private readonly ConcurrentQueue<string> compiled = new ConcurrentQueue<string>();
         private const int KeptOutcomes = 100;
+        private const int PruneEvery = 50;
+        // Events this close together are one save of several files.
+        private const int QuietMs = 50;
+        private const int MaxQuietWaitMs = 1000;
+        private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private int seq;
+        private int prunedAt;
         private volatile bool rescan;
         private TextWriter log;
 
@@ -93,7 +101,8 @@ namespace KitWright.PatchServer
             seq = Directory.GetFiles(outDir, "outcome-*.json")
                 .Select(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Substring("outcome-".Length), out var n) ? n : 0)
                 .DefaultIfEmpty(0).Max();
-            PruneOutcomes();
+            PruneOutcomes(outDir, KeptOutcomes);
+            prunedAt = seq;
             WriteStatus("starting");
 
             using var sources = Watch("Assets");
@@ -113,7 +122,9 @@ namespace KitWright.PatchServer
             var discovered = DiscoverAssemblies();
             foreach (var name in discovered.Where(HasAssetsSources)) Rebase(name);
             foreach (var name in discovered.Where(n => !assemblies.ContainsKey(n))) QueueBaseline(name);
+            warmUp = assemblies.Values.OrderByDescending(w => w.Sources.Count).FirstOrDefault();
             WriteStatus("ready");
+            FreeBaselineGarbage();
 
             while (true)
             {
@@ -126,7 +137,7 @@ namespace KitWright.PatchServer
                     Log("server loop: " + e);
                     Thread.Sleep(500);
                 }
-                if (!worked) Thread.Sleep(50);
+                if (!worked) wake.WaitOne(50);
             }
         }
 
@@ -139,7 +150,20 @@ namespace KitWright.PatchServer
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (compiled.TryDequeue(out var n)) names.Add(n);
                 foreach (var n in names.Where(n => assemblies.ContainsKey(n) || IsProjectAssembly(n))) Rebase(n);
+                foreach (var w in assemblies.Values)
+                {
+                    try
+                    {
+                        if (!w.Build.ReloadReferences()) continue;
+                        CancelVerification(w);
+                        w.BaselineModule = null;
+                    }
+                    catch (Exception e) { Log($"cannot reread the references of {w.Name}: {e.Message}"); }
+                }
                 WriteStatus("ready");
+                FreeBaselineGarbage();
+                // A new baseline is as cold as the first one: the next edit would pay for reading it.
+                warmUp = assemblies.Values.Where(w => names.Contains(w.Name)).OrderByDescending(w => w.Sources.Count).FirstOrDefault() ?? warmUp;
             }
             if (rebaseRetries.Count > 0)
             {
@@ -154,9 +178,10 @@ namespace KitWright.PatchServer
                 RescanAll();
             }
             if (!corrections.IsEmpty) ApplyCorrections();
+            if (unwrittenStatus != null) WriteStatus(unwrittenStatus);
             if (!changes.IsEmpty)
             {
-                Thread.Sleep(100);
+                WaitForQuiet(wake, QuietMs, MaxQuietWaitMs);
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (changes.TryDequeue(out var path)) paths.Add(path);
                 try { Process(paths); }
@@ -164,12 +189,51 @@ namespace KitWright.PatchServer
                 WriteStatus("ready");
                 return false;
             }
+            if (warmUp != null)
+            {
+                WarmUp();
+                return true;
+            }
             if (compiled.IsEmpty && pendingBaselines.Count > 0)
             {
                 BuildNextBaseline();
                 return true;
             }
+            if (seq - prunedAt >= PruneEvery)
+            {
+                prunedAt = seq;
+                PruneOutcomes(outDir, KeptOutcomes);
+            }
             return false;
+        }
+
+        internal static void WaitForQuiet(WaitHandle wake, int quietMs, int maxMs)
+        {
+            var waited = Stopwatch.StartNew();
+            while (wake.WaitOne(quietMs) && waited.ElapsedMilliseconds < maxMs) { }
+        }
+
+        private Watched warmUp;
+
+        // The first patch of a server pays for reading the baseline with Cecil and for compiling the patch path, so
+        // the assembly edited all day runs it once on an unchanged file while nothing waits.
+        private void WarmUp()
+        {
+            var w = warmUp;
+            warmUp = null;
+            if (SlimDisabled || w.Replaced || w.Sources.Count == 0) return;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var image = w.Build.EmitSlim(new[] { w.Sources.First() }, w.Baseline.Pe, out _);
+                if (image == null) return;
+                w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false));
+                PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, 0, w.Build.CecilResolver(false), UsedByOthers(w.Name));
+                w.BaselineModule.CallersOf(0);
+                w.BaselineModule.InBurstCode(0);
+                Log($"warmed up {w.Name} in {sw.ElapsedMilliseconds} ms");
+            }
+            catch (Exception e) { Log($"warm up of {w.Name} failed: {e.Message}"); }
         }
 
         private readonly Queue<string> pendingBaselines = new Queue<string>();
@@ -201,6 +265,15 @@ namespace KitWright.PatchServer
             if (!assemblies.ContainsKey(name) && !rebaseRetries.ContainsKey(name)) Rebase(name);
             if (pendingBaselines.Count == 0) { pendingSources.Clear(); Log("every baseline is built"); }
             WriteStatus("ready");
+            FreeBaselineGarbage();
+        }
+
+        // The server then idles for minutes, and an idle process never collects what building the baselines left behind.
+        private void FreeBaselineGarbage()
+        {
+            if (pendingBaselines.Count > 0) return;
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
         }
 
         private FileSystemWatcher Watch(string folder)
@@ -212,11 +285,11 @@ namespace KitWright.PatchServer
                 IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
             };
-            FileSystemEventHandler onChange = (_, e) => changes.Enqueue(e.FullPath);
+            FileSystemEventHandler onChange = (_, e) => { changes.Enqueue(e.FullPath); wake.Set(); };
             watcher.Changed += onChange;
             watcher.Created += onChange;
             watcher.Deleted += onChange;
-            watcher.Renamed += (_, e) => { changes.Enqueue(e.OldFullPath); changes.Enqueue(e.FullPath); };
+            watcher.Renamed += (_, e) => { changes.Enqueue(e.OldFullPath); changes.Enqueue(e.FullPath); wake.Set(); };
             // A full buffer drops events without saying which, so every file is compared with the text the build holds.
             watcher.Error += (_, e) => { Log("watcher error: " + e.GetException().Message); rescan = true; };
             watcher.EnableRaisingEvents = true;
@@ -233,24 +306,46 @@ namespace KitWright.PatchServer
                 }
         }
 
-        // Every launch reads all outcome files, so a long-lived project must not pile them up.
-        private void PruneOutcomes()
+        // Every launch and reload reads all outcome files, so a long-lived project must not pile them up. Older than the
+        // last `keep`, these stay: what each assembly is patched to now, and every patch that a kept one requires.
+        internal static void PruneOutcomes(string outDir, int keep)
         {
             var files = Directory.GetFiles(outDir, "outcome-*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
-            foreach (var file in files.SkipLast(KeptOutcomes)) TryDelete(file);
-            // A patch the Editor may still apply (after a restart of this server it is the Editor that decides) stays.
-            var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files.TakeLast(KeptOutcomes))
+            var outcomes = new List<(string File, string Assembly, bool Decides, string Patch, List<string> Requires)>();
+            foreach (var file in files)
             {
                 try
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(file));
-                    if (doc.RootElement.TryGetProperty("patch", out var patch) && patch.GetString() is string path) kept.Add(Path.GetFullPath(path));
+                    var o = doc.RootElement;
+                    string Text(string name) => o.TryGetProperty(name, out var v) ? v.GetString() : null;
+                    var verdict = Text("verdict");
+                    outcomes.Add((file, Text("assembly"),
+                        // As HotReloadEngine.ReapplyAfterReload reads them: a failure decides only when it takes a patch back.
+                        Text("mode") == "corrected" || (verdict != "compile_error" && verdict != "not_applied"),
+                        Text("patch") is string patch ? Path.GetFullPath(patch) : null,
+                        o.TryGetProperty("requires", out var r) ? r.EnumerateArray().Select(x => x.GetString()).Select(x => Path.GetFullPath(x.Substring(x.IndexOf('\t') + 1))).ToList() : new List<string>()));
                 }
                 catch (Exception) { }
             }
+
+            var kept = new HashSet<string>(files.TakeLast(keep));
+            kept.UnionWith(outcomes.Where(o => o.Decides && o.Assembly != null).GroupBy(o => o.Assembly).Select(g => g.Last().File));
+            // Newest first: a patch requires only earlier ones.
+            var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var patches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var o in Enumerable.Reverse(outcomes))
+            {
+                if (!kept.Contains(o.File) && !(o.Patch != null && required.Contains(o.Patch))) continue;
+                kept.Add(o.File);
+                if (o.Patch != null) patches.Add(o.Patch);
+                patches.UnionWith(o.Requires);
+                required.UnionWith(o.Requires);
+            }
+
+            foreach (var file in files.Where(f => !kept.Contains(f))) TryDelete(file);
             foreach (var patch in Directory.GetFiles(outDir, "patch-*"))
-                if (!kept.Contains(Path.GetFullPath(Path.ChangeExtension(patch, ".dll")))) TryDelete(patch);
+                if (!patches.Contains(Path.GetFullPath(Path.ChangeExtension(patch, ".dll")))) TryDelete(patch);
         }
 
         private IEnumerable<string> DiscoverAssemblies()
@@ -262,38 +357,82 @@ namespace KitWright.PatchServer
                 .Where(f => !f.EndsWith(".mvfrm.rsp", StringComparison.OrdinalIgnoreCase))
                 .Select(Path.GetFileNameWithoutExtension)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .AsParallel().AsOrdered()
                 .Where(IsProjectAssembly)
                 .ToList();
         }
 
-        private readonly Dictionary<string, (long at, bool value)> referencedBy = new Dictionary<string, (long, bool)>(StringComparer.OrdinalIgnoreCase);
+        // The verification thread asks too.
+        private readonly ConcurrentDictionary<string, (long at, List<string> names)> referrers = new ConcurrentDictionary<string, (long, List<string>)>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, (DateTime written, HashSet<string> members)> membersUsed = new ConcurrentDictionary<string, (DateTime, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
 
-        // Whether another assembly of the project references this one, so that a public method may be called from code a patch of
-        // this assembly does not reach. Read from the other assemblies' response files, and remembered for a short while.
-        private bool ReferencedByOthers(string name)
+        // Whether code a patch of this assembly does not reach may use a member (a PatchBuilder.UseKey): another assembly
+        // of the project, as Unity compiled it or as a patch left it. Read when the first member is asked about.
+        // A bare name is a constant's, which leaves no reference in the code that copied it: only the sources name it.
+        internal Func<string, bool> UsedByOthers(string name)
         {
-            var now = Environment.TickCount64;
-            if (referencedBy.TryGetValue(name, out var known) && now - known.at < 30000) return known.value;
-            var found = false;
+            var used = new Lazy<List<HashSet<string>>>(() =>
+            {
+                try
+                {
+                    var others = Referrers(name);
+                    var patches = others.Count == 0 ? new string[0] : Directory.GetFiles(outDir, "patch-*.dll");
+                    return others.Select(o => Path.Combine(root, "Library", "ScriptAssemblies", o + ".dll"))
+                        .Concat(patches.Where(f => others.Any(o => IsPatchOf(o, f)))).AsParallel().Select(MembersUsedBy).ToList();
+                }
+                catch (Exception e)
+                {
+                    Log($"cannot tell what other assemblies use of {name}: {e.Message}");
+                    return null;
+                }
+            });
+            return member => !member.Contains("::") ? NamedByOthers(name, member) : used.Value == null || used.Value.Any(members => members.Contains(member));
+        }
+
+        private bool NamedByOthers(string name, string word)
+        {
             try
             {
-                var artifacts = Path.Combine(root, "Library", "Bee", "artifacts");
-                var names = !Directory.Exists(artifacts) ? new List<string>() : Directory.GetDirectories(artifacts, "*E.dag").Concat(Directory.GetDirectories(artifacts, "*EDbg.dag"))
-                    .SelectMany(d => Directory.GetFiles(d, "*.rsp")).Where(f => !f.EndsWith(".mvfrm.rsp", StringComparison.OrdinalIgnoreCase))
-                    .Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                foreach (var other in names.Where(o => !o.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                {
-                    var rsp = Rsp.FindEditorRsp(root, other);
-                    if (rsp != null && Rsp.Read(root, rsp).References.Any(r => StripRef(Path.GetFileNameWithoutExtension(r)).Equals(name, StringComparison.OrdinalIgnoreCase))) { found = true; break; }
-                }
+                var pattern = new Regex(@"\b" + Regex.Escape(word) + @"\b");
+                return Referrers(name).Select(o => Rsp.FindEditorRsp(root, o)).Where(rsp => rsp != null).Select(rsp => Rsp.Read(root, rsp))
+                    .SelectMany(rsp => rsp.Sources.Select(rsp.Resolve)).AsParallel().Any(f => File.Exists(f) && File.ReadAllText(f) is var text && text.Contains(word, StringComparison.Ordinal) && pattern.IsMatch(text));
             }
             catch (Exception e)
             {
-                Log($"cannot tell whether {name} is referenced by others: {e.Message}");
-                found = true;
+                Log($"cannot tell whether other assemblies name {word}: {e.Message}");
+                return true;
             }
-            referencedBy[name] = (now, found);
-            return found;
+        }
+
+        // The names of the members of other assemblies a dll refers to. Bee keeps the response file of an assembly that is
+        // gone: no dll, nothing loaded. What an earlier copy used still counts: a compile that failed elsewhere leaves that copy loaded.
+        private HashSet<string> MembersUsedBy(string dll)
+        {
+            membersUsed.TryGetValue(dll, out var known);
+            if (!File.Exists(dll)) return known.members ?? new HashSet<string>();
+            var written = File.GetLastWriteTimeUtc(dll);
+            if (known.members != null && known.written == written) return known.members;
+            using var module = PatchBuilder.ReadModule(new Image { Pe = File.ReadAllBytes(dll) }, null);
+            var members = module.GetMemberReferences().Select(PatchBuilder.UseKey).ToHashSet();
+            if (known.members != null) members.UnionWith(known.members);
+            membersUsed[dll] = (written, members);
+            return members;
+        }
+
+        // The other assemblies of the project that reference this one, read from their response files and remembered for a short while.
+        internal List<string> Referrers(string name)
+        {
+            var now = Environment.TickCount64;
+            if (referrers.TryGetValue(name, out var known) && now - known.at < 30000) return known.names;
+            var artifacts = Path.Combine(root, "Library", "Bee", "artifacts");
+            var names = !Directory.Exists(artifacts) ? new List<string>() : Directory.GetDirectories(artifacts, "*E.dag").Concat(Directory.GetDirectories(artifacts, "*EDbg.dag"))
+                .SelectMany(d => Directory.GetFiles(d, "*.rsp")).Where(f => !f.EndsWith(".mvfrm.rsp", StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(o => !o.Equals(name, StringComparison.OrdinalIgnoreCase)).AsParallel()
+                .Where(o => Rsp.FindEditorRsp(root, o) is { } rsp && Rsp.Read(root, rsp).References.Any(r => StripRef(Path.GetFileNameWithoutExtension(r)).Equals(name, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            referrers[name] = (now, names);
+            return names;
         }
 
         private bool IsProjectAssembly(string name)
@@ -337,10 +476,15 @@ namespace KitWright.PatchServer
             var build = new AssemblyBuild(rsp);
             build.Load();
             build.RunGenerators();
-            var image = Emit(build, out var errors);
+            List<string> errors = null;
+            var image = build.UnityBaseline() ?? Emit(build, out errors);
             if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
             var dll = Path.Combine(root, "Library", "ScriptAssemblies", name + ".dll");
-            if (assemblies.TryGetValue(name, out var previous)) previous.Replaced = true;
+            if (assemblies.TryGetValue(name, out var previous))
+            {
+                previous.Replaced = true;
+                CancelVerification(previous);
+            }
             assemblies[name] = new Watched
             {
                 Name = name, Build = build, Baseline = image,
@@ -350,17 +494,17 @@ namespace KitWright.PatchServer
                 Stale = File.Exists(dll) ? rsp.Sources.Select(rsp.Resolve).Where(f => File.Exists(f) && File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(dll)).ToList() : new List<string>(),
             };
             // The first baseline of a server may be a restart inside an Editor session that still holds those patches.
-            if (previous != null) foreach (var f in OwnPatchFiles(name)) TryDelete(f);
+            if (previous != null) foreach (var f in Directory.GetFiles(outDir, "patch-*").Where(f => IsPatchOf(name, f))) TryDelete(f);
             Log($"baseline {name}: {rsp.Sources.Count} files in {sw.ElapsedMilliseconds} ms");
             return true;
         }
 
         // "patch-Assembly-CSharp-*" would also take the patches of Assembly-CSharp-Editor.
-        private IEnumerable<string> OwnPatchFiles(string name)
+        private static bool IsPatchOf(string name, string file)
         {
             var prefix = $"patch-{name}-";
-            return Directory.GetFiles(outDir, prefix + "*")
-                .Where(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Substring(prefix.Length), out _));
+            var own = Path.GetFileNameWithoutExtension(file);
+            return own.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && int.TryParse(own.Substring(prefix.Length), out _);
         }
 
         private static Image Emit(AssemblyBuild build, out List<string> errors)
@@ -413,11 +557,14 @@ namespace KitWright.PatchServer
                 }
                 var text = File.Exists(full) ? ReadShared(full) : null;
                 if (owner.Edited.TryGetValue(full, out var previous) && previous == text) continue;
-                if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text) continue;
+                // A file saved after Unity's compile but before the baseline was read is already the baseline's text: Unity
+                // still has to compile it.
+                if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full)) continue;
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
                 owner.Edited[full] = text;
                 owner.Build.SetSource(full, text);
                 owner.EditStamp++;
+                CancelVerification(owner);
                 if (!touched.Contains(owner)) touched.Add(owner);
                 files.Add(Path.GetRelativePath(root, full).Replace('\\', '/'));
             }
@@ -439,7 +586,7 @@ namespace KitWright.PatchServer
                 {
                     WriteOutcome(new Dictionary<string, object>
                     {
-                        ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files,
+                        ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp,
                         ["message"] = $"{w.Name} was compiled before {w.Stale.Count} of its files were last saved; recompile it in Unity first",
                         ["details"] = w.Stale.Take(10).Select(f => Path.GetRelativePath(root, f)).ToList(),
                     });
@@ -469,7 +616,7 @@ namespace KitWright.PatchServer
                 if (note != null) Log($"slim fallback in {w.Name}: {note}");
                 if (result == null)
                 {
-                    WriteFailure(w, files, errors);
+                    WriteFailure(w, files, errors, mode);
                     continue;
                 }
 
@@ -479,20 +626,22 @@ namespace KitWright.PatchServer
             }
         }
 
-        private void WriteFailure(Watched w, List<string> files, List<string> errors)
+        // The Editor takes a fast patch back only for a "corrected" failure, and reports a verdict only while its baseline
+        // is the loaded one, so a failure carries both like any other outcome.
+        private void WriteFailure(Watched w, List<string> files, List<string> errors, string mode)
         {
             // The errors may come from the other assembly's new members, which this one is still compiled against the old of.
             var dependency = EditedDependency(w);
             WriteOutcome(dependency != null
                 ? new Dictionary<string, object>
                 {
-                    ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files,
+                    ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
                     ["message"] = $"{w.Name} does not compile against the loaded {dependency}, which has edits Unity has not compiled yet; recompile it in Unity",
                     ["details"] = errors.Take(20).ToList(),
                 }
                 : new Dictionary<string, object>
                 {
-                    ["verdict"] = "compile_error", ["assembly"] = w.Name, ["files"] = files,
+                    ["verdict"] = "compile_error", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
                     ["message"] = $"{errors.Count} compile error(s)", ["details"] = errors.Take(20).ToList(),
                 });
         }
@@ -518,14 +667,14 @@ namespace KitWright.PatchServer
                 foreach (var pair in result.NewTypes)
                     w.EarlierTypes[pair.Key] = new EarlierType { Digest = pair.Value, Assembly = result.PatchAssembly, Version = result.PatchVersion, Path = dll };
                 outcome["holder"] = result.HolderType;
-                outcome["run_once"] = result.RunOnce;
                 outcome["static_inits"] = result.StaticInits;
                 foreach (var init in result.StaticInits) w.InitFields.Add(init.Substring(0, init.IndexOf('\t')));
                 outcome["field_defaults"] = result.FieldDefaults;
                 outcome["field_initializers"] = result.FieldInitializers;
+                outcome["field_carry_overs"] = result.FieldCarryOvers;
                 outcome["unity_messages"] = result.UnityMessages;
                 outcome["new_methods"] = result.NewMethodHolders.Select(pair => pair.Key + "\t" + pair.Value).ToList();
-                outcome["detours"] = result.Detours.Select(d => new Dictionary<string, object> { ["token"] = d.Token, ["original"] = d.Original, ["holder"] = d.HolderMethod, ["instantiations"] = d.Instantiations, ["callers"] = d.Callers }).ToList();
+                outcome["detours"] = result.Detours.Select(d => new Dictionary<string, object> { ["token"] = d.Token, ["original"] = d.Original, ["holder"] = d.HolderMethod, ["instantiations"] = d.Instantiations, ["callers"] = d.Callers, ["reads"] = d.Reads }).ToList();
             }
             WriteOutcome(outcome);
             Log($"#{n} {w.Name} {result.Verdict} in {ms} ms ({mode}): {string.Join("; ", result.Members.Concat(result.Unsupported).Concat(result.Partial).Take(8))}");
@@ -543,6 +692,7 @@ namespace KitWright.PatchServer
             public (Microsoft.CodeAnalysis.Compilation compilation, Microsoft.CodeAnalysis.GeneratorDriver driver) Snapshot;
             public List<string> Files;
             public DateTime Due;
+            public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
         }
 
         private sealed class Correction
@@ -556,6 +706,7 @@ namespace KitWright.PatchServer
         private static readonly TimeSpan VerifyDelay = TimeSpan.FromMilliseconds(1500);
         private readonly object verifyGate = new object();
         private readonly Dictionary<Watched, Verification> verifications = new Dictionary<Watched, Verification>();
+        private Verification verifying;
         private readonly ConcurrentQueue<Correction> corrections = new ConcurrentQueue<Correction>();
         private readonly ManualResetEventSlim verifyWake = new ManualResetEventSlim(false);
         // Holder names of a verification build must not meet the ones of the outcomes the server numbers itself.
@@ -581,6 +732,17 @@ namespace KitWright.PatchServer
             verifyWake.Set();
         }
 
+        // An answer about edits that are no longer the current ones is thrown away, and building it takes seconds of
+        // every core from the build of the new ones.
+        private void CancelVerification(Watched w)
+        {
+            lock (verifyGate)
+            {
+                verifications.Remove(w);
+                if (verifying?.W == w) verifying.Cancel.Cancel();
+            }
+        }
+
         private void VerifyLoop()
         {
             while (true)
@@ -591,6 +753,7 @@ namespace KitWright.PatchServer
                     var now = DateTime.UtcNow;
                     next = verifications.Values.Where(v => v.Due <= now).OrderBy(v => v.Due).FirstOrDefault();
                     if (next != null) verifications.Remove(next.W);
+                    verifying = next;
                 }
                 if (next == null)
                 {
@@ -599,6 +762,7 @@ namespace KitWright.PatchServer
                     continue;
                 }
                 try { Verify(next); }
+                catch (OperationCanceledException) { }
                 catch (Exception e)
                 {
                     try { Log("verification failed: " + e); }
@@ -611,13 +775,14 @@ namespace KitWright.PatchServer
         {
             if (v.W.Replaced) return;
             var sw = Stopwatch.StartNew();
-            var image = v.W.Build.EmitSnapshot(v.Snapshot, out var diagnostics);
+            var image = v.W.Build.EmitSnapshot(v.Snapshot, v.Cancel.Token, out var diagnostics);
+            v.Cancel.Token.ThrowIfCancellationRequested();
             if (image == null)
             {
                 corrections.Enqueue(new Correction { Of = v, Errors = diagnostics.Select(Format).ToList(), Ms = sw.ElapsedMilliseconds });
                 return;
             }
-            var whole = PatchBuilder.Build(v.W.Baseline, image, v.W.Name, Interlocked.Increment(ref reservedSeq), v.W.Build.CecilResolver(true), ReferencedByOthers(v.W.Name), carried: v.Carried);
+            var whole = PatchBuilder.Build(v.W.Baseline, image, v.W.Name, Interlocked.Increment(ref reservedSeq), v.W.Build.CecilResolver(true), UsedByOthers(v.W.Name), carried: v.Carried);
             var theirs = whole.Summary();
             if (theirs == v.Summary)
             {
@@ -636,7 +801,7 @@ namespace KitWright.PatchServer
                 // Edited again since, or rebuilt by Unity's compile: that state has an outcome of its own.
                 if (!assemblies.TryGetValue(w.Name, out var current) || current != w || w.EditStamp != c.Of.Stamp) continue;
                 WriteStatus("busy");
-                if (c.Result == null) WriteFailure(w, c.Of.Files, c.Errors);
+                if (c.Result == null) WriteFailure(w, c.Of.Files, c.Errors, "corrected");
                 else WriteResult(w, c.Result, c.Of.Files, "corrected", c.Ms);
                 WriteStatus("ready");
             }
@@ -646,7 +811,7 @@ namespace KitWright.PatchServer
         {
             w.Build.RunGenerators();
             var image = Emit(w.Build, out errors);
-            return image == null ? null : PatchBuilder.Build(w.Baseline, image, w.Name, n, w.Build.CecilResolver(false), ReferencedByOthers(w.Name), carried: carried);
+            return image == null ? null : PatchBuilder.Build(w.Baseline, image, w.Name, n, w.Build.CecilResolver(false), UsedByOthers(w.Name), carried: carried);
         }
 
         // Builds the patch from the edited files alone. Null when that is not enough: a compile error (the whole
@@ -656,22 +821,31 @@ namespace KitWright.PatchServer
             note = null;
             try
             {
-                if (w.HasDeletedFile) { note = "a file was deleted"; return null; }
                 var edited = w.EditedFiles();
-                // Every file is back at the baseline, but an initializer an earlier patch changed has to be set back too.
-                if (edited.Count == 0 && carried.RanInits.Count > 0) edited = w.Edited.Where(e => e.Value != null).Select(e => e.Key).ToList();
+                if (w.HasDeletedFile && (edited.Count == 0 || w.Build.UsesDeletedType(w.Baseline.Pe))) { note = "a file was deleted"; return null; }
+                // A file that is back at the baseline counts too: an initializer an earlier patch changed has to be set back.
+                if (carried.RanInits.Count > 0) edited = edited.Union(w.Edited.Where(e => e.Value != null).Select(e => e.Key)).ToList();
                 if (edited.Count == 0) return new PatchResult { Verdict = "no_change" };
-                var image = w.Build.EmitSlim(edited, w.Baseline.Pe, out var errors);
-                if (image == null) { note = "compile: " + errors.FirstOrDefault(); return null; }
-                w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false));
-                var result = PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, n, w.Build.CecilResolver(false), ReferencedByOthers(w.Name), carried);
-                if (result.NeedsFull) { note = "reaches other files: " + result.FullReason; return null; }
-                return result;
+                return SlimPatch(w.Build, edited, w.Baseline, () => w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false)),
+                    w.Name, n, UsedByOthers(w.Name), carried, out note);
             }
             catch (Exception e)
             {
                 note = "failed: " + e.Message;
                 return null;
+            }
+        }
+
+        internal static PatchResult SlimPatch(AssemblyBuild build, ICollection<string> edited, Image baseline, Func<BaselineModule> module, string name, int n,
+            Func<string, bool> usedByOthers, Carried carried, out string note)
+        {
+            for (var round = 0; ; round++)
+            {
+                var image = build.EmitSlim(edited, baseline.Pe, out var errors);
+                if (image == null) { note = "compile: " + errors.FirstOrDefault(); return null; }
+                var result = PatchBuilder.BuildSlim(module(), image, name, n, build.CecilResolver(false), usedByOthers, carried, build.Covered);
+                if (!result.NeedsFull) { note = null; return result; }
+                if (round == 2 || !build.Cover(result.Reaches)) { note = "reaches other files: " + result.FullReason; return null; }
             }
         }
 
@@ -708,7 +882,7 @@ namespace KitWright.PatchServer
             w.Build.RunGenerators();
             var image = w.Build.EmitAgainst(dependencies.Select(d => d.Build), out _);
             if (image == null) return null;
-            return PatchBuilder.Build(w.Baseline, image, w.Name, n, w.Build.CecilResolver(false), ReferencedByOthers(w.Name),
+            return PatchBuilder.Build(w.Baseline, image, w.Name, n, w.Build.CecilResolver(false), UsedByOthers(w.Name),
                 dependencies.ToDictionary(d => d.Name, d => d.LastResult), carried);
         }
 
@@ -781,6 +955,8 @@ namespace KitWright.PatchServer
             File.Move(path + ".tmp", path, overwrite: true);
         }
 
+        private string unwrittenStatus;
+
         private void WriteStatus(string state)
         {
             var path = Path.Combine(outDir, "server.json");
@@ -790,13 +966,19 @@ namespace KitWright.PatchServer
                 ["assemblies"] = assemblies.Values.ToDictionary(w => w.Name, w => w.BaselineStamp),
             };
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(status));
-            // The Editor may be reading server.json right now; Windows then refuses the swap. The next write catches up.
+            // The Editor may be reading server.json right now; Windows then refuses the swap.
             for (var i = 0; ; i++)
             {
-                try { File.Move(path + ".tmp", path, overwrite: true); return; }
+                try { File.Move(path + ".tmp", path, overwrite: true); unwrittenStatus = null; return; }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
-                    if (i == 9) { Log("could not update server.json: " + e.Message); return; }
+                    // Left at "busy" nobody would ever see it ready, so the loop tries again.
+                    if (i == 9)
+                    {
+                        if (unwrittenStatus != state) Log("could not update server.json: " + e.Message);
+                        unwrittenStatus = state;
+                        return;
+                    }
                     Thread.Sleep(20);
                 }
             }

@@ -14,6 +14,15 @@ namespace KitWright.Editor.Tests
     public sealed class ScreenshotFunctionsTests
     {
         [Test]
+        public void AddCompileNote_WarnsOfPlaceholdersOnlyWhileShadersCompile()
+        {
+            Assert.AreEqual("Image.", ScreenshotFunctions.AddCompileNote("Image.", false));
+            Assert.IsNull(ScreenshotFunctions.AddCompileNote(null, false));
+            StringAssert.StartsWith("Image. Shaders are still compiling", ScreenshotFunctions.AddCompileNote("Image.", true));
+            StringAssert.StartsWith("Shaders are still compiling", ScreenshotFunctions.AddCompileNote(null, true));
+        }
+
+        [Test]
         public void DrawSafeAreaOverlay_DrawsScaledOutline()
         {
             var texture = new Texture2D(50, 100, TextureFormat.RGB24, false);
@@ -36,6 +45,82 @@ namespace KitWright.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(texture);
+            }
+        }
+
+        private class FillWindow : UnityEditor.EditorWindow
+        {
+            public Color Fill;
+
+            private void OnGUI() => UnityEditor.EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), Fill);
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator CaptureEditorWindow_WithoutFocus_CapturesAHiddenTabAndGivesTheTabBack()
+        {
+            if (Application.isBatchMode || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("No window is drawn here.");
+
+            const string Relative = "Temp/kw-hidden-tab.png";
+            var path = Path.Combine(Path.GetDirectoryName(Application.dataPath), Relative);
+            var hidden = UnityEditor.EditorWindow.CreateWindow<FillWindow>("KwHiddenTab");
+            UnityEditor.EditorWindow shown = null;
+            Texture2D image = null;
+            try
+            {
+                hidden.Fill = Color.green;
+                var front = UnityEditor.EditorWindow.CreateWindow<FillWindow>("KwShownTab", typeof(FillWindow));
+                shown = front;
+                front.Fill = Color.red;
+                front.ShowTab();
+
+                // A window just made is grabbed as black until the editor has presented it, some ticks later.
+                image = new Texture2D(2, 2);
+                var until = DateTime.UtcNow.AddSeconds(10);
+                do
+                {
+                    yield return null;
+                    ScreenshotFunctions.CaptureEditorWindow("KwShownTab", save_to_file: true, output_path: Relative);
+                    if (File.Exists(path))
+                        image.LoadImage(File.ReadAllBytes(path));
+                } while (image.GetPixel(image.width / 2, image.height / 2).maxColorComponent < 0.1f && DateTime.UtcNow < until);
+
+                if (image.GetPixel(image.width / 2, image.height / 2).maxColorComponent < 0.1f)
+                    Assert.Ignore("There is no rendered view of a new window here.");
+
+                var answer = ScreenshotFunctions.CaptureEditorWindow("KwHiddenTab", save_to_file: true,
+                    output_path: Relative, focus: false);
+
+                Assert.IsTrue(File.Exists(path), answer);
+                image.LoadImage(File.ReadAllBytes(path));
+                AssertGreen(image.GetPixel(image.width / 2, image.height / 2));
+                var host = typeof(UnityEditor.EditorWindow)
+                    .GetField("m_Parent", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(front);
+                Assert.AreSame(front, host.GetType()
+                    .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(host), "the selected tab has to be given back");
+
+                // Each switch of tab, asked for or not: the grab must not hand back the tab painted before it.
+                foreach (var (title, focus, green) in new[]
+                         { ("KwShownTab", true, false), ("KwHiddenTab", true, true), ("KwShownTab", false, false), ("KwHiddenTab", false, true) })
+                {
+                    answer = ScreenshotFunctions.CaptureEditorWindow(title, save_to_file: true, output_path: Relative, focus: focus);
+                    image.LoadImage(File.ReadAllBytes(path));
+                    var middle = image.GetPixel(image.width / 2, image.height / 2);
+                    if (green)
+                        AssertGreen(middle);
+                    else
+                        AssertRed(middle);
+                }
+            }
+            finally
+            {
+                if (image != null)
+                    UnityEngine.Object.DestroyImmediate(image);
+                if (shown != null)
+                    shown.Close();
+                hidden.Close();
+                File.Delete(path);
             }
         }
 
@@ -323,6 +408,68 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(error);
         }
 
+        [TestCase("Assets")]
+        [TestCase("Packages")]
+        public void TryResolveScreenshotOutputPath_NeverReplacesAProjectAsset(string folder)
+        {
+            var projectRoot = MakeTempProjectRoot();
+            Directory.CreateDirectory(Path.Combine(projectRoot, folder));
+            Directory.CreateDirectory(Path.Combine(projectRoot, "Library"));
+            File.WriteAllText(Path.Combine(projectRoot, folder, "art.png"), "art");
+            File.WriteAllText(Path.Combine(projectRoot, "Library", "shot.png"), "old shot");
+
+            try
+            {
+                Assert.IsFalse(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    folder + "/art.png", "game-view", projectRoot, out var path, out var error));
+                Assert.IsNull(path);
+                Assert.IsNotNull(error);
+
+                // A new name in the same folder, and an old capture elsewhere, can still be written.
+                Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    folder + "/new.png", "game-view", projectRoot, out _, out _));
+                Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    "Library/shot.png", "game-view", projectRoot, out _, out _));
+            }
+            finally
+            {
+                Directory.Delete(projectRoot, true);
+            }
+        }
+
+        [Test]
+        public void TryResolveScreenshotOutputPath_RefusesALinkOutOfTheProject()
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                Assert.Ignore("mklink is Windows-only; the reparse-point check itself is not.");
+
+            var projectRoot = MakeTempProjectRoot();
+            var outside = MakeTempProjectRoot();
+            Directory.CreateDirectory(projectRoot);
+            Directory.CreateDirectory(outside);
+            var link = Path.Combine(projectRoot, "Shots");
+            if (!PathSafetyTests.TryCreateJunction(link, outside))
+            {
+                Directory.Delete(projectRoot, true);
+                Directory.Delete(outside, true);
+                Assert.Ignore("Could not create a junction on this machine.");
+            }
+
+            try
+            {
+                Assert.IsFalse(ScreenshotFunctions.TryResolveScreenshotOutputPath(
+                    "Shots/a.png", "game-view", projectRoot, out var path, out var error));
+                Assert.IsNull(path);
+                Assert.IsNotNull(error);
+            }
+            finally
+            {
+                Directory.Delete(link);
+                Directory.Delete(projectRoot, true);
+                Directory.Delete(outside, true);
+            }
+        }
+
         [Test]
         public void TryResolveScreenshotOutputPath_RejectsNonPngExtension()
         {
@@ -371,6 +518,38 @@ namespace KitWright.Editor.Tests
                                    ?? GetMember(userInterfaceType, "m_DeviceView");
             Assert.IsNotNull(deviceViewMember, "Device Simulator DeviceView could not be resolved.");
             AssertPreviewTextureMemberExists(GetMemberType(deviceViewMember));
+        }
+
+        private sealed class PaintCounterWindow : UnityEditor.EditorWindow
+        {
+            public int Paints;
+
+            private void OnGUI()
+            {
+                if (Event.current.type == EventType.Repaint)
+                    Paints++;
+            }
+        }
+
+        [Test]
+        public void TryRepaintNow_DrawsBeforeItReturns()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("No graphics device: nothing paints.");
+
+            var window = ScriptableObject.CreateInstance<PaintCounterWindow>();
+            try
+            {
+                window.Show();
+                var before = window.Paints;
+
+                Assert.IsTrue(ScreenshotFunctions.TryRepaintNow(window));
+                Assert.Greater(window.Paints, before, "A capture reads the frame in the same tick.");
+            }
+            finally
+            {
+                window.Close();
+            }
         }
 
         private static void Fill(Texture2D texture, Color color)

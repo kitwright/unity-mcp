@@ -65,9 +65,41 @@ namespace KitWright.Editor.Tests
                 "A dialog that was actually found owns the loop whatever the editor was doing.");
         }
 
+        // The watchdog looked once, at 20 s, so a dialog that opened later was never reported.
+        [Test]
+        public void LaterProbes_ReportOnlyADialogTheyCanSee()
+        {
+            var stale = TimeSpan.FromSeconds(30);
+
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(true, false, stale, false, false, false, false),
+                "the first look still reports a stall it cannot explain");
+            Assert.IsFalse(EditorThreadHelper.ProbeFails(false, false, stale, false, false, false, false),
+                "a later guess would fail an import that merely started late");
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(false, false, stale, true, true, false, false),
+                "a dialog that opened after the first look must be reported");
+            Assert.IsFalse(EditorThreadHelper.ProbeFails(true, false, stale, false, false, true, false),
+                "a progress bar is not a blocked editor");
+            Assert.IsTrue(EditorThreadHelper.ProbeFails(true, false, stale, true, true, true, false),
+                "a question on top of a progress bar is still a question");
+        }
+
+        // Run through run_tests, the suite itself sits under tool calls that are still counted.
+        private sealed class NoOtherWorkItems : IDisposable
+        {
+            private static readonly System.Reflection.FieldInfo Depth = typeof(EditorThreadHelper).GetField(
+                "s_workItemDepth", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+            private readonly int _others = (int)Depth.GetValue(null);
+
+            public NoOtherWorkItems() => Depth.SetValue(null, 0);
+
+            public void Dispose() => Depth.SetValue(null, (int)Depth.GetValue(null) + _others);
+        }
+
         [Test]
         public void WorkItemRunning_IsTrueInsideTheWorkItemAndFalseOutsideIt()
         {
+            using var alone = new NoOtherWorkItems();
             Assert.IsFalse(EditorThreadHelper.WorkItemRunning, "Nothing is mid-flight before the pump.");
 
             PumpOnce(cancelBeforePump: false, out var sawWorkItemRunning);
@@ -83,6 +115,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void WorkItemRunning_StaysTrueWhileAnAsyncToolIsStillAwaiting()
         {
+            using var alone = new NoOtherWorkItems();
             using (var helper = new EditorThreadHelper())
             {
                 var gate = new TaskCompletionSource<bool>();
@@ -120,12 +153,44 @@ namespace KitWright.Editor.Tests
         [Test]
         public void BlockedMessage_NamesTheCauseAndTheWayOut()
         {
-            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21));
+            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), null, canListDialogs: false);
 
             StringAssert.Contains("EDITOR_NOT_PUMPING", message);
             StringAssert.Contains("21s", message);
             StringAssert.Contains("modal dialog", message);
             StringAssert.Contains("Scene(s) Have Been Modified", message);
+            StringAssert.Contains("ask the user", message, "an agent told to dismiss the dialog itself polled the blocked editor instead");
+            StringAssert.Contains("check what it did", message,
+                "a later probe fails calls that are already running, and a blind retry applies them twice");
+        }
+
+        // Where the windows were listed and none is a dialog, a long frame or import must not stop an agent.
+        [Test]
+        public void BlockedMessage_WithNoDialogWindowSaysToCallAgain()
+        {
+            var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), null, canListDialogs: true);
+
+            StringAssert.Contains("No dialog window was found", message);
+            StringAssert.Contains("Call again", message);
+            StringAssert.DoesNotContain("do not retry", message);
+        }
+
+        [Test]
+        public void BlockedMessage_NamesARunningBuildInsteadOfADialog()
+        {
+            EditorThreadHelper.BusyWith = "A player build is running. Poll build_status.";
+            try
+            {
+                var message = EditorThreadHelper.BlockedMessage(TimeSpan.FromSeconds(21), "Building Player");
+
+                StringAssert.Contains("build_status", message);
+                StringAssert.Contains("Building Player", message, "a prompt raised during the build has to be mentioned");
+                StringAssert.DoesNotContain("dismiss", message);
+            }
+            finally
+            {
+                EditorThreadHelper.BusyWith = null;
+            }
         }
 
         [Test]
@@ -138,6 +203,71 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("Scene(s) Have Been Modified [buttons: Save | Don't Save | Cancel]", message);
             Assert.IsFalse(message.Contains("The usual cause"),
                 "A named dialog must replace the guess, not sit next to it.");
+        }
+
+        // A dialog left open for hours cost every call the full 20 s before the same answer.
+        [Test]
+        public void ACallArrivingBehindADialog_IsAnsweredAtOnceAndNeverRuns()
+        {
+            var ran = false;
+            Task<bool> call;
+            using (var helper = new EditorThreadHelper())
+            {
+                call = CallFromAStalledLoop(helper, "Prefab Has Been Modified [buttons: Save | Cancel]",
+                    () => ran = true);
+                Assert.IsTrue(call.IsFaulted, "the answer must not wait for the probe");
+                helper.ProcessQueues();
+            }
+
+            Assert.IsFalse(ran, "a refused call must not run once the dialog closes");
+            Assert.IsInstanceOf<EditorNotPumpingException>(call.Exception?.InnerException);
+            var message = call.Exception.InnerException.Message;
+            StringAssert.Contains("Prefab Has Been Modified [buttons: Save | Cancel]", message);
+            StringAssert.Contains("get_editor_dialog", message);
+            StringAssert.Contains("dismiss_editor_dialog", message);
+            StringAssert.Contains("the choice is the user's", message);
+            Assert.That(MCPToolExportPolicy.DefaultCoreTools,
+                Does.Contain("get_editor_dialog").And.Contain("dismiss_editor_dialog"),
+                "a tool named behind a dialog cannot be unlocked then, so the default profile has to carry it");
+        }
+
+        [Test]
+        public void ACallArrivingAtAStalledLoopWithNoDialog_IsStillQueued()
+        {
+            var ran = false;
+            using (var helper = new EditorThreadHelper())
+            {
+                var call = CallFromAStalledLoop(helper, null, () => ran = true);
+                Assert.IsFalse(call.IsCompleted, "a stall with no dialog may be an import that is about to end");
+                helper.ProcessQueues();
+            }
+
+            Assert.IsTrue(ran);
+        }
+
+        private static Task<bool> CallFromAStalledLoop(EditorThreadHelper helper, string dialog, Action body)
+        {
+            helper.Idle = () => TimeSpan.FromSeconds(30);
+            helper.ReadDialog = () => dialog;
+
+            Task<bool> call = null;
+            Assert.IsTrue(Task.Run(() =>
+            {
+                call = helper.ExecuteAsyncOnEditorThreadAsync(() =>
+                {
+                    body();
+                    return Task.FromResult(true);
+                });
+            }).Wait(TimeSpan.FromSeconds(5)));
+            return call;
+        }
+
+        [Test]
+        public void DialogDescription_CarriesTheMessageOnOneBoundedLine()
+        {
+            Assert.AreEqual("Title: line one line two [buttons: Save | Cancel]",
+                Win32Dialogs.Describe("Title", "line one\r\nline two", new[] { "Save", "Cancel" }));
+            Assert.Less(Win32Dialogs.Describe("Title", new string('x', 2000), Array.Empty<string>()).Length, 320);
         }
 
         [Test]
@@ -192,6 +322,49 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void EditorNotPumpingResponse_DropsACallThatHasNotStartedAndLeavesARunningOne()
+        {
+            var blocked = Task.FromException<MCPResponse>(new EditorNotPumpingException("EDITOR_NOT_PUMPING: stalled"));
+            var request = new MCPRequest { Id = 7 };
+
+            using (var waiting = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            using (RequestCancellation.Register("stall", 7L, waiting, waiting.Token, ceiling.Token))
+            {
+                MCPServerService.EditorNotPumpingResponse(request, blocked, waiting.Token, ceiling);
+
+                Assert.IsTrue(ceiling.IsCancellationRequested, "the gate waiter must leave the gate queue");
+                Assert.IsFalse(RequestCancellation.TryStart(waiting.Token),
+                    "the answer says it was dropped, so a retry would apply it twice");
+            }
+
+            using (var running = new CancellationTokenSource())
+            using (var ceiling = new CancellationTokenSource())
+            using (RequestCancellation.Register("stall", 8L, running, running.Token, ceiling.Token))
+            {
+                Assert.IsTrue(RequestCancellation.TryStart(running.Token));
+
+                MCPServerService.EditorNotPumpingResponse(request, blocked, running.Token, ceiling);
+
+                Assert.IsFalse(ceiling.IsCancellationRequested, "a running call keeps the mutation gate");
+            }
+        }
+
+        [Test]
+        public async Task ExpireCeilingAsync_FreesTheGateOfACallAnsweredEarlyOnlyOnceTheCeilingPasses()
+        {
+            using (var ceiling = new CancellationTokenSource())
+            {
+                var expiry = MCPServerService.ExpireCeilingAsync(ceiling, 50);
+                Assert.IsFalse(ceiling.IsCancellationRequested, "the tool may still be running");
+
+                await expiry;
+
+                Assert.IsTrue(ceiling.IsCancellationRequested, "a hung tool must not hold the gate for good");
+            }
+        }
+
+        [Test]
         public void FailBlockedCall_LeavesAFinishedCallAlone()
         {
             var tcs = new TaskCompletionSource<string>();
@@ -236,6 +409,71 @@ namespace KitWright.Editor.Tests
         {
             Assert.IsNull(Win32Dialogs.BlockingDialog(),
                 "No modal is open while this test runs, so the probe must not name one.");
+        }
+
+        private static Win32Dialogs.DialogWindow Window(bool enabled, bool dialog = false, bool visible = true,
+            bool ownerDisabled = false, bool ownerMinimized = false) => new Win32Dialogs.DialogWindow
+        {
+            IsDialog = dialog,
+            Visible = visible,
+            Enabled = enabled,
+            OwnerDisabled = ownerDisabled,
+            OwnerMinimized = ownerMinimized
+        };
+
+        private static int Pick(params Win32Dialogs.DialogWindow[] windows) => Win32Dialogs.PickBlockingDialog(windows);
+
+        [Test]
+        public void PickBlockingDialog_NamesANativeDialogBesideAnEnabledFloatingWindow()
+        {
+            Assert.AreEqual(1, Pick(Window(true), Window(true, dialog: true, ownerDisabled: true), Window(false)));
+        }
+
+        [Test]
+        public void PickBlockingDialog_FindsTheDialogAMinimizedEditorHides()
+        {
+            Assert.AreEqual(0, Pick(
+                Window(true, dialog: true, visible: false, ownerDisabled: true, ownerMinimized: true),
+                Window(false, visible: false, ownerMinimized: true),
+                Window(false)));
+            Assert.AreEqual(-1, Pick(Window(true, dialog: true, visible: false, ownerDisabled: true), Window(false)),
+                "a hidden window of a restored editor is not on screen to be answered");
+        }
+
+        [Test]
+        public void PickBlockingDialog_NamesAUnityModalOnlyWhenItIsTheOneEnabledWindow()
+        {
+            Assert.AreEqual(1, Pick(Window(false), Window(true)));
+            Assert.AreEqual(-1, Pick(Window(false), Window(true), Window(true)));
+            Assert.AreEqual(-1, Pick(Window(true)), "nothing is disabled, so nothing is modal");
+            Assert.AreEqual(-1, Pick(Window(true, dialog: true), Window(true)), "a dialog that disables nothing");
+            Assert.AreEqual(-1, Pick());
+        }
+
+        // The watchdog told the user to dismiss the progress bar of their own build.
+        [Test]
+        public void AProgressBar_IsReportedAsWorkAndNotAsAQuestion()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor || Application.isBatchMode)
+                Assert.Ignore("Needs the native progress window of a Windows editor.");
+
+            try
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                bool showing;
+                do
+                {
+                    UnityEditor.EditorUtility.DisplayProgressBar("KitWright test", "progress probe", 0.5f);
+                    showing = Win32Dialogs.ProgressBarShowing();
+                } while (!showing && DateTime.UtcNow < deadline);
+
+                Assert.IsTrue(showing, "the progress window was not recognised");
+                Assert.IsNull(Win32Dialogs.BlockingDialog(), "a progress bar is not a dialog to answer");
+            }
+            finally
+            {
+                UnityEditor.EditorUtility.ClearProgressBar();
+            }
         }
 
         [Test]
@@ -303,6 +541,66 @@ namespace KitWright.Editor.Tests
 
             Assert.Less(EditorThreadHelper.SinceLastPump.TotalSeconds, 5,
                 "The editor is pumping while this test runs, so the watchdog must see it as healthy.");
+        }
+
+        // A posted callback waits for the very tick it was meant to hurry, up to 100 ms unfocused.
+        [Test]
+        public void AnOffThreadCall_SignalsTheEditorFromItsOwnThread()
+        {
+            using (var helper = new EditorThreadHelper())
+            {
+                Assert.IsNotNull(helper.Signal, "EditorApplication.SignalTick was not found on this Unity.");
+
+                var signalThread = 0;
+                var callerThread = 0;
+                helper.Signal = () => signalThread = Thread.CurrentThread.ManagedThreadId;
+
+                Assert.IsTrue(Task.Run(() =>
+                {
+                    callerThread = Thread.CurrentThread.ManagedThreadId;
+                    helper.ExecuteOnEditorThreadAsync(() => 1);
+                }).Wait(TimeSpan.FromSeconds(5)));
+
+                Assert.AreEqual(callerThread, signalThread, "the signal must not wait for an editor tick");
+                helper.ProcessQueues();
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AnAwaitingTool_IsTickedUntilItsCallIsAnswered(bool finishes)
+        {
+            using (var helper = new EditorThreadHelper())
+            using (var callerCts = new CancellationTokenSource())
+            {
+                var ticks = 0;
+                helper.Signal = () => Interlocked.Increment(ref ticks);
+
+                var gate = new TaskCompletionSource<bool>();
+                Task<bool> call = null;
+                Assert.IsTrue(Task.Run(() =>
+                {
+                    call = helper.ExecuteAsyncOnEditorThreadAsync(() => gate.Task, callerCts.Token);
+                }).Wait(TimeSpan.FromSeconds(5)));
+                helper.ProcessQueues();
+
+                var before = Volatile.Read(ref ticks);
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref ticks) >= before + 3, TimeSpan.FromSeconds(5)),
+                    "an awaiting tool must not wait for the throttled tick");
+
+                // Answered either by the tool finishing or by the caller giving up on one that never does.
+                if (finishes)
+                    gate.SetResult(true);
+                else
+                    callerCts.Cancel();
+
+                Thread.Sleep(200);
+                var after = Volatile.Read(ref ticks);
+                Thread.Sleep(200);
+                Assert.AreEqual(after, Volatile.Read(ref ticks), "nothing in flight must not keep the editor ticking");
+
+                gate.TrySetResult(true);
+            }
         }
 
         [Test]

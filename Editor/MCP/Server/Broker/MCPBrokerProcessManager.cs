@@ -5,9 +5,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -17,8 +19,14 @@ namespace KitWright.Editor.MCP.Server
     [InitializeOnLoad]
     internal static class MCPBrokerProcessManager
     {
-        private const int StartProbeAttempts = 40;
+        // Both waits are off the editor thread and end as soon as they can: the limits only have to outlast a
+        // machine out of CPU and memory, where the compile, about a second otherwise, took over 40.
+        private const int CompileTimeoutMs = 120000;
+        private const int StartTimeoutMs = 30000;
         private const int StartProbeDelayMs = 125;
+        private const int ProbeTimeoutMs = 500;
+        // A live broker on a loaded machine can take seconds to answer, and replacing it cuts the calls it holds.
+        private static readonly int[] PatientProbeTimeoutsMs = { ProbeTimeoutMs, 1500, 3000 };
         private static readonly object Gate = new object();
         private static readonly string ProjectRoot;
         private static readonly string RuntimeDirectory;
@@ -58,29 +66,29 @@ namespace KitWright.Editor.MCP.Server
         }
 
         /// <summary>
-        /// Spawns the broker if needed, then waits for its health probe off the editor thread.
-        /// The wait is the slow part (a cold broker takes up to <see cref="StartProbeAttempts"/> x
-        /// <see cref="StartProbeDelayMs"/> ms), so it must not run as a blocking sleep -- that
-        /// freezes the editor UI, including the Connect button's own progress indicator.
+        /// Spawns the broker if needed, then waits for its health probe off the editor thread: a
+        /// blocking sleep would freeze the editor UI, including the Connect button's own progress indicator.
         /// </summary>
         internal static async Task<bool> EnsureRunningAsync(
             int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
-            // Compiling the broker is a Process.WaitForExit of up to 20s, and it runs on whatever
-            // thread called in -- on the editor thread that is a frozen editor on first launch
-            // after an install or upgrade. Nothing in EnsureBrokerExe touches the editor API, so
-            // warm the cache off-thread here and let SpawnBroker hit it. The await returns to the
-            // editor thread, which SpawnBroker still needs; the synchronous EnsureRunning above
-            // enters through Task.Run precisely so that return has no blocked thread to wait for.
+            // The first launch after an install or upgrade compiles the broker. Off the editor thread, which it
+            // would freeze, and before SpawnBroker stops an older broker: until then that one holds its clients'
+            // calls. The await returns to the editor thread, which SpawnBroker still needs; the synchronous
+            // EnsureRunning below enters through Task.Run precisely so that return has no blocked thread to wait for.
+            LastError = null;
             var mono = ResolveMono(monoPathOverride);
-            if (!string.IsNullOrEmpty(mono))
-                await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
+            var brokerExe = string.IsNullOrEmpty(mono)
+                ? null
+                : await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
 
-            var outcome = SpawnBroker(port, monoPathOverride, paths, out var pid, out var token);
+            var outcome = SpawnBroker(port, mono, brokerExe, paths, out var process, out var token);
             if (outcome != BrokerSpawn.Spawned)
                 return outcome == BrokerSpawn.AlreadyRunning;
 
-            for (var attempt = 0; attempt < StartProbeAttempts; attempt++)
+            var pid = process.Id;
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < StartTimeoutMs && !process.HasExited)
             {
                 if (TryProbeBroker(port, token, out var health) && health.Pid == pid)
                 {
@@ -91,7 +99,10 @@ namespace KitWright.Editor.MCP.Server
                 await Task.Delay(StartProbeDelayMs).ConfigureAwait(false);
             }
 
-            LastError = "Broker process started but did not pass health checks.";
+            LastError = process.HasExited
+                ? "Broker process exited with code " + process.ExitCode + ". See " + Path.Combine(paths.CacheDirectory,
+                    "broker-" + ProjectIdentity.PinFromProjectPath(ProjectRoot) + ".log")
+                : "Broker process started but did not pass health checks.";
             Debug.LogWarning("[KitWright MCP Server] " + LastError);
             lock (Gate)
             {
@@ -101,12 +112,7 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        /// <summary>Synchronous wrapper for callers that cannot await (tests, shutdown paths).</summary>
-        public static bool EnsureRunning(int port, string monoPathOverride)
-        {
-            return EnsureRunning(port, monoPathOverride, DefaultPaths);
-        }
-
+        /// <summary>Synchronous wrapper for callers that cannot await (tests).</summary>
         internal static bool EnsureRunning(int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
             // Task.Run so the async method runs with no synchronization context: any await
@@ -119,39 +125,28 @@ namespace KitWright.Editor.MCP.Server
 
         private enum BrokerSpawn { AlreadyRunning, Spawned, Failed }
 
-        // Everything here needs the editor thread (AssetDatabase lookups when preparing the
-        // broker exe) and the process-wide gate, but all of it is fast.
-        private static BrokerSpawn SpawnBroker(
-            int port, string monoPathOverride, MCPBrokerRuntimePaths paths, out int pid, out string token)
+        private static BrokerSpawn SpawnBroker(int port, string mono, string brokerExe, MCPBrokerRuntimePaths paths,
+            out Process process, out string token)
         {
-            pid = 0;
+            process = null;
             token = null;
 
             lock (Gate)
             {
-                LastError = null;
-
                 if (TryReadState(paths.PidFilePath, out var existing))
                 {
-                    var verified = TryProbeBroker(existing.Port, existing.Token, out var health) &&
-                                   health.Pid == existing.Pid;
-                    if (verified && existing.Port == port)
-                        return BrokerSpawn.AlreadyRunning;
-
-                    // The pid file points at a broker we previously started, either on this
-                    // port (but it no longer passes the health probe -- typically a
-                    // protocol-version mismatch after a package upgrade) or on a different
-                    // port (the Server Port setting changed). Either way it's ours: shut it
-                    // down with its recorded token so its port frees up, instead of leaving
-                    // it orphaned and squatting on that port forever. A broker the probe
-                    // verified is killed even when the shutdown POST times out, as Stop() does:
-                    // gating the kill on a 1s HTTP round trip left it alive under load.
-                    if (verified || IsTcpPortOpen(existing.Port))
+                    if (existing.Port == port && IsAnswering(existing))
                     {
-                        var shutdownAccepted = SendShutdown(existing.Port, existing.Token);
-                        WaitForExit(existing.Pid, 2500);
-                        if (verified || shutdownAccepted)
-                            KillVerifiedProcess(existing.Pid);
+                        LastError = null;
+                        return BrokerSpawn.AlreadyRunning;
+                    }
+
+                    // Ours, but on the wrong port (the setting changed), of another protocol (package upgrade)
+                    // or hung: replace it, on the same port when that is the one asked for.
+                    if (!TryStopRecorded(existing))
+                    {
+                        LastError = "The previous broker (pid " + existing.Pid + ") could not be stopped.";
+                        return BrokerSpawn.Failed;
                     }
 
                     DeletePidFile(paths.PidFilePath);
@@ -165,7 +160,6 @@ namespace KitWright.Editor.MCP.Server
                     return BrokerSpawn.Failed;
                 }
 
-                var mono = ResolveMono(monoPathOverride);
                 if (string.IsNullOrEmpty(mono))
                 {
                     LastError = "Unity-bundled Mono runtime was not found.";
@@ -173,7 +167,6 @@ namespace KitWright.Editor.MCP.Server
                     return BrokerSpawn.Failed;
                 }
 
-                var brokerExe = EnsureBrokerExe(paths, mono);
                 if (string.IsNullOrEmpty(brokerExe))
                 {
                     LastError = LastError ?? "Broker executable could not be prepared.";
@@ -182,18 +175,21 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 var spawnToken = Guid.NewGuid().ToString("N");
-                Process process;
                 try
                 {
                     var startInfo = new ProcessStartInfo
                     {
                         FileName = mono,
-                        Arguments = BuildSpawnArguments(brokerExe, port, spawnToken,
+                        Arguments = BuildSpawnArguments(brokerExe, port,
                             ProjectIdentity.PinFromProjectPath(ApplicationPaths.ProjectRoot)),
-                        WorkingDirectory = Path.GetDirectoryName(brokerExe),
+                        // A process's working directory cannot be deleted on Windows, and this one outlives a
+                        // crashed Editor: not inside the Library folder its user may be about to delete.
+                        WorkingDirectory = Path.GetTempPath(),
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
+                    // Not an argument: every user of the machine can list those.
+                    startInfo.EnvironmentVariables[TokenVariable] = spawnToken;
                     process = Process.Start(startInfo);
                     if (process == null)
                     {
@@ -217,7 +213,6 @@ namespace KitWright.Editor.MCP.Server
                 };
                 WriteState(paths.PidFilePath, state);
 
-                pid = process.Id;
                 token = spawnToken;
                 return BrokerSpawn.Spawned;
             }
@@ -239,7 +234,7 @@ namespace KitWright.Editor.MCP.Server
             if (!TryReadState(paths.PidFilePath, out var state) || state.Port != expectedPort)
                 return false;
 
-            if (!TryProbeBroker(state.Port, state.Token, out var health) || health.Pid != state.Pid)
+            if (!IsAnswering(state))
                 return false;
 
             connection = new BrokerConnectionInfo
@@ -289,19 +284,82 @@ namespace KitWright.Editor.MCP.Server
                 if (!TryReadState(paths.PidFilePath, out var state))
                     return;
 
-                var verified = TryProbeBroker(state.Port, state.Token, out var health) && health.Pid == state.Pid;
-                if (verified)
-                {
-                    SendShutdown(state.Port, state.Token);
-                    WaitForExit(state.Pid, 2500);
-                    KillVerifiedProcess(state.Pid);
-                }
-
-                DeletePidFile(paths.PidFilePath);
+                if (TryStopRecorded(state))
+                    DeletePidFile(paths.PidFilePath);
             }
         }
 
+        /// <summary>
+        /// Whether the port is held by the broker this project started, of whatever protocol version and whether or
+        /// not it answers right now. One left from before a package upgrade, or hung, is replaced on its port, where
+        /// every client expects it.
+        /// </summary>
+        internal static bool HoldsPort(int port) => HoldsPort(DefaultPaths, port);
+
+        internal static bool HoldsPort(MCPBrokerRuntimePaths paths, int port) =>
+            TryReadState(paths.PidFilePath, out var state) && state.Port == port &&
+            (IsBrokerProcess(state) || TryReadHealth(port, state.Token, out _));
+
+        // The recorded pid, still the broker: a pid handed on to another process belongs to one that started
+        // after the file was written.
+        private static bool IsBrokerProcess(BrokerProcessState state)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(state.Pid))
+                {
+                    return !process.HasExited &&
+                           process.ProcessName.IndexOf("mono", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           process.StartTime.ToUniversalTime() <= state.WrittenAtUtc.AddSeconds(2);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsAnswering(BrokerProcessState state)
+        {
+            var alive = IsBrokerProcess(state);
+            foreach (var timeoutMs in PatientProbeTimeoutsMs)
+            {
+                if (TryReadHealth(state.Port, state.Token, out var health, timeoutMs))
+                    return health.Pid == state.Pid && health.Protocol == MCPBrokerProtocol.Version;
+
+                if (!alive)
+                    break;
+            }
+
+            return false;
+        }
+
+        // False when the broker is still running: its pid file is then the only way back to its port.
+        private static bool TryStopRecorded(BrokerProcessState state)
+        {
+            if (!IsBrokerProcess(state) &&
+                !(TryReadHealth(state.Port, state.Token, out var health) && health.Pid == state.Pid))
+            {
+                return true;
+            }
+
+            SendShutdown(state.Port, state.Token);
+            WaitForExit(state.Pid, 2500);
+            KillVerifiedProcess(state.Pid);
+            return !IsBrokerProcess(state);
+        }
+
         internal static bool TryProbeBroker(int port, string token, out BrokerHealth health)
+        {
+            if (TryReadHealth(port, token, out health) && health.Protocol == MCPBrokerProtocol.Version)
+                return true;
+
+            health = null;
+            return false;
+        }
+
+        private static bool TryReadHealth(int port, string token, out BrokerHealth health,
+            int timeoutMs = ProbeTimeoutMs)
         {
             health = null;
             if (port <= 0 || string.IsNullOrEmpty(token))
@@ -309,27 +367,14 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + MCPBrokerProtocol.HealthPath);
-                request.Method = "GET";
-                request.Timeout = 500;
-                request.ReadWriteTimeout = 500;
-                request.KeepAlive = false;
-                request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
-                request.Headers[MCPBrokerProtocol.TokenHeader] = token;
-
-                using (var response = (HttpWebResponse)request.GetResponse())
-                using (var stream = response.GetResponseStream())
-                using (var reader = new StreamReader(stream ?? Stream.Null))
+                using (var client = new TcpClient())
                 {
-                    if (response.StatusCode != HttpStatusCode.OK)
+                    var reply = MCPBrokerHttp.Send(client, port, "GET", MCPBrokerProtocol.HealthPath, timeoutMs, null,
+                        (MCPBrokerProtocol.TokenHeader, token));
+                    if (reply.Status != (int)HttpStatusCode.OK)
                         return false;
 
-                    if (!string.Equals(response.Headers[MCPBrokerProtocol.BrokerHeader],
-                            MCPBrokerProtocol.Version.ToString(), StringComparison.Ordinal))
-                        return false;
-
-                    var json = reader.ReadToEnd();
-                    var dict = JsonCodec.Deserialize(json) as Dictionary<string, object>;
+                    var dict = JsonCodec.Deserialize(reply.Body) as Dictionary<string, object>;
                     if (dict == null)
                         return false;
 
@@ -342,7 +387,6 @@ namespace KitWright.Editor.MCP.Server
                     };
 
                     return string.Equals(health.Name, MCPBrokerProtocol.Name, StringComparison.Ordinal) &&
-                           health.Protocol == MCPBrokerProtocol.Version &&
                            health.Pid > 0;
                 }
             }
@@ -391,7 +435,7 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        private static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono)
+        internal static string EnsureBrokerExe(MCPBrokerRuntimePaths paths, string mono, int timeoutMs = CompileTimeoutMs)
         {
             try
             {
@@ -403,15 +447,20 @@ namespace KitWright.Editor.MCP.Server
 
                 Directory.CreateDirectory(paths.CacheDirectory);
                 var cacheSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.cs");
-                var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker.exe");
+                // Not keepalive-broker.exe: 1.1.0 reuses that name by date and passes a token argument this
+                // broker does not read, so after a downgrade it would never start.
+                var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker-env.exe");
+                // The source the exe was built from, written only after a good build. Not the file dates: a package
+                // unpacked before this exe was built carries an older date than the exe of the version it replaces.
+                var builtSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.built.txt");
 
-                if (File.Exists(cacheExe) &&
-                    File.GetLastWriteTimeUtc(cacheExe) >= File.GetLastWriteTimeUtc(paths.SourcePath))
+                if (File.Exists(cacheExe) && File.Exists(builtSource) &&
+                    File.ReadAllText(builtSource) == File.ReadAllText(paths.SourcePath))
                 {
                     return cacheExe;
                 }
 
-                File.Copy(paths.SourcePath, cacheSource, true);
+                CopyOverReadOnly(paths.SourcePath, cacheSource);
 
                 var compiler = ResolveCompiler(mono);
                 if (string.IsNullOrEmpty(compiler))
@@ -444,7 +493,7 @@ namespace KitWright.Editor.MCP.Server
                     var stdoutRead = process.StandardOutput.ReadToEndAsync();
                     var stderrRead = process.StandardError.ReadToEndAsync();
 
-                    if (!process.WaitForExit(20000))
+                    if (!process.WaitForExit(timeoutMs))
                     {
                         try { process.Kill(); } catch { }
                         LastError = "Broker compile timed out.";
@@ -464,6 +513,7 @@ namespace KitWright.Editor.MCP.Server
                     }
                 }
 
+                CopyOverReadOnly(cacheSource, builtSource);
                 return cacheExe;
             }
             catch (Exception ex)
@@ -471,6 +521,15 @@ namespace KitWright.Editor.MCP.Server
                 LastError = "Broker compile failed: " + ex.Message;
                 return null;
             }
+        }
+
+        // A package kept in Perforce is read-only and a copy keeps the flag, so the next package version could not
+        // write its broker over the last one's.
+        private static void CopyOverReadOnly(string from, string to)
+        {
+            if (File.Exists(to))
+                File.SetAttributes(to, FileAttributes.Normal);
+            File.Copy(from, to, true);
         }
 
         private static string ResolveCompiler(string mono)
@@ -542,34 +601,31 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        private static bool SendShutdown(int port, string token)
+        private static void SendShutdown(int port, string token)
         {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + MCPBrokerProtocol.ShutdownPath);
-                request.Method = "POST";
-                request.Timeout = 1000;
-                request.ReadWriteTimeout = 1000;
-                request.ContentLength = 0;
-                request.KeepAlive = false;
-                request.Headers[MCPBrokerProtocol.TokenHeader] = token;
-                using (var response = (HttpWebResponse)request.GetResponse())
-                    return response.StatusCode == HttpStatusCode.OK;
+                using (var client = new TcpClient())
+                    MCPBrokerHttp.Send(client, port, "POST", MCPBrokerProtocol.ShutdownPath, 1000, null,
+                        (MCPBrokerProtocol.TokenHeader, token));
             }
             catch
             {
-                return false;
             }
         }
 
         private static void WriteState(string pidFilePath, BrokerProcessState state)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(pidFilePath));
+            // The token in it runs tools: narrowed while the file is still empty.
+            File.WriteAllText(pidFilePath, string.Empty);
+            AtomicFile.RestrictToOwner(pidFilePath);
             File.WriteAllText(pidFilePath,
                 state.Pid + "\n" +
                 state.Port + "\n" +
                 state.Token + "\n" +
-                state.Protocol + "\n");
+                state.Protocol + "\n" +
+                ProjectIdentity.PinFromProjectPath(ProjectRoot) + "\n");
         }
 
         private static bool TryReadState(string pidFilePath, out BrokerProcessState state)
@@ -581,8 +637,12 @@ namespace KitWright.Editor.MCP.Server
                     return false;
 
                 var lines = File.ReadAllLines(pidFilePath);
-                if (lines.Length < 4)
+                // A copied or cloned project brings the original's file along in Library: not our broker.
+                if (lines.Length < 4 ||
+                    lines.Length > 4 && lines[4] != ProjectIdentity.PinFromProjectPath(ProjectRoot))
+                {
                     return false;
+                }
 
                 if (!int.TryParse(lines[0], out var pid) ||
                     !int.TryParse(lines[1], out var port) ||
@@ -596,7 +656,8 @@ namespace KitWright.Editor.MCP.Server
                     Pid = pid,
                     Port = port,
                     Token = lines[2],
-                    Protocol = protocol
+                    Protocol = protocol,
+                    WrittenAtUtc = File.GetLastWriteTimeUtc(pidFilePath)
                 };
 
                 // Keep stale protocol records readable so upgrades can shut down a
@@ -628,7 +689,7 @@ namespace KitWright.Editor.MCP.Server
         {
             try
             {
-                using (var client = new System.Net.Sockets.TcpClient())
+                using (var client = new TcpClient())
                 {
                     var result = client.BeginConnect(IPAddress.Loopback, port, null, null);
                     if (!result.AsyncWaitHandle.WaitOne(250))
@@ -673,12 +734,14 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
+        internal const string TokenVariable = "KITWRIGHT_BROKER_TOKEN";
+
         // The broker reads its protocol version from here rather than declaring its own, so a bump
         // touches one file. Dropping the argument would make it answer 0 and fail every health
         // probe, which is the same silent fallback-to-HTTP a mismatched constant used to cause.
-        internal static string BuildSpawnArguments(string brokerExe, int port, string token, string pin)
+        internal static string BuildSpawnArguments(string brokerExe, int port, string pin)
         {
-            return Quote(brokerExe) + " --port " + port + " --token " + token +
+            return Quote(brokerExe) + " --port " + port +
                    " --pin " + pin + " --protocol " + MCPBrokerProtocol.Version;
         }
 
@@ -747,6 +810,7 @@ namespace KitWright.Editor.MCP.Server
             public int Port;
             public string Token;
             public int Protocol;
+            public DateTime WrittenAtUtc;
         }
     }
 }

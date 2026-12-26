@@ -53,10 +53,13 @@ docs.meta
 # Patch server (Unity skips folders ending in ~). Server~/bin is committed on purpose: a package installed
 # from git has no .NET SDK to build it, and without it the engine stays off.
 Server~/KitWright.PatchServer/bin/
+Server~/KitWright.PatchServer.Tests/bin/
 Server~/bin/*
 !Server~/bin/KitWright.PatchServer.dll
 !Server~/bin/KitWright.PatchServer.runtimeconfig.json
-!Server~/bin/Mono.Cecil*.dll
+!Server~/bin/Mono.Cecil.dll
+!Server~/bin/Mono.Cecil.Rocks.dll
+!Server~/bin/source.sha
 
 # python tooling
 __pycache__/

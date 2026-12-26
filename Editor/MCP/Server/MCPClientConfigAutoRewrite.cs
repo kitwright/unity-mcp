@@ -20,12 +20,10 @@ namespace KitWright.Editor.MCP.Server
     /// </summary>
     internal static class MCPClientConfigAutoRewrite
     {
-        /// <summary>Schedule a sweep on the editor thread. Safe to call from any thread.</summary>
+        /// <summary>Schedule a sweep for the next editor tick. Call it from the editor thread.</summary>
         public static void Schedule(int port)
         {
-            // The URL is built inside the callback because the pin comes from Application.dataPath,
-            // which only the editor thread may read.
-            EditorApplication.delayCall += () => Run(ClientConfigPanel.BuildServerUrl(port));
+            Threading.EditorThreadHelper.OnNextUpdate(() => Run(ClientConfigPanel.BuildServerUrl(port)));
         }
 
         public static void Run(string serverUrl)
@@ -82,16 +80,25 @@ namespace KitWright.Editor.MCP.Server
                 return;
 
             // The .bak Configure leaves next to a config holds the URL it replaced, token included.
-            var carriers = ClientConfigPanel.GetAllTargets()
-                .Select(target => target.ProjectConfigPath)
-                .Where(path => !string.IsNullOrEmpty(path))
-                .SelectMany(path => new[] { path, path + ".bak" })
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var carriers = TokenCarrierCandidates()
                 .Where(path => Carries(path, token))
+                .Where(path => FirstThisSession("committable|" + path))
                 .ToList();
 
             if (carriers.Count > 0)
                 System.Threading.Tasks.Task.Run(() => carriers.ForEach(ServerToken.WarnIfGitWouldCommit));
+        }
+
+        internal static IEnumerable<string> TokenCarrierCandidates()
+        {
+            var root = ApplicationPaths.ProjectRoot;
+            return ClientConfigPanel.GetAllTargets()
+                .Select(target => target.ProjectConfigPath)
+                .Where(path => !string.IsNullOrEmpty(path))
+                // Older versions wrote the CodeBuddy and Kilo entries here, and the token stays in them.
+                .Concat(new[] { Path.Combine(root, ".codebuddy", "settings.json"), Path.Combine(root, ".kilocode", "mcp.json") })
+                .SelectMany(path => new[] { path, path + ".bak" })
+                .Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
         internal static bool Carries(string path, string token)
@@ -214,10 +221,24 @@ namespace KitWright.Editor.MCP.Server
         // indistinguishable from a bug, so name the file and the way out.
         private static void WarnLeftAlone(string configPath, string existingUrl)
         {
+            if (!FirstThisSession(configPath + "|" + ServerToken.Redact(existingUrl)))
+                return;
+
             Debug.LogWarning(
                 $"[KitWright MCP Server] Left the '{ClientConfigPanel.ServerEntryName}' entry in '{configPath}' alone: " +
-                $"'{existingUrl}' is pinned to a different project. If this project moved, press Configure to claim " +
+                $"'{ServerToken.Redact(existingUrl)}' is pinned to a different project. If this project moved, press Configure to claim " +
                 "the entry for its current path.");
+        }
+
+        // Every domain reload restarts the server and sweeps again; SessionState outlives the reload.
+        internal static bool FirstThisSession(string warning)
+        {
+            var key = "KitWright.MCP.ConfigWarned." + warning;
+            if (SessionState.GetBool(key, false))
+                return false;
+
+            SessionState.SetBool(key, true);
+            return true;
         }
 
         private static bool TargetsAnotherProject(string url)

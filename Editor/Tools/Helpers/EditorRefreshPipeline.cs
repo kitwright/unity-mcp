@@ -4,10 +4,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
+using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Services;
+using KitWright.Editor.State;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Helpers
 {
@@ -20,7 +25,8 @@ namespace KitWright.Editor.Tools.Helpers
             bool forceUpdate = true,
             bool verifyScriptChanges = true,
             TimeSpan? startDetectionTimeout = null,
-            bool compileOverPatches = false)
+            bool compileOverPatches = false,
+            bool retryFailedCompile = true)
         {
             var result = new EditorRefreshResult
             {
@@ -35,7 +41,21 @@ namespace KitWright.Editor.Tools.Helpers
             var escalationBlocked = result.KnownHotReloadDetected || result.PlayModeActive || patchEngineEnabled;
 
             if (verifyScriptChanges && !escalationBlocked)
-                result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            {
+                result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: retryFailedCompile);
+
+                // Code that writes a script on every load would have a call that comes in again after each reload compile for ever.
+                if (result.ScriptStateBefore.HasPendingScriptChanges &&
+                    !DomainReloadHandler.MayCompileAgain(RequestCancellation.EntryCallKey))
+                {
+                    result.WrittenOnLoad =
+                        $"Scripts were newer than the compile again after each of {DomainReloadHandler.MaxCompilesPerCall} reloads, so " +
+                        "code in the project writes them on load; they were left as they are: " +
+                        string.Join(", ", result.ScriptStateBefore.OutOfDateSourceExamples) + ".";
+                    result.ScriptStateBefore = ScriptChangeState.Empty;
+                    return result;
+                }
+            }
 
             // An import mid-play can reload the domain, which wipes the runtime state the caller is
             // playing to observe - the same reason escalation is blocked above.
@@ -61,7 +81,11 @@ namespace KitWright.Editor.Tools.Helpers
                 return result;
             }
 
-            if (await WaitForEditorBusyAsync(startDetectionTimeout ?? DefaultStartDetectionTimeout))
+            // With nothing edited since a failed compile a refresh starts none, so only the request below can.
+            var onlyFailed = !busy && verifyScriptChanges &&
+                             !CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false).HasPendingScriptChanges;
+
+            if (!onlyFailed && await WaitForEditorBusyAsync(startDetectionTimeout ?? DefaultStartDetectionTimeout))
             {
                 result.CompilationOrImportStarted = true;
                 return result;
@@ -70,7 +94,7 @@ namespace KitWright.Editor.Tools.Helpers
             if (verifyScriptChanges)
                 result.ScriptStateAfterPrimary = CaptureScriptChangeState(scanForUnknownProjectScripts: true);
 
-            if (ShouldTryFallback(result))
+            if (!onlyFailed && ShouldTryFallback(result))
             {
                 try
                 {
@@ -137,17 +161,56 @@ namespace KitWright.Editor.Tools.Helpers
             return result;
         }
 
-        public static async Task RefreshAndWaitForReadyAsync(TimeSpan timeout)
+        /// <summary>Returns <see cref="EditorRefreshResult.WrittenOnLoad"/>.</summary>
+        public static async Task<string> RefreshAndWaitForReadyAsync(TimeSpan timeout)
         {
             var refreshResult = await RefreshAndRequestCompilationAsync(
                 forceUpdate: false,
-                verifyScriptChanges: true);
+                verifyScriptChanges: true,
+                retryFailedCompile: false);
 
             if (refreshResult.ScriptChangesStillPending)
                 throw new EditorRefreshDidNotStartCompilationException(refreshResult);
 
             if (EditorApplication.isCompiling || EditorApplication.isUpdating || refreshResult.CompilationOrImportStarted)
                 await WaitForEditorReadyAsync(timeout);
+
+            return refreshResult.WrittenOnLoad;
+        }
+
+        /// <summary>
+        /// Lets Unity see a file a tool just wrote. While the KitWright patch engine runs, a refresh would compile the
+        /// script over the patch it is about to get, and end in a domain reload: the engine takes scripts itself.
+        /// </summary>
+        public static void ImportWrittenFile(string fullPath)
+        {
+            // A full refresh over a changed open file raises Unity's dialog, so only the written file is imported then,
+            // and not even that when it is the open scene itself; the next recompile takes it.
+            var blocked = OpenFileSync.Blocked();
+            if (!Interop.KitWrightEngine.IsEnabled && !blocked)
+            {
+                AssetDatabase.Refresh();
+                return;
+            }
+
+            var assetPath = EngineImportPath(fullPath, GetProjectRoot());
+            if (assetPath != null && !(blocked && SceneManager.GetSceneByPath(assetPath).isLoaded))
+                AssetDatabase.ImportAsset(assetPath);
+        }
+
+        // Null for a script, and for a file Unity does not import.
+        internal static string EngineImportPath(string fullPath, string projectRoot)
+        {
+            var path = NormalizePath(fullPath);
+            var root = NormalizePath(projectRoot).TrimEnd('/') + "/";
+            if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var relative = path.Substring(root.Length);
+            return relative.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ||
+                   relative.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)
+                ? relative
+                : null;
         }
 
         public static Task WaitForEditorReadyAsync(TimeSpan timeout)
@@ -186,7 +249,10 @@ namespace KitWright.Editor.Tools.Helpers
             IEnumerable<ScriptCompilationArtifact> artifacts,
             IEnumerable<string> projectScriptFiles,
             TimeSpan timestampTolerance,
-            Dictionary<string, DateTime> beeOutputTimes = null)
+            Dictionary<string, DateTime> beeOutputTimes = null,
+            Func<string, bool> isPending = null,
+            DateTime compiledUtc = default,
+            Func<string, DateTime, bool> isPatched = null)
         {
             var state = new ScriptChangeState();
             var knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -197,29 +263,41 @@ namespace KitWright.Editor.Tools.Helpers
                 if (artifact == null)
                     continue;
 
+                var builtElsewhere = true;
                 var outputTime = artifact.OutputTimeUtc ??
-                                 ResolveLatestOutputTime(artifact.OutputPath, beeOutputTimes) ??
+                                 ResolveLatestOutputTime(artifact.OutputPath, beeOutputTimes, out builtElsewhere) ??
                                  DateTime.MinValue;
                 var outputExists = outputTime != DateTime.MinValue;
                 if (outputTime > newestOutputTime)
                     newestOutputTime = outputTime;
 
+                var outOfDateBefore = state.OutOfDateSourceCount;
+                var newestSource = DateTime.MinValue;
+                HashSet<string> compiledHashes = null;
                 foreach (var source in artifact.SourceFiles)
                 {
                     knownSources.Add(source);
 
                     // One stat per source: a missing one stats as 1601, which never reads as newer
                     // than an output that exists, so only a missing output needs the existence check.
-                    if (outputExists)
-                    {
-                        var writeTime = GetSourceWriteTimeUtc(source);
-                        if (writeTime - outputTime > timestampTolerance)
-                            state.AddOutOfDateSource(source, writeTime);
-                    }
-                    else if (File.Exists(source))
-                    {
-                        state.AddOutOfDateSource(source, GetSourceWriteTimeUtc(source));
-                    }
+                    if (!outputExists && !File.Exists(source))
+                        continue;
+
+                    var writeTime = GetSourceWriteTimeUtc(source);
+                    if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc ||
+                        (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
+                         isPatched?.Invoke(source, outputTime) != true))
+                        continue;
+
+                    state.AddOutOfDateSource(source, writeTime);
+                    if (writeTime > newestSource) newestSource = writeTime;
+                }
+
+                if (state.OutOfDateSourceCount > outOfDateBefore)
+                {
+                    var assembly = Path.GetFileNameWithoutExtension(artifact.OutputPath);
+                    state.StaleAssemblies[assembly] = outputTime;
+                    state.NewestPendingSource[assembly] = newestSource;
                 }
             }
 
@@ -230,11 +308,64 @@ namespace KitWright.Editor.Tools.Helpers
                     continue;
 
                 var writeTime = File.GetLastWriteTimeUtc(normalizedScript);
-                if (newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance)
+                if ((newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance) &&
+                    (isPending == null || isPending(normalizedScript)))
                     state.AddUnknownProjectScript(normalizedScript, writeTime);
             }
 
             return state;
+        }
+
+        private static readonly Dictionary<string, (DateTime Source, DateTime Output, bool Same)> ComparedSources =
+            new Dictionary<string, (DateTime, DateTime, bool)>(StringComparer.OrdinalIgnoreCase);
+
+        // Unity builds nothing for a script saved again with the text it had (an edit undone, a branch switched and back), so
+        // that script stays newer than its assembly for good. The pdb keeps the SHA-256 of the sources, which tells.
+        private static bool HoldsWhatWasCompiled(
+            string source, DateTime writeTime, string outputPath, DateTime outputTime, ref HashSet<string> compiledHashes)
+        {
+            // The error to compile again is in the failed build, not in the pdb from before it.
+            if (EditorUtility.scriptCompilationFailed)
+                return false;
+
+            if (ComparedSources.TryGetValue(source, out var compared) &&
+                compared.Source == writeTime && compared.Output == outputTime)
+                return compared.Same;
+
+            try
+            {
+                compiledHashes = compiledHashes ?? ReadSourceHashes(Path.ChangeExtension(outputPath, ".pdb"));
+                if (compiledHashes.Count == 0)
+                    return false;
+
+                using (var sha = SHA256.Create())
+                {
+                    var same = compiledHashes.Contains(Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(source))));
+                    ComparedSources[source] = (writeTime, outputTime, same);
+                    return same;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        // Every run of 32 bytes behind its length, as a pdb stores a SHA-256; what else fits matches no file.
+        internal static HashSet<string> ReadSourceHashes(string pdbPath)
+        {
+            var hashes = new HashSet<string>(StringComparer.Ordinal);
+            if (!File.Exists(pdbPath))
+                return hashes;
+
+            var pdb = File.ReadAllBytes(pdbPath);
+            for (var i = 0; i + 32 < pdb.Length; i++)
+            {
+                if (pdb[i] == 32)
+                    hashes.Add(Convert.ToBase64String(pdb, i + 1, 32));
+            }
+
+            return hashes;
         }
 
         private static bool ShouldTryFallback(EditorRefreshResult result)
@@ -294,18 +425,25 @@ namespace KitWright.Editor.Tools.Helpers
                    "predates them. Call request_recompile first.\n" + report;
         }
 
-        internal static ScriptChangeState CaptureScriptChangeState(bool scanForUnknownProjectScripts)
+        /// <param name="failedArePending">False leaves out the scripts whose compile failed and that were not edited since:
+        /// their errors are known.</param>
+        internal static ScriptChangeState CaptureScriptChangeState(
+            bool scanForUnknownProjectScripts, Func<string, bool> isPending = null, bool failedArePending = true)
         {
             try
             {
                 HookCacheInvalidation();
 
+                var compiledUtc = failedArePending || CompilationService.FailedCompileUtc == default
+                    ? CompilationService.LastGoodCompileUtc
+                    : CompilationService.FailedCompileUtc;
+
                 var projectScripts = scanForUnknownProjectScripts
                     ? EnumerateProjectScriptFiles()
                     : Enumerable.Empty<string>();
 
-                return AnalyzeScriptChangeState(
-                    CaptureAssemblyProjection(), projectScripts, TimestampTolerance, CaptureBeeOutputTimes());
+                return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
+                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
             }
             catch (Exception ex)
             {
@@ -365,9 +503,6 @@ namespace KitWright.Editor.Tools.Helpers
 
             CompilationPipeline.compilationStarted += InvalidateOnCompilation;
             CompilationPipeline.compilationFinished += InvalidateOnCompilation;
-            // A script imported while its compile is deferred (Play Mode, auto-refresh off) fires no
-            // compile event, and a projection without it drops get_compilation_errors' stale warning.
-            EditorApplication.projectChanged += InvalidateAssemblyProjection;
             s_cacheInvalidationHooked = true;
         }
 
@@ -377,16 +512,24 @@ namespace KitWright.Editor.Tools.Helpers
             s_assemblyProjection = null;
         }
 
-        private static void InvalidateAssemblyProjection() => s_assemblyProjection = null;
+        // Saves of these cannot change a source list. Anything unlisted, a folder included, drops it.
+        private static readonly HashSet<string> s_nonScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".anim", ".asset", ".controller", ".fbx", ".jpg", ".mat", ".png", ".prefab",
+            ".shader", ".shadergraph", ".txt", ".unity", ".uss", ".uxml"
+        };
 
-        // projectChanged is only raised on the next editor update, so a capture in the same tick as
-        // an import - a batch that creates a script and then reads compilation errors - would still
-        // see the old list. This runs inside the import.
+        // A script imported while its compile is deferred (Play Mode, auto-refresh off) fires no compile
+        // event. This runs inside the import, so a capture in the same tick already sees it.
         private sealed class ImportInvalidator : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(
-                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) =>
-                InvalidateAssemblyProjection();
+                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if (new[] { importedAssets, deletedAssets, movedAssets, movedFromAssetPaths }
+                    .Any(paths => paths.Any(path => !s_nonScriptExtensions.Contains(Path.GetExtension(path)))))
+                    s_assemblyProjection = null;
+            }
         }
 
         private static ScriptCompilationArtifact[] CaptureAssemblyProjection()
@@ -417,35 +560,28 @@ namespace KitWright.Editor.Tools.Helpers
             if (!Directory.Exists(beeRoot))
                 return result;
 
-            IEnumerable<string> files;
             try
             {
-                files = Directory.EnumerateFiles(beeRoot, "*.dll", SearchOption.AllDirectories).ToArray();
+                // FileInfo carries the time the listing read, where a path would be asked twice more per file.
+                foreach (var file in new DirectoryInfo(beeRoot).EnumerateFiles("*.dll", SearchOption.AllDirectories))
+                {
+                    var writeTime = file.LastWriteTimeUtc;
+                    if (!result.TryGetValue(file.Name, out var existing) || writeTime > existing)
+                        result[file.Name] = writeTime;
+                }
             }
             catch
             {
-                return result;
-            }
-
-            foreach (var file in files)
-            {
-                var name = Path.GetFileName(file);
-                if (string.IsNullOrEmpty(name))
-                    continue;
-
-                var writeTime = GetFileWriteTimeUtc(file);
-                if (writeTime == DateTime.MinValue)
-                    continue;
-
-                if (!result.TryGetValue(name, out var existing) || writeTime > existing)
-                    result[name] = writeTime;
+                result.Clear();
             }
 
             return result;
         }
 
-        private static DateTime? ResolveLatestOutputTime(string outputPath, Dictionary<string, DateTime> beeOutputTimes)
+        private static DateTime? ResolveLatestOutputTime(
+            string outputPath, Dictionary<string, DateTime> beeOutputTimes, out bool builtElsewhere)
         {
+            builtElsewhere = false;
             var latest = GetFileWriteTimeUtc(outputPath);
             var name = Path.GetFileName(outputPath);
             if (!string.IsNullOrEmpty(name) &&
@@ -454,6 +590,7 @@ namespace KitWright.Editor.Tools.Helpers
                 beeOutputTime > latest)
             {
                 latest = beeOutputTime;
+                builtElsewhere = true;
             }
 
             return latest == DateTime.MinValue ? (DateTime?)null : latest;
@@ -567,6 +704,8 @@ namespace KitWright.Editor.Tools.Helpers
         public bool CompilationOrImportStarted;
         public bool KnownHotReloadDetected;
         public bool PlayModeActive;
+        /// <summary>Set when the call has had its compiles and scripts are pending still: which, and why they were left.</summary>
+        public string WrittenOnLoad;
         public string PrimaryRefreshError;
         public string MenuRefreshError;
         public string ScriptCompilationRequestError;
@@ -642,11 +781,19 @@ namespace KitWright.Editor.Tools.Helpers
         public bool IsEmpty { get; private set; }
         public string AnalysisError;
         public int OutOfDateSourceCount { get; private set; }
+        public IReadOnlyList<string> OutOfDateSourceExamples => _outOfDateSourceExamples;
         public int UnknownProjectScriptCount { get; private set; }
         public bool HasPendingScriptChanges =>
             OutOfDateSourceCount > 0 || UnknownProjectScriptCount > 0 || !string.IsNullOrEmpty(AnalysisError);
         /// <summary>When the newest pending script was written; null when none is pending or its time is unknown.</summary>
         public DateTime? NewestChangeUtc { get; private set; }
+        /// <summary>Each assembly with a pending source, and when Unity last compiled it.</summary>
+        public readonly Dictionary<string, DateTime> StaleAssemblies = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public readonly Dictionary<string, DateTime> NewestPendingSource = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public IEnumerable<string> AssembliesEditedSince(DateTime utc) =>
+            NewestPendingSource.Where(a => a.Value >= utc).Select(a => a.Key);
 
         public void AddOutOfDateSource(string path, DateTime? writeTimeUtc = null)
         {

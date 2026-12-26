@@ -9,11 +9,11 @@
 
 | Tool | Description |
 |------|-------------|
-| `dismiss_editor_dialog` | Click a button on the modal dialog blocking the editor, to unstick it without leaving the chair. |
+| `dismiss_editor_dialog` *(core)* | Click a button on the dialog blocking the editor. |
 | `editor_focus` | Bring the Unity Editor window to the foreground. |
-| `execute_menu_item` *(core)* | Execute an editor menu item by its full path, or list the menu items (at most 2000) when menu_path is empty. |
+| `execute_menu_item` *(core)* | Run an Editor menu item by full path, or list items (max 2000) when menu_path is empty. |
 | `get_active_tool` | Get the currently active editor manipulation tool (Move/Rotate/Scale/Rect/Transform/View/None/Custom). |
-| `get_editor_dialog` | Report the modal dialog currently blocking the Unity editor: its title, message and button captions. |
+| `get_editor_dialog` *(core)* | Report the modal dialog blocking the editor: title, message, buttons; open=false if none. |
 | `get_editor_state` *(core)* | Get high-level editor runtime state: which project this editor has open, play mode, paused, compiling, updating, time-since-startup, time scale. |
 | `get_selection` *(core)* | Get the current Hierarchy selection: instance ids, names, and paths. |
 | `get_undo_state` | Read the current state of the Editor's undo stack (top group name and index). |
@@ -23,10 +23,10 @@
 | `save_all` | Save every open scene that has unsaved changes, then every modified asset. |
 | `set_active_tool` | Set the active editor manipulation tool. |
 | `set_autotick` | Keep the Editor ticking while it is unfocused or in the background, by forcing EditorApplication.SignalTick at a throttled rate. |
-| `set_selection` *(core)* | Replace the current selection. |
+| `set_selection` *(core)* | Replace the selection with GameObjects. |
 | `show_dialog` | Show a message to the user as a non-blocking notification in the Scene View (also written to the console) |
 | `simulate_editor_window_click` | Click inside any open EditorWindow (Inspector, Console, Project, custom tool windows...) as a real user would. |
-| `simulate_editor_window_key` | Type text or send a key into any open EditorWindow as a real user would (e.g. |
+| `simulate_editor_window_key` | Type text or send a key into any open EditorWindow as a real user would (e.g. into a focused text field after clicking it). |
 | `undo` | Perform a single Undo step. |
 | `wait_cancel` | Cancel a background wait started with wait_for background=true. |
 | `wait_for` | Wait until a member's value satisfies a condition, polling in the editor. |
@@ -36,15 +36,15 @@
 
 | Tool | Description |
 |------|-------------|
-| `analyze_scene_complexity` *(core)* | Analyze the current scene for common performance hotspots. |
-| `audit` | Start a Project Auditor static-analysis scan of the project (needs com.unity.project-auditor). |
+| `analyze_scene_complexity` *(core)* | Summarize scene complexity, warnings and the heaviest objects (triangles, materials, components). |
+| `audit` | Start a Project Auditor static-analysis scan of the project (needs a Project Auditor package). |
 | `audit_status` | Report the last Project Auditor scan: idle, scanning, completed, failed or interrupted (a domain reload ended it). |
 | `frame_debugger_disable` | Disable the Frame Debugger and close its window. |
 | `frame_debugger_enable` | Enable the Frame Debugger by opening a Frame Debugger window and driving its internal capture loop (a bare static SetEnabled call does not populate events without a live window instance). |
 | `frame_debugger_get_events` | List frame debugger events for the currently captured frame (requires frame_debugger_enable first, and a moment for the editor to actually render/capture a frame). |
 | `get_counters` | Read current values of high-signal rendering/memory counters (Draw Calls, Batches, Triangles, SetPass Calls, GC/Gfx memory, etc). |
-| `get_object_memory` | Get the runtime memory footprint of a specific asset (by project path) or scene GameObject (by name, hierarchy path e.g. |
-| `get_performance_snapshot` *(core)* | Get a lightweight performance snapshot of the current Unity session. |
+| `get_object_memory` | Get the runtime memory footprint of an asset (by project path, with sub-assets) or scene GameObject (by name, hierarchy path e.g. 'Canvas/Panel/Icon', or instance ID -- inactive objects included). |
+| `get_performance_snapshot` *(core)* | Snapshot frame timing, memory, rendering counts and scene scale. |
 | `get_top_memory_objects` | List the top N memory-consuming loaded objects of a given type (Texture2D, RenderTexture, Mesh, AudioClip, Material, AnimationClip, Shader, Sprite, or any UnityEngine.Object-derived type by name), enumerated via Resources.FindObjectsOfTypeAll and measured with Profiler.GetRuntimeMemorySizeLong. |
 | `memory_compare_snapshots` | Compare two lightweight memory snapshots (by file name, with or without .json extension) and report the delta for each aggregate category. |
 | `memory_list_full_snapshots` | List the REAL .snap memory snapshots in the Memory Profiler package's snapshot folder (the ones memory_take_full_snapshot writes and the Memory Profiler window lists). |
@@ -64,21 +64,21 @@
 |------|-------------|
 | `add_component` *(core)* | Add a component to a GameObject. |
 | `copy_component` | Copy a component from a source GameObject into the editor's SHARED component clipboard so its values can be pasted onto other objects with paste_component_values. |
-| `create_game_object` *(core)* | Create a GameObject in the scene: empty, or a primitive (Cube, Sphere, Capsule, Cylinder, Plane, Quad) with its mesh and collider. |
+| `create_game_object` *(core)* | Create an empty GameObject or a primitive (with mesh and collider) in the scene. |
 | `delete_game_object` *(core)* | Delete a GameObject. |
 | `duplicate_game_object` | Duplicate a GameObject and optionally rename the copy. |
-| `find_game_objects` *(core)* | Find GameObjects by id/name/path/tag/layer/component. |
-| `get_component_properties` *(core)* | Get all serialized properties on a component, including [SerializeField] private fields. |
+| `find_game_objects` *(core)* | Find GameObjects by id, name, path, tag, layer or component. |
+| `get_component_properties` *(core)* | Read a component's serialized properties (private [SerializeField] too). |
 | `get_game_object_info` *(core)* | Get full info on a GameObject: transform, components (with instance ids), active state, tag, layer. |
-| `get_hierarchy` *(core)* | Browse the scene hierarchy tree. |
+| `get_hierarchy` *(core)* | Tree of the loaded scenes' GameObjects (in Prefab Mode, the open prefab) as 'Name #instanceId' with components, active state and tags; the id works wherever a target is asked. |
 | `paste_component_values` | Paste the editor's SHARED component clipboard (last filled by copy_component) onto many GameObjects. |
 | `remove_component` | Remove a component from a GameObject by type name. |
 | `rename_game_object` | Rename a GameObject. |
 | `set_active` | Activate or deactivate a GameObject. |
-| `set_component_properties` *(core)* | Set multiple properties on a component in one call. |
+| `set_component_properties` *(core)* | Set several properties on a component. |
 | `set_parent` *(core)* | Reparent a GameObject. |
 | `set_tag_and_layer` | Set tag and/or layer on a GameObject. |
-| `set_transform` *(core)* | Set position, rotation, and/or scale on a GameObject's transform. |
+| `set_transform` *(core)* | Set a GameObject's position, rotation and/or scale. |
 
 ## Asset (16)
 
@@ -88,18 +88,18 @@
 | `create_asset` | Create an asset of any UnityEngine.Object type that can be built without arguments: a ScriptableObject, a Material (shader optional), an AnimationClip, a PhysicsMaterial... |
 | `create_folder` | Create a project folder (and any missing parent folders) under Assets. |
 | `delete_asset` | Delete an asset by moving it to the OS trash (Recycle Bin). |
-| `find_assets` *(core)* | Search for assets by type and name (e.g. |
+| `find_assets` *(core)* | Search assets by type and name; returns sorted paths. |
 | `find_broken_references` | Scan for broken references: (a) missing MonoBehaviour scripts (a null Component entry) and (b) dangling Object references (a serialized ObjectReference whose instanceID is non-zero but whose resolved value is null). |
 | `find_references` | Find asset references in both directions. |
-| `get_asset_import_settings` | Read the import settings of an asset via its AssetImporter. |
-| `get_authoring_root` | Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against and that the asset tools are confined to. |
-| `get_scriptable_object` *(core)* | Get all serialized properties of a ScriptableObject asset, including [SerializeField] private fields. |
+| `get_asset_import_settings` *(core)* | Read an asset's main import settings: texture, audio or model. |
+| `get_authoring_root` | Report the authoring root: the folder under Assets/ that bare asset paths (no Assets/ prefix) resolve against; set_authoring_root says which tools it confines. |
+| `get_scriptable_object` *(core)* | Get a ScriptableObject or other native asset's serialized properties, private ones included. |
 | `import_asset` | Copy an external file (a texture, model, audio clip...) into the project and import it. |
 | `move_asset` | Move or rename an asset to a new path (creates missing destination folders). |
-| `search` | Run a Unity Search query and return the results, e.g. |
-| `set_asset_import_settings` *(core)* | Apply import settings to an asset. |
-| `set_authoring_root` | Set the authoring root: the folder under Assets/ (e.g. |
-| `set_scriptable_object_properties` | Set one or more serialized properties on a ScriptableObject asset and save it. |
+| `search` | Run a Unity Search query and return the results, e.g. 't:Material', 'p: my asset', 'h: Main Camera'. |
+| `set_asset_import_settings` *(core)* | Set importer fields of an asset and reimport; answers the values read back. |
+| `set_authoring_root` | Set the authoring root: the folder under Assets/ (e.g. 'Assets/AgentWork') that bare asset paths resolve against. |
+| `set_scriptable_object_properties` *(core)* | Set properties on a ScriptableObject or native asset (.anim, .physicMaterial) and save it (Undo-able). |
 
 ## ProjectSettings (16)
 
@@ -113,10 +113,10 @@
 | `get_tags_layers` | Read the project's tags and its named layers. |
 | `remove_sorting_layer` | Remove a sorting layer by name. |
 | `rename_sorting_layer` | Rename an existing sorting layer. |
-| `set_graphics_settings` | Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}, or an empty value / '{}' for the built-in pipeline. |
+| `set_graphics_settings` | Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}; null or '' there means built-in. |
 | `set_input_settings` | Tune a legacy Input Manager axis by name: {axis, sensitivity, gravity, dead} as a JSON object; omitted numbers stay. |
 | `set_player_settings` | Change PlayerSettings: {companyName, productName, bundleVersion, scriptingBackend, apiCompatibilityLevel} as a JSON object. |
-| `set_project_settings` | Write project settings: apply a propertyPath→value map to one Project Settings page. |
+| `set_project_settings` | Write properties of one Project Settings page, each applied and reported on its own. |
 | `set_quality_settings` | Change QualitySettings: {level, vSyncCount, antiAliasing} as a JSON object. |
 | `set_runtime_pipeline_settings` | Change the Unity Pipeline package's runtime settings: {enableInBuilds, port, requestTimeoutMs, enableAuditLogging, autoStart, maxWorkItemsPerFrame} as a JSON object. |
 | `set_tags_layers` | Add or remove tags and name user layers (index 8-31): {addTags: [..], removeTags: [..], setLayers: [{index, name}]} as a JSON object. |
@@ -135,7 +135,7 @@
 | `get_lod_group_info` | Get LODGroup info on a GameObject: level count, per-level transition height and renderer count. |
 | `get_mesh_info` | Inspect a Mesh. |
 | `get_volume_info` | List post-processing overrides on a Volume's profile (URP), with each override's active state and how many of its parameters are ticked (overrideState). |
-| `particle_control` | Control a ParticleSystem's playback for deterministic VFX inspection/screenshots. |
+| `particle_control` | Control a ParticleSystem's playback for VFX inspection/screenshots. |
 | `remove_volume_override` | Remove a post-processing override from a Volume profile (URP). |
 | `set_camera_culling_mask` | Set the camera culling mask to show/hide specific layers. |
 | `set_camera_projection` | Set camera projection to orthographic or perspective with size/FOV |
@@ -155,9 +155,9 @@
 | `get_animation_clip` | Read an Animation Clip's metadata and its float curve bindings. |
 | `get_animator_controller` | Read an Animator Controller's full structure: parameters, layers, states (with motion and speed) and transitions (with conditions). |
 | `get_animator_state` | Get an Animator's current runtime state: active state name (resolved from the controller when possible), normalized time, transition status, and all parameters with their current values. |
-| `play_animator_state` | Play a specific Animator state by name, e.g. |
+| `play_animator_state` | Play a specific Animator state by name, e.g. to drive UI or a character to a known visual state before taking a screenshot. |
 | `remove_animation_curve` | Remove one float curve binding from an Animation Clip. |
-| `set_animation_curve` | Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, weightedMode?: None\|In\|Out\|Both}. |
+| `set_animation_curve` | Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, weightedMode?: None\|In\|Out\|Both, inWeight?, outWeight?}; an 'Infinity' tangent steps. |
 | `set_animator_parameter` | Set an Animator parameter by name. |
 
 ## Sprites & Textures (12)
@@ -168,7 +168,7 @@
 | `apply_gradient` | Create a gradient .png texture. |
 | `apply_noise` | Create a Perlin-noise .png texture, mapping the noise value through the palette. |
 | `apply_pattern` | Create a procedural pattern .png texture. |
-| `create_sprite_atlas` | Create a new SpriteAtlas asset (.spriteatlas) at the given path. |
+| `create_sprite_atlas` | Create a new SpriteAtlas asset at the given path. |
 | `create_texture` | Create a solid-color .png texture asset. |
 | `get_sprite_atlas_info` | Get SpriteAtlas details: packables, sprite count, include-in-build, packing/texture settings. |
 | `get_sprite_sheet_info` | List the sub-sprites defined on a Multiple-mode sprite sheet: name and pixel rect. |
@@ -182,15 +182,15 @@
 | Tool | Description |
 |------|-------------|
 | `apply_prefab_overrides` | Apply a prefab instance's overrides back to its source prefab asset, so the changes become part of the prefab itself. |
-| `close_prefab_stage` | Close the currently open prefab stage and return to the main stage. |
-| `create_prefab` *(core)* | Create a prefab from a GameObject in the scene. |
+| `close_prefab_stage` *(core)* | Close the prefab stage, without any save dialog. |
+| `create_prefab` *(core)* | Save a scene GameObject as a prefab. |
 | `create_prefab_variant` | Create a prefab variant from an existing prefab asset. |
 | `get_prefab_stage` *(core)* | Get info about the currently open prefab stage (if any). |
 | `get_prefab_variant_info` | Get prefab info for a scene instance or prefab asset: prefab type (Regular/Variant/Model), asset path, whether it is a variant, and its base prefab path. |
-| `instantiate_prefab` | Instantiate a prefab in the scene |
-| `open_prefab_stage` | Open a prefab asset in Prefab Mode (an isolated prefab stage) for editing its contents directly, without instantiating it into a scene. |
+| `instantiate_prefab` *(core)* | Instantiate a prefab in the scene |
+| `open_prefab_stage` *(core)* | Open a prefab in Prefab Mode; hierarchy, component and execute_code calls then act on its contents. |
 | `revert_prefab_overrides` | Revert a prefab instance's overrides, restoring it to match its source prefab asset. |
-| `save_prefab_stage` | Save the currently open prefab stage back to its .prefab asset, without closing the stage. |
+| `save_prefab_stage` *(core)* | Save the currently open prefab stage back to its .prefab asset, without closing the stage. |
 | `unpack_prefab` | Unpack a prefab instance in the scene |
 
 ## Build (9)
@@ -239,14 +239,14 @@
 
 | Tool | Description |
 |------|-------------|
-| `get_code_patching_status` | Report the status of known code-patching plugins (SingularityGroup Hot Reload, and the KitWright patch engine of unity-mcp-pro when installed: its entry has status off, idle, busy, patched, needs_recompile or compile_error, plus why_off and the last verdict). |
-| `get_compilation_errors` *(core)* | Get the latest Unity script compilation errors from the most recent compilation cycle. |
+| `get_code_patching_status` | Report whether saved .cs edits are patched into the running code: the status of KitWright's own patch engine (off, idle, busy, patched, needs_recompile or compile_error, plus why_off and the last verdict) and of SingularityGroup Hot Reload. |
+| `get_compilation_errors` *(core)* | Get the errors of the latest script compilation. |
 | `get_reload_recovery_status` *(core)* | Get the latest domain reload recovery event, if any. |
 | `reload_file` | Compile the edited methods tagged [CodeReload] in a source file and apply them in place to the running code, through the Unity Pipeline package's Assembly.Load backend (Editor Play Mode). |
 | `reload_file_editor_interpreter` | Like reload_file, but the reloaded methods run through the Pipeline package's IL interpreter VM in this process instead of Assembly.Load. |
 | `reload_file_player_interpreter` | Compile a file's (or a folder's) [CodeReload] methods in the editor and push the IL to a connected development player over PlayerConnection, where the interpreter applies it (IL2CPP-safe). |
-| `request_recompile` *(core)* | IMPORTANT: This should be the AI's default next step immediately after editing project files outside the Unity Editor. |
-| `wait_for_compilation` *(core)* | Force Unity to refresh and wait until script compilation is complete without blocking the editor thread. |
+| `request_recompile` *(core)* | Import external file changes and compile them. |
+| `wait_for_compilation` *(core)* | Refresh and wait for script compilation; returns its errors or success. |
 
 ## Terrain (8)
 
@@ -258,7 +258,7 @@
 | `create_terrain` | Create a Terrain GameObject with a fresh TerrainData. |
 | `flatten_terrain` | Flatten the entire terrain to a uniform height. |
 | `get_terrain_info` | Get info about a terrain: size, heightmap resolution, terrain layers, tree/detail prototype counts. |
-| `paint_terrain_layer` | Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer). |
+| `paint_terrain_layer` | Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer, replacing all existing painting). |
 | `place_terrain_trees` | Scatter tree instances randomly across the terrain using a registered tree prototype. |
 
 ## AssemblyDefinition (7)
@@ -277,13 +277,13 @@
 
 | Tool | Description |
 |------|-------------|
-| `simulate_gamepad` *(core)* | Simulate a gamepad in Play Mode: press or hold a button, and move the sticks and triggers. |
+| `simulate_gamepad` *(core)* | Play Mode: press or hold a virtual gamepad button and set sticks and triggers. |
 | `simulate_key_combo` *(core)* | Simulate multiple keys held simultaneously in Play Mode, for example W plus LeftShift. |
-| `simulate_key_press` *(core)* | Simulate keyboard input in Play Mode. |
-| `simulate_mouse_click` *(core)* | Simulate a mouse click at a screen position in Play Mode. |
-| `simulate_mouse_drag` *(core)* | Simulate a mouse drag from one screen position to another in Play Mode using the Unity Input System. |
-| `simulate_touch` *(core)* | Simulate a touch on the screen in Play Mode: tap, press and hold, or release. |
-| `simulate_touch_drag` *(core)* | Simulate a swipe or drag on the screen in Play Mode, as one finger moving from a start point to an end point. |
+| `simulate_key_press` *(core)* | Send a key to the Input System in Play Mode. |
+| `simulate_mouse_click` *(core)* | Click in Play Mode by dispatching UI and physics events (no Input System needed). |
+| `simulate_mouse_drag` *(core)* | Drag the Input System mouse in Play Mode; returns once the button is up. |
+| `simulate_touch` *(core)* | Touch the Input System Touchscreen in Play Mode. |
+| `simulate_touch_drag` *(core)* | Swipe one finger on the Input System Touchscreen in Play Mode, for code reading touch. |
 
 ## Prefs (7)
 
@@ -301,13 +301,13 @@
 
 | Tool | Description |
 |------|-------------|
-| `create_button` | Create a UI Button |
-| `create_canvas` | Create a Canvas in the scene (required for UI elements) |
-| `create_image` *(core)* | Create a UI Image element |
-| `create_text` | Create a UI Text element |
+| `create_button` | Create a UI Button with a TextMeshPro label (legacy UI.Text if TMP Essential Resources are not imported). |
+| `create_canvas` *(core)* | Create a Canvas in the scene (required for UI elements) |
+| `create_image` *(core)* | Create a UI Image. |
+| `create_text` | Create a UI text element: TextMeshPro, or legacy UI.Text if TMP Essential Resources are not imported. |
 | `create_ui_element` | Create a compound uGUI control — the same object Unity's GameObject > UI menu creates, with its whole child tree already wired: a Slider's Fill Area/Handle, a Dropdown's Template and item list, a ScrollView's Viewport/Content/Scrollbars, and the built-in UI skin sprites on each. |
-| `raycast_at_point` *(core)* | Diagnose what UI (or physics) elements a click/tap at a screen point would hit, using the live EventSystem's RaycastAll. |
-| `set_rect_transform` *(core)* | Set RectTransform layout on a UI element: anchor preset, anchored position, size, and pivot. |
+| `raycast_at_point` *(core)* | Play Mode: what a click at a screen point would hit (EventSystem.RaycastAll): ordered hits, the handler that receives the click or the element swallowing it, and screen_size. |
+| `set_rect_transform` *(core)* | Set a UI element's RectTransform; give at least one value, omitted ones are kept. |
 
 ## Addressable (6)
 
@@ -336,7 +336,7 @@
 | Tool | Description |
 |------|-------------|
 | `clear_execute_code_history` | Erase the entire execute_code history for the current Editor session. |
-| `execute_code` *(core)* | Primary high-flexibility execution tool. |
+| `execute_code` *(core)* | Run a C# snippet in the Editor (compiled in memory, on the main thread); use it when no dedicated tool does it. |
 | `execute_code_file` | Run the C# in a .cs file inside the project exactly as execute_code would run it (same templates, safety checks and Undo grouping). |
 | `get_execute_code_history` | Return the most recent execute_code invocations (success or failure) from the current Editor session. |
 | `replay_execute_code` | Re-run a past execute_code invocation by its history id (use get_execute_code_history to discover ids). |
@@ -369,10 +369,10 @@
 | Tool | Description |
 |------|-------------|
 | `install_package` | Install a Unity package by name. |
-| `list_packages` | List the packages the project depends on directly: the whole of Packages/manifest.json. |
+| `list_packages` | List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under Packages/). |
 | `package_resolve` | Resolve and refresh every package in Packages/manifest.json (Client.Resolve): re-fetch and re-link. |
 | `package_search` | Search the package registry. |
-| `package_status` | Status of the last install_package or remove_package: idle, in_progress, completed or failed, with the installed package or the error. |
+| `package_status` | Status of the last install_package, remove_package or package_resolve: idle, in_progress, completed, failed or no_change_seen (a resolve), with the installed package or the error. |
 | `remove_package` | Remove a Unity package |
 
 ## Scene (6)
@@ -382,7 +382,7 @@
 | `close_scene` | Close/unload an open scene (used in multi-scene editing). |
 | `create_new_scene` | Create a new scene and save it. |
 | `get_scene_info` *(core)* | Get information about every loaded scene (the active scene plus any additively loaded ones), including path, dirty state, and a shallow root-object hierarchy per scene. |
-| `open_scene` | Open an existing scene by path. |
+| `open_scene` *(core)* | Open a scene in Edit Mode. |
 | `save_scene` *(core)* | Save the current scene. |
 | `set_active_scene` | Set which open scene is the active scene (new objects go here; lighting/nav settings follow it). |
 
@@ -392,7 +392,7 @@
 |------|-------------|
 | `exists` | Check if a file or directory exists |
 | `list_directory` | List files and directories directly inside a directory (top level only; use search_files to recurse into subdirectories). |
-| `read_file` *(core)* | Read the contents of a file. |
+| `read_file` *(core)* | Read a text file, with its sha256 to pass to write_file (extended profile) so a file changed since is not overwritten. |
 | `search_files` | Search for files by name pattern in the project. |
 | `write_file` | Write content to a file (a script, a shader, any text file), creating it or overwriting it whole. |
 
@@ -404,15 +404,15 @@
 | `exit_play_mode` *(core)* | Exit play mode in the editor. |
 | `set_paused` | Pause or resume play mode. |
 | `set_time_scale` | Set the game time scale. |
-| `step_frame` | Advance play mode by exactly one frame. |
+| `step_frame` | Advance play mode frame by frame (one by default). |
 
 ## Screenshot (5)
 
 | Tool | Description |
 |------|-------------|
-| `capture_editor_window` *(core)* | Capture a screenshot of any open EditorWindow (Inspector, Console, Project, custom tool windows...) identified by its title or type name. |
-| `capture_game_view` *(core)* | Capture a screenshot of the Game View (what the main camera sees). |
-| `capture_scene_view` *(core)* | Capture a screenshot of the Scene View (the editor's scene camera perspective). |
+| `capture_editor_window` *(core)* | Screenshot an open EditorWindow (Inspector, Console, custom tools...), even if covered by other windows. |
+| `capture_game_view` *(core)* | Screenshot the Game View. |
+| `capture_scene_view` *(core)* | Screenshot the Scene View camera. |
 | `capture_simulator_view` | Capture the Unity Device Simulator screen. |
 | `compare_screenshots` | Compare two PNG screenshots pixel by pixel and report how much of the image changed. |
 
@@ -421,7 +421,7 @@
 | Tool | Description |
 |------|-------------|
 | `add_timeline_clip` | Add a clip to a named track of a TimelineAsset. |
-| `add_timeline_track` | Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker or Group, optionally nested under a Group (or Animation) track named by parent_track. |
+| `add_timeline_track` | Add a track to a TimelineAsset: Animation, Audio, Activation, Control, Playable, Signal, Marker (no parent) or Group, optionally nested under a Group (or Animation) track. |
 | `create_timeline` | Create a TimelineAsset (.playable). |
 | `director_evaluate` | Set a PlayableDirector's playback time and Evaluate() it — samples the bound Timeline at that time in the editor. |
 | `get_timeline` | Read a TimelineAsset's structure: frame rate, duration and its tracks with their clips, markers and nested child tracks. |
@@ -448,24 +448,24 @@
 
 | Tool | Description |
 |------|-------------|
-| `cancel_test_run` | Cancel a running test run. |
-| `get_test_job` | Get the status and results of a test run started by run_tests. |
+| `cancel_test_run` *(core)* | Cancel a running test run. |
+| `get_test_job` *(core)* | Get a run_tests run: progress, or pass/fail/skip counts and failed-test details. |
 | `list_tests` | List the available tests (EditMode and/or PlayMode) without running them: full name, assembly and categories. |
-| `run_tests` | Run Unity Test Runner tests (EditMode or PlayMode) asynchronously. |
+| `run_tests` *(core)* | Start a Unity Test Runner run from Edit Mode; returns job_id, then call get_test_job (it waits). |
 
 ## Console (3)
 
 | Tool | Description |
 |------|-------------|
 | `clear_console` *(core)* | Clear the Unity Editor console. |
-| `get_console_logs` *(core)* | Get recent console log messages from Unity. |
+| `get_console_logs` *(core)* | Read recent Unity console messages (rich-text tags stripped). |
 | `log_message` | Log a message to the Unity console |
 
 ## Physics (3)
 
 | Tool | Description |
 |------|-------------|
-| `physics2d_overlap_point` | 2D overlap-point query (Physics2D.OverlapPointAll) for the 2D merge board. |
+| `physics2d_overlap_point` | 2D overlap-point query (Physics2D.OverlapPointAll). |
 | `physics_overlap` | Overlap query against 3D scene colliders using Physics.OverlapSphere (shape=sphere) or Physics.OverlapBox (shape=box). |
 | `physics_raycast` | Cast a 3D ray against scene colliders (Physics.RaycastAll) and return every hit ordered nearest-first. |
 
@@ -473,12 +473,12 @@
 
 | Tool | Description |
 |------|-------------|
-| `fetch_docs` *(core)* | Fetch Unity documentation pages and return them as plain text, so usage notes and code examples arrive without a separate web fetch. |
-| `reflect_api` *(core)* | Inspect the live C# API by reflection — verify a type and its members exist before writing an execute_code snippet. |
+| `fetch_docs` *(core)* | Unity docs for this Editor version as markdown, code examples kept. |
+| `reflect_api` *(core)* | Check a type and its members in the loaded assemblies before writing execute_code. |
 
 ## MCP (2)
 
 | Tool | Description |
 |------|-------------|
-| `batch_execute` *(core)* | Run multiple MCP tool calls sequentially in a single request, on the main thread, saving round-trips. |
-| `set_tool_profile` *(core)* | Switch the MCP tool profile exposed to clients: 'minimal', 'core', 'extended' or 'full'. |
+| `batch_execute` *(core)* | Run up to 100 tool calls in order in one request; results come back in order (a capture appears as {"image_index":N}, N from 0, plus an image block). |
+| `set_tool_profile` *(core)* | Change the listed tool set to reach a hidden tool. |

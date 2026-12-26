@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEngine;
@@ -49,6 +50,22 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AFileInAnotherEncodingIsRefusedAndKeepsItsBytes()
+        {
+            var path = Path.Combine(_root, "Latin1.txt");
+            var bytes = new byte[] { (byte)'c', (byte)'a', (byte)'f', 0xE9, (byte)' ', (byte)'x' };
+            File.WriteAllBytes(path, bytes);
+
+            StringAssert.Contains("NOT_UTF8", CodeFunctions.PatchScript(path, "x", "y"));
+            StringAssert.Contains("NOT_UTF8", FileFunctions.WriteFile(path, "new", CodeFunctions.ComputeSha256(File.ReadAllText(path))));
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+
+            File.WriteAllBytes(path, Bom.Concat(System.Text.Encoding.UTF8.GetBytes("caf\u00e9")).ToArray());
+            Assert.IsTrue(AtomicFile.TryReadUtf8(path, out var text));
+            Assert.AreEqual("caf\u00e9", text);
+        }
+
+        [Test]
         public void WriteAllText_ContentWithItsOwnBom_KeepsItInANewFile()
         {
             var path = Path.Combine(_root, "New.txt");
@@ -74,6 +91,29 @@ namespace KitWright.Editor.Tests
             AtomicFile.WriteAllBytes(fresh, bytes);
 
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(fresh));
+        }
+
+        [Test]
+        public void WriteAllText_OverAReadOnlyFile_IsRefusedAndKeepsItsContent()
+        {
+            var path = Path.Combine(_root, "locked.txt");
+            File.WriteAllText(path, "old");
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) == 0)
+                    Assert.Ignore("This account writes read-only files.");
+
+                var refused = Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.WriteAllText(path, "new"));
+
+                StringAssert.Contains("is read-only", refused.Message);
+                Assert.AreEqual("old", File.ReadAllText(path));
+                Assert.AreEqual(1, Directory.GetFiles(_root).Length, "a temp file was left behind");
+            }
+            finally
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+            }
         }
 
         [Test]

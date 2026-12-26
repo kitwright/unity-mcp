@@ -27,6 +27,8 @@ namespace KitWright.Editor.Tests
         internal static int WritesStarted;
         internal static int ReadsStarted;
 
+        public static bool HasWritten => WritesStarted > 0;
+
         [Description("Test-only probe: a mutating tool that waits until the test lets it finish.")]
         public static async Task<object> ToolGateWriteProbe()
         {
@@ -259,7 +261,8 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                LogAssert.Expect(LogType.Error, $"[KitWright] Manual tool '{toolName}' failed: boom");
+                // A warning: Error Pause would stop the game on a failure the client already has.
+                LogAssert.Expect(LogType.Warning, $"[KitWright] Manual tool '{toolName}' failed: boom");
 
                 var invoker = new FunctionInvoker();
                 var result = invoker.Invoke(new FunctionCall
@@ -551,6 +554,235 @@ namespace KitWright.Editor.Tests
                 if (Directory.Exists(tempRoot))
                     Directory.Delete(tempRoot, recursive: true);
             }
+        }
+
+        // What a reload leaves for the next domain to run: the call that still waits for its turn, and only that one.
+        [UnityTest]
+        public IEnumerator AMutatingCallCountsAsNotStartedOnlyUntilItStarts()
+        {
+            const string writeProbe = "tool_gate_write_probe";
+            const string runningKey = "kw-test|1", waitingKey = "kw-test|2";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            var runningCall = new CancellationTokenSource();
+            var waitingCall = new CancellationTokenSource();
+            var registrations = new[]
+            {
+                MCP.Server.RequestCancellation.Register("kw-test", 1L, runningCall, runningCall.Token, runningCall.Token),
+                MCP.Server.RequestCancellation.Register("kw-test", 2L, waitingCall, waitingCall.Token, waitingCall.Token)
+            };
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, new SettingsController(tempRoot), new StateController(), new FunctionInvoker(), null);
+                var noArgs = new Dictionary<string, object>();
+                DomainReloadHandler.SetWaiting(runningKey, true);
+                DomainReloadHandler.SetWaiting(waitingKey, true);
+
+                var first = bridge.ExecuteToolAsync(writeProbe, noArgs, runningCall.Token, runningKey);
+                var second = bridge.ExecuteToolAsync(writeProbe, noArgs, waitingCall.Token, waitingKey);
+
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(runningKey));
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Contain(waitingKey));
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(runningKey), "the mark an earlier reload left goes once the call starts");
+                Assert.IsTrue(DomainReloadHandler.IsWaiting(waitingKey), "and stays until then");
+
+                ToolGateProbeProvider.Finish.SetResult(true);
+                var all = Task.WhenAll(first, second);
+                var startedAt = Time.realtimeSinceStartup;
+                while (!all.IsCompleted && Time.realtimeSinceStartup - startedAt < 5f)
+                    yield return null;
+
+                Assert.IsTrue(all.IsCompleted);
+                Assert.That(MCP.Server.RequestCancellation.KeysNotStarted(), Does.Not.Contain(waitingKey),
+                    "it has run, so a redelivery must not run it again");
+                Assert.IsFalse(DomainReloadHandler.IsWaiting(waitingKey));
+            }
+            finally
+            {
+                ToolGateProbeProvider.Finish.TrySetResult(true);
+                DomainReloadHandler.SetWaiting(runningKey, false);
+                DomainReloadHandler.SetWaiting(waitingKey, false);
+                foreach (var registration in registrations)
+                    registration.Dispose();
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        // The choice persists, so the hint names the smallest list that has the tool, and no list that lacks it.
+        [Test]
+        public void NotExposedHint_NamesTheSmallestProfileThatHasTheTool()
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-hint-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var settings = new SettingsController(tempRoot);
+                settings.MCPToolExportProfile = "minimal";
+
+                StringAssert.Contains("set_tool_profile 'core'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "create_game_object"));
+                StringAssert.Contains("switch back to 'minimal'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "create_game_object"));
+                StringAssert.Contains("set_tool_profile 'extended'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "get_execute_code_history"));
+
+                settings.SetProfileTools("full", new[] { "set_tool_profile" });
+                settings.MCPToolExportProfile = "full";
+
+                StringAssert.DoesNotContain("set_tool_profile 'full'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+                StringAssert.Contains("set_tool_profile 'extended'",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+                settings.SetProfileTools("core", new[] { "set_tool_profile" });
+                settings.SetProfileTools("extended", new[] { "set_tool_profile" });
+                StringAssert.Contains("Tool Exposure",
+                    MCP.Server.MCPExecutionBridge.NotExposedHint(settings, "delete_asset"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ACallCancelledWhileQueuedNeverRunsAndLogsNoError()
+        {
+            const string writeProbe = "tool_gate_write_probe";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            var resourceProvider = new MCP.Server.MCPResourceProvider(null, null);
+            var cancel = new CancellationTokenSource();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            ToolGateProbeProvider.WritesStarted = 0;
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                var settings = new SettingsController(tempRoot);
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+                var handler = new MCP.Server.MCPRequestHandler(new MCP.Server.MCPToolExporter(settings), bridge,
+                    resourceProvider, new MCP.Server.MCPPromptProvider("Test", tempRoot), "Test", "0.0.0", "pin");
+
+                var first = bridge.ExecuteToolAsync(writeProbe, new Dictionary<string, object>(), CancellationToken.None);
+                var queued = handler.HandleRequestAsync(new MCP.Server.MCPRequest
+                {
+                    JsonRpc = "2.0",
+                    Id = 2,
+                    Method = "tools/call",
+                    Params = new Dictionary<string, object> { ["name"] = writeProbe }
+                }, cancel.Token);
+                cancel.Cancel();
+
+                var startedAt = Time.realtimeSinceStartup;
+                while (!queued.IsCompleted && Time.realtimeSinceStartup - startedAt < 5f)
+                    yield return null;
+
+                Assert.IsTrue(queued.IsCompleted, "the cancelled call never answered");
+                Assert.AreEqual(-32800, queued.Result.Error.Code);
+
+                ToolGateProbeProvider.Finish.SetResult(true);
+                while (!first.IsCompleted && Time.realtimeSinceStartup - startedAt < 10f)
+                    yield return null;
+
+                Assert.AreEqual(1, ToolGateProbeProvider.WritesStarted, "the cancelled call ran");
+            }
+            finally
+            {
+                ToolGateProbeProvider.Finish.TrySetResult(true);
+                cancel.Dispose();
+                resourceProvider.Dispose();
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        // What a foreground wait is waiting for is usually brought about by a changing call sent after it.
+        [UnityTest]
+        public IEnumerator AForegroundWaitDoesNotHoldBackTheCallThatWouldSatisfyIt()
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "kitwright-bridge-" + Guid.NewGuid().ToString("N"));
+            var threadHelper = new EditorThreadHelper();
+            ToolGateProbeProvider.Finish = new TaskCompletionSource<bool>();
+            ToolGateProbeProvider.Finish.SetResult(true);
+            ToolGateProbeProvider.WritesStarted = 0;
+
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
+                // wait_for is outside the default core profile.
+                var settings = new SettingsController(tempRoot) { MCPToolExportProfile = "full" };
+                var bridge = new MCP.Server.MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+
+                var wait = bridge.ExecuteToolAsync("wait_for", new Dictionary<string, object>
+                {
+                    ["member"] = "KitWright.Editor.Tests.ToolGateProbeProvider.HasWritten",
+                    ["value"] = "true",
+                    ["timeout_seconds"] = 5
+                }, CancellationToken.None);
+                var write = bridge.ExecuteToolAsync("tool_gate_write_probe", new Dictionary<string, object>(), CancellationToken.None);
+
+                var all = Task.WhenAll(wait, write);
+                var startedAt = Time.realtimeSinceStartup;
+                while (!all.IsCompleted && Time.realtimeSinceStartup - startedAt < 15f)
+                    yield return null;
+
+                Assert.IsTrue(all.IsCompleted);
+                StringAssert.Contains("met the condition", wait.Result);
+            }
+            finally
+            {
+                threadHelper.Dispose();
+                ToolRegistry.ScanAssemblies();
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Test]
+        public void NumbersInResultsDoNotFollowACommaDecimalCulture()
+        {
+            var thread = System.Threading.Thread.CurrentThread;
+            var previous = thread.CurrentCulture;
+            try
+            {
+                thread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+
+                Assert.AreEqual("1.5 12,345", MCP.Server.MCPExecutionBridge.InInvariantCulture(
+                    () => $"{1.5f:F1} {12345:N0}"));
+                Assert.AreEqual("de-DE", thread.CurrentCulture.Name, "the user's culture comes back");
+                Assert.AreEqual("1.5", KitWright.Editor.Tools.Builtins.ScriptExecutionFunctions.DescribeReturnValue(1.5f));
+            }
+            finally
+            {
+                thread.CurrentCulture = previous;
+            }
+        }
+
+        [Test]
+        public void AnUnknownToolNameIsAnsweredWithTheOneItMostLikelyMeant()
+        {
+            var names = new[] { "get_console_logs", "clear_console", "get_hierarchy", "probe_episode_stop", "probe_episode_start" };
+
+            Assert.AreEqual("get_console_logs", MCP.Server.MCPExecutionBridge.SuggestTool("get_console_log", names));
+            Assert.AreEqual("get_console_logs", MCP.Server.MCPExecutionBridge.SuggestTool("get_logs", names));
+            Assert.AreEqual("probe_episode_stop", MCP.Server.MCPExecutionBridge.SuggestTool("episode_stop", names));
+            Assert.AreEqual("get_hierarchy", MCP.Server.MCPExecutionBridge.SuggestTool("get_hierachy", names));
+            Assert.IsNull(MCP.Server.MCPExecutionBridge.SuggestTool("build_player_now", names));
+
+            var error = MCP.Server.MCPExecutionBridge.UnknownToolError("get_console_log");
+            StringAssert.Contains("\"did_you_mean\":\"get_console_logs\"", error);
+            StringAssert.Contains("tools/list", error);
         }
 
         // The default numeric format keeps 15 significant digits, so a double the client sent in full

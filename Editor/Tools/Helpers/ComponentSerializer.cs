@@ -77,12 +77,47 @@ namespace KitWright.Editor.Tools.Helpers
                     {
                         Name = name,
                         Type = prop.propertyType.ToString(),
-                        Value = ReadPropertyValue(prop)
+                        Value = ReadPropertyValue(prop, descend)
                     });
                 }
-                while (Advance(prop, descend, includeHidden));
+                while (Advance(prop, descend && !ReadsWhole(prop.propertyType), includeHidden));
             }
             return list;
+        }
+
+        /// <summary>One property by its path, or null. Reaches the members a listing returns inside their parent.</summary>
+        internal static PropertySnapshot ReadProperty(UnityEngine.Object target, string path)
+        {
+            var property = new SerializedObject(target).FindProperty(path);
+            return property == null
+                ? null
+                : new PropertySnapshot { Name = path, Type = property.propertyType.ToString(), Value = ReadPropertyValue(property, false) };
+        }
+
+        // Types whose value already carries their members, which descending would list a second time.
+        private static bool ReadsWhole(SerializedPropertyType type)
+        {
+            switch (type)
+            {
+                case SerializedPropertyType.String:
+                case SerializedPropertyType.Color:
+                case SerializedPropertyType.Vector2:
+                case SerializedPropertyType.Vector3:
+                case SerializedPropertyType.Vector4:
+                case SerializedPropertyType.Vector2Int:
+                case SerializedPropertyType.Vector3Int:
+                case SerializedPropertyType.Quaternion:
+                case SerializedPropertyType.Rect:
+                case SerializedPropertyType.RectInt:
+                case SerializedPropertyType.Bounds:
+                case SerializedPropertyType.BoundsInt:
+                case SerializedPropertyType.Enum:
+                case SerializedPropertyType.LayerMask:
+                case SerializedPropertyType.ObjectReference:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         // NextVisible skips whatever Unity hides from the inspector, which on a settings singleton
@@ -103,7 +138,7 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        private static object ReadPropertyValue(SerializedProperty p)
+        private static object ReadPropertyValue(SerializedProperty p, bool descend)
         {
             switch (p.propertyType)
             {
@@ -133,6 +168,13 @@ namespace KitWright.Editor.Tools.Helpers
                     var b = p.boundsValue;
                     return new { center = new { x = b.center.x, y = b.center.y, z = b.center.z },
                                  extents = new { x = b.extents.x, y = b.extents.y, z = b.extents.z } };
+                case SerializedPropertyType.RectInt:
+                    var ri = p.rectIntValue; return new { x = ri.x, y = ri.y, width = ri.width, height = ri.height };
+                case SerializedPropertyType.BoundsInt:
+                    var bi = p.boundsIntValue;
+                    return new { position = new { x = bi.x, y = bi.y, z = bi.z },
+                                 size = new { x = bi.size.x, y = bi.size.y, z = bi.size.z } };
+                case SerializedPropertyType.ArraySize: return p.intValue;
                 case SerializedPropertyType.Vector2Int:
                     var v2i = p.vector2IntValue; return new { x = v2i.x, y = v2i.y };
                 case SerializedPropertyType.Vector3Int:
@@ -146,12 +188,16 @@ namespace KitWright.Editor.Tools.Helpers
                         name = p.enumValueIndex >= 0 && p.enumValueIndex < enumNames.Length
                             ? enumNames[p.enumValueIndex]
                             : null,
-                        value = p.intValue
+                        // A uint enum's high-bit member cannot be written by name, so its number has to show.
+                        value = p.numericType == SerializedPropertyNumericType.UInt32 ? (long)p.uintValue : p.intValue
                     };
                 case SerializedPropertyType.ObjectReference:
                     var o = p.objectReferenceValue;
                     if (o == null)
-                        return null;
+                        // The id outlives the object, which tells a broken reference from a field never assigned.
+                        return ObjectIdCodec.HasSerializedObjectReferenceId(p)
+                            ? new { missing = true, type = ExtractPPtrTypeName(p.type) }
+                            : null;
                     var assetPath = AssetDatabase.GetAssetPath(o);
                     return new
                     {
@@ -167,7 +213,10 @@ namespace KitWright.Editor.Tools.Helpers
                 default:
                     if (p.isArray)
                         return $"<Array length={p.arraySize}>";
-                    return $"<unreadable {p.propertyType}>";
+                    if (!p.hasVisibleChildren)
+                        return $"<unreadable {p.propertyType}>";
+                    // Under descend the members follow as rows of their own.
+                    return descend ? "<nested>" : $"<unreadable {p.propertyType}; descend=true reads inside>";
             }
         }
 
@@ -178,6 +227,8 @@ namespace KitWright.Editor.Tools.Helpers
             public string Field;
             public bool Success;
             public string Error;
+            [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+            public string Warning;
         }
 
         /// <summary>
@@ -203,13 +254,15 @@ namespace KitWright.Editor.Tools.Helpers
                     if (serializedProperty == null)
                     {
                         // Reflection fallback for non-serialized public properties (e.g. Renderer.material, Time.timeScale-style)
-                        var reflected = TryWriteViaReflection(component, prop.Name, prop.Value, out var reflectionError);
+                        var reflected = TryWriteViaReflection(component, prop.Name, prop.Value, out var fieldName, out var reflectionError);
                         // The write bypassed the SerializedObject, whose stale copy the next
                         // ApplyModifiedProperties would otherwise write back over it.
                         so.Update();
                         if (reflected)
                         {
                             fr.Success = true;
+                            if (fieldName != null && so.FindProperty(fieldName) == null)
+                                fr.Warning = $"'{fieldName}' is not serialized: the value is set in memory only and is lost on reload.";
                         }
                         else
                         {
@@ -244,7 +297,12 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(component);
+            if (results.Exists(r => r.Success))
+            {
+                // The reflection write bypasses the SerializedObject: unrecorded, redo drops an instance's new reference.
+                PrefabUtility.RecordPrefabInstancePropertyModifications(component);
+                EditorUtility.SetDirty(component);
+            }
             return results;
         }
 
@@ -256,19 +314,40 @@ namespace KitWright.Editor.Tools.Helpers
         {
             switch (p.numericType)
             {
+                // intValue clamps a narrow field and reports nothing. UInt32 also takes a negative, the mask form.
+                case SerializedPropertyNumericType.Int8:
+                    p.intValue = (int)InRange(value, sbyte.MinValue, sbyte.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.UInt8:
+                    p.intValue = (int)InRange(value, byte.MinValue, byte.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.Int16:
+                    p.intValue = (int)InRange(value, short.MinValue, short.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.UInt16:
+                    p.intValue = (int)InRange(value, ushort.MinValue, ushort.MaxValue);
+                    break;
                 case SerializedPropertyNumericType.UInt32:
-                    p.uintValue = unchecked((uint)value.ToObject<long>());
+                    p.uintValue = unchecked((uint)InRange(value, int.MinValue, uint.MaxValue));
                     break;
                 case SerializedPropertyNumericType.UInt64:
-                    p.ulongValue = ToUnsigned64(value);
+                    p.ulongValue = ToUnsigned64(Whole(value));
                     break;
                 case SerializedPropertyNumericType.Int64:
-                    p.longValue = value.ToObject<long>();
+                    p.longValue = Whole(value).ToObject<long>();
                     break;
                 default:
-                    p.intValue = value.ToObject<int>();
+                    p.intValue = Whole(value).ToObject<int>();
                     break;
             }
+        }
+
+        private static long InRange(JToken value, long min, long max)
+        {
+            var number = Whole(value).ToObject<long>();
+            return number >= min && number <= max
+                ? number
+                : throw new ArgumentException($"{number} does not fit this field ({min}..{max}).");
         }
 
         // Anything above long.MaxValue only exists as a ulong, and going through long threw on it -
@@ -296,19 +375,20 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.Integer:
                         WriteInteger(p, value); return true;
                     case SerializedPropertyType.Boolean:
-                        p.boolValue = value.ToObject<bool>(); return true;
+                        p.boolValue = ToBool(value); return true;
                     case SerializedPropertyType.Float:
                         // A double field is also SerializedPropertyType.Float, and floatValue rounds
                         // it on the way in: 16777217 was stored as 16777216 and reported as written.
+                        var infinity = AllowedInfinity(p, value);
                         if (p.numericType == SerializedPropertyNumericType.Double)
-                            p.doubleValue = ToFiniteDouble(value);
+                            p.doubleValue = infinity ?? ToFiniteDouble(value);
                         else
-                            p.floatValue = ToFiniteFloat(value);
+                            p.floatValue = (float?)infinity ?? ToFiniteFloat(value);
                         return true;
                     case SerializedPropertyType.String:
                         p.stringValue = value.ToObject<string>() ?? string.Empty; return true;
                     case SerializedPropertyType.LayerMask:
-                        p.intValue = value.ToObject<int>(); return true;
+                        p.intValue = ToLayerMask(value); return true;
                     case SerializedPropertyType.Vector2:
                         if (TryParseVector(value, 2, out var v2arr))
                         { p.vector2Value = new Vector2(v2arr[0], v2arr[1]); return true; }
@@ -322,47 +402,49 @@ namespace KitWright.Editor.Tools.Helpers
                         { p.vector4Value = new Vector4(v4arr[0], v4arr[1], v4arr[2], v4arr[3]); return true; }
                         break;
                     case SerializedPropertyType.Quaternion:
-                        if (value is JObject qo)
-                        {
-                            if (qo.ContainsKey("w"))
-                            {
-                                p.quaternionValue = new Quaternion(
-                                    FiniteMember(qo, "x"), FiniteMember(qo, "y"),
-                                    FiniteMember(qo, "z"), FiniteMember(qo, "w"));
-                            }
-                            else
-                            {
-                                // Treat as Euler
-                                p.quaternionValue = Quaternion.Euler(
-                                    FiniteMember(qo, "x"), FiniteMember(qo, "y"), FiniteMember(qo, "z"));
-                            }
-                            return true;
-                        }
+                        if (value is JObject qo) { p.quaternionValue = ToQuaternion(qo); return true; }
                         break;
                     case SerializedPropertyType.Color:
-                        if (value is JObject co)
+                        if (value is JObject co) { p.colorValue = ToColor(co); return true; }
+                        if (ColorText(value) is string colorText)
                         {
-                            float a = co.ContainsKey("a") ? FiniteMember(co, "a") : 1f;
-                            p.colorValue = new Color(FiniteMember(co, "r"), FiniteMember(co, "g"),
-                                                     FiniteMember(co, "b"), a);
+                            if (!ValueConverter.TryParseColor(colorText, default, out var parsed, out error)) return false;
+                            p.colorValue = parsed;
                             return true;
                         }
                         break;
                     case SerializedPropertyType.Rect:
-                        if (value is JObject ro)
+                        if (value is JObject ro) { p.rectValue = ToRect(ro); return true; }
+                        break;
+                    case SerializedPropertyType.RectInt:
+                        if (value is JObject rio)
                         {
-                            p.rectValue = new Rect(FiniteMember(ro, "x"), FiniteMember(ro, "y"),
-                                                   FiniteMember(ro, "width"), FiniteMember(ro, "height"));
+                            p.rectIntValue = new RectInt(ToWholeInt(Member(rio, "x")), ToWholeInt(Member(rio, "y")),
+                                ToWholeInt(Member(rio, "width")), ToWholeInt(Member(rio, "height")));
+                            return true;
+                        }
+                        break;
+                    case SerializedPropertyType.Bounds:
+                        if (value is JObject bo)
+                        {
+                            p.boundsValue = new Bounds { center = MemberVector(bo, "center"), extents = MemberVector(bo, "extents") };
+                            return true;
+                        }
+                        break;
+                    case SerializedPropertyType.BoundsInt:
+                        if (value is JObject bio)
+                        {
+                            p.boundsIntValue = new BoundsInt(MemberVectorInt(bio, "position"), MemberVectorInt(bio, "size"));
                             return true;
                         }
                         break;
                     case SerializedPropertyType.Vector2Int:
-                        if (TryParseVector(value, 2, out var v2int))
-                        { p.vector2IntValue = new Vector2Int(Mathf.RoundToInt(v2int[0]), Mathf.RoundToInt(v2int[1])); return true; }
+                        if (TryParseVector(value, 2, ToWholeInt, out var v2int))
+                        { p.vector2IntValue = new Vector2Int(v2int[0], v2int[1]); return true; }
                         break;
                     case SerializedPropertyType.Vector3Int:
-                        if (TryParseVector(value, 3, out var v3int))
-                        { p.vector3IntValue = new Vector3Int(Mathf.RoundToInt(v3int[0]), Mathf.RoundToInt(v3int[1]), Mathf.RoundToInt(v3int[2])); return true; }
+                        if (TryParseVector(value, 3, ToWholeInt, out var v3int))
+                        { p.vector3IntValue = new Vector3Int(v3int[0], v3int[1], v3int[2]); return true; }
                         break;
                     case SerializedPropertyType.Enum:
                         // The read side answers {name, value}; handing that straight back was refused
@@ -375,8 +457,8 @@ namespace KitWright.Editor.Tools.Helpers
                         if (value.Type == JTokenType.Integer)
                         {
                             // A number is the enum's underlying value (a [Flags] mask included), not a
-                            // position in the display list, so it must go through intValue.
-                            p.intValue = value.ToObject<int>();
+                            // position in the display list.
+                            WriteInteger(p, value);
                             return true;
                         }
                         if (value.Type == JTokenType.String)
@@ -388,7 +470,11 @@ namespace KitWright.Editor.Tools.Helpers
                                     string.Equals(p.enumNames[i], name, StringComparison.OrdinalIgnoreCase))
                                 {
                                     p.enumValueIndex = i;
-                                    return true;
+                                    // Unity stores 0 for a uint enum's high-bit member and says nothing.
+                                    if (p.numericType != SerializedPropertyNumericType.UInt32 || p.enumValueIndex == i || p.uintValue != 0)
+                                        return true;
+                                    error = $"Unity cannot set '{name}' by name on this enum: pass its number.";
+                                    return false;
                                 }
                             }
                             error = $"Enum value '{name}' not found in {string.Join(", ", p.enumDisplayNames)}";
@@ -398,14 +484,23 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.ObjectReference:
                         return TryWriteObjectReference(p, value, out error);
                     case SerializedPropertyType.ArraySize:
-                        p.arraySize = value.ToObject<int>(); return true;
+                        p.arraySize = (int)InRange(value, 0, int.MaxValue); return true;
                     default:
                         if (p.isArray && value is JArray arr)
                             return TryWriteArray(p, arr, out error);
+                        if (p.propertyType == SerializedPropertyType.Generic)
+                        {
+                            if (!p.isArray && value is JObject members)
+                                return TryWriteMembers(p, members, out error);
+                            error = p.isArray ? "Expected a JSON array."
+                                : p.type == "MinMaxCurve" ? "'MinMaxCurve' takes a JSON object; a constant is {\"minMaxState\":0,\"scalar\":2}."
+                                : $"'{p.type}' takes a JSON object of its fields.";
+                            return false;
+                        }
                         error = $"Unsupported property type {p.propertyType}";
                         return false;
                 }
-                error = $"Could not parse value for {p.propertyType}: {value.Type}";
+                error = $"Could not parse value for {p.propertyType}: {value.Type}; expected {Expected(p.propertyType)}.";
                 return false;
             }
             catch (Exception ex)
@@ -434,6 +529,11 @@ namespace KitWright.Editor.Tools.Helpers
             }
             else if (value is JObject obj)
             {
+                if (obj.TryGetValue("missing", out _))
+                {
+                    error = "This is a missing reference as it was read: pass an existing object, or null to clear it.";
+                    return false;
+                }
                 if (obj.TryGetValue("fileID", out var fid)) instanceId = fid.ToString();
                 else if (obj.TryGetValue("instanceId", out var iid)) instanceId = iid.ToString();
                 if (obj.TryGetValue("assetPath", out var ap)) assetPath = ap.ToObject<string>();
@@ -461,7 +561,8 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 error = !string.IsNullOrWhiteSpace(instanceId)
                     ? $"No object with instanceId={instanceId}"
-                    : $"Could not load asset at '{assetPath}'";
+                    : $"Could not load asset at '{assetPath}'. A string is read as an asset path; " +
+                      "for a scene object pass {\"fileID\": instanceId}.";
                 return false;
             }
 
@@ -474,12 +575,21 @@ namespace KitWright.Editor.Tools.Helpers
                     var comp = droppedGo.GetComponent(wanted);
                     if (comp != null)
                         resolved = comp;
+                    else if (!string.IsNullOrEmpty(assetPath) && !IsA(typeof(GameObject), wanted))
+                    {
+                        // A model file's main asset is a GameObject: its mesh, clip or avatar sits under it.
+                        // Components are left out, or a child's would be taken for the field.
+                        if (!TryPickSubAsset(assetPath, subAsset,
+                                a => !(a is Component) && !(a is GameObject) && IsA(a.GetType(), wanted), true, out var part, out error))
+                            return false;
+                        resolved = part ?? resolved;
+                    }
                 }
             }
             else if (!string.IsNullOrEmpty(assetPath) && !string.IsNullOrEmpty(wanted) && !IsA(resolved.GetType(), wanted))
             {
                 // A .png's main asset is its Texture2D; a Sprite field takes the Sprite under it.
-                if (!TryPickSubAsset(assetPath, subAsset, a => IsA(a.GetType(), wanted), wanted == "Sprite", out var picked, out error))
+                if (!TryPickSubAsset(assetPath, subAsset, a => IsA(a.GetType(), wanted), true, out var picked, out error))
                     return false;
                 resolved = picked ?? resolved;
             }
@@ -501,14 +611,16 @@ namespace KitWright.Editor.Tools.Helpers
             return false;
         }
 
-        // A sliced sprite sheet holds many Sprites under one path; taking the first wrote an arbitrary
+        // A sliced sprite sheet holds many Sprites under one path (a model many meshes); taking the first wrote an arbitrary
         // frame and reported success. picked stays null when nothing matches and no name was asked for.
         internal static bool TryPickSubAsset(string assetPath, string subAsset, Func<UnityEngine.Object, bool> matches,
             bool refuseAmbiguous, out UnityEngine.Object picked, out string error)
         {
             picked = null;
             error = null;
-            var candidates = AssetDatabase.LoadAllAssetsAtPath(assetPath).Where(a => a != null && matches(a)).ToArray();
+            // "__preview__" clips are the importer's own copies, which would make every one-clip model ambiguous.
+            var candidates = AssetDatabase.LoadAllAssetsAtPath(assetPath)
+                .Where(a => a != null && !a.name.StartsWith("__preview__", StringComparison.Ordinal) && matches(a)).ToArray();
             var names = string.Join(", ", candidates.Select(a => a.name).Take(30));
 
             if (!string.IsNullOrEmpty(subAsset))
@@ -560,30 +672,144 @@ namespace KitWright.Editor.Tools.Helpers
             return true;
         }
 
-        private static bool TryParseVector(JToken value, int dims, out float[] components)
+        private static int ToLayerMask(JToken value)
+        {
+            if (value.Type != JTokenType.Array &&
+                (value.Type != JTokenType.String || ValueConverter.TryParseInt(value.ToString(), out _)))
+                return Whole(value).ToObject<int>();
+
+            var mask = 0;
+            foreach (var name in value is JArray names ? names : new JArray(value))
+            {
+                var text = name.ToString();
+                // NameToLayer("") answers the first unnamed layer.
+                var layer = string.IsNullOrWhiteSpace(text) ? -1 : LayerMask.NameToLayer(text);
+                if (layer < 0)
+                    throw new ArgumentException(
+                        $"No layer named '{name}'. Layers: {string.Join(", ", UnityEditorInternal.InternalEditorUtility.layers)}.");
+                mask |= 1 << layer;
+            }
+            return mask;
+        }
+
+        private static bool TryWriteMembers(SerializedProperty p, JObject members, out string error)
+        {
+            foreach (var member in members.Properties())
+            {
+                var child = p.FindPropertyRelative(member.Name);
+                if (child == null)
+                {
+                    error = $"'{p.type}' has no field '{member.Name}'. Fields: {string.Join(", ", ChildNames(p))}.";
+                    return false;
+                }
+                if (!TryWriteSerializedProperty(child, member.Value, out var memberError))
+                {
+                    error = $"{member.Name}: {memberError}";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
+        }
+
+        private static IEnumerable<string> ChildNames(SerializedProperty p)
+        {
+            var child = p.Copy();
+            var end = p.GetEndProperty();
+            for (var enter = true; child.Next(enter) && !SerializedProperty.EqualContents(child, end); enter = false)
+                yield return child.name;
+        }
+
+        private static Vector3 MemberVector(JObject obj, string key) =>
+            obj.TryGetValue(key, out var member) && TryParseVector(member, 3, out var v)
+                ? new Vector3(v[0], v[1], v[2])
+                : throw new ArgumentException($"'{key}' must be {Expected(SerializedPropertyType.Vector3)}.");
+
+        private static Vector3Int MemberVectorInt(JObject obj, string key) =>
+            obj.TryGetValue(key, out var member) && TryParseVector(member, 3, ToWholeInt, out var v)
+                ? new Vector3Int(v[0], v[1], v[2])
+                : throw new ArgumentException($"'{key}' must be {Expected(SerializedPropertyType.Vector3Int)}.");
+
+        private static bool TryParseVector(JToken value, int dims, out float[] components) =>
+            TryParseVector(value, dims, ToFiniteFloat, out components);
+
+        private static bool TryParseVector<T>(JToken value, int dims, Func<JToken, T> read, out T[] components)
         {
             components = null;
-            if (value is JArray arr && arr.Count >= dims)
+            if (value.Type == JTokenType.String)
+                value = new JArray(ValueConverter.VectorText(value.ToString()).Split(','));
+            // Extra members were dropped and the write still reported success.
+            if (value is JArray arr && arr.Count == dims)
             {
-                components = new float[dims];
+                components = new T[dims];
                 for (int i = 0; i < dims; i++)
-                    components[i] = ToFiniteFloat(arr[i]);
+                    components[i] = read(arr[i]);
                 return true;
             }
-            if (value is JObject obj)
+            if (value is JObject obj && obj.Count == dims)
             {
-                components = new float[dims];
+                components = new T[dims];
                 string[] keys = { "x", "y", "z", "w" };
                 for (int i = 0; i < dims; i++)
                 {
                     if (!obj.ContainsKey(keys[i]))
                         return false;
-                    components[i] = ToFiniteFloat(obj[keys[i]]);
+                    components[i] = read(obj[keys[i]]);
                 }
                 return true;
             }
             return false;
         }
+
+        // Null for blank text too: TryParseColor answers its fallback for that, which would be written.
+        private static string ColorText(JToken value)
+        {
+            var text = value is JArray ? value.ToString(Newtonsoft.Json.Formatting.None).Trim('[', ']')
+                : value.Type == JTokenType.String ? value.ToString() : null;
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+
+        private static string Expected(SerializedPropertyType type)
+        {
+            switch (type)
+            {
+                case SerializedPropertyType.Vector2:
+                case SerializedPropertyType.Vector2Int: return "{x,y} or [x,y]";
+                case SerializedPropertyType.Vector3:
+                case SerializedPropertyType.Vector3Int: return "{x,y,z} or [x,y,z]";
+                case SerializedPropertyType.Vector4: return "{x,y,z,w} or [x,y,z,w]";
+                case SerializedPropertyType.Quaternion: return "{x,y,z} Euler angles or {x,y,z,w}";
+                case SerializedPropertyType.Color: return "{r,g,b,a}, [r,g,b,a], '#RRGGBB' or a color name";
+                case SerializedPropertyType.Rect:
+                case SerializedPropertyType.RectInt: return "{x,y,width,height}";
+                case SerializedPropertyType.Bounds: return "{center,extents}";
+                case SerializedPropertyType.BoundsInt: return "{position,size}";
+                case SerializedPropertyType.Enum: return "a name or a number";
+                default: return "another JSON type";
+            }
+        }
+
+        // ToObject<int> rounds 1.7 to 2 and ToObject<bool> takes any non-zero number: a value nobody sent
+        // was stored and reported as written.
+        private static JToken Whole(JToken token) =>
+            token.Type == JTokenType.Float && token.Value<double>() % 1 != 0
+                ? throw new ArgumentException($"'{token}' is not a whole number.")
+                : token;
+
+        // Through double, which holds every int; a float rounds past 2^24.
+        private static int ToWholeInt(JToken token)
+        {
+            var number = token.ToObject<double>();
+            return number % 1 == 0
+                ? checked((int)number)
+                : throw new ArgumentException($"'{token}' is not a whole number.");
+        }
+
+        private static bool ToBool(JToken token) =>
+            token.Type == JTokenType.Float ||
+            token.Type == JTokenType.Integer && token.ToString() != "0" && token.ToString() != "1"
+                ? throw new ArgumentException($"'{token}' is not a boolean: pass true or false.")
+                : token.ToObject<bool>();
 
         // NaN and Infinity arrive as JSON literals or as the strings "NaN"/"Infinity", and ToObject<float>
         // takes all of them. Unity stores them without complaint and a transform or light is then
@@ -604,20 +830,46 @@ namespace KitWright.Editor.Tools.Helpers
             return value;
         }
 
-        private static float FiniteMember(JObject obj, string key) =>
-            obj.TryGetValue(key, out var member) ? ToFiniteFloat(member) : 0f;
+        // A missing or misspelt member was written as 0, so {"a":0.5} turned a white color black.
+        private static float FiniteMember(JObject obj, string key) => ToFiniteFloat(Member(obj, key));
 
-        private static bool IsFinite(params float[] values) =>
-            values.All(v => !float.IsNaN(v) && !float.IsInfinity(v));
+        private static JToken Member(JObject obj, string key) =>
+            obj.TryGetValue(key, out var member)
+                ? member
+                : throw new ArgumentException($"'{key}' is missing; pass every member (only a color's 'a' may be left out). Keys are lower case.");
+
+        private static Color ToColor(JObject o) =>
+            new Color(FiniteMember(o, "r"), FiniteMember(o, "g"), FiniteMember(o, "b"), o.ContainsKey("a") ? FiniteMember(o, "a") : 1f);
+
+        // Without w the three members are Euler angles.
+        private static Quaternion ToQuaternion(JObject o) => o.ContainsKey("w")
+            ? new Quaternion(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"), FiniteMember(o, "w"))
+            : Quaternion.Euler(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"));
+
+        private static Rect ToRect(JObject o) =>
+            new Rect(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "width"), FiniteMember(o, "height"));
+
+        // Joints start with an infinite break force; any other field only takes back the infinity it holds.
+        private static double? AllowedInfinity(SerializedProperty p, JToken value)
+        {
+            var text = value.ToString();
+            if (text != "Infinity" && text != "-Infinity") return null;
+            var infinity = text == "Infinity" ? double.PositiveInfinity : double.NegativeInfinity;
+            return p.doubleValue == infinity || infinity > 0 && (p.name == "m_BreakForce" || p.name == "m_BreakTorque")
+                ? infinity
+                : (double?)null;
+        }
 
         private static ArgumentException NonFinite(JToken token) =>
             new ArgumentException($"'{token}' is not a finite number: NaN, Infinity and values beyond the field's range are refused.");
 
         // ---------- Reflection fallback ----------
 
-        private static bool TryWriteViaReflection(UnityEngine.Object component, string name, JToken value, out string error)
+        private static bool TryWriteViaReflection(UnityEngine.Object component, string name, JToken value,
+            out string fieldName, out string error)
         {
             error = null;
+            fieldName = null;
             var type = component.GetType();
             var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
             if (prop != null && prop.CanWrite)
@@ -643,6 +895,7 @@ namespace KitWright.Editor.Tools.Helpers
                 {
                     var converted = ConvertJTokenToType(value, field.FieldType);
                     field.SetValue(component, converted);
+                    fieldName = field.Name;
                     return true;
                 }
                 catch (Exception ex) { error = ex.Message; return false; }
@@ -653,15 +906,22 @@ namespace KitWright.Editor.Tools.Helpers
         private static object ConvertJTokenToType(JToken token, Type targetType)
         {
             if (targetType == typeof(string)) return token.ToObject<string>();
-            if (targetType == typeof(int)) return token.ToObject<int>();
-            if (targetType == typeof(long)) return token.ToObject<long>();
+            if (targetType == typeof(int)) return Whole(token).ToObject<int>();
+            if (targetType == typeof(long)) return Whole(token).ToObject<long>();
             if (targetType == typeof(float)) return ToFiniteFloat(token);
             if (targetType == typeof(double)) return ToFiniteDouble(token);
-            if (targetType == typeof(bool)) return token.ToObject<bool>();
+            if (targetType == typeof(bool)) return ToBool(token);
             if (targetType.IsEnum) return Enum.Parse(targetType, token.ToObject<string>(), ignoreCase: true);
-            if (targetType == typeof(Vector2) && TryParseVector(token, 2, out var v2)) return new Vector2(v2[0], v2[1]);
-            if (targetType == typeof(Vector3) && TryParseVector(token, 3, out var v3)) return new Vector3(v3[0], v3[1], v3[2]);
-            if (targetType == typeof(Vector4) && TryParseVector(token, 4, out var v4)) return new Vector4(v4[0], v4[1], v4[2], v4[3]);
+            // Refused here: ToObject below would zero a missing member and drop an extra one.
+            if (targetType == typeof(Vector2))
+                return TryParseVector(token, 2, out var v2) ? new Vector2(v2[0], v2[1])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector2)}.");
+            if (targetType == typeof(Vector3))
+                return TryParseVector(token, 3, out var v3) ? new Vector3(v3[0], v3[1], v3[2])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector3)}.");
+            if (targetType == typeof(Vector4))
+                return TryParseVector(token, 4, out var v4) ? new Vector4(v4[0], v4[1], v4[2], v4[3])
+                    : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector4)}.");
             if (typeof(UnityEngine.Object).IsAssignableFrom(targetType))
             {
                 string id = null;
@@ -675,9 +935,11 @@ namespace KitWright.Editor.Tools.Helpers
                     // Texture2D, so a Sprite-typed field needs the sub-asset search, not a typed load.
                     var subAsset = (token as JObject)?["subAsset"]?.ToObject<string>();
                     UnityEngine.Object loaded;
-                    if (!string.IsNullOrEmpty(subAsset) || targetType == typeof(Sprite))
+                    var main = AssetDatabase.LoadMainAssetAtPath(path);
+                    if (!string.IsNullOrEmpty(subAsset) ||
+                        !typeof(Component).IsAssignableFrom(targetType) && main != null && !targetType.IsInstanceOfType(main))
                     {
-                        if (!TryPickSubAsset(path, subAsset, a => targetType.IsInstanceOfType(a), targetType == typeof(Sprite), out loaded, out var pickError))
+                        if (!TryPickSubAsset(path, subAsset, a => targetType.IsInstanceOfType(a), true, out loaded, out var pickError))
                             throw new ArgumentException(pickError);
                     }
                     else
@@ -685,15 +947,23 @@ namespace KitWright.Editor.Tools.Helpers
                         loaded = AssetDatabase.LoadAssetAtPath(path, targetType)
                             ?? AssetDatabase.LoadAllAssetsAtPath(path).FirstOrDefault(a => a != null && targetType.IsInstanceOfType(a));
                     }
-                    return loaded ?? throw new ArgumentException($"No {targetType.Name} at '{path}'.");
+                    return loaded ?? throw new ArgumentException($"No {targetType.Name} at '{path}'. A string is read as an asset path; " +
+                        "for a scene object pass {\"fileID\": instanceId}.");
                 }
             }
-            var converted = token.ToObject(targetType);
-            if ((converted is Color c && !IsFinite(c.r, c.g, c.b, c.a)) ||
-                (converted is Quaternion q && !IsFinite(q.x, q.y, q.z, q.w)) ||
-                (converted is Rect r && !IsFinite(r.x, r.y, r.width, r.height)))
-                throw NonFinite(token);
-            return converted;
+            if ((targetType == typeof(Color) || targetType == typeof(Color32)) && ColorText(token) is string colorText)
+            {
+                if (!ValueConverter.TryParseColor(colorText, default, out var color, out var colorError))
+                    throw new ArgumentException(colorError);
+                return targetType == typeof(Color32) ? (object)(Color32)color : color;
+            }
+            if (token is JObject members)
+            {
+                if (targetType == typeof(Color)) return ToColor(members);
+                if (targetType == typeof(Quaternion)) return ToQuaternion(members);
+                if (targetType == typeof(Rect)) return ToRect(members);
+            }
+            return token.To(targetType);
         }
     }
 }

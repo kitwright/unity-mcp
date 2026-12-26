@@ -90,7 +90,8 @@ namespace KitWright.Editor.Tools
 
         public static void ScanAssemblies()
         {
-            ScanAssemblies(AppDomain.CurrentDomain.GetAssemblies().Where(a => !IsTestAssembly(a)));
+            // This runs on every domain reload, and opening each type of every assembly was most of its cost.
+            ScanAssemblies(AppDomain.CurrentDomain.GetAssemblies().Where(a => CanDeclareTools(a) && !IsTestAssembly(a)));
         }
 
         // A [ToolProvider] inside a test assembly is a fixture, not a product tool, and scanning it
@@ -273,7 +274,8 @@ namespace KitWright.Editor.Tools
         public static bool IsReplaySafe(string snakeCaseName)
         {
             var method = string.IsNullOrEmpty(snakeCaseName) ? null : GetMethod(snakeCaseName);
-            return method != null && method.GetCustomAttribute<ReplaySafeToolAttribute>() != null;
+            return method != null && (method.GetCustomAttribute<ReplaySafeToolAttribute>() != null ||
+                                      IsReadOnly(method) && IsPackageAssembly(method.DeclaringType?.Assembly));
         }
 
         /// <summary>Default per-request budget, matching the plain HTTP transport's historical cap.</summary>

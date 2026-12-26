@@ -19,8 +19,9 @@ namespace KitWright.Editor.Tools.Builtins
         internal const BindingFlags DeclaredMembers =
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
+        // FlattenHierarchy, or a base class's statics (GameObject.Instantiate) are never returned.
         internal const BindingFlags InheritedMembers =
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy;
 
         private const int MaxCandidates = 10;
         private const int MaxSearchResults = 25;
@@ -29,23 +30,19 @@ namespace KitWright.Editor.Tools.Builtins
         internal static readonly string[] SearchScopes = { "unity", "packages", "project", "all" };
 
         private static Dictionary<string, List<Type>> s_byShortName;
-        private static Dictionary<string, Type> s_byFullName;
+        private static List<Type> s_publicTypes;
         private static List<MethodInfo> s_extensionMethods;
         private static Dictionary<string, string> s_assemblyOrigin;
         private static readonly object s_lock = new object();
 
-        [Description("Inspect the live C# API by reflection — verify a type and its members exist before writing an execute_code snippet. " +
-                     "Without 'member': declared members of the type, names only (methods, properties, fields, events, applicable extension methods, obsolete members; enum values for enums). " +
-                     "With 'member': full signatures including parameter names, falling back to inherited members and then to extension methods. " +
-                     "With 'search': type-name lookup across loaded assemblies, ranked exact > prefix > contains, narrowed by 'scope'. " +
-                     "Unresolved names return candidate suggestions, so a typo costs one call instead of a failed compile.")]
+        [Description("Check a type and its members in the loaded assemblies before writing execute_code.")]
         [ReadOnlyTool]
         public static object ReflectApi(
-            [ToolParam("Type name, short ('Rigidbody', 'Mathf') or fully qualified ('UnityEngine.Rigidbody'). Omit when using 'search'.", Required = false)] string name = null,
-            [ToolParam("Member name to get full signatures for. Omit to list member names.", Required = false)] string member = null,
-            [ToolParam("Look types up by substring instead of resolving one name. Ranked exact > prefix > contains.", Required = false)] string search = null,
-            [ToolParam("Scope for 'search': unity (default), packages, project, all.", Required = false)] string scope = null,
-            [ToolParam("Also report non-public members. Off by default.", Required = false)] bool includeNonPublic = false)
+            [ToolParam("Type name, short or full. Omit with search.", Required = false)] string name = null,
+            [ToolParam("Member name: full signatures (inherited and extension methods too). Omit to list member names.", Required = false)] string member = null,
+            [ToolParam("Find types by substring instead.", Required = false)] string search = null,
+            [ToolParam("For search: unity (default), packages, project, all.", Required = false)] string scope = null,
+            [ToolParam("Default false.", Required = false)] bool includeNonPublic = false)
         {
             if (!string.IsNullOrWhiteSpace(search))
                 return SearchTypes(search.Trim(), scope);
@@ -279,8 +276,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static MethodInfo[] ExtensionMethodsFor(Type type)
         {
-            EnsureIndex();
-            return s_extensionMethods.Where(m => ExtendsType(m, type)).ToArray();
+            return ExtensionMethods().Where(m => ExtendsType(m, type)).ToArray();
         }
 
         private static bool ExtendsType(MethodInfo method, Type target)
@@ -326,7 +322,7 @@ namespace KitWright.Editor.Tools.Builtins
         /// Resolve a type name across every loaded assembly. Returns null with <paramref name="ambiguous"/>
         /// set when a short name hits more than one type, so callers never silently pick the wrong one.
         /// </summary>
-        internal static Type Resolve(string name, out string[] matches, out bool ambiguous)
+        internal static Type Resolve(string name, out string[] matches, out bool ambiguous, bool suggest = true)
         {
             matches = Array.Empty<string>();
             ambiguous = false;
@@ -335,9 +331,14 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
 
             var query = name.Trim();
+            if (CSharpAliases.TryGetValue(query, out var aliased))
+                return aliased;
+            if (query.EndsWith(">", StringComparison.Ordinal) && query.IndexOf('<') > 0)
+                return ResolveGeneric(query, out matches, out ambiguous);
             EnsureIndex();
 
-            if (s_byFullName.TryGetValue(query, out var exact))
+            var exact = ByFullName(query);
+            if (exact != null)
                 return exact;
 
             var sameName = ExactCase(query) ?? IgnoringCase(query);
@@ -366,8 +367,55 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
             }
 
-            matches = SimilarTypes(query);
+            // A scan of every loaded type: wait_for asks again on each poll and drops the list.
+            if (suggest) matches = SimilarTypes(query);
             return null;
+        }
+
+        private static readonly Dictionary<string, Type> CSharpAliases = new Dictionary<string, Type>(StringComparer.Ordinal)
+        {
+            { "bool", typeof(bool) }, { "byte", typeof(byte) }, { "sbyte", typeof(sbyte) }, { "char", typeof(char) },
+            { "short", typeof(short) }, { "ushort", typeof(ushort) }, { "int", typeof(int) }, { "uint", typeof(uint) },
+            { "long", typeof(long) }, { "ulong", typeof(ulong) }, { "float", typeof(float) }, { "double", typeof(double) },
+            { "decimal", typeof(decimal) }, { "string", typeof(string) }, { "object", typeof(object) }
+        };
+
+        // "List<int>" as C# spells it; "Dictionary<,>" is the open definition.
+        private static Type ResolveGeneric(string query, out string[] matches, out bool ambiguous)
+        {
+            var open = query.IndexOf('<');
+            var arguments = new List<string>();
+            var depth = 0;
+            var start = open + 1;
+            for (var i = start; i < query.Length; i++)
+            {
+                var c = query[i];
+                if (c == '<' || c == '[') depth++;
+                else if ((c == '>' || c == ']') && i < query.Length - 1) depth--;
+                else if ((c == ',' && depth == 0) || i == query.Length - 1)
+                {
+                    arguments.Add(query.Substring(start, i - start).Trim());
+                    start = i + 1;
+                }
+            }
+
+            var definition = Resolve(query.Substring(0, open).Trim() + "`" + arguments.Count, out matches, out ambiguous);
+            if (definition == null || arguments.All(a => a.Length == 0))
+                return definition;
+
+            var types = new Type[arguments.Count];
+            for (var i = 0; i < types.Length; i++)
+            {
+                types[i] = Resolve(arguments[i], out var argumentMatches, out var argumentAmbiguous);
+                if (types[i] != null) continue;
+                matches = argumentMatches;
+                ambiguous = argumentAmbiguous;
+                return null;
+            }
+
+            matches = Array.Empty<string>();
+            try { return definition.MakeGenericType(types); }
+            catch (ArgumentException) { return null; }
         }
 
         private static bool IsUnityType(Type type) =>
@@ -404,8 +452,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return;
 
                 var byShortName = new Dictionary<string, List<Type>>(StringComparer.Ordinal);
-                var byFullName = new Dictionary<string, Type>(StringComparer.Ordinal);
-                var extensions = new List<MethodInfo>();
+                var publicTypes = new List<Type>();
 
                 foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
                 {
@@ -422,35 +469,44 @@ namespace KitWright.Editor.Tools.Builtins
                             byShortName[type.Name] = list;
                         }
                         list.Add(type);
-
-                        if (type.FullName != null && !byFullName.ContainsKey(type.FullName))
-                        {
-                            byFullName[type.FullName] = type;
-
-                            // Reflection spells a nested type UnityEngine.Camera+GateFitMode; C# source
-                            // spells it UnityEngine.Camera.GateFitMode, and an agent usually drops the
-                            // namespace entirely. Index both so either spelling resolves.
-                            if (type.IsNested)
-                            {
-                                Alias(byFullName, type.FullName.Replace('+', '.'), type);
-                                Alias(byFullName, $"{type.DeclaringType?.Name}.{type.Name}", type);
-                            }
-                        }
-
-                        CollectExtensionMethods(type, extensions);
+                        publicTypes.Add(type);
                     }
                 }
 
-                s_extensionMethods = extensions;
-                s_byFullName = byFullName;
+                s_publicTypes = publicTypes;
                 s_byShortName = byShortName;
             }
         }
 
-        private static void Alias(Dictionary<string, Type> byFullName, string key, Type type)
+        // Looked up among the namesakes of the last segment: building the full name of every loaded type
+        // for an index was a third of the first lookup after each domain reload.
+        private static Type ByFullName(string query)
         {
-            if (!string.IsNullOrEmpty(key) && !byFullName.ContainsKey(key))
-                byFullName[key] = type;
+            if (!s_byShortName.TryGetValue(query.Substring(query.LastIndexOfAny(new[] { '.', '+' }) + 1), out var named))
+                return null;
+
+            // Reflection spells a nested type UnityEngine.Camera+GateFitMode; C# source spells it
+            // UnityEngine.Camera.GateFitMode, and an agent usually drops the namespace entirely.
+            return named.FirstOrDefault(type => type.FullName == query ||
+                type.IsNested && (type.FullName?.Replace('+', '.') == query || $"{type.DeclaringType?.Name}.{type.Name}" == query));
+        }
+
+        // Only member listings and compile hints read these, so a type lookup does not pay for them.
+        private static List<MethodInfo> ExtensionMethods()
+        {
+            EnsureIndex();
+            lock (s_lock)
+            {
+                if (s_extensionMethods == null)
+                {
+                    var extensions = new List<MethodInfo>();
+                    foreach (var type in s_publicTypes)
+                        CollectExtensionMethods(type, extensions);
+                    s_extensionMethods = extensions;
+                }
+
+                return s_extensionMethods;
+            }
         }
 
         private static void CollectExtensionMethods(Type type, List<MethodInfo> into)
@@ -509,6 +565,79 @@ namespace KitWright.Editor.Tools.Builtins
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                 .Take(MaxCandidates)
                 .ToArray();
+        }
+
+        internal static IReadOnlyList<Type> TypesNamed(string shortName)
+        {
+            EnsureIndex();
+            return ExactCase(shortName) ?? (IReadOnlyList<Type>)Array.Empty<Type>();
+        }
+
+        internal static List<string> AssembliesWithNamespace(string ns)
+        {
+            EnsureIndex();
+            return s_publicTypes.Where(t => t.Namespace == ns).Select(t => t.Assembly).Distinct().Select(a => a.GetName().Name).ToList();
+        }
+
+        /// <summary>Namespaces with a public extension method of that name; for any type when the receiver is not known.</summary>
+        internal static IEnumerable<string> NamespacesExtending(Type receiver, string method)
+        {
+            return ExtensionMethods()
+                .Where(m => m.Name == method && (receiver == null || ExtendsType(m, receiver)))
+                .Select(m => m.DeclaringType?.Namespace)
+                .Where(ns => ns != null)
+                .Distinct();
+        }
+
+        private static readonly HashSet<Type> CommonBases = new HashSet<Type>
+        {
+            typeof(object), typeof(ValueType), typeof(UnityEngine.Object), typeof(UnityEngine.Component),
+            typeof(UnityEngine.Behaviour), typeof(UnityEngine.MonoBehaviour), typeof(UnityEngine.ScriptableObject)
+        };
+
+        /// <summary>
+        /// The public members of a type and its own bases, the ones spelled most like <paramref name="member"/> first.
+        /// What every component or object has is left out.
+        /// </summary>
+        internal static List<string> MembersNear(Type type, string member)
+        {
+            // Reflecting over members of an open generic definition segfaults Mono.
+            if (type.ContainsGenericParameters)
+                return new List<string>();
+
+            var names = new HashSet<string>(type.IsEnum ? Enum.GetNames(type) : Array.Empty<string>());
+            var declaring = type.IsInterface ? type.GetInterfaces().Prepend(type) : BasesOf(type);
+            foreach (var m in type.IsEnum ? Enumerable.Empty<MemberInfo>() : declaring.SelectMany(t => t.GetMembers(DeclaredMembers)))
+            {
+                if (!(m is MethodBase method && method.IsSpecialName) && !IsObsolete(m))
+                    names.Add(m is MethodInfo ? m.Name + "()" : m.Name);
+            }
+
+            return names.OrderByDescending(name => SharedRun(name, member)).ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static IEnumerable<Type> BasesOf(Type type)
+        {
+            yield return type;
+            for (var t = type.BaseType; t != null && !CommonBases.Contains(t); t = t.BaseType)
+                yield return t;
+        }
+
+        private static int SharedRun(string a, string b)
+        {
+            var longest = 0;
+            for (var i = 0; i < a.Length; i++)
+            {
+                for (var j = 0; j < b.Length; j++)
+                {
+                    var run = 0;
+                    while (i + run < a.Length && j + run < b.Length && char.ToUpperInvariant(a[i + run]) == char.ToUpperInvariant(b[j + run]))
+                        run++;
+                    longest = Math.Max(longest, run);
+                }
+            }
+
+            return longest < 3 ? 0 : longest;
         }
 
         private static object Header(Type type, object extra)

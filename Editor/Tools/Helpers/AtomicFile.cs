@@ -20,6 +20,9 @@ namespace KitWright.Editor.Tools.Helpers
         private static extern uint GetFinalPathNameByHandleW(IntPtr file, StringBuilder path, uint length, uint flags);
 
         [DllImport("libc")]
+        private static extern int chmod(string path, int mode);
+
+        [DllImport("libc")]
         private static extern IntPtr realpath(string path, byte[] resolved);
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -58,6 +61,24 @@ namespace KitWright.Editor.Tools.Helpers
             });
         }
 
+        // File.ReadAllText turns every byte that is not UTF-8 into U+FFFD, and WriteAllText would then save
+        // those characters over the original text. False means the file must not be rewritten from its text.
+        internal static bool TryReadUtf8(string fullPath, out string content)
+        {
+            var bytes = File.ReadAllBytes(fullPath);
+            var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            try
+            {
+                content = new UTF8Encoding(false, true).GetString(bytes, start, bytes.Length - start);
+                return true;
+            }
+            catch (DecoderFallbackException)
+            {
+                content = null;
+                return false;
+            }
+        }
+
         internal static void WriteAllBytes(string fullPath, byte[] bytes)
         {
             Write(fullPath, stream => stream.Write(bytes, 0, bytes.Length));
@@ -66,6 +87,11 @@ namespace KitWright.Editor.Tools.Helpers
         private static void Write(string fullPath, Action<Stream> fill)
         {
             fullPath = ResolveLink(fullPath);
+
+            // rename(2) asks only for a writable folder, so off Windows the swap would replace a locked file.
+            if (File.Exists(fullPath) && (File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
+                throw new UnauthorizedAccessException(
+                    $"'{fullPath}' is read-only, so nothing was written. Check it out or make it writable, then retry.");
 
             if (HasMultipleHardLinks(fullPath))
             {
@@ -97,6 +123,8 @@ namespace KitWright.Editor.Tools.Helpers
                 // File.Copy, which would put those partial bytes over the file on disk.
                 using (temp)
                     fill(temp);
+
+                CopyUnixMode(fullPath, tempPath);
 
                 try
                 {
@@ -178,8 +206,46 @@ namespace KitWright.Editor.Tools.Helpers
             return LinkCountFromStat(mac ? "/usr/bin/stat" : "stat", (mac ? "-f %l" : "-c %h") + " -- \"" + path + "\"");
         }
 
+        // For a file that holds a secret. Windows keeps the access list of the folder.
+        internal static void RestrictToOwner(string path)
+        {
+            if (Path.DirectorySeparatorChar == '\\')
+                return;
+
+            try
+            {
+                chmod(path, Convert.ToInt32("600", 8));
+            }
+            catch (Exception)
+            {
+                // A mode that cannot be set must not fail the write.
+            }
+        }
+
+        // The swap leaves the temp's mode (the umask's) on the file, so a 0600 file would turn 0644.
+        private static void CopyUnixMode(string from, string to)
+        {
+            if (Path.DirectorySeparatorChar == '\\' || !File.Exists(from) || from.IndexOfAny(new[] { '"', '\\' }) >= 0)
+                return;
+
+            try
+            {
+                var mac = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+                var mode = RunStat(mac ? "/usr/bin/stat" : "stat", (mac ? "-f %Lp" : "-c %a") + " -- \"" + from + "\"");
+                if (mode != null && Regex.IsMatch(mode, "^[0-7]{1,4}\\s*$"))
+                    chmod(to, Convert.ToInt32(mode.Trim(), 8));
+            }
+            catch (Exception)
+            {
+                // A mode that cannot be read or set must not fail the write.
+            }
+        }
+
         // Runs a stat tool and reads the link count it prints; 1 when it fails, prints nothing or hangs.
-        internal static int LinkCountFromStat(string executable, string arguments)
+        internal static int LinkCountFromStat(string executable, string arguments) =>
+            ParseLinkCount(RunStat(executable, arguments));
+
+        private static string RunStat(string executable, string arguments)
         {
             var start = new ProcessStartInfo(executable, arguments)
             {
@@ -191,10 +257,10 @@ namespace KitWright.Editor.Tools.Helpers
             using (var stat = Process.Start(start))
             {
                 if (stat.WaitForExit(2000))
-                    return ParseLinkCount(stat.StandardOutput.ReadToEnd());
+                    return stat.StandardOutput.ReadToEnd();
 
                 stat.Kill();
-                return 1;
+                return null;
             }
         }
 

@@ -41,6 +41,38 @@ namespace KitWright.Editor.Tests
                    hint is bool value && value;
         }
 
+        private enum Shade { Light, Dark }
+
+        private static void ShapesProbe(string[] names, List<int> counts, Shade[] shades, Shade? shade = null) { }
+
+        // Some clients refuse the whole list over one array without `items`, and an optional enum
+        // without its values left the agent to guess them.
+        [Test]
+        public void ArraysNameTheirElementsAndNullableEnumsTheirValues()
+        {
+            var method = typeof(MCPToolExporterTests).GetMethod(nameof(ShapesProbe),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var properties = ToolSchemaBuilder.BuildFromMethod("shapes_probe", method).parameters.properties;
+
+            Assert.AreEqual("string", properties["names"].items.type);
+            Assert.AreEqual("integer", properties["counts"].items.type);
+            CollectionAssert.AreEqual(new[] { "Light", "Dark" }, properties["shades"].items.@enum);
+            CollectionAssert.AreEqual(new[] { "Light", "Dark" }, properties["shade"].@enum);
+
+            var name = "kw_array_probe_" + System.Guid.NewGuid().ToString("N");
+            var definition = new KitWright.Editor.Api.Models.ToolDefinition { name = name, description = "Probe." };
+            definition.parameters = new KitWright.Editor.Api.Models.ToolParametersDef();
+            definition.parameters.properties["names"] = new KitWright.Editor.Api.Models.ToolPropertyDef { type = "array" };
+            ToolRegistry.Register(name, definition, _ => string.Empty);
+            try
+            {
+                var schema = (Dictionary<string, object>)Tool(name)["inputSchema"];
+                var exported = (Dictionary<string, object>)((Dictionary<string, object>)schema["properties"])["names"];
+                Assert.AreEqual("string", ((Dictionary<string, object>)exported["items"])["type"]);
+            }
+            finally { ToolRegistry.Unregister(name); }
+        }
+
         [Test]
         public void CompactDescriptionsDoNotStopAtAnAbbreviation()
         {
@@ -72,6 +104,35 @@ namespace KitWright.Editor.Tests
         {
             Assert.IsFalse(HasReadOnlyHint(Tool("execute_code")));
             Assert.IsFalse(HasReadOnlyHint(Tool("set_component_properties")));
+        }
+
+        private static bool Flag(Dictionary<string, object> tool, string group, string key) =>
+            tool != null && tool.TryGetValue(group, out var raw) &&
+            raw is Dictionary<string, object> values && values.TryGetValue(key, out var flag) && true.Equals(flag);
+
+        // A client repeats an idempotent call after a dropped connection, so a tool that acts twice
+        // when run twice must never say it is one.
+        [Test]
+        public void OnlyRepeatSafeToolsCarryIdempotentHint()
+        {
+            Assert.IsTrue(Flag(Tool("set_transform"), "annotations", "idempotentHint"));
+            Assert.IsTrue(Flag(Tool("request_recompile"), "annotations", "idempotentHint"));
+
+            foreach (var name in new[] { "execute_code", "create_game_object", "delete_game_object", "add_component", "batch_execute" })
+                Assert.IsFalse(Flag(Tool(name), "annotations", "idempotentHint"), name);
+        }
+
+        [Test]
+        public void OnlyTheTwoMostCalledToolsAskToBeLoadedUpFront()
+        {
+            var loaded = ExportCoreTools().Where(t => Flag(t, "_meta", "anthropic/alwaysLoad")).ToList();
+
+            CollectionAssert.AreEquivalent(new[] { "execute_code", "get_editor_state" },
+                loaded.Select(t => (string)t["name"]).ToArray());
+
+            // A client cuts a description it loads up front at 4096 characters.
+            foreach (var tool in loaded)
+                Assert.LessOrEqual(((string)tool["description"]).Length, 4096, (string)tool["name"]);
         }
 
         // Conformant clients run readOnlyHint tools unattended, so a wrong [ReadOnlyTool] makes a
@@ -180,13 +241,6 @@ namespace KitWright.Editor.Tests
             "reflect_api",
             "search_files",
             "show_dialog",
-            "simulate_gamepad",
-            "simulate_key_combo",
-            "simulate_key_press",
-            "simulate_mouse_click",
-            "simulate_mouse_drag",
-            "simulate_touch",
-            "simulate_touch_drag",
             "validate_script"
         };
 
@@ -205,6 +259,20 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEquivalent(expected, actual,
                 "Read-only set drifted; conformant clients run readOnlyHint tools without asking, " +
                 "so update ExpectedReadOnlyTools deliberately.");
+        }
+
+        // Every client pays for this list in every session, so growing past the budget is a
+        // deliberate edit of the number. Project and add-on tools are not counted.
+        [Test]
+        public void TheBuiltInCoreListStaysInsideItsTokenBudget()
+        {
+            var sizes = ExportCoreTools()
+                .Where(t => !ToolRegistry.IsCustomTool((string)t["name"]))
+                .Select(t => JsonCodec.Serialize(new[] { t["name"], t["description"], t["inputSchema"] }).Length)
+                .ToList();
+
+            Assert.LessOrEqual(sizes.Sum(), 60000,
+                $"{sizes.Count} tools are {sizes.Sum()} characters, about {sizes.Sum() / 4} tokens.");
         }
 
         [Test]
@@ -308,6 +376,31 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void MinimalLeavesTheAddOnOut()
+        {
+            Assert.IsFalse(MCPToolExportPolicy.IsBypassingProfile("KitWright.Editor.Pro", MCPToolExportProfile.Minimal));
+            Assert.IsTrue(MCPToolExportPolicy.IsBypassingProfile("KitWright.Editor.Pro", MCPToolExportProfile.Core));
+            Assert.IsTrue(MCPToolExportPolicy.IsBypassingProfile("Assembly-CSharp-Editor", MCPToolExportProfile.Minimal));
+        }
+
+        [Test]
+        public void MinimalListsNoneOfTheInstalledAddOnsTools()
+        {
+            var addOn = ToolRegistry.MethodCache
+                .Where(kv => kv.Value.DeclaringType.Assembly.GetName().Name == "KitWright.Editor.Pro")
+                .Select(kv => kv.Key)
+                .ToList();
+            if (addOn.Count == 0)
+                Assert.Ignore("The add-on is not installed.");
+
+            CollectionAssert.IsEmpty(MCPToolExportPolicy.DefaultToolsFor(MCPToolExportProfile.Minimal, addOn).ToList());
+            foreach (var name in addOn)
+                Assert.IsFalse(
+                    MCPToolExportPolicy.IsToolAllowed(name, MCPToolExportProfile.Minimal, profileConfigured: false, profileTools: null),
+                    name);
+        }
+
+        [Test]
         public void ExplicitProfileConfigurationStillWinsOverCustomTool()
         {
             try
@@ -341,6 +434,18 @@ namespace KitWright.Editor.Tests
             }
         }
 
+#if KITWRIGHT_INPUTSYSTEM
+        [Test]
+        public void SimulateKeyPress_SendsTextEntryToAToolTheDefaultProfileHas()
+        {
+            var description = (string)Tool("simulate_key_press")["description"];
+
+            StringAssert.Contains("execute_code", description);
+            Assert.IsNotNull(Tool("execute_code"));
+            StringAssert.DoesNotContain("simulate_editor_window_key", description);
+        }
+#endif
+
         // The default profile has to be able to build and persist, not only inspect: with only
         // find_game_objects out of the fourteen GameObject tools and no save_scene, an agent on the
         // default could read a scene and set properties on what already existed, but had to route
@@ -362,6 +467,30 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(MCPToolExportPolicy.IsToolAllowed(
                     name, MCPToolExportProfile.Core, profileConfigured: false, profileTools: null),
                     $"'{name}' left the core profile, so the default can no longer build a scene without execute_code.");
+            }
+        }
+
+        // A tool the profile hides is absent from tools/list, so an agent with only one half of a pair
+        // does the other half in execute_code, and cannot follow a hint that names the missing tool.
+        [Test]
+        public void CoreProfileHasBothHalvesOfTheBasicPairs()
+        {
+            foreach (var name in new[]
+                     {
+                         "open_scene",
+                         "open_prefab_stage",
+                         "save_prefab_stage",
+                         "close_prefab_stage",
+                         "instantiate_prefab",
+                         "create_canvas",
+                         "get_asset_import_settings",
+                         "set_scriptable_object_properties",
+                         "cancel_test_run"
+                     })
+            {
+                Assert.IsTrue(MCPToolExportPolicy.IsToolAllowed(
+                    name, MCPToolExportProfile.Core, profileConfigured: false, profileTools: null),
+                    $"'{name}' is missing from the core profile while its counterpart is in it.");
             }
         }
 

@@ -13,15 +13,11 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("MCP")]
     internal static class ToolExposureFunctions
     {
-        [Description("Switch the MCP tool profile exposed to clients: 'minimal', 'core', 'extended' or 'full'. " +
-                     "Use this to reach a tool the current profile hides (terrain, profiler, addressables, build, …) " +
-                     "instead of asking the user to change it in the Unity window. Connected clients are told to refresh " +
-                     "through notifications/tools/list_changed, so neither the editor nor the MCP server restarts. " +
-                     "The choice persists in UserSettings for later sessions. A profile keeps the tool list short; it is not " +
-                     "an access control (any client can switch it and execute_code is in every profile), so restrict a tool " +
-                     "through the client's tool-approval prompt.")]
+        [Description("Change the listed tool set to reach a hidden tool. It persists across sessions, so switch back to the " +
+                     "result's 'previous'. Not an access control.")]
         public static object SetToolProfile(
-            [ToolParam("Profile to expose: minimal, core, extended or full")] string profile)
+            [ToolParam("minimal, core (default), extended (most tools) or full (also terrain, profiler, addressables, asmdef, " +
+                       "navmesh, lighting, timeline). extended and full exceed some clients' 100-tool cap (Antigravity, Windsurf).")] string profile)
         {
             if (string.IsNullOrWhiteSpace(profile))
                 return Response.Error("EMPTY_PROFILE", new { valid = MCPToolExportPolicy.AllProfiles });

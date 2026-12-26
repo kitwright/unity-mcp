@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -48,6 +49,82 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(TestRunnerFunctions.AssessStuckState(Now.AddSeconds(60), null, Now));
         }
 
+        private static string Code(object refused) => (string)Newtonsoft.Json.Linq.JObject.Parse(
+            refused as string ?? Newtonsoft.Json.JsonConvert.SerializeObject(refused))["code"];
+
+        [Test]
+        public void RunTestsIsRefusedWhileTheAssembliesAreNotTheFilesOnDisk()
+        {
+            var stale = new ScriptChangeState();
+            stale.AddOutOfDateSource("Assets/Health.cs");
+
+            Assert.AreEqual("COMPILATION_FAILED", Code(TestRunnerFunctions.CompileRefusal(false, true, null)));
+            Assert.AreEqual("SCRIPT_CHANGES_NOT_COMPILED", Code(TestRunnerFunctions.CompileRefusal(false, false, stale)));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, false, new ScriptChangeState()));
+            Assert.IsNull(TestRunnerFunctions.CompileRefusal(false, false, null), "a patch engine owns the newer files");
+        }
+
+        [Test]
+        public void RunTestsIsRefusedWhileUnityCompiles_WhateverTheLastCompileSaid()
+        {
+            foreach (var lastFailed in new[] { false, true })
+                Assert.AreEqual("COMPILATION_IN_PROGRESS",
+                    Code(TestRunnerFunctions.CompileRefusal(true, lastFailed, new ScriptChangeState())),
+                    "the reload after the compile ends the run, and Unity's flag still describes the compile before");
+        }
+
+        [Test]
+        public void ARunThatDiesInTheRunnerStopsBeingRunning()
+        {
+            var callbacks = typeof(TestRunnerJobTracker).GetNestedType("Callbacks", System.Reflection.BindingFlags.NonPublic);
+            Assert.IsTrue(typeof(UnityEditor.TestTools.TestRunner.Api.IErrorCallbacks).IsAssignableFrom(callbacks),
+                "only IErrorCallbacks hears about a run that failed");
+
+            var job = Job("running", hasFilters: false, totalTests: 0);
+            TestRunnerFunctions.MarkFailed(job, "boom");
+
+            Assert.AreEqual("failed", (string)job["status"]);
+            Assert.AreEqual("boom", (string)job["error"]);
+        }
+
+        [Test]
+        public void ACommaInsideATestsArgumentsDoesNotSplitItsName()
+        {
+            CollectionAssert.AreEqual(new[] { "A.Add(1,2)", "B.Parse(\"x),y\")", "C<int,string>.Run", "D.Plain" },
+                TestRunnerFunctions.SplitList("A.Add(1,2), B.Parse(\"x),y\"),C<int,string>.Run, D.Plain,"));
+            CollectionAssert.AreEqual(new[] { "don't", "other" }, TestRunnerFunctions.SplitList("don't, other"));
+            CollectionAssert.AreEqual(new[] { "A.Add(1,2)", "B" },
+                TestRunnerFunctions.SplitList("[\"A.Add(1,2)\", \"B\"]"));
+        }
+
+        [Test]
+        public void ALongFilterIsEchoedByItsHead()
+        {
+            Assert.AreEqual("[\"a\",\"b\",\"c\"]",
+                TestRunnerFunctions.FilterEcho(new[] { "a", "b", "c" }).ToString(Newtonsoft.Json.Formatting.None));
+            Assert.AreEqual("[\"a\",\"b\",\"c\",\"... (+2 more)\"]",
+                TestRunnerFunctions.FilterEcho(new[] { "a", "b", "c", "d", "e" }).ToString(Newtonsoft.Json.Formatting.None));
+            Assert.AreEqual("null", TestRunnerFunctions.FilterEcho(null).ToString(Newtonsoft.Json.Formatting.None));
+        }
+
+        [Test]
+        public void AScriptThatIsNotPendingIsNotCountedAsUnknown()
+        {
+            var path = System.IO.Path.GetTempFileName();
+            try
+            {
+                var none = new ScriptCompilationArtifact[0];
+                Assert.AreEqual(1, EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    none, new[] { path }, TimeSpan.Zero, null, _ => true).UnknownProjectScriptCount);
+                Assert.AreEqual(0, EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    none, new[] { path }, TimeSpan.Zero, null, _ => false).UnknownProjectScriptCount);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+
         private static Newtonsoft.Json.Linq.JObject Job(string status, bool hasFilters, int totalTests) =>
             new Newtonsoft.Json.Linq.JObject
             {
@@ -66,8 +143,55 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: true, totalTests: 1)));
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("running", hasFilters: true, totalTests: 0)),
                 "A filtered run reports no total until it finishes.");
-            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 0)),
-                "An unfiltered run of a project with no tests is not the caller's mistake.");
+        }
+
+        [Test]
+        public void AnUnfilteredRunThatExecutedNothingIsNotAPassEither()
+        {
+            Assert.IsTrue(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 0)));
+            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: false, totalTests: 1)));
+            Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("running", hasFilters: false, totalTests: 0)));
+        }
+
+        [Test]
+        public void AFixtureThatFailedOnItsOwnIsListed()
+        {
+            var none = new Newtonsoft.Json.Linq.JArray();
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : boom", none));
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure(
+                "One or more child tests had errors\nTearDown : System.Exception : boom", none));
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure("One or more child tests had errors", none));
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure(null, none));
+
+            var setUp = new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject
+            {
+                ["message"] = "OneTimeSetUp: System.Exception : boom"
+            });
+            Assert.IsFalse(TestRunnerFunctions.IsSuiteOwnFailure("System.Exception : boom", setUp), "its tests say it");
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("TearDown : System.Exception : other", setUp));
+            Assert.IsTrue(TestRunnerFunctions.IsSuiteOwnFailure("System.Exception : boom", setUp, setUp.Count),
+                "another fixture with the same message is still its own failure");
+        }
+
+        // This test runs inside a run, so the runner has to say so wherever it can be asked.
+        [Test]
+        public void TheRunnerIsSeenAsActiveDuringARun()
+        {
+            var canAsk = typeof(UnityEditor.TestTools.TestRunner.Api.TestRunnerApi).GetMethod("IsRunActive",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) != null;
+
+            Assert.AreEqual(canAsk, TestRunnerFunctions.IsRunnerActive());
+        }
+
+        [Test]
+        public void APlayModeRunIsNotOverUntilPlayModeIsLeft()
+        {
+            var job = Job("finished", hasFilters: false, totalTests: 1);
+            Assert.IsFalse(TestRunnerFunctions.IsLeavingPlayMode(job, true), "an EditMode job, or one already left");
+
+            job["leavingPlayMode"] = true;
+            Assert.IsTrue(TestRunnerFunctions.IsLeavingPlayMode(job, true));
+            Assert.IsFalse(TestRunnerFunctions.IsLeavingPlayMode(job, false));
         }
 
         // get_test_job answered "running" at once, so agents polled it about twice per run. It waits

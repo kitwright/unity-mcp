@@ -4,10 +4,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using KitWright.Editor.MCP.Server;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -170,6 +173,47 @@ namespace KitWright.Editor.Tests
 
             Assert.IsFalse(ClientConfigPanel.ConfigHasOurEntry(null));
             Assert.IsFalse(ClientConfigPanel.ConfigHasOurEntry(string.Empty));
+        }
+
+        [Test]
+        public void ConfigStatus_IgnoresTheNameAndUrlsOutsideTheServersKey()
+        {
+            const string live = "http://127.0.0.1:8975/p/d156b7e9/";
+            const string elsewhere =
+                "\"projects\":{\"x\":{\"enabledMcpjsonServers\":[\"kitwright\"],\"mcpServers\":{\"kitwright\":" +
+                "{\"url\":\"" + live + "\"}}}}";
+
+            var none = "{\"mcpServers\":{}," + elsewhere + "}";
+            Assert.IsFalse(ClientConfigPanel.ConfigHasOurEntry(none));
+            Assert.IsNull(ClientConfigPanel.DescribeConfigProblem(none, live, "mcpServers"));
+
+            var stale = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:1/p/d156b7e9/\"}}," + elsewhere + "}";
+            Assert.IsNotNull(ClientConfigPanel.DescribeConfigProblem(stale, live, "mcpServers"),
+                "a live URL under another key does not fix our entry");
+
+            Assert.IsTrue(ClientConfigPanel.ConfigHasOurEntry("{\"servers\":{\"kitwright\":{}}}", "servers"));
+        }
+
+        [Test]
+        public void RewriteJson_WarnsAboutAForeignEntryOncePerSession()
+        {
+            InTempDir(dir =>
+            {
+                var path = Path.Combine(dir, "global.json");
+                const string foreign = "http://127.0.0.1:8766/p/deadbeef/";
+                File.WriteAllText(path, "{\"mcpServers\":{\"kitwright\":{\"url\":\"" + foreign + "\"}}}");
+                try
+                {
+                    LogAssert.Expect(LogType.Warning, new Regex("pinned to a different project"));
+                    for (var sweep = 0; sweep < 2; sweep++)
+                        MCPClientConfigAutoRewrite.RewriteJson(path, "mcpServers", "kitwright", "http://127.0.0.1:8765/", true);
+                    LogAssert.NoUnexpectedReceived();
+                }
+                finally
+                {
+                    SessionState.EraseBool("KitWright.MCP.ConfigWarned." + path + "|" + foreign);
+                }
+            });
         }
 
         [Test]
@@ -374,19 +418,6 @@ namespace KitWright.Editor.Tests
 
             const string sibling = "[mcp_servers.kitwright-extra]\nurl = \"y\"\n";
             Assert.AreEqual(sibling, ClientConfigPanel.RemoveTomlSection(sibling, "kitwright"));
-        }
-
-        [Test]
-        public void EnsureCodexRmcpFeature_IgnoresAFeaturesHeaderInAComment()
-        {
-            var appended = ClientConfigPanel.EnsureCodexRmcpFeature(
-                "# [features]\n[mcp_servers.kitwright]\nurl = \"x\"\n");
-            StringAssert.EndsWith("[features]\nrmcp_client = true\n", appended);
-            Assert.Less(appended.IndexOf("[mcp_servers.kitwright]"), appended.IndexOf("rmcp_client"),
-                "the key belongs under a real [features] table, not at the root");
-
-            Assert.AreEqual("[features]\nrmcp_client = true\nfoo = 1\n",
-                ClientConfigPanel.EnsureCodexRmcpFeature("[features]\nfoo = 1\n"));
         }
 
         [Test]
@@ -602,7 +633,7 @@ namespace KitWright.Editor.Tests
                 var fresh = Path.Combine(dir, "fresh.toml");
                 ClientConfigPanel.ConfigureTomlFile(fresh, "http://127.0.0.1:8975/");
                 StringAssert.Contains("[mcp_servers.kitwright]\nurl = \"http://127.0.0.1:8975/\"", File.ReadAllText(fresh));
-                StringAssert.Contains("rmcp_client = true", File.ReadAllText(fresh));
+                StringAssert.DoesNotContain("rmcp_client", File.ReadAllText(fresh));
             });
         }
 
@@ -703,6 +734,29 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void MergeTomlConfig_DropsTheSubTablesOfATableItDrops()
+        {
+            const string url = "http://127.0.0.1:8975/";
+            foreach (var stale in ClientConfigPanel.StaleServerEntryNames())
+            {
+                var merged = ClientConfigPanel.MergeTomlConfig(
+                    "[mcp_servers." + stale + "]\nurl = \"x\"\n[mcp_servers." + stale + ".tools.y]\na = 1\n" +
+                    "[other]\nb = 1\n[mcp_servers." + stale + ".env]\nK = \"v\"\n", url, "config.toml");
+
+                StringAssert.DoesNotContain("[mcp_servers." + stale + ".", merged);
+                StringAssert.Contains("[other]\nb = 1", merged);
+            }
+
+            var stdio = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright]\ncommand = \"npx\"\n[mcp_servers.kitwright.env]\nK = \"v\"\n", url, "config.toml");
+            StringAssert.DoesNotContain("env", stdio);
+
+            var lone = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright.tools.y]\na = 1\n", url, "config.toml");
+            StringAssert.Contains("[mcp_servers.kitwright.tools.y]", lone);
+        }
+
+        [Test]
         public void ConfigStatus_RecognisesEverySpellingOfTheTomlTable()
         {
             Assert.IsTrue(ClientConfigPanel.ConfigHasOurEntry("[mcp_servers.'kitwright']\nurl = \"x\"\n"));
@@ -773,6 +827,189 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(servers[stale], "the stale entry is replaced, not duplicated");
             Assert.AreEqual("a", (string)servers["kitwright"]["autoApprove"][0]);
             Assert.AreEqual("http://127.0.0.1:8975/", (string)servers["kitwright"]["url"]);
+        }
+
+        private static ClientConfigPanel.MCPConfigTarget Target(string name)
+            => ClientConfigPanel.GetAllTargets().Single(t => t.Name == name);
+
+        [Test]
+        public void QwenCode_IsWrittenAsStreamableHttpNotSse()
+        {
+            var qwen = Target("Qwen Code");
+            Assert.AreEqual("httpUrl", qwen.HttpUrlProperty);
+
+            var merged = ClientConfigPanel.MergeJsonConfig(
+                "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://old/\",\"type\":\"http\"}}}", qwen.EffectiveRootKey,
+                "kitwright", new Dictionary<string, object> { [qwen.HttpUrlProperty] = "http://new/" }, null, "cfg.json");
+
+            var server = JObject.Parse(merged)["mcpServers"]["kitwright"];
+            Assert.IsNull(server["url"]);
+            Assert.AreEqual("http://new/", (string)server["httpUrl"]);
+        }
+
+        [Test]
+        public void KiloCode_IsWrittenToAFileItReads()
+            => StringAssert.EndsWith("/.kilo/kilo.json", Target("Kilo Code").ProjectConfigPath.Replace('\\', '/'));
+
+        [Test]
+        public void ConfigureJsonFile_LeavesACorrectFileByteForByte_AndKeepsItsNewlines()
+        {
+            InTempDir(dir =>
+            {
+                const string url = "http://127.0.0.1:8975/";
+                var path = Path.Combine(dir, "mcp.json");
+                var correct = "{\n    // mine\n    \"mcpServers\": { \"kitwright\": { \"url\": \"" + url +
+                              "\", \"type\": \"http\" } }\n}\n";
+                File.WriteAllText(path, correct);
+
+                ClientConfigPanel.ConfigureJsonFile(path, "mcpServers", "kitwright", HttpEntry(url), null);
+                Assert.AreEqual(correct, File.ReadAllText(path));
+                Assert.IsFalse(File.Exists(path + ".bak"));
+
+                ClientConfigPanel.ConfigureJsonFile(path, "mcpServers", "kitwright", HttpEntry("http://new/"), null);
+                var written = File.ReadAllText(path);
+                StringAssert.Contains("http://new/", written);
+                StringAssert.DoesNotContain("\r", written);
+                StringAssert.EndsWith("}\n", written);
+            });
+        }
+
+        [Test]
+        public void RooAndCline_EachGetTheirOwnSpellingOfStreamableHttp()
+        {
+            Assert.AreEqual("streamable-http", Target("Roo Code").HttpTypeValue);
+            Assert.AreEqual("streamableHttp", Target("Cline").HttpTypeValue);
+        }
+
+        [Test]
+        public void Cline_IsWrittenToItsSharedSettingsFile()
+        {
+            var names = new[] { "CLINE_MCP_SETTINGS_PATH", "CLINE_DATA_DIR", "CLINE_DIR", "HOME" };
+            var saved = names.Select(System.Environment.GetEnvironmentVariable).ToArray();
+            try
+            {
+                foreach (var name in names)
+                    System.Environment.SetEnvironmentVariable(name, null);
+                StringAssert.EndsWith("/.cline/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("HOME", "home");
+                Assert.AreEqual("home/.cline/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_DIR", "base");
+                Assert.AreEqual("base/data/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_DATA_DIR", "data-dir");
+                Assert.AreEqual("data-dir/settings/cline_mcp_settings.json",
+                    Target("Cline").GlobalConfigPath.Replace('\\', '/'));
+
+                System.Environment.SetEnvironmentVariable("CLINE_MCP_SETTINGS_PATH", "own.json");
+                Assert.AreEqual("own.json", Target("Cline").GlobalConfigPath);
+            }
+            finally
+            {
+                for (var i = 0; i < names.Length; i++)
+                    System.Environment.SetEnvironmentVariable(names[i], saved[i]);
+            }
+        }
+
+        [TestCase(RuntimePlatform.OSXEditor)]
+        [TestCase(RuntimePlatform.LinuxEditor)]
+        public void Rider_IsWrittenUnderDotConfigWhereCopilotReadsIt(RuntimePlatform platform)
+            => Assert.AreEqual(
+                Path.Combine("home", ".config", "github-copilot", "intellij", "mcp.json"),
+                ClientConfigPanel.GetRiderConfigPath("home", platform));
+
+        [Test]
+        public void StatusProblem_AsksToRemoveASiblingEntryOnlyWhereItOverridesThisProject()
+        {
+            const string live = "http://127.0.0.1:8975/p/d156b7e9/";
+            const string ours = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8975/p/d156b7e9/\"}}}";
+            const string stale = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8766/p/d156b7e9/\"}}}";
+            const string sibling = "{\"mcpServers\":{\"kitwright\":{\"url\":\"http://127.0.0.1:8766/p/e39cb4bc/\"}}}";
+
+            string Problem(ClientConfigPanel.MCPConfigTarget target, string selected, string other, bool inOtherFile)
+            {
+                var problem = ClientConfigPanel.DescribeStatusProblem(target, selected, other, live, out var inOther);
+                Assert.AreEqual(inOtherFile, inOther, problem);
+                return problem;
+            }
+
+            var cursor = Target("Cursor");
+            Assert.IsNull(Problem(cursor, ours, sibling, false), "the project file wins over the sibling's global one");
+            Assert.IsNull(Problem(cursor, null, sibling, false), "not configured yet: Configure is all it takes");
+            Assert.AreEqual("Global config: Points at another URL - re-run Configure", Problem(cursor, ours, stale, true));
+            Assert.AreEqual("Points at another URL - re-run Configure", Problem(cursor, sibling, null, false),
+                "a project file pinned elsewhere came with a moved or cloned project");
+
+            cursor.UseGlobal = true;
+            Assert.AreEqual("Entry belongs to another project - Configure moves it here",
+                Problem(cursor, sibling, null, false));
+            Assert.AreEqual("Project config: Points at another URL - re-run Configure", Problem(cursor, ours, sibling, true));
+
+            Assert.AreEqual("Global config: Entry belongs to another project - remove it",
+                Problem(Target("Antigravity"), ours, sibling, true),
+                "Antigravity lets the global entry override the project file");
+        }
+
+        [Test]
+        public void TrustNote_IsSaidForACodexProjectFileOnly()
+        {
+            var codex = Target("Codex");
+            codex.UseGlobal = false;
+            StringAssert.Contains("trusted", ClientConfigPanel.TrustNote(codex));
+
+            codex.UseGlobal = true;
+            Assert.IsEmpty(ClientConfigPanel.TrustNote(codex));
+            Assert.IsEmpty(ClientConfigPanel.TrustNote(Target("Cursor")));
+        }
+
+        [Test]
+        public void CodeBuddy_IsWrittenToItsProjectMcpFile()
+            => Assert.AreEqual(
+                Path.Combine(ProjectRoot, ".mcp.json").Replace('\\', '/'),
+                Target("CodeBuddy CLI").ProjectConfigPath.Replace('\\', '/'));
+
+        [Test]
+        public void TokenCarriers_IncludeTheFilesOlderVersionsWrote()
+        {
+            var candidates = MCPClientConfigAutoRewrite.TokenCarrierCandidates()
+                .Select(path => path.Replace('\\', '/'))
+                .ToList();
+
+            foreach (var legacy in new[] { ".codebuddy/settings.json", ".kilocode/mcp.json" })
+            {
+                var path = ProjectRoot.Replace('\\', '/') + "/" + legacy;
+                CollectionAssert.Contains(candidates, path);
+                CollectionAssert.Contains(candidates, path + ".bak");
+            }
+        }
+
+        [Test]
+        public void Configure_RaisesTheClientCallTimeouts_AndKeepsTheUsersOwn()
+        {
+            Assert.AreEqual(1800000, Target("Claude Code").DefaultFields["timeout"]);
+            Assert.AreEqual(1800000, Target("Kilo Code").DefaultFields["timeout"]);
+            Assert.AreEqual(1800, Target("Cline").DefaultFields["timeout"]);
+            Assert.AreEqual(1800000, Target("Rider (Junie)").DefaultFields["timeout"]);
+            Assert.AreEqual(1800000, Target("Kimi Code").DefaultFields["toolTimeoutMs"]);
+            Assert.AreEqual(1800000, Target("Kiro").DefaultFields["requestTimeout"]);
+            Assert.AreEqual(1800, Target("Antigravity").DefaultFields["timeoutSeconds"]);
+            Assert.AreEqual(1800000, Target("Qwen Code").DefaultFields["timeout"]);
+            Assert.AreEqual(1800, Target("Roo Code").DefaultFields["timeout"]);
+
+            const string url = "http://127.0.0.1:8975/";
+            var fresh = ClientConfigPanel.MergeTomlConfig(string.Empty, url, "config.toml");
+            StringAssert.Contains("tool_timeout_sec = 1800\n", fresh);
+            StringAssert.Contains("startup_timeout_sec = 60\n", fresh);
+
+            var kept = ClientConfigPanel.MergeTomlConfig(
+                "[mcp_servers.kitwright]\r\nurl = \"http://127.0.0.1:1/\"\r\ntool_timeout_sec = 90\r\n", url, "config.toml");
+            StringAssert.Contains("tool_timeout_sec = 90\r\n", kept);
+            StringAssert.Contains("/\"\r\nstartup_timeout_sec = 60\r\n", kept);
+            Assert.AreEqual(1, Occurrences(kept, "tool_timeout_sec"));
         }
     }
 }

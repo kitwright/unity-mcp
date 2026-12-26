@@ -79,6 +79,17 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEquivalent(new[] { "name", "note", "count", "label", "bare" }, schema.properties.Keys);
         }
 
+        private static void NonAsciiParameterProbe(int t\u00ean) { }
+
+        [Test]
+        public void AToolWithAParameterNameModelApisRefuseIsNotListed()
+        {
+            var method = typeof(InvokerSchemaFixesTests).GetMethod(nameof(NonAsciiParameterProbe),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+            Assert.IsNull(ToolSchemaBuilder.BuildFromMethod("non_ascii_parameter_probe", method));
+        }
+
         [Test]
         public void AFlagsEnumIsNotConstrainedToOneName()
         {

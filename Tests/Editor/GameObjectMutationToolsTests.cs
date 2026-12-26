@@ -1,7 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using KitWright.Editor.Tools;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -62,6 +66,42 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(copy, "The duplicate should be in the scene under the name asked for.");
             Assert.AreNotSame(subject, copy);
             Assert.IsNotNull(copy.GetComponent<Camera>(), "A duplicate carries the original's components.");
+        }
+
+        [Test]
+        public void RemoveComponentPointsAtAndRemovesAMissingScript()
+        {
+            var component = subject.AddComponent<UnityEngine.EventSystems.EventTrigger>();
+            var serialized = new SerializedObject(component);
+            serialized.FindProperty("m_Script").objectReferenceValue = null;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            var refused = Refused("remove_component", "target", Subject, "component_type", "KwGoneScript");
+            StringAssert.Contains("MissingScript", (string)refused["hint"]);
+
+            Ok("remove_component", "target", Subject, "component_type", "MissingScript");
+            Assert.AreEqual(0, GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(subject));
+        }
+
+        [Test]
+        public void SetActiveSaysWhenAParentStillHidesTheObject()
+        {
+            var parent = new GameObject(Orphan);
+            subject.transform.SetParent(parent.transform);
+            parent.SetActive(false);
+
+            try
+            {
+                var answer = Ok("set_active", "target", KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(subject),
+                    "active", "true", "find_method", "by_id");
+
+                StringAssert.Contains("inactive in the hierarchy", answer.ToString());
+            }
+            finally
+            {
+                // TearDown finds by name, which misses anything under an inactive parent.
+                Object.DestroyImmediate(parent);
+            }
         }
 
         [Test]
@@ -140,6 +180,90 @@ namespace KitWright.Editor.Tests
 
             Refused("remove_component", "target", Subject, "component_type", "Camera");
             Refused("remove_component", "target", Subject, "component_type", "Transform");
+        }
+
+        // Undo.DestroyObjectImmediate only logs when it refuses, and the tool answered "Removed".
+        [Test]
+        public void RemoveComponentSaysWhenUnityKeptTheComponent()
+        {
+            subject.AddComponent<TextMesh>(); // requires a MeshRenderer
+            LogAssert.ignoreFailingMessages = true;
+            try
+            {
+                Assert.AreEqual("REMOVE_COMPONENT_FAILED", Code("remove_component", "target", Subject, "component_type", "MeshRenderer"));
+            }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = false;
+            }
+            Assert.IsNotNull(subject.GetComponent<MeshRenderer>());
+        }
+
+        [Test]
+        public void DuplicateKeepsThePrefabConnection()
+        {
+            const string path = "Assets/KwMutationPrefab.prefab";
+            try
+            {
+                PrefabUtility.SaveAsPrefabAssetAndConnect(subject, path, InteractionMode.AutomatedAction);
+
+                Ok("duplicate_game_object", "target", Subject, "new_name", Copy);
+
+                Assert.AreEqual(path, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(GameObject.Find(Copy)));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void CreateButtonAddsNoEventSystemToTheOpenPrefab()
+        {
+            if (ToolRegistry.GetMethod("create_button") == null)
+                Assert.Ignore("uGUI is not installed.");
+
+            const string path = "Assets/KwMutationUiPrefab.prefab";
+            var root = new GameObject("KwMutationUiRoot", typeof(RectTransform));
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+                Object.DestroyImmediate(root);
+                var stage = PrefabStageUtility.OpenPrefab(path);
+
+                Ok("create_button", "name", "KwButton", "text", "x", "parent_name", stage.prefabContentsRoot.name);
+
+                foreach (var component in stage.prefabContentsRoot.GetComponentsInChildren<Component>(true))
+                    Assert.AreNotEqual("EventSystem", component.GetType().Name);
+                stage.ClearDirtiness();
+            }
+            finally
+            {
+                if (root != null) Object.DestroyImmediate(root);
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void CreateGoesIntoTheOpenPrefab()
+        {
+            const string path = "Assets/KwMutationPrefab.prefab";
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(subject, path);
+                var stage = PrefabStageUtility.OpenPrefab(path);
+
+                Ok("create_game_object", "name", Orphan);
+
+                Assert.IsNotNull(stage.prefabContentsRoot.transform.Find(Orphan), "It went into the scene behind the prefab.");
+                stage.ClearDirtiness();
+            }
+            finally
+            {
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
         }
 
         // The object used to be created before the parent was looked up, so a name nobody owns came

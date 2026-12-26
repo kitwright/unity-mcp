@@ -22,7 +22,7 @@ import re
 import statistics
 import sys
 
-DEFAULT_SERVERS = r"^(kitwright|gamewright|funplay)(-.*)?$"
+DEFAULT_SERVERS = r"^(kitwright|gamewright)(-.*)?$"
 SPILL_BYTES = 64 * 1024
 MARKERS = {
     "compiling": "Currently compiling",

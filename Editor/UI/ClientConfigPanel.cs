@@ -364,7 +364,7 @@ namespace KitWright.Editor.MCP.Server
 
             var configText = ReadConfigText(target.ConfigPath);
 
-            var configured = ConfigHasOurEntry(configText);
+            var configured = ConfigHasOurEntry(configText, target.EffectiveRootKey);
             _configStatusLabel.text = configured ? "Configured ✓" : "Not configured ✕";
             _configStatusLabel.style.color = configured
                 ? MCPPalette.Ok
@@ -379,21 +379,9 @@ namespace KitWright.Editor.MCP.Server
             // client that merges the global file over the project one it is the only entry that
             // counts. The selected scope speaks first because its path is the one on screen; only
             // when it is clean does the other one get to, and then it names the file it means.
-            var problem = DescribeConfigProblem(configText, liveUrl);
-            var problemPath = problem == null ? null : target.ConfigPath;
-
-            if (problem == null)
-            {
-                var otherIsGlobal = target.ProjectScoped;
-                var otherPath = otherIsGlobal ? target.GlobalConfigPath : target.ProjectConfigPath;
-                var otherProblem = DescribeConfigProblem(ReadConfigText(otherPath), liveUrl);
-
-                if (otherProblem != null)
-                {
-                    problem = $"{(otherIsGlobal ? "Global" : "Project")} config: {otherProblem}";
-                    problemPath = otherPath;
-                }
-            }
+            var otherPath = target.ProjectScoped ? target.GlobalConfigPath : target.ProjectConfigPath;
+            var problem = DescribeStatusProblem(target, configText, ReadConfigText(otherPath), liveUrl, out var inOther);
+            var problemPath = inOther ? otherPath : target.ConfigPath;
 
             _configProblemLabel.text = problem == null ? string.Empty : "⚠ " + problem;
             _configProblemLabel.tooltip = problem == null
@@ -401,6 +389,43 @@ namespace KitWright.Editor.MCP.Server
                 : $"{problemPath} posts to a URL that is not {liveUrl}. A URL on a stale port, or one " +
                   "written before project pinning, reaches whichever editor now owns that port -- so " +
                   "tool calls can land in a sibling project.";
+        }
+
+        private const string StaleUrlProblem = "Points at another URL - re-run Configure";
+        private const string ForeignEntryProblem = "Entry belongs to another project - remove it";
+
+        internal static string DescribeStatusProblem(
+            MCPConfigTarget target, string configText, string otherText, string liveUrl, out bool inOther)
+        {
+            inOther = false;
+            var problem = DescribeConfigProblem(configText, liveUrl, target.EffectiveRootKey);
+            if (problem != null)
+            {
+                if (problem != ForeignEntryProblem)
+                    return problem;
+
+                // A project file is this project's whatever it is pinned to: the folder was moved or copied.
+                return target.ProjectScoped
+                    ? StaleUrlProblem
+                    : "Entry belongs to another project - Configure moves it here";
+            }
+
+            var otherIsGlobal = target.ProjectScoped;
+            problem = DescribeConfigProblem(otherText, liveUrl, target.EffectiveRootKey);
+            if (problem == ForeignEntryProblem)
+            {
+                if (!otherIsGlobal)
+                    problem = StaleUrlProblem;
+                // A sibling's global entry is in nobody's way unless this client lets it override the project file.
+                else if (!target.GlobalShadowsProject)
+                    problem = null;
+            }
+
+            if (problem == null)
+                return null;
+
+            inOther = true;
+            return $"{(otherIsGlobal ? "Global" : "Project")} config: {problem}";
         }
 
         // Display only: an unreadable file reads as absent here, which is fine for a status label and
@@ -502,20 +527,42 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // The file existing said nothing: one holding other MCP servers and no entry of ours read as
-        // configured. The quoted key covers JSON, and the TOML finder the table spellings Codex accepts;
-        // the quotes keep a mention inside some other value from counting.
-        internal static bool ConfigHasOurEntry(string configText)
+        // configured. The quoted key covers text that is not JSON, and the TOML finder the table
+        // spellings Codex accepts.
+        internal static bool ConfigHasOurEntry(string configText, string rootKey = null)
         {
-            return !string.IsNullOrEmpty(configText) &&
-                   (configText.Contains($"\"{ServerEntryName}\"") ||
-                    TryFindMcpServerTable(configText, ServerEntryName, out _, out _));
+            if (string.IsNullOrEmpty(configText))
+                return false;
+
+            if (TryFindJsonEntry(configText, rootKey, out var entry))
+                return entry != null;
+
+            return configText.Contains($"\"{ServerEntryName}\"") ||
+                   TryFindMcpServerTable(configText, ServerEntryName, out _, out _);
+        }
+
+        // False when the text is not a JSON object. In one, only the entry under a servers key counts:
+        // ~/.claude.json also names this server, with other URLs, inside its "projects" map.
+        private static bool TryFindJsonEntry(string configText, string rootKey, out JObject entry)
+        {
+            entry = null;
+            if (!TryParseConfig(configText, out var root))
+                return false;
+
+            var rootKeys = rootKey == null ? new[] { "mcpServers", "servers", "mcp" } : new[] { rootKey };
+            entry = rootKeys.Select(key => (root[key] as JObject)?[ServerEntryName] as JObject)
+                .FirstOrDefault(found => found != null);
+            return true;
         }
 
         // Returns the problem without a marker; callers prefix "⚠ " and name the file.
-        internal static string DescribeConfigProblem(string configText, string liveUrl)
+        internal static string DescribeConfigProblem(string configText, string liveUrl, string rootKey = null)
         {
-            if (!ConfigHasOurEntry(configText) || string.IsNullOrEmpty(liveUrl))
+            if (!ConfigHasOurEntry(configText, rootKey) || string.IsNullOrEmpty(liveUrl))
                 return null;
+
+            if (TryFindJsonEntry(configText, rootKey, out var entry))
+                configText = entry.ToString(Formatting.None);
 
             if (configText.Contains(liveUrl))
                 return null;
@@ -524,9 +571,7 @@ namespace KitWright.Editor.MCP.Server
             // is that project's, and the background sweep deliberately leaves it alone. Sending the
             // user to Configure would point it at this editor and break the sibling, so name the
             // fix that actually applies.
-            return PinnedToAnotherProject(configText, liveUrl)
-                ? "Entry belongs to another project - remove it"
-                : "Points at another URL - re-run Configure";
+            return PinnedToAnotherProject(configText, liveUrl) ? ForeignEntryProblem : StaleUrlProblem;
         }
 
         private static bool PinnedToAnotherProject(string configText, string liveUrl)
@@ -561,6 +606,8 @@ namespace KitWright.Editor.MCP.Server
                 // plain "kitwright" name and no suffix is needed to separate sibling projects.
                 new MCPConfigTarget
                 {
+                    // Claude Code drops an HTTP call that stays silent for five minutes; builds and long waits do.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 },
                     Name = "Claude Code",
                     ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".claude.json"),
@@ -593,7 +640,8 @@ namespace KitWright.Editor.MCP.Server
                     ProjectConfigPath = Path.Combine(project, ".kiro", "settings", "mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".kiro", "settings", "mcp.json"),
                     IncludeTypeField = true,
-                    RootKey = "mcpServers"
+                    RootKey = "mcpServers",
+                    DefaultFields = new Dictionary<string, object> { ["requestTimeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
@@ -614,7 +662,9 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Cline",
                     GlobalConfigPath = GetClineConfigPath(homePath),
                     IncludeTypeField = true,
-                    HttpTypeValue = "streamableHttp"
+                    HttpTypeValue = "streamableHttp",
+                    // Seconds, unlike the others.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
                 new MCPConfigTarget
                 {
@@ -627,7 +677,7 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "Rider",
-                    GlobalConfigPath = GetRiderConfigPath(homePath),
+                    GlobalConfigPath = GetRiderConfigPath(homePath, Application.platform),
                     IncludeTypeField = true,
                     RootKey = "servers"
                 },
@@ -638,21 +688,26 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Rider (Junie)",
                     ProjectConfigPath = Path.Combine(project, ".junie", "mcp", "mcp.json"),
                     IncludeTypeField = true,
-                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true }
+                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true, ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
                     Name = "Kimi Code",
                     ProjectConfigPath = Path.Combine(project, ".kimi-code", "mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".kimi-code", "mcp.json"),
-                    IncludeTypeField = true
+                    IncludeTypeField = true,
+                    DefaultFields = new Dictionary<string, object> { ["toolTimeoutMs"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
                     Name = "Qwen Code",
                     ProjectConfigPath = Path.Combine(project, ".qwen", "settings.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".qwen", "settings.json"),
-                    IncludeTypeField = true
+                    IncludeTypeField = true,
+                    // "url" is legacy SSE to Qwen Code.
+                    HttpUrlProperty = "httpUrl",
+                    // Qwen Code drops a call after 10 minutes by default.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
@@ -666,7 +721,8 @@ namespace KitWright.Editor.MCP.Server
                     GlobalConfigPath = Path.Combine(homePath, ".gemini", "config", "mcp_config.json"),
                     IncludeTypeField = true,
                     HttpUrlProperty = "serverUrl",
-                    DefaultFields = new Dictionary<string, object> { ["disabled"] = false },
+                    // timeoutSeconds: Antigravity drops a call after 180 seconds by default.
+                    DefaultFields = new Dictionary<string, object> { ["disabled"] = false, ["timeoutSeconds"] = 1800 },
                     // Probed: with the project file naming the live port and the global file a dead
                     // one, Antigravity dials the global URL -- the global entry wins the name.
                     GlobalShadowsProject = true
@@ -674,12 +730,13 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "Kilo Code",
-                    ProjectConfigPath = Path.Combine(project, ".kilocode", "mcp.json"),
+                    ProjectConfigPath = Path.Combine(project, ".kilo", "kilo.json"),
                     IncludeTypeField = true,
                     RootKey = "mcp",
                     HttpTypeValue = "remote",
                     SchemaUrl = "https://app.kilo.ai/config.json",
-                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true }
+                    // Kilo drops a call after 30 seconds by default.
+                    DefaultFields = new Dictionary<string, object> { ["enabled"] = true, ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
@@ -703,7 +760,8 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "CodeBuddy CLI",
-                    ProjectConfigPath = Path.Combine(project, ".codebuddy", "settings.json"),
+                    // The same file and entry format as Claude Code's.
+                    ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     IncludeTypeField = true
                 },
                 new MCPConfigTarget
@@ -711,7 +769,9 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Roo Code",
                     ProjectConfigPath = Path.Combine(project, ".roo", "mcp.json"),
                     IncludeTypeField = true,
-                    HttpTypeValue = "streamableHttp"
+                    HttpTypeValue = "streamable-http",
+                    // Seconds; Roo Code drops a call after 60 by default.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
             };
 
@@ -771,6 +831,9 @@ namespace KitWright.Editor.MCP.Server
             if (_configResultLabel == null)
                 return;
 
+            if (!_settings.MCPServerEnabled)
+                message += " The server is off - press Connect.";
+
             _configResultLabel.text = message;
             _configResultLabel.style.display = DisplayStyle.Flex;
 
@@ -802,7 +865,8 @@ namespace KitWright.Editor.MCP.Server
                     ServerToken.WarnIfGitWouldCommit(backup);
             });
 
-            var backupNote = File.Exists(backup) ? $" The original file is kept at {backup}." : string.Empty;
+            var backupNote = TrustNote(target) +
+                             (File.Exists(backup) ? $" The original file is kept at {backup}." : string.Empty);
 
             // Only after the project file is on disk: if this threw, the user still has whatever
             // the global file gave them.
@@ -816,6 +880,11 @@ namespace KitWright.Editor.MCP.Server
                        $"that shadows this one: {ex.Message}";
             }
         }
+
+        internal static string TrustNote(MCPConfigTarget target)
+            => target.IsToml && target.ProjectScoped
+                ? " Codex reads the project file only in a trusted folder."
+                : string.Empty;
 
         // Antigravity merges the global file over the project one, so a global entry of ours wins
         // however correct the project file is. One global slot cannot serve every project that
@@ -848,7 +917,7 @@ namespace KitWright.Editor.MCP.Server
                 return false;
 
             if (root[target.EffectiveRootKey] is JObject servers && RemoveOurNames(servers))
-                WriteConfig(path, text, root.ToString(Formatting.Indented));
+                WriteConfig(path, text, InStyleOf(text, root.ToString(Formatting.Indented)));
 
             return true;
         }
@@ -899,7 +968,24 @@ namespace KitWright.Editor.MCP.Server
         {
             var existing = ReadExistingConfig(path);
             var json = MergeJsonConfig(existing, rootKey, serverName, entry, schemaUrl, path);
-            WriteConfig(path, existing, json);
+
+            // Rewriting a file that already says this would only drop its comments and formatting.
+            if (existing != null && TryParseConfig(existing, out var before) &&
+                TryParseConfig(json, out var after) && JToken.DeepEquals(before, after))
+                return;
+
+            WriteConfig(path, existing, InStyleOf(existing, json));
+        }
+
+        // The serializer writes this platform's newline and none at the end; the file keeps its own.
+        private static string InStyleOf(string existing, string json)
+        {
+            if (string.IsNullOrWhiteSpace(existing))
+                return json;
+
+            var newline = ManagedTextFile.DominantNewline(existing);
+            return ManagedTextFile.ToNewline(json, newline) +
+                   (existing.EndsWith("\n", StringComparison.Ordinal) ? newline : string.Empty);
         }
 
         internal static readonly string[] UrlProperties = { "url", "serverUrl", "httpUrl" };
@@ -931,7 +1017,7 @@ namespace KitWright.Editor.MCP.Server
             // with the entry.
             var existing = servers[serverName] as JObject ?? FirstStaleEntryWithUrl(servers);
             RemoveOurNames(servers);
-            servers[serverName] = MergeEntry(existing, JObject.FromObject(entry));
+            servers[serverName] = MergeEntry(existing, ServerJson.ObjectFrom(entry));
 
             if (!string.IsNullOrEmpty(schemaUrl) && root["$schema"] == null)
                 root["$schema"] = schemaUrl;
@@ -1082,18 +1168,20 @@ namespace KitWright.Editor.MCP.Server
 
             if (found && TomlUrlLine.IsMatch(section))
             {
-                content = content.Substring(0, start) + SetTomlUrl(section, url) + content.Substring(end);
+                content = content.Substring(0, start) + AddTomlTimeouts(SetTomlUrl(section, url)) + content.Substring(end);
             }
             else
             {
-                content = RemoveTomlSection(content, ServerEntryName);
+                // Only with the table itself: a lone sub-table is completed by the one appended below.
+                if (found)
+                    content = RemoveTomlSection(content, ServerEntryName);
                 if (content.Length > 0 && !content.EndsWith("\n"))
                     content += "\n";
 
                 content += "\n" + TomlSection(url);
             }
 
-            return EnsureCodexRmcpFeature(content);
+            return content;
         }
 
         private static readonly Regex TomlUrlLine =
@@ -1301,35 +1389,24 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        private static readonly Regex FeaturesHeader =
-            new Regex(@"(?m)^[ \t]*\[features\][ \t]*(?:#.*)?\r?$", RegexOptions.Compiled);
-
+        // Sub-tables too ([mcp_servers.x.env]): one left behind still defines the server, now with no
+        // transport, and Codex rejects the whole file.
         internal static string RemoveTomlSection(string content, string serverName)
         {
-            while (TryFindMcpServerTable(content, serverName, out var start, out var end))
-                content = content.Substring(0, start) + content.Substring(end);
+            var headers = ScanToml(content).Headers;
+            for (var i = headers.Count - 1; i >= 0; i--)
+            {
+                if (!IsMcpServer(headers[i].Parts, serverName))
+                    continue;
+
+                var end = i + 1 < headers.Count
+                    ? ExcludeTrailingComments(content, headers[i].End, headers[i + 1].Start)
+                    : content.Length;
+                content = content.Substring(0, headers[i].Start) + content.Substring(end);
+            }
 
             return content;
         }
-
-        internal static string EnsureCodexRmcpFeature(string content)
-        {
-            if (content.Contains("rmcp_client"))
-                return content;
-
-            var features = FeaturesHeader.Match(content);
-            if (features.Success)
-            {
-                var insertAt = content.IndexOf('\n', features.Index + features.Length);
-                insertAt = insertAt >= 0 ? insertAt + 1 : content.Length;
-                return content.Substring(0, insertAt) + "rmcp_client = true\n" + content.Substring(insertAt);
-            }
-
-            if (content.Length > 0 && !content.EndsWith("\n"))
-                content += "\n";
-            return content + "\n[features]\nrmcp_client = true\n";
-        }
-
 
         private Dictionary<string, object> CreateHttpEntry(MCPConfigTarget target)
         {
@@ -1361,7 +1438,26 @@ namespace KitWright.Editor.MCP.Server
 
         private static string TomlSection(string url)
         {
-            return $"[mcp_servers.{ServerEntryName}]\nurl = \"{url}\"\n";
+            return AddTomlTimeouts($"[mcp_servers.{ServerEntryName}]\nurl = \"{url}\"\n");
+        }
+
+        // Codex gives a tool call 60 s and a server start 10 s by default; a recompile with its domain
+        // reload passes both. A value the user set stays.
+        private static string AddTomlTimeouts(string section)
+        {
+            var keys = ScanToml(section).Keys;
+            var newline = section.Contains("\r\n") ? "\r\n" : "\n";
+            var urlEnd = section.IndexOf('\n', TomlUrlLine.Match(section).Index);
+            if (urlEnd < 0)
+            {
+                section += newline;
+                urlEnd = section.Length - 1;
+            }
+
+            var missing = string.Concat(new[] { ("startup_timeout_sec", 60), ("tool_timeout_sec", 1800) }
+                .Where(timeout => !keys.Any(key => key.Key.Length == 1 && key.Key[0] == timeout.Item1))
+                .Select(timeout => $"{timeout.Item1} = {timeout.Item2}{newline}"));
+            return section.Insert(urlEnd + 1, missing);
         }
 
         // Per-project entry name so configuring from two Unity editors does not overwrite each
@@ -1459,7 +1555,7 @@ namespace KitWright.Editor.MCP.Server
             return ApplicationPaths.ProjectRoot;
         }
 
-        private static string MapTargetNameToSkillsPlatformId(string targetName)
+        internal static string MapTargetNameToSkillsPlatformId(string targetName)
         {
             switch (targetName?.Trim())
             {
@@ -1469,6 +1565,9 @@ namespace KitWright.Editor.MCP.Server
                     return "claude";
                 case "Cursor":
                     return "cursor";
+                case "Kiro":
+                    // The Kiro IDE loads .kiro/skills only.
+                    return "kiro";
                 default:
                     // Every other IDE/agent reads the open .agents/skills/ standard (Antigravity, Windsurf, Gemini CLI...)
                     return "agents";
@@ -1517,16 +1616,35 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(homePath, ".config");
         }
 
-        private static string GetRiderConfigPath(string homePath)
+        internal static string GetRiderConfigPath(string homePath, RuntimePlatform platform)
         {
-            return Path.Combine(AppConfigRoot(homePath, localAppData: true), "github-copilot", "intellij", "mcp.json");
+            // Copilot for JetBrains keeps to ~/.config on macOS too, not Application Support.
+            var root = platform == RuntimePlatform.WindowsEditor
+                ? AppConfigRoot(homePath, localAppData: true)
+                : Path.Combine(homePath, ".config");
+            return Path.Combine(root, "github-copilot", "intellij", "mcp.json");
         }
 
-        // Cline reads only its VS Code extension globalStorage file; it has no workspace config.
+        // One file shared by Cline's extensions and CLI, resolved with Cline's own overrides; it has no
+        // workspace config.
         private static string GetClineConfigPath(string homePath)
         {
-            return Path.Combine(AppConfigRoot(homePath), "Code", "User", "globalStorage",
-                "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
+            var file = Environment.GetEnvironmentVariable("CLINE_MCP_SETTINGS_PATH")?.Trim();
+            if (!string.IsNullOrEmpty(file))
+                return file;
+
+            var data = Environment.GetEnvironmentVariable("CLINE_DATA_DIR")?.Trim();
+            if (string.IsNullOrEmpty(data))
+            {
+                var cline = Environment.GetEnvironmentVariable("CLINE_DIR")?.Trim();
+                // Cline takes HOME before the profile folder, and on Windows the two can differ.
+                var home = Environment.GetEnvironmentVariable("HOME")?.Trim();
+                if (string.IsNullOrEmpty(home) || home == "~")
+                    home = homePath;
+                data = Path.Combine(string.IsNullOrEmpty(cline) ? Path.Combine(home, ".cline") : cline, "data");
+            }
+
+            return Path.Combine(data, "settings", "cline_mcp_settings.json");
         }
 
         internal struct MCPConfigTarget

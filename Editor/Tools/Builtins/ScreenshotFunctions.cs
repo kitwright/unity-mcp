@@ -1,9 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.IO;
+using System.Reflection;
 
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
+using UnityEditor;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -15,12 +17,11 @@ namespace KitWright.Editor.Tools.Builtins
         private const string ScreenshotDirRelative = "Library/KitWrightMcp/Screenshots";
 
         private const string SaveToFileParamDescription =
-            "Save the PNG to disk and return its file path instead of base64 image data. " +
-            "Use for high-resolution captures whose base64 payload would be too large for the transport.";
+            "Save a PNG and return its path instead of base64 (large captures). Default false.";
 
         private const string OutputPathParamDescription =
-            "Optional output .png path under the Unity project root (absolute, or relative to the project root). " +
-            "Default: " + ScreenshotDirRelative + "/<name>-<timestamp>.png. Only used when save_to_file=true.";
+            "With save_to_file: PNG path inside the project; never replaces a file under Assets/ or Packages/. " +
+            "Default " + ScreenshotDirRelative + "/<name>-<time>.png.";
 
         // Threshold on RAW PNG bytes for spilling a capture to disk instead of inlining it.
         // The transmitted payload is base64 (~1.33x the raw bytes) and a base64 payload around
@@ -32,6 +33,15 @@ namespace KitWright.Editor.Tools.Builtins
         private const int PruneEveryWrites = 50;
         private static int _writesSincePrune = PruneEveryWrites;
 
+        private sealed class ExistingAssetRefusal
+        {
+            public string provided;
+            public string hint;
+        }
+
+        private static string SaveErrorCode(object error, string fallback) =>
+            error is ExistingAssetRefusal ? "ASSET_EXISTS" : fallback;
+
         internal static bool ShouldSpillScreenshotToFile(long pngBytes, bool saveToFile)
         {
             return saveToFile || pngBytes > MaxInlineScreenshotBytes;
@@ -42,22 +52,37 @@ namespace KitWright.Editor.Tools.Builtins
         /// write-to-disk + JSON path result when the caller asked for a file (or when the
         /// payload is too large to send inline, in which case it auto-falls back to a file).
         /// </summary>
-        private static string FinishCapture(byte[] pngBytes, bool saveToFile, string outputPath, string defaultBaseName)
+        private static string FinishCapture(byte[] pngBytes, bool saveToFile, string outputPath, string defaultBaseName, string note = null)
         {
             var spillToFile = ShouldSpillScreenshotToFile(pngBytes.Length, saveToFile);
             var autoFallback = spillToFile && !saveToFile;
 
             if (!spillToFile)
-                return ImagePrefix + Convert.ToBase64String(pngBytes);
+                return ImageDataUri(pngBytes, note);
 
             if (!TrySaveScreenshotBytes(pngBytes, outputPath, defaultBaseName, out var savedPath, out var error))
-                return ToolResultFormatter.Error("SCREENSHOT_SAVE_FAILED", error);
+                return ToolResultFormatter.Error(SaveErrorCode(error, "SCREENSHOT_SAVE_FAILED"), error);
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 autoFallback
                     ? $"Screenshot ({pngBytes.Length} bytes) exceeded the inline transport limit and was saved to a file instead. Read the file to view it."
                     : "Screenshot saved to file.",
-                new { path = savedPath, bytes = pngBytes.Length, fell_back_to_file = autoFallback }));
+                new { path = savedPath, bytes = pngBytes.Length, fell_back_to_file = autoFallback, note }));
+        }
+
+        // The note travels as a data URI parameter, the only channel a bare image result has.
+        internal static string ImageDataUri(byte[] pngBytes, string note) =>
+            (note == null ? ImagePrefix : "data:image/png;note=" + Uri.EscapeDataString(note) + ";base64,") +
+            Convert.ToBase64String(pngBytes);
+
+        private static string ScreenNote(int width, int height)
+        {
+            if (!InputInteractionFunctions.TryGetGameViewRenderSize(out var screen))
+                return null;
+
+            return $"Image {width}x{height} of a {screen.x:0}x{screen.y:0} screen. To act on a point read off it, pass its x,y " +
+                   $"and image_width={width} to the simulate_mouse_* or simulate_touch* tools " +
+                   $"(raycast_at_point: normalized=true, origin=top_left, x/{width}, y/{height}).";
         }
 
         private static bool TrySaveScreenshotBytes(byte[] pngBytes, string outputPath, string baseName, out string savedPath, out object error)
@@ -108,7 +133,7 @@ namespace KitWright.Editor.Tools.Builtins
             string candidatePath;
             if (string.IsNullOrWhiteSpace(outputPath))
             {
-                var fileName = baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
+                var fileName = baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + ".png";
                 candidatePath = Path.Combine(normalizedRoot, ScreenshotDirRelative, fileName);
             }
             else
@@ -137,12 +162,71 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
+            // Only a caller's path: a Library/ junctioned to another drive must keep taking default captures.
+            if (!string.IsNullOrWhiteSpace(outputPath))
+            {
+                try
+                {
+                    PathSafety.RefuseLinkedSegment(normalizedPath, normalizedRoot, outputPath);
+                }
+                catch (PathOutsideProjectException ex)
+                {
+                    error = new { provided = outputPath, hint = ex.Message };
+                    return false;
+                }
+            }
+
+            // The capture tools are read-only: they must never replace a source asset, which has no Undo.
+            if (File.Exists(normalizedPath) &&
+                (PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Assets")) ||
+                 PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Packages"))))
+            {
+                error = new ExistingAssetRefusal
+                {
+                    provided = outputPath,
+                    hint = "A screenshot does not replace a file under Assets/ or Packages/: pick a new name, or write under Library/ or Temp/."
+                };
+                return false;
+            }
+
             path = normalizedPath;
             return true;
         }
 
+        internal static string AddCompileNote(string note, bool compiling) =>
+            compiling ? (note + " Shaders are still compiling, so cyan surfaces are placeholders: capture again.").TrimStart() : note;
+
+        // A view draws only while its tab is selected, so a hidden one still holds an old frame.
+        // Selects it for one synchronous repaint and gives the tab back.
+        internal static bool TryRepaintNow(EditorWindow window)
+        {
+            const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var repaint = typeof(EditorWindow).GetMethod("RepaintImmediately", Instance, null, Type.EmptyTypes, null);
+            var host = window == null ? null : typeof(EditorWindow).GetField("m_Parent", Instance)?.GetValue(window);
+            if (repaint == null || host == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return false;
+
+            var selected = host.GetType().GetProperty("actualView", Instance)?.GetValue(host) as EditorWindow;
+            try
+            {
+                window.ShowTab();
+                repaint.Invoke(window, null);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                if (selected != null && selected != window)
+                    selected.ShowTab();
+            }
+        }
+
         private static string CaptureTexture(Texture sourceTexture, int width, int height, Rect? safeAreaOverlay,
-            bool flipVertically = false, bool saveToFile = false, string outputPath = null, string defaultBaseName = "capture")
+            bool flipVertically = false, bool saveToFile = false, string outputPath = null, string defaultBaseName = "capture",
+            bool noteScreen = false)
         {
             Texture2D screenshot = null;
 
@@ -157,7 +241,8 @@ namespace KitWright.Editor.Tools.Builtins
                 if (safeAreaOverlay.HasValue)
                     DrawSafeAreaOverlay(screenshot, safeAreaOverlay.Value, sourceWidth, sourceHeight);
 
-                return FinishCapture(screenshot.EncodeToPNG(), saveToFile, outputPath, defaultBaseName);
+                return FinishCapture(screenshot.EncodeToPNG(), saveToFile, outputPath, defaultBaseName,
+                    noteScreen ? AddCompileNote(ScreenNote(width, height), ShaderUtil.anythingCompiling) : null);
             }
             catch (Exception ex)
             {

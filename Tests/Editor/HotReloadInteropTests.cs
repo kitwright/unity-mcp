@@ -1,11 +1,13 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using KitWright.Editor.Interop;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -133,6 +135,7 @@ namespace KitWright.Editor.Tests
                     TimeSpan.FromSeconds(1));
 
                 Assert.AreEqual(1, state.OutOfDateSourceCount);
+                CollectionAssert.AreEqual(new[] { "Missing" }, state.StaleAssemblies.Keys);
                 Assert.AreEqual(Edit, state.NewestChangeUtc);
             }
             finally
@@ -173,11 +176,117 @@ namespace KitWright.Editor.Tests
         [Test]
         public void EngineVerdicts_PatchedOnlyWhenEveryOneIsInTheRunningCode()
         {
-            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(new[] { "applied", "no_change" }));
-            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(new[] { "applied", "not_applied" }));
-            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(new[] { "partial" }));
-            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(new[] { "inlined" }));
-            Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(new[] { "not_applied", "compile_error" }));
+            JArray Verdicts(params string[] verdicts) => new JArray(verdicts.Select(v => new JObject { ["verdict"] = v }));
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(Verdicts("applied", "no_change")));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(Verdicts("applied", "not_applied")));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(Verdicts("partial")));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(Verdicts("inlined")));
+            Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(Verdicts("not_applied", "compile_error")));
+        }
+
+        // The engine itself does not recompile for a partial patch that only misses calls already running.
+        [Test]
+        public void EngineVerdicts_APartialPatchTheEngineIsSatisfiedWithCountsAsPatched()
+        {
+            JArray Partial(bool needsRecompile) => new JArray(new JObject { ["verdict"] = "partial", ["needs_recompile"] = needsRecompile });
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(Partial(false)));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(Partial(true)));
+        }
+
+        private static JArray Outcomes(params (string Assembly, string Verdict, int SecondsAfterEdit)[] outcomes) =>
+            KitWrightEngine.ParseOutcomes(new JObject
+            {
+                ["items"] = new JArray(outcomes.Select(o => new JObject
+                {
+                    ["assembly"] = o.Assembly, ["verdict"] = o.Verdict, ["created_at"] = Edit.AddSeconds(o.SecondsAfterEdit).ToString("O"),
+                })),
+            }.ToString());
+
+        // A.cs was saved with an error, then a file of another assembly was edited and patched: asking about the newest
+        // edit alone answered "the running code matches the file".
+        [Test]
+        public void EngineOutcomes_AnErrorLeftInAnotherAssemblyStillCounts()
+        {
+            var stale = new Dictionary<string, DateTime> { ["A"] = Edit.AddSeconds(-60), ["B"] = Edit.AddSeconds(-60) };
+            var current = KitWrightEngine.Current(Outcomes(("A", "compile_error", -30), ("B", "applied", 1)), Edit, stale);
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(current));
+
+            var repaired = KitWrightEngine.Current(Outcomes(("A", "compile_error", -30), ("A", "applied", 1)), Edit, stale);
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(repaired), "the last patch of an assembly holds all its edits");
+        }
+
+        // The server never sees a file: package: its pending script must not ride on another assembly's patch.
+        [Test]
+        public void EngineOutcomes_APendingAssemblyWithNoVerdictIsNotPatched()
+        {
+            var patched = Outcomes(("A", "applied", 1));
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(patched, new[] { "a" }));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(patched, new[] { "A", "Unseen" }));
+        }
+
+        [TestCase(true, "applied")]
+        [TestCase(true, "partial")]
+        [TestCase(true, "inlined")]
+        [TestCase(false, "compile_error", TestName = "IsPatched_NotByAnEditThatNeverCompiled")]
+        [TestCase(false, "not_applied")]
+        [TestCase(false, "applied", "no_change", TestName = "IsPatched_NotAfterTheUndoWasTaken")]
+        [TestCase(true, "no_change", "applied", TestName = "IsPatched_ByAnEditAfterAnUndo")]
+        [TestCase(true, "applied", "compile_error", TestName = "IsPatched_ByTheEditBeforeTheOneThatDoesNotCompile")]
+        public void IsPatched_ReadsTheVerdictsOnThatScript(bool expected, params string[] verdicts)
+        {
+            var outcomes = new JArray(verdicts.Select(v => new JObject { ["verdict"] = v, ["files"] = new JArray("Assets/Game/Fish.cs") }));
+
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/Fish.cs"));
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "c:/project/assets/game/fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/BigFish.cs"));
+        }
+
+        [Test]
+        public void IsPatched_NeedsAVerdictThatNamesItsFiles()
+        {
+            Assert.IsFalse(KitWrightEngine.IsPatched((JArray)null, "C:/Project/Assets/Fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(Outcomes(("A", "applied", 1)), "C:/Project/Assets/Fish.cs"));
+        }
+
+        [Test]
+        public void EngineOutcomes_AnOldPendingSourceDoesNotAskForAVerdict()
+        {
+            var old = Path.GetTempFileName();
+            var recent = Path.GetTempFileName();
+            try
+            {
+                var now = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(old, now.AddHours(-1));
+                File.SetLastWriteTimeUtc(recent, now);
+
+                var state = EditorRefreshPipeline.AnalyzeScriptChangeState(new[]
+                {
+                    new ScriptCompilationArtifact("Old.dll", new[] { old }, now.AddHours(-2)),
+                    new ScriptCompilationArtifact("Recent.dll", new[] { recent }, now.AddHours(-2)),
+                }, null, TimeSpan.FromSeconds(1));
+
+                CollectionAssert.AreEqual(new[] { "Recent" }, state.AssembliesEditedSince(now.AddMinutes(-10)));
+            }
+            finally
+            {
+                File.Delete(old);
+                File.Delete(recent);
+            }
+        }
+
+        [Test]
+        public void EngineOutcomes_FromBeforeUnityCompiledTheAssemblyDoNotCount()
+        {
+            var stale = new Dictionary<string, DateTime> { ["A"] = Edit.AddSeconds(-20) };
+            var outcomes = Outcomes(("A", "compile_error", -30), ("Compiled", "not_applied", -10), ("A", "applied", 1));
+
+            var current = KitWrightEngine.Current(outcomes, Edit, stale);
+
+            CollectionAssert.AreEqual(new[] { "applied" }, KitWrightEngine.Summarize(current).Verdicts);
         }
 
         // Canary for what request_recompile's verdict reads: a renamed member turns every verdict into
@@ -212,11 +321,65 @@ namespace KitWright.Editor.Tests
         [Test]
         public void EngineOutcomes_ReadVerdictsAndDetailsFromTheItemsItWrites()
         {
-            var (verdicts, details) = KitWrightEngine.Summarize(KitWrightEngine.ParseOutcomes(EngineOutcomes));
+            var outcomes = KitWrightEngine.ParseOutcomes(EngineOutcomes);
+            var (verdicts, details) = KitWrightEngine.Summarize(outcomes);
 
             CollectionAssert.AreEqual(new[] { "applied", "compile_error" }, verdicts);
             CollectionAssert.AreEqual(new[] { "Assets/A.cs(3,1): error CS1002: ; expected" }, details);
-            Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(verdicts));
+            Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(outcomes));
+        }
+
+        [Test]
+        public void StaleCodeNote_OnlyWhenTheRunningCodeIsNotTheFile()
+        {
+            var error = KitWrightEngine.ParseOutcomes(EngineOutcomes);
+
+            Assert.IsNull(CompilationFunctions.DescribeStaleCode(new JArray()));
+            Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1))));
+            StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "not_applied", 1))));
+            StringAssert.Contains("error CS1002", CompilationFunctions.DescribeStaleCode(error));
+
+            Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A" }));
+            StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A", "FilePackage" }),
+                "the server does not see a file: package, so an edit there is not in the running code");
+        }
+
+        [Test]
+        public void CompileReport_IsOutOfDateOnlyForEditsTheEngineDidNotTake()
+        {
+            const string clean = "No compilation errors detected.";
+            string Report(JArray outcomes, string report, params string[] edited) =>
+                CompilationFunctions.ReportOfPatches(outcomes, edited, report, DateTime.UtcNow);
+
+            Assert.AreEqual(clean, Report(Outcomes(("A", "applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), clean, "A", "FilePackage"));
+            Assert.IsNull(Report(Outcomes(("A", "not_applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), "Compilation issues (1 total):\n- [Error] A.cs(1,1): error CS1002: ; expected", "A"),
+                "the edit may have mended that error");
+        }
+
+        [Test]
+        public void CompileReport_ListsTheErrorsTheEngineFound()
+        {
+            var outcomes = JArray.Parse(
+                "[{\"verdict\":\"partial\",\"assembly\":\"B\",\"details\":[\"AddMethodWithAttributes: B::Run()\"]}," +
+                "{\"verdict\":\"compile_error\",\"assembly\":\"A\",\"details\":[\"Assets/A.cs(3,1): error CS1002: ; expected\",\"Assets/A.cs(4,1): error CS1513: } expected\"]}]");
+
+            Assert.AreEqual(
+                "Compilation issues (2 total):\n- [Error] Assets/A.cs(3,1): error CS1002: ; expected\n- [Error] Assets/A.cs(4,1): error CS1513: } expected",
+                CompilationFunctions.ReportOfPatches(outcomes, new[] { "A", "B" }, "No compilation errors detected.", DateTime.UtcNow));
+        }
+
+        [TestCase("C:/P/Assets/A.cs", null)]
+        [TestCase("C:/P/Assets/UI/a.shader", "Assets/UI/a.shader")]
+        [TestCase("C:/P/Packages/x/package.json", "Packages/x/package.json")]
+        [TestCase("C:/P/docs/a.md", null)]
+        [TestCase("C:/Other/Assets/a.txt", null)]
+        public void WrittenFile_IsImportedUnlessItIsAScriptTheEnginePatches(string path, string expected)
+        {
+            var drive = Application.platform == RuntimePlatform.WindowsEditor ? "C:/" : "/";
+
+            Assert.AreEqual(expected, EditorRefreshPipeline.EngineImportPath(path.Replace("C:/", drive), drive + "P"));
         }
 
         [Test]
@@ -224,11 +387,12 @@ namespace KitWright.Editor.Tests
         {
             Assert.IsNull(KitWrightEngine.ParseOutcomes(null));
 
-            var (verdicts, details) = KitWrightEngine.Summarize(KitWrightEngine.ParseOutcomes("{\"items\":[{\"verdict\":\"no_change\"}]}"));
+            var outcomes = KitWrightEngine.ParseOutcomes("{\"items\":[{\"verdict\":\"no_change\"}]}");
+            var (verdicts, details) = KitWrightEngine.Summarize(outcomes);
 
             CollectionAssert.AreEqual(new[] { "no_change" }, verdicts);
             Assert.IsEmpty(details);
-            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(verdicts));
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(outcomes));
         }
 
         [Test]
@@ -239,6 +403,7 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(KitWrightEngine.IsIdle("{\"state\":\"starting\",\"pid\":4242}"));
             Assert.IsTrue(KitWrightEngine.IsIdle(null));
             Assert.IsTrue(KitWrightEngine.IsIdle(""));
+            Assert.IsFalse(KitWrightEngine.IsIdle("{\"state\":\"bu"), "read while the server was writing it");
         }
 
         [Test]
@@ -262,89 +427,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void EngineFailure_IsLoggedOnlyOnce()
+        public void EngineCallsAnswerAndStatusKeepsItsKeys()
         {
-            var warnings = 0;
-            void Count(string message, string stackTrace, LogType type)
-            {
-                if (type == LogType.Warning && message.Contains("KitWright patch engine's OutcomesSince"))
-                    warnings++;
-            }
+            var status = KitWrightEngine.GetStatus();
+            foreach (var key in new[] { "status", "why_off", "server", "last_verdict" })
+                Assert.IsNotNull(status[key], "Status() key " + key);
 
-            var wasLogged = KitWrightEngine.FailureLogged;
-            KitWrightEngine.FailureLogged = false;
-            Application.logMessageReceived += Count;
-            try
-            {
-                KitWrightEngine.LogFailureOnce("OutcomesSince", new InvalidOperationException("boom"));
-                KitWrightEngine.LogFailureOnce("OutcomesSince", new InvalidOperationException("boom"));
-            }
-            finally
-            {
-                Application.logMessageReceived -= Count;
-                KitWrightEngine.FailureLogged = wasLogged;
-            }
-
-            Assert.AreEqual(1, warnings);
+            Assert.DoesNotThrow(() => KitWrightEngine.ServerIdle());
+            Assert.IsNull(KitWrightEngine.OutcomesSince(DateTime.UtcNow.AddYears(1)));
         }
 
-        // Canary for unity-mcp-pro: every member KitWrightEngine finds by name, with the signature it calls it with.
-        // A rename there turns every verdict into HOT_RELOAD_NO_OUTCOME without any error here.
-        [Test]
-        public void EngineMembersAreStillWhereWeReflectOnThem()
-        {
-            var type = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => a.GetName().Name == KitWrightEngine.EngineAssembly)
-                ?.GetType(KitWrightEngine.EngineType, false);
-            if (type == null)
-                Assert.Ignore("The KitWright patch engine (unity-mcp-pro) is not installed in this project.");
-
-            const BindingFlags publicStatic = BindingFlags.Public | BindingFlags.Static;
-            var enabled = type.GetProperty("Enabled", publicStatic);
-            Assert.IsNotNull(enabled, "HotReloadEngine.Enabled");
-            Assert.AreEqual(typeof(bool), enabled.PropertyType);
-
-            var recorded = type.GetEvent("OutcomeRecorded", publicStatic);
-            Assert.IsNotNull(recorded, "HotReloadEngine.OutcomeRecorded");
-            Assert.AreEqual(typeof(Action<string, string, string>), recorded.EventHandlerType);
-
-            void AssertStringMethod(string name, params Type[] parameters)
-            {
-                Assert.AreEqual(1, type.GetMethods(publicStatic).Count(m => m.Name == name), $"HotReloadEngine.{name} is looked up by name, so it needs one overload");
-                var method = type.GetMethod(name, publicStatic, null, parameters, null);
-                Assert.IsNotNull(method, $"HotReloadEngine.{name}({string.Join(", ", parameters.Select(p => p.Name))})");
-                Assert.AreEqual(typeof(string), method.ReturnType, $"HotReloadEngine.{name} returns JSON");
-            }
-
-            AssertStringMethod("Status");
-            AssertStringMethod("ServerState");
-            AssertStringMethod("OutcomesSince", typeof(string));
-        }
-
-        [Test]
-        public void EngineCallsAnswerWithoutFailingAndStatusKeepsItsKeys()
-        {
-            if (KitWrightEngine.GetStatus() == null)
-                Assert.Ignore("The KitWright patch engine (unity-mcp-pro) is not installed in this project.");
-
-            var wasLogged = KitWrightEngine.FailureLogged;
-            KitWrightEngine.FailureLogged = false;
-            try
-            {
-                var status = KitWrightEngine.GetStatus();
-                _ = KitWrightEngine.IsEnabled;
-                _ = KitWrightEngine.ServerIdle();
-                KitWrightEngine.OutcomesSince(DateTime.UtcNow.AddYears(1));
-
-                Assert.IsNotNull(status);
-                foreach (var key in new[] { "status", "why_off", "server", "last_verdict" })
-                    Assert.IsNotNull(status[key], "Status() key " + key);
-                Assert.IsFalse(KitWrightEngine.FailureLogged, "a reflection call into HotReloadEngine threw");
-            }
-            finally
-            {
-                KitWrightEngine.FailureLogged = wasLogged;
-            }
-        }
+        [TestCase(1, true, true)]
+        [TestCase(60, true, false)]
+        [TestCase(60, false, true)]
+        public void NoVerdict_CountsForAFreshEditAndForAServerThatIsGone(int minutesAgo, bool serverRuns, bool expected) =>
+            Assert.AreEqual(expected, CompilationFunctions.LacksVerdict(TimeSpan.FromMinutes(minutesAgo), serverRuns));
     }
 }

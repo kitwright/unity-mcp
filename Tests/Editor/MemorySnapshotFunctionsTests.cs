@@ -11,6 +11,13 @@ namespace KitWright.Editor.Tests
     public sealed class MemorySnapshotFunctionsTests
     {
         [Test]
+        public void TheSnapshotHintNamesNoToolThatIsHidden()
+        {
+            StringAssert.DoesNotContain("memory_open_snapshot_in_profiler", MemorySnapshotFunctions.OpenHint(true));
+            StringAssert.Contains("memory_open_snapshot_in_profiler", MemorySnapshotFunctions.OpenHint(false));
+        }
+
+        [Test]
         public void TryParseCaptureFlags_DefaultsToManagedAndNativeObjects()
         {
             Assert.IsTrue(MemorySnapshotFunctions.TryParseCaptureFlags(null, out var flags, out var error));
@@ -121,6 +128,41 @@ namespace KitWright.Editor.Tests
 
             Assert.IsNull(path);
             Assert.IsNotNull(error);
+        }
+
+        private sealed class PathOnlyCrawler
+        {
+            public object LoadWithoutLoadingToUI(string path) => path;
+        }
+
+        private sealed class CrawlFlagCrawler
+        {
+            public object LoadWithoutLoadingToUI(string path, bool crawl = false) => path + crawl;
+        }
+
+        [Test]
+        public void TryCrawl_CallsTheSignatureTheInstalledVersionHas()
+        {
+            Assert.IsTrue(MemorySnapshotFunctions.TryCrawl(new PathOnlyCrawler(), "a.snap", out var snapshot));
+            Assert.AreEqual("a.snap", snapshot);
+
+            Assert.IsTrue(MemorySnapshotFunctions.TryCrawl(new CrawlFlagCrawler(), "a.snap", out snapshot));
+            Assert.AreEqual("a.snapTrue", snapshot);
+        }
+
+        [Test]
+        public void TryCrawl_SaysNoForAVersionWithoutTheMethod()
+        {
+            Assert.IsFalse(MemorySnapshotFunctions.TryCrawl(new object(), "a.snap", out _));
+            Assert.IsFalse(MemorySnapshotFunctions.TryCrawl(null, "a.snap", out _));
+        }
+
+        [Test]
+        public void CannotCrawl_CallsOnlyAnAbsentPackageNotInstalled()
+        {
+            StringAssert.Contains("not installed", MemorySnapshotFunctions.CannotCrawl(false));
+            StringAssert.DoesNotContain("not installed", MemorySnapshotFunctions.CannotCrawl(true));
+            StringAssert.Contains("1.1.6", MemorySnapshotFunctions.CannotCrawl(true));
         }
 
         private static string MakeTempStorageDir()

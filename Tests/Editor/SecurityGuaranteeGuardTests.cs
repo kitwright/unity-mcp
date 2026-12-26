@@ -38,6 +38,24 @@ namespace KitWright.Editor.Tests
             "Editor/MCP/Server/Broker/MCPBrokerClientTransport.cs",
         };
 
+        // A URL without the access token is answered 401, so a snippet showing one cannot work.
+        [Test]
+        public void Readmes_ShowNoClientUrlWithoutTheAccessToken()
+        {
+            foreach (var relative in new[] { "README.md", "README_CN.md" })
+                Assert.That(File.ReadAllText(Path.Combine(OptionalModuleGuardTests.PackageRoot(), relative)),
+                    Does.Not.Match(@"(""url""\s*:|url\s*=)\s*""http://127\.0\.0\.1:\d+/?"""), relative);
+        }
+
+        [Test]
+        public void SecurityPolicy_PromisesTheAccessToken()
+        {
+            var policy = File.ReadAllText(Path.Combine(OptionalModuleGuardTests.PackageRoot(), "SECURITY.md"));
+
+            StringAssert.Contains("access token", policy);
+            StringAssert.DoesNotContain("authenticates no client", policy);
+        }
+
         [Test]
         public void ShippedListenerBinds_AreLoopbackOnly()
         {
@@ -96,8 +114,7 @@ namespace KitWright.Editor.Tests
                 {
                     if (!Regex.IsMatch(lines[i], @"\b(Debug\.Log\w*|Log)\s*\("))
                         continue;
-                    // Arguments is the spawn command line, which carries --token. The lookbehind
-                    // keeps the CancellationToken idiom out: cts.Token is qualified, every real
+                    // The lookbehind keeps the CancellationToken idiom out: cts.Token is qualified, every real
                     // token identifier here (Token, _token, token, spawnToken) is not.
                     if (!Regex.IsMatch(lines[i],
                             @"(?<![\w.])_?[Tt]oken\b|BuildSpawnArguments|\bArguments\b"))

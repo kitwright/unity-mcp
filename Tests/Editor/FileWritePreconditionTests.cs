@@ -92,7 +92,9 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(rest["next_offset"] == null || rest["next_offset"].Type == Newtonsoft.Json.Linq.JTokenType.Null, "null means there is no more");
             Assert.IsNull(rest["sha256"], "a part of a file must not issue a sha");
 
-            StringAssert.Contains("PATH_IS_DIRECTORY", Json(FileFunctions.ReadFile(_folder)));
+            var folder = Json(FileFunctions.ReadFile(_folder));
+            StringAssert.Contains("PATH_IS_DIRECTORY", folder);
+            StringAssert.Contains("list_directory (extended profile)", folder);
 
             var binaryPath = _folder + "/Binary_" + Guid.NewGuid().ToString("N") + ".bin";
             File.WriteAllBytes(ProjectPath(binaryPath), new byte[] { 0x89, 0x50, 0x00, 0x0D, 0x41 });

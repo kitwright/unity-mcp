@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -24,20 +25,15 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const string ActiveJobKey = "KitWright.TestRunner.ActiveJob";
 
-        [Description("Run Unity Test Runner tests (EditMode or PlayMode) asynchronously. Returns a job_id immediately; " +
-                     "call get_test_job for status and results - it waits for the run to finish, so one call is often enough. " +
-                     "Only one test run can be active at a time (a Unity Test " +
-                     "Runner limitation). PlayMode runs enter Play Mode and trigger domain reloads -- the job state survives " +
-                     "them. Optional filters narrow the run to specific tests, categories, or assemblies. " +
-                     "Modified scenes are saved before the run by default, because the Test Framework raises Unity's " +
-                     "save prompt when a run starts and that modal blocks the editor.")]
-        public static object RunTests(
-            [ToolParam("Test mode: 'EditMode' or 'PlayMode'", Required = false)] string mode = "EditMode",
-            [ToolParam("Comma-separated fully qualified test names to run (e.g. 'MyTests.LoginTest.CanLogin')", Required = false)] string test_names = null,
-            [ToolParam("Comma-separated NUnit category names to run", Required = false)] string category_names = null,
-            [ToolParam("Comma-separated test assembly names to run (e.g. 'MyGame.Tests')", Required = false)] string assembly_names = null,
-            [ToolParam("Save modified open scenes before running (default)", Required = false)] bool save_first = true,
-            [ToolParam("Drop unsaved changes in the open scenes. Takes precedence over save_first.", Required = false)] bool discard_unsaved = false)
+        [Description("Start a Unity Test Runner run from Edit Mode; returns job_id, then call get_test_job (it waits). One run at " +
+                     "a time. PlayMode runs reload the domain. Open scenes with changes are saved first.")]
+        public static async Task<object> RunTests(
+            [ToolParam("EditMode (default) or PlayMode.", Required = false)] string mode = "EditMode",
+            [ToolParam("Comma-separated full names.", Required = false)] string test_names = null,
+            [ToolParam("Comma-separated NUnit categories.", Required = false)] string category_names = null,
+            [ToolParam("Comma-separated test assemblies.", Required = false)] string assembly_names = null,
+            [ToolParam("Default true.", Required = false)] bool save_first = true,
+            [ToolParam("Discard scene changes instead of saving. Default false.", Required = false)] bool discard_unsaved = false)
         {
             TestMode testMode;
             switch ((mode ?? "EditMode").Trim().ToLowerInvariant())
@@ -48,15 +44,34 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("INVALID_MODE", new { mode, accepted = new[] { "EditMode", "PlayMode" } });
             }
 
+            // Awaited before the job check, so nothing else can start a run between that check and Execute.
+            var staleCode = Interop.KitWrightEngine.IsEnabled
+                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
+                : null;
+
             var active = LoadJob();
             if (active != null && active.Value<string>("status") == "running")
             {
                 return Response.Error("TESTS_ALREADY_RUNNING", new
                 {
                     job_id = active.Value<string>("jobId"),
-                    hint = "Call get_test_job to wait for it, or cancel_test_run if the run is stuck."
+                    hint = "Call get_test_job to wait for it. If the run is stuck, cancel_test_run ends it " +
+                           "(set_tool_profile lists it when the current profile does not)."
                 });
             }
+
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                return Response.Error("EDIT_MODE_REQUIRED", hint: "Call exit_play_mode first, then run_tests.");
+
+            // A patched script stays newer than its dll until Unity compiles, so only the compile errors count then.
+            var patching = Interop.KitWrightEngine.IsEnabled || Interop.HotReload.IsPatching;
+            var refused = CompileRefusal(
+                CompilationService.IsActuallyCompiling,
+                EditorUtility.scriptCompilationFailed,
+                patching ? null : EditorRefreshPipeline.CaptureScriptChangeState(true, IsUnimported));
+            refused = refused ?? SceneFunctions.EngineRefusal(staleCode, "run_tests");
+            if (refused != null)
+                return refused;
 
             var blocked = SceneFunctions.UnsavedChangesError(discard_unsaved, save_first);
             if (blocked != null)
@@ -65,7 +80,8 @@ namespace KitWright.Editor.Tools.Builtins
             var filter = new Filter { testMode = testMode };
             if (!string.IsNullOrWhiteSpace(test_names)) filter.testNames = SplitList(test_names);
             if (!string.IsNullOrWhiteSpace(category_names)) filter.categoryNames = SplitList(category_names);
-            if (!string.IsNullOrWhiteSpace(assembly_names)) filter.assemblyNames = SplitList(assembly_names);
+            if (!string.IsNullOrWhiteSpace(assembly_names))
+                filter.assemblyNames = Array.ConvertAll(SplitList(assembly_names), BareAssemblyName);
             var hasFilters =
                 (filter.testNames != null && filter.testNames.Length > 0) ||
                 (filter.categoryNames != null && filter.categoryNames.Length > 0) ||
@@ -96,29 +112,51 @@ namespace KitWright.Editor.Tools.Builtins
             if (hasFilters)
                 job["filters"] = new JObject
                 {
-                    ["testNames"] = JArrayOrNull(filter.testNames),
-                    ["categoryNames"] = JArrayOrNull(filter.categoryNames),
-                    ["assemblyNames"] = JArrayOrNull(filter.assemblyNames)
+                    ["testNames"] = FilterEcho(filter.testNames),
+                    ["categoryNames"] = FilterEcho(filter.categoryNames),
+                    ["assemblyNames"] = FilterEcho(filter.assemblyNames)
                 };
+            if (staleCode != null)
+                job["stale_code"] = staleCode;
             SaveJob(job);
 
-            return Response.Success(
+            object started = Response.Success(
                 $"Test run started ({testMode}). Call get_test_job with this job_id: it waits up to 20s for the run to finish, " +
                 "so call it again only while it still reports running. PlayMode runs may take a while and reload the domain.",
                 new { job_id = guid, mode = testMode.ToString() });
+            return staleCode == null ? started : ScriptExecutionFunctions.WithStaleCode(started, staleCode);
         }
 
-        [Description("Get the status and results of a test run started by run_tests. While the run is still going, the call " +
-                     "waits up to wait_seconds for it to finish, then reports progress if it has not; " +
-                     "when finished, reports pass/fail/skip counts and details for failed tests. If no test-runner " +
-                     "callback has fired for a while, the response includes possiblyStuck=true with the current phase, " +
-                     "current test (when known), and a diagnostic hint. Runner start/transition uses a 30-second threshold; " +
-                     "a known in-progress test uses 120 seconds to avoid flagging ordinary long-running tests too early.")]
+        // The Test Framework runs whatever was compiled last and reports it as the result of the files on disk.
+        // A null state means a patch engine owns the newer files.
+        internal static object CompileRefusal(bool compiling, bool compileFailed, ScriptChangeState state)
+        {
+            if (compiling)
+                return Response.Error("COMPILATION_IN_PROGRESS", hint:
+                    "Unity is compiling scripts, and the reload that follows would end the run half way. Call " +
+                    "wait_for_compilation, then run_tests.");
+
+            if (compileFailed)
+                return Response.Error("COMPILATION_FAILED", hint:
+                    "The scripts do not compile, so the tests would run on the last good assemblies. Read " +
+                    "get_compilation_errors, fix them, call request_recompile, then run_tests.");
+
+            return state == null ? null : CompilationFunctions.ScriptsNewerThanCompilationError(state);
+        }
+
+        // An imported script no assembly claims (excluded by platform or define) stays newer than every dll
+        // and no compile clears it, so only a file Unity has not seen yet counts as pending.
+        private static bool IsUnimported(string fullPath) =>
+            string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(
+                FileUtil.GetProjectRelativePath(fullPath), AssetPathToGUIDOptions.OnlyExistingAssets));
+
+        [Description("Get a run_tests run: progress, or pass/fail/skip counts and failed-test details. " +
+                     "possiblyStuck=true means the runner has been silent too long.")]
         [ReadOnlyTool]
         [ReplaySafeTool]
         public static async Task<object> GetTestJob(
-            [ToolParam("Job id returned by run_tests. Omit to query the most recent run.", Required = false)] string job_id = null,
-            [ToolParam("Seconds to wait for a running job to finish before answering (0-25, default 20). 0 answers at once.", Required = false)] int wait_seconds = 20)
+            [ToolParam("From run_tests. Default: the latest run.", Required = false)] string job_id = null,
+            [ToolParam("Wait for a running job: 0-25 seconds, default 20.", Required = false)] int wait_seconds = 20)
         {
             var job = LoadJob();
             if (job == null)
@@ -128,15 +166,30 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrEmpty(job_id) && !string.Equals(job_id, storedId, StringComparison.Ordinal))
                 return Response.Error("JOB_NOT_FOUND", new { job_id, activeJobId = storedId, hint = "Only the most recent run is tracked." });
 
+            var waited = System.Diagnostics.Stopwatch.StartNew();
             job = await WaitWhileRunningAsync(job, Mathf.Clamp(wait_seconds, 0, 25), LoadJob);
+            while (IsLeavingPlayMode(job, EditorApplication.isPlayingOrWillChangePlaymode || IsRunnerActive()))
+            {
+                if (waited.Elapsed.TotalSeconds >= Mathf.Clamp(wait_seconds, 0, 25))
+                {
+                    job["status"] = "running";
+                    break;
+                }
+
+                await Task.Delay(100);
+                job = LoadJob() ?? job;
+            }
+
+            job.Remove("leavingPlayMode");
             AnnotateIfPossiblyStuck(job);
             // A filter that matches nothing still finishes as Passed, which reads as a green run to
             // anything that only looks at resultState - a misspelt name or the wrong list separator
             // would silently test nothing at all.
             if (MatchedNothing(job))
-                return Response.Error("NO_TESTS_MATCHED", job,
-                    "The filter matched no tests, so nothing ran. Each filter is a comma-separated string, " +
-                    "not a list, and test names must be fully qualified (Namespace.Class.Method).");
+                return Response.Error("NO_TESTS_MATCHED", job, job.Value<bool?>("hasFilters") == true
+                    ? "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
+                      "(Namespace.Class.Method, with the arguments of a parameterised case); list_tests (extended profile) shows them."
+                    : "There are no tests in this mode, so nothing ran. list_tests (extended profile) shows each mode's tests.");
 
             return Response.Success($"Test job {job.Value<string>("status")}.", job);
         }
@@ -299,23 +352,111 @@ namespace KitWright.Editor.Tools.Builtins
             SessionState.SetString(ActiveJobKey, job.ToString(Newtonsoft.Json.Formatting.None));
         }
 
+        // A run that dies in the runner (a prebuild setup that throws) never reaches RunFinished.
+        internal static void MarkFailed(JObject job, string message)
+        {
+            job["status"] = "failed";
+            job["error"] = message;
+            job["hint"] = "The test run itself failed. get_console_logs has the cause.";
+            job["finishedAt"] = FormatTimestamp(DateTime.Now);
+            job.Remove("currentTest");
+            job.Remove("currentTestStartedAt");
+        }
+
+        // False when the suite only repeats that its tests failed (NUnit's wording) or what one of them
+        // already says, as after a OneTimeSetUp that threw. `from` skips the other suites' entries.
+        internal static bool IsSuiteOwnFailure(string message, JArray failures, int from = 0)
+        {
+            if (string.IsNullOrEmpty(message) || message == "One or more child tests had errors")
+                return false;
+
+            var head = message.Length > 200 ? message.Substring(0, 200) : message;
+            for (var i = from; i < failures.Count; i++)
+            {
+                if (failures[i].Value<string>("message")?.Contains(head) == true)
+                    return false;
+            }
+
+            return true;
+        }
+
+        // RunFinished fires before the runner has left Play Mode and restored the open scenes. A run started
+        // in between takes the runner's temporary scene for the user's and leaves the Editor in it.
+        internal static bool IsLeavingPlayMode(JObject job, bool busy) =>
+            busy && job.Value<bool?>("leavingPlayMode") == true;
+
+        // Missing before com.unity.test-framework 1.3 or so, where only Play Mode itself is waited for.
+        private static readonly System.Reflection.MethodInfo IsRunActive = typeof(TestRunnerApi).GetMethod(
+            "IsRunActive", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        internal static bool IsRunnerActive() => IsRunActive != null && (bool)IsRunActive.Invoke(null, null);
+
         internal static bool MatchedNothing(JObject job) =>
             job.Value<string>("status") == "finished" &&
-            job.Value<bool?>("hasFilters") == true &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
 
-        private static JToken JArrayOrNull(string[] values) =>
-            values == null || values.Length == 0 ? (JToken)JValue.CreateNull() : new JArray(values);
+        // Every get_test_job answer carries the job, so a long list of names is echoed by its head only.
+        internal static JToken FilterEcho(string[] values) =>
+            values == null || values.Length == 0 ? JValue.CreateNull()
+            : values.Length <= 3 ? new JArray(values)
+            : (JToken)new JArray(values[0], values[1], values[2], $"... (+{values.Length - 3} more)");
 
-        private static string[] SplitList(string csv)
+        // NUnit names an assembly node after its file; the Test Framework filter wants it without the extension.
+        internal static string BareAssemblyName(string name) =>
+            name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
+
+        // A parameterised test name has commas of its own: Add(1,2), Parse("a,b"), Fixture<int,string>.
+        internal static string[] SplitList(string csv)
         {
-            var parts = csv.Split(',');
-            var list = new List<string>(parts.Length);
-            foreach (var p in parts)
+            var text = csv.Trim();
+            var list = new List<string>();
+
+            void Add(string item)
             {
-                var trimmed = p.Trim();
-                if (trimmed.Length > 0) list.Add(trimmed);
+                item = item.Trim();
+                if (item.Length > 0) list.Add(item);
             }
+
+            if (text.StartsWith("[", StringComparison.Ordinal))
+            {
+                try
+                {
+                    foreach (var item in JArray.Parse(text))
+                        Add(item.ToString());
+                    return list.ToArray();
+                }
+                catch (Newtonsoft.Json.JsonException)
+                {
+                    list.Clear();
+                }
+            }
+
+            int depth = 0, start = 0;
+            var quote = '\0';
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == '\\')
+                    i++;
+                else if (quote != '\0')
+                {
+                    if (c == quote) quote = '\0';
+                }
+                else if (c == '(' || c == '<')
+                    depth++;
+                else if ((c == ')' || c == '>') && depth > 0)
+                    depth--;
+                // Only inside arguments: an apostrophe in a custom test name must not swallow the list.
+                else if (depth > 0 && (c == '"' || c == '\''))
+                    quote = c;
+                else if (depth == 0 && c == ',')
+                {
+                    Add(text.Substring(start, i - start));
+                    start = i + 1;
+                }
+            }
+
+            Add(text.Substring(start));
             return list.ToArray();
         }
 
@@ -355,10 +496,36 @@ namespace KitWright.Editor.Tools.Builtins
             Api.hideFlags = HideFlags.HideAndDontSave;
             Api.RegisterCallbacks(new Callbacks());
             AssemblyReloadEvents.beforeAssemblyReload += TestRunnerFunctions.WakeJobWaiters;
+            EditorApplication.playModeStateChanged += ForgetLeavingPlayMode;
         }
 
-        private sealed class Callbacks : ICallbacks
+        // Cleared once out, so a Play Mode entered later does not turn the finished job back into a running one.
+        private static void ForgetLeavingPlayMode(PlayModeStateChange change)
         {
+            if (change == PlayModeStateChange.EnteredEditMode)
+                EditorApplication.update += ForgetWhenRunnerIsDone;
+        }
+
+        private static void ForgetWhenRunnerIsDone()
+        {
+            if (TestRunnerFunctions.IsRunnerActive()) return;
+            EditorApplication.update -= ForgetWhenRunnerIsDone;
+            var job = TestRunnerFunctions.LoadJob();
+            if (job != null && job.Remove("leavingPlayMode"))
+                TestRunnerFunctions.SaveJob(job);
+        }
+
+        private sealed class Callbacks : IErrorCallbacks
+        {
+            public void OnError(string message)
+            {
+                var job = TestRunnerFunctions.LoadJob();
+                if (job == null || job.Value<string>("status") != "running") return;
+                TestRunnerFunctions.MarkFailed(job, message);
+                TestRunnerFunctions.SaveJob(job);
+                TestRunnerFunctions.WakeJobWaiters();
+            }
+
             public void RunStarted(ITestAdaptor testsToRun)
             {
                 var job = TestRunnerFunctions.LoadJob();
@@ -412,6 +579,8 @@ namespace KitWright.Editor.Tools.Builtins
                 CollectFailures(result, failures, maxFailures: 20);
 
                 job["status"] = "finished";
+                if (job.Value<string>("mode") == nameof(TestMode.PlayMode))
+                    job["leavingPlayMode"] = true;
                 job["finishedAt"] = TestRunnerFunctions.FormatTimestamp(DateTime.Now);
                 job["lastActivityAt"] = job["finishedAt"];
                 job.Remove("currentTest");
@@ -457,11 +626,25 @@ namespace KitWright.Editor.Tools.Builtins
                     return;
                 }
 
-                if (result.Children == null) return;
-                foreach (var child in result.Children)
+                var first = failures.Count;
+                if (result.Children != null)
                 {
-                    CollectFailures(child, failures, maxFailures);
-                    if (failures.Count >= maxFailures) return;
+                    foreach (var child in result.Children)
+                    {
+                        CollectFailures(child, failures, maxFailures);
+                        if (failures.Count >= maxFailures) return;
+                    }
+                }
+
+                // A throwing OneTimeTearDown fails the fixture and none of its tests.
+                if (result.TestStatus == TestStatus.Failed && TestRunnerFunctions.IsSuiteOwnFailure(result.Message, failures, first))
+                {
+                    failures.Add(new JObject
+                    {
+                        ["test"] = result.FullName,
+                        ["message"] = Truncate(result.Message, 500),
+                        ["stackTrace"] = Truncate(result.StackTrace, 500)
+                    });
                 }
             }
 

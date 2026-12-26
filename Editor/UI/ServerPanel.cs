@@ -80,7 +80,7 @@ namespace KitWright.Editor.MCP.Server
                 .AddTo(clientSection);
             _container.Add(clientSection);
 
-            _activityPanel = new RecentActivityPanel(_mcpServer);
+            _activityPanel = new RecentActivityPanel(_mcpServer.InteractionLog);
             _activityPanel.AddTo(_container);
         }
 

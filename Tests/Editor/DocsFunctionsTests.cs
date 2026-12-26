@@ -27,6 +27,25 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ScriptReferenceCandidates_TriesTheHyphenFormOfAMember()
+        {
+            CollectionAssert.AreEqual(new[] { "Time.deltaTime", "Time-deltaTime" },
+                DocsFunctions.ScriptReferenceCandidates("UnityEngine.Time.deltaTime"));
+            CollectionAssert.AreEqual(new[] { "Vector3.ctor", "Vector3-ctor" },
+                DocsFunctions.ScriptReferenceCandidates("Vector3.ctor"));
+            CollectionAssert.AreEqual(new[] { "Transform" }, DocsFunctions.ScriptReferenceCandidates("Transform"));
+        }
+
+        [Test]
+        public void FetchFailure_OnlyA404MeansThePageDoesNotExist()
+        {
+            Assert.IsNull(DocsFunctions.FetchFailure(404, "HTTP/1.1 404 Not Found"));
+            StringAssert.Contains("Cannot resolve destination host", DocsFunctions.FetchFailure(0, "Cannot resolve destination host"));
+            Assert.IsNotNull(DocsFunctions.FetchFailure(429, "HTTP/1.1 429 Too Many Requests"));
+            Assert.IsNotNull(DocsFunctions.FetchFailure(503, "HTTP/1.1 503 Service Unavailable"));
+        }
+
+        [Test]
         public void HtmlToText_DropsNavBeforeHeadingAndFooterAfter()
         {
             const string html =
@@ -125,10 +144,36 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExtractExamples_KeepsTheLinesThatOnlyABrSeparates()
+        {
+            var examples = DocsFunctions.ExtractExamples("<pre class=\"codeExampleCS\">// note<br />public class A {}</pre>");
+
+            Assert.AreEqual("// note\npublic class A {}", examples[0]);
+        }
+
+        [Test]
         public void ExtractExamples_IgnoresMarkupWithNoCodeBlocks()
         {
             Assert.IsEmpty(DocsFunctions.ExtractExamples("<h1>Mathf</h1><p>No code here.</p>"));
             Assert.IsEmpty(DocsFunctions.ExtractExamples(null));
+        }
+
+        [Test]
+        public void Unity6Markup_KeepsCodeLinesApartAndDropsTheFooter()
+        {
+            const string line = "<span class=\"MuiSkeleton-root\"><span class=\"MuiTypography-code\">";
+            const string html =
+                "<h1>Raycast</h1><p>Call <div data-inline-code=\"true\"><pre><code>Awake</code></pre></div> first.</p>" +
+                "<pre data-code-block=\"true\">" + line + "public static bool Raycast();</span></span></pre>" +
+                "<pre data-code-block=\"true\">" + line + "using UnityEngine;</span></span>" + line + "// a comment</span></span></pre>" +
+                "<footer><span>Copyright \u00a9 Unity Technologies</span></footer>";
+
+            CollectionAssert.AreEqual(new[] { "using UnityEngine;\n// a comment" }, DocsFunctions.ExtractExamples(html));
+
+            var text = DocsFunctions.HtmlToText(html);
+            StringAssert.Contains("using UnityEngine;\n", text);
+            StringAssert.Contains("Call Awake first.", text);
+            Assert.IsFalse(text.Contains("Copyright"), text);
         }
 
         // Markup that never reaches the trimming anchors: no heading to cut to, or nothing at all.

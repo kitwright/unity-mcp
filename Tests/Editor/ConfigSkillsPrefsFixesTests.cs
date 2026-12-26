@@ -1,9 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading;
 using KitWright.Editor.MCP.Server;
@@ -12,6 +14,7 @@ using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -290,13 +293,14 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void SettingsAndScreenshotWriters_RouteEveryWriteThroughAtomicFile()
+        public void UserFileWriters_RouteEveryWriteThroughAtomicFile()
         {
             foreach (var relative in new[]
                      {
                          "Editor/Settings/SettingsController.cs",
                          "Editor/Tools/Builtins/ScreenshotFunctions.cs",
                          "Editor/Tools/Builtins/ScreenshotFunctions.Compare.cs",
+                         "Editor/MCP/Server/ProjectSkillsManager.cs",
                      })
             {
                 var file = Path.Combine(OptionalModuleGuardTests.PackageRoot(), relative);
@@ -445,6 +449,47 @@ namespace KitWright.Editor.Tests
                 EditorPrefs.DeleteKey(key);
             }
         }
+
+        [Test]
+        public void ToolExposure_ClickingTheProfileBeingEditedKeepsTheUnsavedTicks()
+        {
+            InTempDir(project =>
+            {
+                var settings = new SettingsController(project);
+                settings.SetProfileTools("core", new[] { "execute_code" });
+                var panel = new ToolExposureEditorPanel(settings);
+                var ticks = new HashSet<string> { "execute_code", "wait_for" };
+                Field(typeof(ToolExposureEditorPanel), "_editingTools").SetValue(panel, ticks);
+
+                Method(typeof(ToolExposureEditorPanel), "SelectProfile").Invoke(panel, new object[] { "core" });
+
+                var after = (HashSet<string>)Field(typeof(ToolExposureEditorPanel), "_editingTools").GetValue(panel);
+                CollectionAssert.AreEquivalent(new[] { "execute_code", "wait_for" }, after);
+            });
+        }
+
+        [TestCase(false, "Configured. The server is off - press Connect.")]
+        [TestCase(true, "Configured.")]
+        public void ConfigureResult_SaysWhenTheServerIsOff(bool enabled, string shown)
+        {
+            InTempDir(project =>
+            {
+                var settings = new SettingsController(project) { MCPServerEnabled = enabled };
+                var panel = new ClientConfigPanel(settings, null, null);
+                var label = new Label();
+                Field(typeof(ClientConfigPanel), "_configResultLabel").SetValue(panel, label);
+
+                Method(typeof(ClientConfigPanel), "ShowConfigResult").Invoke(panel, new object[] { "Configured." });
+
+                Assert.AreEqual(shown, label.text);
+            });
+        }
+
+        private static FieldInfo Field(Type type, string name) =>
+            type.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static MethodInfo Method(Type type, string name) =>
+            type.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance);
 
         [Test]
         public void IsBoolLike_OnlyForAnIntZeroOrOne()

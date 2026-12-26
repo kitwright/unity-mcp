@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -15,15 +16,10 @@ namespace KitWright.Editor.Tools.Builtins
         // The default (non-platform-specific) texture platform key.
         private const string DefaultTexturePlatform = "DefaultTexturePlatform";
 
-        [Description("Read the import settings of an asset via its AssetImporter. " +
-                     "Understands TextureImporter (textureType, maxTextureSize, textureCompression, filterMode, wrapMode, " +
-                     "sRGBTexture, mipmapEnabled, isReadable, alphaSource + the DefaultTexturePlatform override format/maxTextureSize/overridden), " +
-                     "AudioImporter (defaultSampleSettings loadType/compressionFormat/quality/sampleRateSetting, forceToMono, preloadAudioData, loadInBackground), " +
-                     "and ModelImporter (globalScale, importBlendShapes, importCameras, importLights, meshCompression, isReadable, animationType, materialImportMode). " +
-                     "Any other importer type is reported by type name with a 'no typed reader' note.")]
+        [Description("Read an asset's main import settings: texture, audio or model. Other importers report only their type.")]
         [ReadOnlyTool]
         public static object GetAssetImportSettings(
-            [ToolParam("Project-relative asset path, e.g. 'Assets/Art/icon.png'")] string path)
+            [ToolParam("Asset path, e.g. 'Assets/Art/icon.png'")] string path)
         {
             try
             {
@@ -118,16 +114,14 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        [Description("Apply import settings to an asset. settings_json is a JSON object of field->value. Only the fields listed below can be set: " +
-                     "get_asset_import_settings returns more (textureType, alphaSource, defaultPlatform, importCameras, ...), and those read-only fields are refused as unknown. " +
-                     "TextureImporter: maxTextureSize (a power of two from 32 to 16384), textureCompression(enum name), filterMode, wrapMode, sRGBTexture, mipmapEnabled, isReadable. " +
-                     "AudioImporter: forceToMono, preloadAudioData, loadInBackground, loadType(enum name), compressionFormat(enum name), quality. " +
-                     "ModelImporter: globalScale, isReadable, meshCompression(enum name), importBlendShapes. " +
-                     "The complete request is validated before any importer field is changed; unknown or malformed fields fail the call without a partial reimport. " +
-                     "Returns each applied field read back FROM the importer after reimport so postprocessor overrides are visible.")]
+        [Description("Set importer fields of an asset and reimport; answers the values read back. Writable only: " +
+                     "Texture: maxTextureSize (power of two 32-16384), textureCompression, filterMode, wrapMode, sRGBTexture, " +
+                     "mipmapEnabled, isReadable. Audio: forceToMono, preloadAudioData, loadInBackground, loadType, compressionFormat, " +
+                     "quality. Model: globalScale, isReadable, meshCompression, importBlendShapes. Enums by name. Any unknown or " +
+                     "bad field fails the whole call, changing nothing.")]
         public static object SetAssetImportSettings(
-            [ToolParam("Project-relative asset path, e.g. 'Assets/Art/icon.png'")] string path,
-            [ToolParam("JSON object of field->value to apply; only the writable fields named in the tool description")] string settings_json)
+            [ToolParam("Asset path.")] string path,
+            [ToolParam("JSON object field->value.")] string settings_json)
         {
             try
             {
@@ -233,42 +227,47 @@ namespace KitWright.Editor.Tools.Builtins
                 var name = property.Name;
                 var token = property.Value;
                 var valid = false;
+                string expected = null;
+                string fields;
 
                 if (importer is TextureImporter)
                 {
+                    fields = "maxTextureSize, textureCompression, filterMode, wrapMode, sRGBTexture, mipmapEnabled, isReadable";
                     switch (name)
                     {
-                        case "maxTextureSize": valid = IsWholeNumber(token) && TryGetInt(token, out var size) && IsValidMaxTextureSize(size); break;
-                        case "textureCompression": valid = TryParseEnum<TextureImporterCompression>(token, out _); break;
-                        case "filterMode": valid = TryParseEnum<FilterMode>(token, out _); break;
-                        case "wrapMode": valid = TryParseEnum<TextureWrapMode>(token, out _); break;
+                        case "maxTextureSize": expected = "a power of two from 32 to 16384"; valid = IsWholeNumber(token) && TryGetInt(token, out var size) && IsValidMaxTextureSize(size); break;
+                        case "textureCompression": expected = OneOf<TextureImporterCompression>(); valid = TryParseEnum<TextureImporterCompression>(token, out _); break;
+                        case "filterMode": expected = OneOf<FilterMode>(); valid = TryParseEnum<FilterMode>(token, out _); break;
+                        case "wrapMode": expected = OneOf<TextureWrapMode>(); valid = TryParseEnum<TextureWrapMode>(token, out _); break;
                         case "sRGBTexture":
                         case "mipmapEnabled":
-                        case "isReadable": valid = TryGetBool(token, out _); break;
+                        case "isReadable": expected = "true or false"; valid = TryGetBool(token, out _); break;
                     }
                 }
 #if KITWRIGHT_AUDIO
                 else if (importer is AudioImporter)
                 {
+                    fields = "forceToMono, preloadAudioData, loadInBackground, loadType, compressionFormat, quality";
                     switch (name)
                     {
                         case "forceToMono":
                         case "preloadAudioData":
-                        case "loadInBackground": valid = TryGetBool(token, out _); break;
-                        case "loadType": valid = TryParseEnum<AudioClipLoadType>(token, out _); break;
-                        case "compressionFormat": valid = TryParseEnum<AudioCompressionFormat>(token, out _); break;
-                        case "quality": valid = TryGetFloat(token, out var quality) && quality >= 0f && quality <= 1f; break;
+                        case "loadInBackground": expected = "true or false"; valid = TryGetBool(token, out _); break;
+                        case "loadType": expected = OneOf<AudioClipLoadType>(); valid = TryParseEnum<AudioClipLoadType>(token, out _); break;
+                        case "compressionFormat": expected = OneOf<AudioCompressionFormat>(); valid = TryParseEnum<AudioCompressionFormat>(token, out _); break;
+                        case "quality": expected = "a number from 0 to 1"; valid = TryGetFloat(token, out var quality) && quality >= 0f && quality <= 1f; break;
                     }
                 }
 #endif
                 else if (importer is ModelImporter)
                 {
+                    fields = "globalScale, isReadable, meshCompression, importBlendShapes";
                     switch (name)
                     {
-                        case "globalScale": valid = TryGetFloat(token, out var scale) && scale > 0f; break;
+                        case "globalScale": expected = "a number above 0"; valid = TryGetFloat(token, out var scale) && scale > 0f; break;
                         case "isReadable":
-                        case "importBlendShapes": valid = TryGetBool(token, out _); break;
-                        case "meshCompression": valid = TryParseEnum<ModelImporterMeshCompression>(token, out _); break;
+                        case "importBlendShapes": expected = "true or false"; valid = TryGetBool(token, out _); break;
+                        case "meshCompression": expected = OneOf<ModelImporterMeshCompression>(); valid = TryParseEnum<ModelImporterMeshCompression>(token, out _); break;
                     }
                 }
                 else
@@ -278,11 +277,17 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 if (!valid)
-                    errors.Add($"{name}: unknown field or invalid value '{token}'");
+                    errors.Add(expected != null ? $"{name}: invalid value '{token}'. Expected {expected}"
+                        : importer is TextureImporter && (name == "textureType" || name.StartsWith("sprite"))
+                            ? $"{name}: not writable here; set_texture_as_sprite sets sprite type, mode and pixels_per_unit" +
+                                (MCPToolExportPolicy.IsToolExposed("set_texture_as_sprite") ? "" : " (not in this profile: set_tool_profile extended)")
+                            : $"{name}: unknown field. Fields for {importer.GetType().Name}: {fields}");
             }
 
             return errors;
         }
+
+        private static string OneOf<T>() where T : struct, Enum => "one of " + string.Join(", ", Enum.GetNames(typeof(T)));
 
         internal static bool IsValidMaxTextureSize(int size) =>
             size >= 32 && size <= 16384 && (size & (size - 1)) == 0;

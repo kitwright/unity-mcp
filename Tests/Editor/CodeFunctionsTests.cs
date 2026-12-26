@@ -157,13 +157,25 @@ namespace KitWright.Editor.Tests
         [Test]
         public void PatchScript_RefusesAnEditThatUnbalancesBraces()
         {
-            var path = Write("Braces.txt", Sound);
+            var path = Write("Braces.cs", Sound);
 
             var refused = CodeFunctions.PatchScript(path, "{ } }", "{ }");
 
             StringAssert.Contains("SYNTAX_REGRESSION", refused);
             StringAssert.Contains("never closed", refused);
-            Assert.AreEqual(Sound, Read("Braces.txt"), "A refused patch must leave the file untouched.");
+            Assert.AreEqual(Sound, Read("Braces.cs"), "A refused patch must leave the file untouched.");
+        }
+
+        [Test]
+        public void PatchScript_DoesNotSyntaxCheckAFileThatIsNotCSharp()
+        {
+            var notes = Write("Notes.md", "Steps\nplain line\n");
+
+            StringAssert.Contains("Patched script", CodeFunctions.PatchScript(notes, "plain line", "1) first :-)"));
+            Assert.AreEqual("Steps\n1) first :-)\n", Read("Notes.md"));
+
+            var upper = Write("Upper.CS", Sound);
+            StringAssert.Contains("SYNTAX_REGRESSION", CodeFunctions.PatchScript(upper, "{ } }", "{ }"));
         }
 
         // Both problems blank the rest of the file when masked, so a brace count would report the
@@ -171,32 +183,32 @@ namespace KitWright.Editor.Tests
         [Test]
         public void PatchScript_RefusesAnUnterminatedStringOrCharLiteral_AndNamesIt()
         {
-            var stringPath = Write("Verbatim.txt", Sound);
+            var stringPath = Write("Verbatim.cs", Sound);
             var refusedString = CodeFunctions.PatchScript(stringPath, "{ }", "{ string s = @\"open; }");
 
             StringAssert.Contains("SYNTAX_REGRESSION", refusedString);
             StringAssert.Contains("Unterminated verbatim string", refusedString);
-            Assert.AreEqual(Sound, Read("Verbatim.txt"));
+            Assert.AreEqual(Sound, Read("Verbatim.cs"));
 
-            var charPath = Write("Char.txt", Sound);
+            var charPath = Write("Char.cs", Sound);
             var refusedChar = CodeFunctions.PatchScript(charPath, "{ }", "{ char c = 'x; }");
 
             StringAssert.Contains("SYNTAX_REGRESSION", refusedChar);
             StringAssert.Contains("Unterminated char literal", refusedChar);
-            Assert.AreEqual(Sound, Read("Char.txt"));
+            Assert.AreEqual(Sound, Read("Char.cs"));
         }
 
         [Test]
         public void PatchScript_RefusesAnEditThatMismatchesABracket()
         {
             const string call = "public class Probe { void A() { B(1); } }";
-            var path = Write("Bracket.txt", call);
+            var path = Write("Bracket.cs", call);
 
             var refused = CodeFunctions.PatchScript(path, "B(1)", "B(1]");
 
             StringAssert.Contains("SYNTAX_REGRESSION", refused);
             StringAssert.Contains("expected ')'", refused);
-            Assert.AreEqual(call, Read("Bracket.txt"));
+            Assert.AreEqual(call, Read("Bracket.cs"));
         }
 
         // The rule is a regression check, not an absolute one: an edit that leaves a file no more
@@ -205,12 +217,12 @@ namespace KitWright.Editor.Tests
         public void PatchScript_WritesAnEditThatLeavesAnAlreadyBrokenFileEquallyBroken()
         {
             const string broken = "public class Probe { void A() { B(1; } }";
-            var path = Write("AlreadyBroken.txt", broken);
+            var path = Write("AlreadyBroken.cs", broken);
 
             var applied = CodeFunctions.PatchScript(path, "B(1;", "B(2;");
 
             StringAssert.Contains("Patched script", applied);
-            Assert.AreEqual("public class Probe { void A() { B(2; } }", Read("AlreadyBroken.txt"));
+            Assert.AreEqual("public class Probe { void A() { B(2; } }", Read("AlreadyBroken.cs"));
         }
 
         // A patch whose replacement equals what it matched is not special-cased: it reports the
@@ -272,6 +284,26 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("EMPTY_OLD_TEXT", refused);
             Assert.AreEqual(Sound, Read("EmptyNeedle.txt"));
+        }
+
+        [Test]
+        public void EditScriptMembers_RefusesAStaleOrBrokenEditAndKeepsCrlf()
+        {
+            const string original = "class A\r\n{\r\n    void Jump() { }\r\n}\r\n";
+            const string edit = "[{\"op\":\"replace_method\",\"class_name\":\"A\",\"method_name\":\"Jump\",\"replacement\":\"void Jump() { return; }\"}]";
+            var path = Write("Members.cs", original);
+
+            StringAssert.Contains("STALE_FILE",
+                CodeFunctions.EditScriptMembers(path, edit, CodeFunctions.ComputeSha256("other")));
+            StringAssert.Contains("SYNTAX_REGRESSION",
+                CodeFunctions.EditScriptMembers(path, edit.Replace("{ return; }", "{ return;")));
+            StringAssert.Contains("INVALID_EDITS", CodeFunctions.EditScriptMembers(path, "not json"));
+            Assert.AreEqual(original, Read("Members.cs"), "A refused edit must leave the file untouched.");
+
+            var applied = CodeFunctions.EditScriptMembers(path, edit, CodeFunctions.ComputeSha256(original));
+
+            StringAssert.Contains("Applied 1", applied);
+            Assert.AreEqual("class A\r\n{\r\n    void Jump() { return; }\r\n}\r\n", Read("Members.cs"));
         }
 
         private static string Write(string fileName, string content)

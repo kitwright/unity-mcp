@@ -2,6 +2,9 @@
 
 using System;
 using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
@@ -10,9 +13,9 @@ namespace KitWright.Editor.Tools.Helpers
     {
         public static string FormatBytes(long bytes)
         {
-            if (bytes >= 1L << 30) return $"{bytes / (double)(1L << 30):F2} GB";
-            if (bytes >= 1L << 20) return $"{bytes / (double)(1L << 20):F2} MB";
-            if (bytes >= 1L << 10) return $"{bytes / (double)(1L << 10):F2} KB";
+            if (bytes >= 1L << 30) return FormattableString.Invariant($"{bytes / (double)(1L << 30):F2} GB");
+            if (bytes >= 1L << 20) return FormattableString.Invariant($"{bytes / (double)(1L << 20):F2} MB");
+            if (bytes >= 1L << 10) return FormattableString.Invariant($"{bytes / (double)(1L << 10):F2} KB");
             return $"{bytes} B";
         }
 
@@ -24,10 +27,6 @@ namespace KitWright.Editor.Tools.Helpers
 
         public static bool TryParseInt(string value, out int result) =>
             int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
-
-        // Lenient form, kept because unity-mcp-pro calls it; the built-in tools use TryParseColor.
-        public static Color ParseColor(string value, Color fallback) =>
-            TryParseColor(value, fallback, out var color, out _) ? color : fallback;
 
         // Reports what it could not read: this used to answer the fallback for "red" and throw a bare
         // FormatException for "a,b,c", so a material came out white under a reply that said it had the color.
@@ -81,11 +80,33 @@ namespace KitWright.Editor.Tools.Helpers
             return name != null && Enum.TryParse(name, out result);
         }
 
+        // Replies print a vector as {"x":..} and clients also send [x,y,z]; both become the 'x,y,z' the parsers split.
+        // An object with any other key passes through untouched and is refused by them.
+        internal static string VectorText(string value)
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (!text.StartsWith("{"))
+                return text.Trim('[', ']', '(', ')', ' ');
+
+            try
+            {
+                var obj = JsonParse.Object(text);
+                var keys = new[] { "x", "y", "z", "w" }.Take(obj.Count).ToArray();
+                return keys.Length == obj.Count && keys.All(k => obj[k] is JValue)
+                    ? string.Join(",", keys.Select(k => ((JValue)obj[k]).ToString(CultureInfo.InvariantCulture)))
+                    : text;
+            }
+            catch (JsonException)
+            {
+                return text;
+            }
+        }
+
         public static bool TryParseVector3(string value, out Vector3 result, out string error)
         {
             result = Vector3.zero;
             error = null;
-            var parts = (value ?? string.Empty).Trim('(', ')', ' ').Split(',');
+            var parts = VectorText(value).Split(',');
             if (parts.Length != 3)
             {
                 error = $"expected 3 comma-separated numbers 'x,y,z', got {parts.Length}";
@@ -104,7 +125,7 @@ namespace KitWright.Editor.Tools.Helpers
         {
             result = Vector2.zero;
             error = null;
-            var parts = (value ?? string.Empty).Trim('(', ')', ' ').Split(',');
+            var parts = VectorText(value).Split(',');
             if (parts.Length != 2)
             {
                 error = $"expected 2 comma-separated numbers 'x,y', got {parts.Length}";

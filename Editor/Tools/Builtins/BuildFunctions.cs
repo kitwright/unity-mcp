@@ -103,6 +103,7 @@ namespace KitWright.Editor.Tools.Builtins
                         (MCPToolExportPolicy.IsToolExposed("get_build_settings") ? " with get_build_settings" : string.Empty) +
                         " before building for it.");
                 default:
+                    BuildAsyncFunctions.RecordSwitchFailure(buildTarget);
                     return Response.Error("SWITCH_FAILED", new { target = buildTarget.ToString(), hint = "the platform build support module may not be installed" });
             }
         }

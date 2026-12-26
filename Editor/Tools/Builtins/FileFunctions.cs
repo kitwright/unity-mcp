@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System.IO;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 
@@ -12,19 +13,17 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const int MaxReadChars = 10000;
 
-        [Description("Read the contents of a file. Returns the content plus the sha256 of the file as it was read; " +
-                     "pass that sha256 back to write_file so a rewrite is rejected if someone changed " +
-                     "the file in between. A file longer than the read cap comes back truncated AND WITHOUT a sha256 (pass offset to read on), " +
-                     "because rewriting a whole file from a truncated copy would delete the tail — patch it with " +
-                     "patch_script or edit_script_members instead.")]
+        [Description("Read a text file, with its sha256 to pass to write_file (extended profile) so a file changed since is not " +
+                     "overwritten. Over 10000 characters it comes in parts with no sha256: change it with patch_script or " +
+                     "edit_script_members (extended profile).")]
         [ReadOnlyTool]
         public static object ReadFile(
-            [ToolParam("Path to the file, inside the project (relative to project root, or absolute); a path outside it is refused")] string path,
-            [ToolParam("UTF-16 code unit (what .NET and JavaScript call a character) to start reading at, for a file longer than the read cap. Pass the next_offset a previous call reported (null means the end of the file). 0 starts at the beginning.", Required = false)] int offset = 0)
+            [ToolParam("Path inside the project, relative or absolute")] string path,
+            [ToolParam("UTF-16 character to start at: a previous next_offset (null = end). Default 0.", Required = false)] int offset = 0)
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
             if (Directory.Exists(fullPath))
-                return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory shows what is in it.");
+                return Response.Error("PATH_IS_DIRECTORY", new { path }, "That is a folder; list_directory (extended profile) shows what is in it.");
 
             if (!File.Exists(fullPath))
                 return Response.Error("FILE_NOT_FOUND", new { path });
@@ -75,7 +74,7 @@ namespace KitWright.Editor.Tools.Builtins
             },
             (nextOffset.HasValue ? $"Pass offset={nextOffset} for the next part. " : "That is the end of the file. ") +
             "No sha256 is issued for a partial read, so write_file will refuse a whole-file rewrite. " +
-            "Use patch_script or edit_script_members to change part of it.");
+            "Use patch_script or edit_script_members (extended profile) to change part of it.");
         }
 
         [Description("Write content to a file (a script, a shader, any text file), creating it or overwriting it whole. " +
@@ -92,17 +91,19 @@ namespace KitWright.Editor.Tools.Builtins
             string expected_sha256 = null)
         {
             var fullPath = PathSafety.ResolveProjectPath(path);
-            var exists = File.Exists(fullPath);
+            var refusal = AssetFunctions.LongNameError(path) ?? ReadOnlyPackageRefusal(path, fullPath);
+            if (refusal != null) return refusal;
 
-            if (exists)
+            if (File.Exists(fullPath))
             {
                 if (string.IsNullOrEmpty(expected_sha256))
                     return ToolResultFormatter.Error("SHA_REQUIRED", new { path },
                         "This file already exists and write_file replaces it whole. Call read_file and pass its " +
                         "sha256 as expected_sha256, so an edit made since you read it is not discarded. If read_file " +
-                        "reported the file as truncated, use patch_script or edit_script_members instead.");
+                        "reported the file as truncated, use patch_script or edit_script_members (extended profile) instead.");
 
-                var original = File.ReadAllText(fullPath);
+                if (!AtomicFile.TryReadUtf8(fullPath, out var original)) return CodeFunctions.NotUtf8(path);
+
                 var staleError = CodeFunctions.CheckPrecondition(path, original, expected_sha256);
                 if (staleError != null) return staleError;
 
@@ -114,14 +115,25 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            var dirtyStage = PrefabFunctions.DirtyStageRefusal(fullPath);
+            if (dirtyStage != null) return dirtyStage;
+
             var directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 Directory.CreateDirectory(directory);
 
             AtomicFile.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            EditorRefreshPipeline.ImportWrittenFile(fullPath);
             return $"Written {content.Length} chars to {path} (sha256: {CodeFunctions.ComputeSha256(content)})";
         }
+
+        // An edit there compiles, and is gone when the Package Manager next restores the package.
+        internal static string ReadOnlyPackageRefusal(string path, string fullPath) =>
+            PathSafety.IsInsideDirectory(fullPath, Path.Combine(ApplicationPaths.ProjectRoot, "Library", "PackageCache"))
+                ? ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = fullPath },
+                    "This is the Package Manager's cached copy, which it restores, so nothing was written. " +
+                    "Embed the package under Packages/ to edit it.")
+                : null;
 
         [Description("Search for files by name pattern in the project. A page cut short by max reports a " +
                      "next_cursor to pass back as cursor for the rest.")]
@@ -132,24 +144,44 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum paths to return (1-1000). Default 100.", Required = false)] int max = 100,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            var fullPath = PathSafety.ResolveProjectPath(directory);
-            if (!Directory.Exists(fullPath))
-                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory });
+            // GetFiles follows "../" in a pattern out of the project and throws on "**/", so a folder
+            // written in the pattern goes through the same check as the directory.
+            var name = pattern ?? string.Empty;
+            while (name.StartsWith("**/", System.StringComparison.Ordinal)) name = name.Substring(3);
 
-            var files = Directory.GetFiles(fullPath, pattern, SearchOption.AllDirectories);
+            var searched = directory;
+            var slash = name.LastIndexOfAny(new[] { '/', '\\' });
+            if (slash >= 0)
+            {
+                var folder = name.Substring(0, slash);
+                if (folder.IndexOfAny(new[] { '*', '?' }) >= 0)
+                    return ToolResultFormatter.Error("INVALID_PARAM", new { param = "pattern", provided = pattern },
+                        "The search is already recursive: pass a file name pattern such as '*.cs', and narrow it with directory.");
+                searched = Path.Combine(directory, folder);
+                name = name.Substring(slash + 1);
+            }
+
+            var fullPath = PathSafety.ResolveProjectPath(searched);
+            if (!Directory.Exists(fullPath))
+                return ToolResultFormatter.Error("DIRECTORY_NOT_FOUND", new { directory = searched },
+                    slash >= 0 ? "pattern is a file name pattern such as '*.cs'; text inside files is not searched." : null);
+
+            var files = Directory.GetFiles(fullPath, name, SearchOption.AllDirectories);
+            if (!name.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase))
+                files = System.Array.FindAll(files, f => !f.EndsWith(".meta", System.StringComparison.OrdinalIgnoreCase));
             if (files.Length == 0)
-                return $"No files matching '{pattern}' in {directory}";
+                return $"No files matching '{pattern}' in {directory}" +
+                       (name.IndexOfAny(new[] { '*', '?' }) < 0
+                           ? $". Only file names are matched, whole: try '*{name}*'. Text inside files is not searched."
+                           : string.Empty);
 
             System.Array.Sort(files, System.StringComparer.Ordinal);
             var page = Paging.Page(files, cursor, UnityEngine.Mathf.Clamp(max, 1, 1000));
 
+            var rootLength = Path.GetFullPath(ApplicationPaths.ProjectRoot).TrimEnd('/', '\\').Length + 1;
             var results = new List<string>();
             foreach (var file in page)
-            {
-                var relative = file.Replace(Path.GetDirectoryName(UnityEngine.Application.dataPath) + "/", "")
-                    .Replace('\\', '/');
-                results.Add($"  - {relative}");
-            }
+                results.Add($"  - {file.Substring(rootLength).Replace('\\', '/')}");
 
             return $"Found {files.Length} files.{Paging.Suffix(cursor, page.Count, files.Length)}\n" +
                    string.Join("\n", results);

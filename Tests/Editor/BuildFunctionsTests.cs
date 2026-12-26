@@ -9,6 +9,45 @@ namespace KitWright.Editor.Tests
     public sealed class BuildFunctionsTests
     {
         [Test]
+        public void UnsavedBuildRefusal_NamesTheModifiedScene()
+        {
+            var path = SceneFunctionsTests.DiskFolder + "/Unbuilt.unity";
+            var scene = SceneFunctionsTests.OpenFromDisk(path);
+            try
+            {
+                StringAssert.DoesNotContain(path, BuildAsyncFunctions.UnsavedBuildRefusal() ?? "");
+
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+
+                var refusal = BuildAsyncFunctions.UnsavedBuildRefusal();
+                StringAssert.Contains("SCENE_HAS_UNSAVED_CHANGES", refusal);
+                StringAssert.Contains(path, refusal);
+                // The test runner's scene is open too, and save_scene only reaches the active one.
+                StringAssert.Contains("close_scene", refusal);
+            }
+            finally { SceneFunctionsTests.CloseAndDelete(path); }
+        }
+
+        private sealed class FakeProfile : UnityEngine.ScriptableObject
+        {
+            public BuildTarget m_BuildTarget = BuildTarget.Android;
+        }
+
+        [Test]
+        public void AProfileBuildIsPlannedForTheProfilesPlatform()
+        {
+            var profile = UnityEngine.ScriptableObject.CreateInstance<FakeProfile>();
+            try
+            {
+                Assert.AreEqual(BuildTarget.Android, BuildAsyncFunctions.ProfileTarget(profile, BuildTarget.StandaloneWindows64));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
+        [Test]
         public void TryResolveTarget_EmptyUsesActiveTarget()
         {
             Assert.IsTrue(BuildFunctions.TryResolveTarget(null, out var target));

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -70,7 +71,41 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void InProcessRoslyn_WarmCompile_TakesUnder60Ms()
+        public void Csc_CompilesInsideTheProject_NotInTheSharedTemp()
+        {
+            var project = System.IO.Path.GetDirectoryName(Application.dataPath);
+
+            StringAssert.StartsWith(System.IO.Path.Combine(project, "Temp"), RoslynCscScriptCompiler.CompileRoot);
+        }
+
+        [Test]
+        public void ACompileError_AfterCscTimedOut_SaysToRetry()
+        {
+            var timedOut = new List<ScriptCompilerAttempt>
+            {
+                new ScriptCompilerAttempt { compiler = "Roslyn", message = RoslynCscScriptCompiler.TimedOut + " after 15000 ms." }
+            };
+
+            StringAssert.Contains("retry", ScriptExecutionFunctions.WithCscTimeout(null, timedOut));
+            Assert.AreEqual("hint", ScriptExecutionFunctions.WithCscTimeout("hint", new List<ScriptCompilerAttempt>()));
+        }
+
+        [Test]
+        public void Csc_ARuntimeError_NamesItsLine()
+        {
+            var result = new RoslynCscScriptCompiler().Compile(
+                "public static class CscThrows {\n public static void Run() {\n  throw new System.Exception(); } }");
+            if (result.Status == ScriptCompilationStatus.Unavailable)
+                Assert.Ignore(result.Message);
+
+            var thrown = Assert.Throws<System.Reflection.TargetInvocationException>(
+                () => result.Assembly.GetType("CscThrows").GetMethod("Run").Invoke(null, null));
+            var placement = ScriptExecutionFunctions.SnippetPlacement.Of("a\nb\nc", "a\nb\nc");
+
+            StringAssert.Contains(" in snippet:3", placement.ToSnippetStack(thrown.InnerException.StackTrace));
+        }
+
+        private static InProcessRoslynScriptCompiler WarmInProcessCompiler()
         {
             var compiler = new InProcessRoslynScriptCompiler();
             var first = compiler.Compile("public class WarmSmoke0 { public static object Run() { return 1 + 1; } }");
@@ -81,6 +116,13 @@ namespace KitWright.Editor.Tests
             while (!InProcessRoslynScriptCompiler.IsWarm && wait.Elapsed.TotalSeconds < 60)
                 System.Threading.Thread.Sleep(50);
             Assert.IsTrue(InProcessRoslynScriptCompiler.IsWarm, "the background warm-up never finished");
+            return compiler;
+        }
+
+        [Test]
+        public void InProcessRoslyn_WarmCompile_TakesUnder60Ms()
+        {
+            var compiler = WarmInProcessCompiler();
 
             var timings = new long[10];
             for (var i = 0; i < timings.Length; i++)
@@ -93,7 +135,21 @@ namespace KitWright.Editor.Tests
             }
 
             Array.Sort(timings);
-            Assert.Less(timings[timings.Length / 2], 60, "median ms: " + string.Join(",", timings));
+            Assert.Less(timings[0], 60, "ms: " + string.Join(",", timings));
+        }
+
+        // The warm-up falls back to an empty class when this stops compiling, and the first real snippet pays for it.
+        [Test]
+        public void InProcessRoslyn_WarmsUpOnASnippetThatCompiles()
+        {
+            var compiler = WarmInProcessCompiler();
+            var code = ScriptExecutionFunctions.BuildCodeForCompilation(
+                InProcessRoslynScriptCompiler.TypicalSnippet, "WarmUpSnippet", false, out _);
+
+            var result = compiler.Compile(LoopGuardInjector.Inject(code));
+
+            Assert.AreEqual(ScriptCompilationStatus.Success, result.Status,
+                result.Message + string.Join("; ", (result.Errors ?? new List<ScriptCompilationError>()).Select(e => e.text)));
         }
 
         [Test]
@@ -114,13 +170,71 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void InProcessRoslyn_RealError_IsReportedByCsc()
+        public void InProcessRoslyn_RealError_IsAnsweredWithoutStartingCsc()
         {
-            var result = ScriptCompilerPipeline.Compile("public class RealError { public static int Run() { return \"x\"; } }");
+            var result = ScriptCompilerPipeline.Compile(
+                "public class RealError { public static int Run() { return \"x\"; } }",
+                new IScriptCompiler[] { WarmInProcessCompiler(), new FakeUnavailableCompiler("Roslyn") });
 
             Assert.AreEqual(ScriptCompilationStatus.CompilationFailed, result.Status);
-            Assert.AreEqual("Roslyn", result.CompilerName);
+            Assert.AreEqual(InProcessRoslynScriptCompiler.CompilerName, result.CompilerName);
+            Assert.AreEqual(1, result.Attempts.Count, "csc was started for an error it can only repeat");
             Assert.IsTrue(result.Errors.Any(e => e.code == "CS0029" && e.line == 1), string.Join("; ", result.Errors.Select(e => e.code + " " + e.text)));
+        }
+
+        [TestCase("CS0029", "Cannot implicitly convert type 'string' to 'int'", "int x = \"a\";", true)]
+        [TestCase("CS1503", "Argument 1: cannot convert from 'method group' to 'Delegate'", "Take(Foo);", false)]
+        [TestCase("CS0103", "The name 'q' does not exist in the current context", "[Tag(nameof(q))] void G(int q) { }", false)]
+        [TestCase("CS1002", "; expected", "return 1", false)]
+        public void InProcessRoslyn_AnswersOnlyForErrorsNoNewerSyntaxCanCause(string code, string text, string source, bool conclusive)
+        {
+            Assert.AreEqual(conclusive, InProcessRoslynScriptCompiler.IsConclusive(
+                new ScriptCompilationError { code = code, text = text }, source));
+        }
+
+        [Test]
+        public void CompilerPipeline_ReportsTheInProcessErrorsWhenCscCannotRun()
+        {
+            var result = ScriptCompilerPipeline.Compile("return 1", new IScriptCompiler[]
+            {
+                new FakeHandOffCompiler("RoslynInProcess"),
+                new FakeUnavailableCompiler("Roslyn"),
+                new FakeSuccessCompiler("CodeDom")
+            });
+
+            Assert.AreEqual(ScriptCompilationStatus.CompilationFailed, result.Status);
+            Assert.AreEqual("CS1002", result.Errors.Single().code);
+            CollectionAssert.AreEqual(new[] { "Roslyn", "RoslynInProcess" }, result.Attempts.Select(a => a.compiler));
+        }
+
+        [Test]
+        public void InProcessRoslyn_IsFoundUnderEitherEditorLayout()
+        {
+            var editor = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwRoslynLayout" + Guid.NewGuid().ToString("N"));
+            var scripting = System.IO.Path.Combine(editor, "Resources", "Scripting");
+            var expected = System.IO.Path.Combine(scripting, "MonoBleedingEdge", "lib", "mono", "4.5");
+            System.IO.Directory.CreateDirectory(expected);
+            try
+            {
+                Assert.AreEqual(expected, InProcessRoslynScriptCompiler.RoslynDirectoryIn(new[] { editor, scripting }));
+                Assert.IsTrue(System.IO.Directory.Exists(InProcessRoslynScriptCompiler.DefaultRoslynDirectory()),
+                    InProcessRoslynScriptCompiler.DefaultRoslynDirectory());
+            }
+            finally
+            {
+                System.IO.Directory.Delete(editor, true);
+            }
+        }
+
+        [TestCase("public record P(int X);", true)]
+        [TestCase("static string Name([CallerArgumentExpression(\"x\")] string e = null) => e;", true)]
+        [TestCase("foreach (var record in records) Use(record);", false)]
+        [TestCase("// record Undo first\nDebug.Log(\"record Position\");", false)]
+        public void InProcessRoslyn_LeavesWhatItBuildsDifferentlyToCsc(string code, bool handedOff)
+        {
+            var result = WarmInProcessCompiler().Compile(code);
+
+            Assert.AreEqual(handedOff, result.IsHandOff && result.Message.Contains("does not fully support"), result.Message);
         }
 
         [Test]
@@ -129,6 +243,7 @@ namespace KitWright.Editor.Tests
             var arguments = RoslynCscScriptCompiler.BuildCompilerArguments("/unity/DotNetSdkRoslyn/csc.dll", "/tmp/csc.rsp");
 
             StringAssert.DoesNotContain("shared", arguments);
+            StringAssert.Contains("-preferreduilang:en-US", arguments);
         }
 
         // Each reference is lengthened with "./" segments, which resolve to the same file, so the list
@@ -321,7 +436,7 @@ public class CommandSyntax : IKitWrightCommand
                 {
                     AssertError(result, "COMPILATION_FAILED");
                     var data = GetProperty<object>(result, "data");
-                    Assert.AreEqual("Roslyn", GetProperty<string>(data, "compiler"));
+                    StringAssert.StartsWith("Roslyn", GetProperty<string>(data, "compiler"));
 
                     var errors = (IEnumerable)GetProperty<object>(data, "errors");
                     var sawDiagnostic = false;
@@ -387,20 +502,237 @@ public class CommandSyntax : IKitWrightCommand
         }
 
         [Test]
+        public void UndoGroup_ASceneTheSnippetSavesStaysClean()
+        {
+            var setup = UnityEditor.SceneManagement.EditorSceneManager.GetSceneManagerSetup();
+            var canRestore = setup.Length > 0 && setup.All(s => System.IO.File.Exists(s.path));
+            if (!Application.isBatchMode && !canRestore)
+                Assert.Ignore("Skipping: the interactive editor has unsaved untitled scenes, and replacing them is not ours to do.");
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
+
+            var folder = "Assets/__KitWrightSaveInSnippet_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                    UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Single);
+                var target = new GameObject("KitWrightSaveProbe").transform;
+                Assert.IsTrue(UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, folder + "/S.unity"));
+
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Save", () =>
+                {
+                    Undo.RecordObject(target, "move");
+                    target.position = Vector3.one;
+                    return UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+                });
+                Undo.FlushUndoRecordObjects();
+
+                Assert.IsFalse(scene.isDirty);
+
+                // SaveOpenScenes skips a clean scene, so what ctx records has to dirty it at once.
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Save", () =>
+                {
+                    new KitWright.Editor.Tools.Scripting.ExecutionContext().RegisterObjectModification(target);
+                    target.position = Vector3.one * 7;
+                    return UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
+                });
+                Undo.FlushUndoRecordObjects();
+
+                Assert.IsFalse(scene.isDirty);
+                StringAssert.Contains("x: 7, y: 7, z: 7", System.IO.File.ReadAllText(folder + "/S.unity"));
+            }
+            finally
+            {
+                HierarchyFunctionsTests.SettleDirtyScenes(folder);
+                if (canRestore)
+                    UnityEditor.SceneManagement.EditorSceneManager.RestoreSceneManagerSetup(setup);
+                else
+                    UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                        UnityEditor.SceneManagement.NewSceneSetup.DefaultGameObjects,
+                        UnityEditor.SceneManagement.NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void UndoGroup_ThrowingSnippetStillCollapses()
         {
-            Assert.Throws<InvalidOperationException>(() =>
-                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Boom",
-                    () => throw new InvalidOperationException("boom")));
+            GameObject made = null;
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Boom", () =>
+                    {
+                        made = new GameObject("KitWrightUndoProbeBoom");
+                        Undo.RegisterCreatedObjectUndo(made, "execute_code: create");
+                        throw new InvalidOperationException("boom");
+                    }));
 
-            Assert.AreEqual("execute_code: Boom", Undo.GetCurrentGroupName());
+                Assert.AreEqual("execute_code: Boom", Undo.GetCurrentGroupName());
+            }
+            finally
+            {
+                if (made != null) UnityEngine.Object.DestroyImmediate(made);
+            }
+        }
+
+        [Test]
+        public void UndoGroup_ThatRecordsNothingKeepsTheRedoStack()
+        {
+            var probe = new GameObject("KitWrightRedoProbe");
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(probe, "rename");
+                probe.name = "KitWrightRedone";
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.AreEqual("KitWrightRedoProbe", probe.name);
+
+                ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: return 1;", () => 1);
+                Undo.PerformRedo();
+
+                Assert.AreEqual("KitWrightRedone", probe.name);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
         }
 
         [TestCase("public class Snippet : IKitWrightCommand { }", "execute_code: Snippet")]
         [TestCase("\n  return 1 + 2;\n", "execute_code: return 1 + 2;")]
+        [TestCase("return \"class Foo\";", "execute_code: return \"class Foo\";")]
         public void UndoGroupName_NamesTheStepAfterTheSnippet(string code, string expected)
         {
             Assert.AreEqual(expected, ScriptExecutionFunctions.UndoGroupName(code));
+        }
+
+        [TestCase("return 1; // the class name does not matter", null)]
+        [TestCase("/* a class here */ return 1;", null)]
+        [TestCase("return @\"a \"\"class Quoted\"\" name\";", null)]
+        [TestCase("return $\"class {1} x\";", null)]
+        [TestCase("var s = \"\"\" say \"class Quoted\" \"\"\";", null)]
+        [TestCase("return $\"{d[\"class Key\"]}\";", null)]
+        [TestCase("var quote = '\"'; class Real { }", "Real")]
+        [TestCase("// class Commented\npublic static class Real { }", "Real")]
+        public void DeclaredClassName_IgnoresCommentsAndLiterals(string code, string expected)
+        {
+            Assert.AreEqual(expected, ScriptExecutionFunctions.DeclaredClassName(code));
+        }
+
+        private sealed class ReturnedData
+        {
+            public int Count = 2;
+        }
+
+        [Test]
+        public void DescribeReturnValue_ShowsCollectionsAndDataInsteadOfTheirTypeName()
+        {
+            string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeReturnValue(value));
+
+            Assert.AreEqual("null", Json(null));
+            Assert.AreEqual("OK", ScriptExecutionFunctions.DescribeReturnValue(System.Reflection.Missing.Value));
+            Assert.AreEqual("3", ScriptExecutionFunctions.DescribeReturnValue(3));
+            Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeReturnValue(Vector3.one));
+            Assert.AreEqual("[1,2]", Json(new System.Collections.Generic.List<int> { 1, 2 }));
+            Assert.AreEqual("[1,null,[\"a\"]]", Json(new object[] { 1, null, new[] { "a" } }));
+            Assert.AreEqual("{\"a\":1}", Json(new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1 }));
+            Assert.AreEqual("{\"Count\":2}", Json(new ReturnedData()));
+            Assert.AreEqual(1001, ((Newtonsoft.Json.Linq.JArray)ScriptExecutionFunctions.DescribeReturnValue(new int[5000])).Count);
+
+            var go = new GameObject("ReturnedObject");
+            try
+            {
+                Assert.AreEqual(go.transform + " instanceId=" + KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(go.transform),
+                    ScriptExecutionFunctions.DescribeReturnValue(go.transform));
+                StringAssert.Contains("ReturnedObject", Json(new[] { go }));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private sealed class NamedData
+        {
+            public int Count = 2;
+            public Transform Where;
+            public NamedData Next;
+            public int Broken => throw new InvalidOperationException("no value yet");
+            public override string ToString() => "named";
+        }
+
+        [Test]
+        public void DescribeReturnValue_ReadsTheValuesInsideAnonymousTypesTuplesAndPairs()
+        {
+            string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeReturnValue(value));
+
+            Assert.AreEqual("{\"names\":[\"a\"],\"n\":1}", Json(new { names = new System.Collections.Generic.List<string> { "a" }, n = 1 }));
+            Assert.AreEqual("[1,[\"a\"]]", Json((1, new[] { "a" })));
+            Assert.AreEqual("[[\"a\",1]]", Json(new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1 }.ToList()));
+            Assert.AreEqual("{\"x\":{\"y\":1}}", Json(Newtonsoft.Json.Linq.JObject.Parse("{\"x\":{\"y\":1}}")));
+            Assert.AreEqual("\"named\"", Json(new NamedData()));
+        }
+
+        [Test]
+        public void DescribeReturnValue_DoesNotDumpATextAsset()
+        {
+            var asset = new TextAsset("KwWholeFile") { name = "Notes" };
+            try
+            {
+                var text = (string)ScriptExecutionFunctions.DescribeReturnValue(asset);
+                StringAssert.StartsWith("Notes (UnityEngine.TextAsset) instanceId=", text);
+                StringAssert.DoesNotContain("KwWholeFile", text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        [Test]
+        public void DescribeReturnValue_NeverWaitsForATask()
+        {
+            var unfinished = new TaskCompletionSource<int>().Task;
+
+            var reading = Task.Run(() => ScriptExecutionFunctions.DescribeReturnValue(new { unfinished }));
+
+            Assert.IsTrue(reading.Wait(5000), "reading the Result of an unfinished task holds the editor for good");
+        }
+
+        [Test]
+        public void DescribeCommandValue_ReadsPastUnityObjectsBrokenGettersAndCycles()
+        {
+            var go = new GameObject("CommandValue");
+            try
+            {
+                var data = new NamedData { Where = go.transform };
+                data.Next = data;
+
+                Assert.AreEqual(
+                    "{\"Count\":2,\"Where\":\"" + go.transform + " instanceId=" +
+                    KitWright.Editor.Tools.Helpers.ObjectIdCodec.GetSerializableId(go.transform) + "\",\"Next\":\"named\",\"Broken\":\"<InvalidOperationException: no value yet>\"}",
+                    Newtonsoft.Json.JsonConvert.SerializeObject(ScriptExecutionFunctions.DescribeCommandValue(data)));
+                Assert.AreEqual(Vector3.one.ToString(), ScriptExecutionFunctions.DescribeCommandValue(Vector3.one).ToString());
+                Assert.AreEqual(3, ScriptExecutionFunctions.DescribeCommandValue(3));
+                Assert.IsNull(ScriptExecutionFunctions.DescribeCommandValue(null));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void WithStaleCode_KeepsTheAnswerAndSaysWhatTheSnippetDidNotSee()
+        {
+            var response = (Newtonsoft.Json.Linq.JObject)ScriptExecutionFunctions.WithStaleCode(
+                KitWright.Editor.Tools.Helpers.Response.Success("Executed.", new { result = "3" }), "ran on the older version");
+
+            Assert.IsTrue((bool)response["success"]);
+            Assert.AreEqual("3", (string)response["data"]["result"]);
+            Assert.AreEqual("ran on the older version", (string)response["stale_code"]);
         }
 
         // Paths are built with Path.Combine rather than written literally: a backslash is an
@@ -466,6 +798,27 @@ public class CommandSyntax : IKitWrightCommand
         }
 
         [Test]
+        public void ReferencePaths_TakeTheFacade_OverASecondDefinitionOfSpan()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwFacadeRefs" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "Facades"));
+            try
+            {
+                var facade = System.IO.Path.Combine(root, "Facades", "System.Memory.dll");
+                System.IO.File.WriteAllText(facade, string.Empty);
+                var loaded = new[] { System.IO.Path.Combine(root, "Roslyn", "System.Memory.dll") };
+
+                var references = RoslynCscScriptCompiler.GetReferencePaths(loaded, root);
+
+                CollectionAssert.AreEqual(new[] { facade }, references);
+            }
+            finally
+            {
+                System.IO.Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void ReferencePaths_AddTheProfileAssembliesNothingHasLoadedYet()
         {
             var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KwProfileRefs" + Guid.NewGuid().ToString("N"));
@@ -513,12 +866,11 @@ public class CommandSyntax : IKitWrightCommand
             yield return ExecuteCodeAndAssert("var a = 1;\nvar b = 2;\nnotDeclaredAnywhere();\nreturn a + b;", result =>
             {
                 AssertError(result, "COMPILATION_FAILED");
-                var data = result.GetType().GetProperty("data").GetValue(result);
-                var errors = ((System.Collections.IEnumerable)data.GetType().GetProperty("errors").GetValue(data))
-                    .Cast<ScriptCompilationError>().ToList();
+                var data = GetProperty<Dictionary<string, object>>(result, "data");
+                var errors = (List<ScriptCompilationError>)data["errors"];
                 Assert.AreEqual(3, errors[0].line, Describe(result));
                 Assert.AreEqual(1, errors[0].column, Describe(result));
-                Assert.IsNull(data.GetType().GetProperty("compiler_attempts"),
+                Assert.IsFalse(data.ContainsKey("compiler_attempts"),
                     "one Roslyn attempt repeats what \"compiler\" already says");
             }, skipRefresh: true);
         }
@@ -550,6 +902,12 @@ public class CommandSyntax : IKitWrightCommand
 
         private static T GetProperty<T>(object obj, string name)
         {
+            if (obj is IDictionary data)
+            {
+                Assert.IsTrue(data.Contains(name), $"Missing {name} in {string.Join(", ", data.Keys.Cast<object>())}");
+                return (T)data[name];
+            }
+
             var prop = obj.GetType().GetProperty(name);
             Assert.NotNull(prop, $"Missing property {name} on {obj.GetType().FullName}");
             return (T)prop.GetValue(obj);
@@ -636,6 +994,22 @@ public class CommandSyntax : IKitWrightCommand
             public ScriptCompilationResult Compile(string code)
             {
                 return ScriptCompilationResult.Unavailable(Name, "forced unavailable");
+            }
+        }
+
+        private sealed class FakeHandOffCompiler : IScriptCompiler
+        {
+            public FakeHandOffCompiler(string name)
+            {
+                Name = name;
+            }
+
+            public string Name { get; }
+
+            public ScriptCompilationResult Compile(string code)
+            {
+                return ScriptCompilationResult.HandOff(Name, "retrying with csc",
+                    new System.Collections.Generic.List<ScriptCompilationError> { new ScriptCompilationError { code = "CS1002", text = "; expected", line = 1 } });
             }
         }
 

@@ -141,9 +141,13 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Deleted PlayerPrefs['{key}'] (existed: {existed})", new { key, existed });
         }
 
-        [Description("Delete ALL PlayerPrefs keys for this project. Destructive and irreversible. Calls PlayerPrefs.Save.")]
-        public static object DeleteAllPlayerPrefs()
+        [Description("Delete ALL PlayerPrefs keys for this project. Destructive and irreversible. Needs confirm=true. Calls PlayerPrefs.Save.")]
+        public static object DeleteAllPlayerPrefs(
+            [ToolParam("Delete them", Required = false)] bool confirm = false)
         {
+            if (!confirm)
+                return Response.Error("CONFIRM_REQUIRED", new { }, "This deletes every PlayerPrefs key of the project and cannot be undone. Pass confirm=true to do it.");
+
             PlayerPrefs.DeleteAll();
             PlayerPrefs.Save();
             return Response.Success("Deleted all PlayerPrefs keys.");

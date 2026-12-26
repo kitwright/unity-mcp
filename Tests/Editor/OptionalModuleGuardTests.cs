@@ -22,9 +22,9 @@ namespace KitWright.Editor.Tests
         private static readonly (string Define, string Package, string Pattern)[] Modules =
         {
             ("KITWRIGHT_PHYSICS", "com.unity.modules.physics",
-                @"\bPhysics\.|\b\w*Collider\b|\bRigidbody\b|\bRaycastHit\b"),
+                @"\bPhysics\.|Collider\b|\bRigidbody\b|\bRaycastHit\b"),
             ("KITWRIGHT_PHYSICS2D", "com.unity.modules.physics2d",
-                @"Physics2D\.|\b\w*Collider2D\b|\bRigidbody2D\b"),
+                @"Physics2D\.|Collider2D\b|\bRigidbody2D\b"),
             ("KITWRIGHT_AI", "com.unity.modules.ai",
                 @"\bNavMesh\w*\b|UnityEngine\.AI|UnityEditor\.AI"),
             ("KITWRIGHT_TERRAIN", "com.unity.modules.terrain",
@@ -35,7 +35,7 @@ namespace KitWright.Editor.Tests
                 @"\bAudioSource\b|\bAudioClip\b|\bAudioListener\b|\bAudioImporter\b|\bAudioMixer\w*\b|\bAudioClipLoadType\b|\bAudioCompressionFormat\b"),
             // Constraints ship in the animation module too.
             ("KITWRIGHT_ANIMATION", "com.unity.modules.animation",
-                @"\bAnimator\b|\bAnimatorController\w*\b|\bAnimationClip\b|\bAnimatorOverrideController\b|\bRuntimeAnimatorController\b|\bAnimationUtility\b|\bAnimationMode\b|\bUnityEngine\.Animations\b|\b\w*Constraint\b|\bConstraintSource\b"),
+                @"\bAnimator\b|\bAnimatorController\w*\b|\bAnimationClip\b|\bAnimatorOverrideController\b|\bRuntimeAnimatorController\b|\bAnimationUtility\b|\bAnimationMode\b|\bUnityEngine\.Animations\b|Constraint\b|\bConstraintSource\b"),
         };
 
         // Scanned files exempted by name. A match here is either not a module reference at all, or
@@ -104,6 +104,8 @@ namespace KitWright.Editor.Tests
                 foreach (var constraint in constraints)
                 {
                     var symbol = (string)constraint;
+                    // Unity's own switch for a package's tests; it says nothing about a package's types.
+                    if (symbol == "UNITY_INCLUDE_TESTS") continue;
                     Assert.IsTrue(declared.ContainsKey(symbol),
                         Path.GetFileName(asmdef) + " is gated on '" + symbol + "', which no versionDefine in it " +
                         "declares. Gate on the package that supplies the types, not on a Unity built-in symbol.");

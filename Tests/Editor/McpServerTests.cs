@@ -13,6 +13,7 @@ using KitWright.Editor.Threading;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
+using UnityEditor.SceneManagement;
 
 namespace KitWright.Editor.Tests
 {
@@ -97,6 +98,220 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        internal static string ReadText(MCPResourceProvider provider, string uri)
+        {
+            var contents = (List<object>)provider.ReadResource(uri)["contents"];
+            return (string)((Dictionary<string, object>)contents[0])["text"];
+        }
+
+        [Test]
+        public void AssetResource_SaysAFileIsNotTextAndCutsNoCharacterInTwo()
+        {
+            var folder = Path.Combine(KitWright.Editor.Services.ApplicationPaths.ProjectRoot, "Temp");
+            Directory.CreateDirectory(folder);
+            var binary = "kw-resource-" + Guid.NewGuid().ToString("N") + ".png";
+            var emoji = "kw-resource-" + Guid.NewGuid().ToString("N") + ".txt";
+            try
+            {
+                File.WriteAllBytes(Path.Combine(folder, binary), new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13 });
+                File.WriteAllText(Path.Combine(folder, emoji), new string('x', 11999) + "\U0001F41F" + "tail");
+
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var refused = ReadText(provider, "unity://asset/path/Temp/" + binary);
+                    Assert.That(refused, Does.Contain("not a text file").And.Contain("8 bytes"));
+                    Assert.That(refused, Does.Not.Contain("PNG"));
+
+                    var cut = ReadText(provider, "unity://asset/path/Temp/" + emoji);
+                    Assert.That(cut, Does.EndWith("x\n... (truncated)"));
+                }
+            }
+            finally
+            {
+                File.Delete(Path.Combine(folder, binary));
+                File.Delete(Path.Combine(folder, emoji));
+            }
+        }
+
+        [Test]
+        public void SceneObjectResource_TakesNameIdAndPathAndListsNamesakes()
+        {
+            var leaf = "kw-res-leaf-" + Guid.NewGuid().ToString("N");
+            var first = new UnityEngine.GameObject("kw-res-first");
+            var second = new UnityEngine.GameObject("kw-res-second");
+            var one = new UnityEngine.GameObject(leaf);
+            var two = new UnityEngine.GameObject(leaf);
+            one.transform.SetParent(first.transform);
+            two.transform.SetParent(second.transform);
+            two.SetActive(false);
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    string Object(string target) => ReadText(provider, "unity://scene/object/" + target);
+
+                    Assert.That(Object("kw-res-second"), Does.Contain("Path: kw-res-second"));
+                    Assert.That(Object("kw-res-second/" + leaf), Does.Contain("Path: kw-res-second/" + leaf).And.Contain("Active: False"));
+                    Assert.That(Object("kw-res-second%2F" + leaf), Does.Contain("Path: kw-res-second/" + leaf));
+                    Assert.That(Object(Tools.Helpers.ObjectIdCodec.GetSerializableId(two)), Does.Contain("Path: kw-res-second/" + leaf));
+                    first.name = "12";
+                    Assert.That(Object("12"), Does.Contain("Path: 12"), "an object named with digits is no id");
+                    first.name = "kw-res-first";
+
+                    var shared = Object(leaf);
+                    Assert.That(shared, Does.Contain("kw-res-first/" + leaf).And.Contain("kw-res-second/" + leaf));
+                    Assert.That(shared, Does.Not.Contain("Position:"), "one of two namesakes must not be passed off as the one asked for");
+
+                    Assert.That(Object(leaf.ToUpperInvariant()), Does.Contain("not found").And.Contain("kw-res-first/" + leaf));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(first);
+                UnityEngine.Object.DestroyImmediate(second);
+            }
+        }
+
+        [Test]
+        public void ComponentResource_TakesTheFullTypeNameAndSaysWhatTheObjectHas()
+        {
+            var name = "kw-res-comp-" + Guid.NewGuid().ToString("N");
+            var parent = new UnityEngine.GameObject(name + "-parent");
+            var bare = new UnityEngine.GameObject(name);
+            var lit = new UnityEngine.GameObject(name, typeof(UnityEngine.Light));
+            bare.transform.SetParent(parent.transform);
+            lit.transform.SetParent(parent.transform);
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    string Component(string target, string type) =>
+                        ReadText(provider, "unity://component/gameobject/" + target + "/component/" + type);
+
+                    Assert.That(Component(parent.name, "UnityEngine.Transform"), Does.Contain("m_LocalPosition = "));
+                    Assert.That(Component(parent.name, "transform"), Does.Contain("m_LocalPosition = "));
+                    Assert.That(Component(parent.name, "Light"), Does.Contain("Component not found").And.Contain("Transform"));
+                    Assert.That(Component(name, "Light"), Does.Contain("matched 2 GameObjects"));
+
+                    lit.name = name + "-lit";
+                    Assert.That(Component(parent.name + "/" + lit.name, "Light"), Does.Contain("m_Intensity = "));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
+        public void SceneObjectResource_SeesEveryLoadedScene()
+        {
+            if (!UnityEngine.Application.isBatchMode)
+                Assert.Ignore("Replaces the open scenes, so it runs in batch mode only.");
+
+            var folder = "Assets/__KitWrightResourceScenes_" + Guid.NewGuid().ToString("N");
+            UnityEditor.AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var primary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Assert.IsTrue(EditorSceneManager.SaveScene(primary, folder + "/Primary.unity"));
+                var extra = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                UnityEngine.SceneManagement.SceneManager.SetActiveScene(primary);
+                var elsewhere = new UnityEngine.GameObject("kw-res-elsewhere");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(elsewhere, extra);
+
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    Assert.That(ReadText(provider, "unity://scene/object/kw-res-elsewhere"), Does.Contain("Path: kw-res-elsewhere"));
+                    Assert.That(ReadText(provider, "unity://component/gameobject/kw-res-elsewhere/component/Transform"),
+                        Does.Contain("m_LocalPosition = "));
+                }
+            }
+            finally
+            {
+                HierarchyFunctionsTests.SettleDirtyScenes(folder);
+                EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public async Task AnUnknownResourceOrPromptIsAnErrorNotAnAnswer()
+        {
+            var settings = new SettingsController(_tempRoot);
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    new MCPToolExporter(settings),
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                Task<MCPResponse> Send(string method, string key, string value) => handler.HandleRequestAsync(new MCPRequest
+                {
+                    JsonRpc = "2.0", Id = 1, Method = method, Params = new Dictionary<string, object> { [key] = value }
+                }, CancellationToken.None);
+
+                var resource = await Send("resources/read", "uri", "unity://no/such");
+                Assert.IsNull(resource.Result);
+                Assert.AreEqual(-32002, resource.Error.Code);
+                StringAssert.Contains("unity://no/such", resource.Error.Message);
+
+                var prompt = await Send("prompts/get", "name", "no_such_prompt");
+                Assert.IsNull(prompt.Result);
+                Assert.AreEqual(-32602, prompt.Error.Code);
+                StringAssert.Contains("fix_compile_errors", prompt.Error.Message);
+
+                Assert.IsNull((await Send("resources/read", "uri", "unity://project/summary")).Error);
+                Assert.IsNull((await Send("prompts/get", "name", "fix_compile_errors")).Error);
+            }
+        }
+
+        // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
+        // so the resource may only show what is serialized.
+        [Test]
+        public void ComponentResource_ReadsSerializedDataAndRunsNoPropertyGetters()
+        {
+            var gameObject = new UnityEngine.GameObject("kw-resource-component-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var contents = (List<object>)provider.ReadResource(
+                        "unity://component/gameobject/" + gameObject.name + "/component/Transform")["contents"];
+                    var text = (string)((Dictionary<string, object>)contents[0])["text"];
+
+                    Assert.That(text, Does.Contain("m_LocalPosition = "));
+                    Assert.That(text, Does.Not.Contain("lossyScale"));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gameObject);
+            }
+        }
+
+        [TestCase("create_playable_prototype", "idea")]
+        [TestCase("auto_wire_references", "target")]
+        public void Prompt_DeclaresItsInputAndPutsItInTheText(string prompt, string argument)
+        {
+            var provider = new MCPPromptProvider("Test", _tempRoot);
+
+            var declared = (List<object>)provider.ListPrompts().Find(p => (string)p["name"] == prompt)["arguments"];
+            Assert.AreEqual(argument, ((Dictionary<string, object>)declared[0])["name"]);
+
+            var result = provider.GetPrompt(prompt, new Dictionary<string, object> { [argument] = "snake" });
+            Assert.That((string)result["description"], Does.Contain(argument + ": snake"));
+            Assert.That((string)result["description"], Does.Contain("first space"));
+
+            var whole = provider.GetPrompt(prompt, new Dictionary<string, object> { [argument] = "snake game" });
+            Assert.That((string)whole["description"], Does.Contain(argument + ": snake game").And.Not.Contain("first space"));
+        }
+
         [Test]
         public async Task Ping_IsAnsweredWithAnEmptyResult()
         {
@@ -120,6 +335,39 @@ namespace KitWright.Editor.Tests
                 Assert.IsNull(response.Error, "ping must not come back as an error");
                 Assert.IsNotNull(response.Result);
                 Assert.AreEqual(7, response.Id);
+            }
+        }
+
+        [Test]
+        public async Task ToolsCall_WithArgumentsThatAreNotAnObject_DoesNotRunTheTool()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    new MCPToolExporter(settings),
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                foreach (var bad in new object[] { "{\"save\":false}", new List<object> { false } })
+                {
+                    var response = await handler.HandleRequestAsync(new MCPRequest
+                    {
+                        JsonRpc = "2.0",
+                        Id = 1,
+                        Method = "tools/call",
+                        Params = new Dictionary<string, object> { ["name"] = "get_editor_dialog", ["arguments"] = bad }
+                    }, CancellationToken.None);
+
+                    Assert.IsNull(response.Result, "the tool must not have run");
+                    Assert.IsNotNull(response.Error);
+                }
             }
         }
 
@@ -182,6 +430,84 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(MCPRequestHandler.TryParseEnvelope("{not json", out _, out _));
         }
 
+        // Codex shows the model structuredContent alone when it is there, so an image beside it is never seen.
+        [Test]
+        public void BuildCallResult_WithAnImageBlock_LeavesStructuredContentOut()
+        {
+            var batch = "{\"success\":false,\"data\":{\"results\":[{\"result\":\"data:image/png;base64,iVBORw0KGgo=\"}]}}";
+
+            var withImage = MCPRequestHandler.BuildCallResult(batch, true, "batch_execute", _tempRoot);
+            var content = (List<Dictionary<string, object>>)withImage["content"];
+
+            Assert.IsFalse(withImage.ContainsKey("structuredContent"));
+            Assert.AreEqual("image", content[1]["type"]);
+            Assert.AreEqual(true, withImage["isError"]);
+
+            var textOnly = MCPRequestHandler.BuildCallResult("{\"success\":true}", true, "get_scene_info", _tempRoot);
+            Assert.IsTrue(textOnly.ContainsKey("structuredContent"));
+        }
+
+        // A client that defers tool schemas shows the model little else at the start, so a tool named
+        // here that the profile does not list would send it after a tool it was never offered.
+        [TestCase("minimal")]
+        [TestCase("core")]
+        [TestCase("extended")]
+        [TestCase("full")]
+        public async Task Initialize_SendsShortInstructionsNamingOnlyListedTools(string profile)
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = profile;
+            var exporter = new MCPToolExporter(settings);
+            var listed = exporter.ExportTools().Select(t => (string)t["name"]).ToList();
+
+            using (var threadHelper = new EditorThreadHelper())
+            using (var resourceProvider = new MCPResourceProvider(null, null))
+            {
+                var handler = new MCPRequestHandler(
+                    exporter,
+                    new MCPExecutionBridge(threadHelper, settings, new StateController(), new FunctionInvoker(), null),
+                    resourceProvider,
+                    new MCPPromptProvider("Test", _tempRoot),
+                    "KitWright MCP Server",
+                    "0.0.0",
+                    "pin");
+
+                var response = await handler.HandleRequestAsync(
+                    new MCPRequest { JsonRpc = "2.0", Id = 1, Method = "initialize" }, CancellationToken.None);
+                var instructions = (string)((Dictionary<string, object>)response.Result)["instructions"];
+
+                Assert.LessOrEqual(instructions.Length, 1500);
+                StringAssert.Contains("execute_code", instructions);
+                if (listed.Contains("request_recompile"))
+                    StringAssert.Contains("wait=true", instructions);
+                foreach (System.Text.RegularExpressions.Match named in
+                         System.Text.RegularExpressions.Regex.Matches(instructions, "[a-z]+(_[a-z]+)+"))
+                    CollectionAssert.Contains(listed, named.Value);
+
+                if (profile == "full")
+                    StringAssert.DoesNotContain("hides", instructions);
+                else
+                    StringAssert.Contains($"'{profile}' tool profile hides", instructions);
+            }
+        }
+
+        [Test]
+        public void Instructions_DoNotPromiseThatAHandPickedFullListShowsEveryTool()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            settings.SetProfileTools("full", new[] { "set_tool_profile" });
+
+            var instructions = new MCPToolExporter(settings).BuildInstructions();
+
+            StringAssert.Contains("Tool Exposure", instructions);
+            StringAssert.DoesNotContain("lists them all", instructions);
+            StringAssert.DoesNotContain("set_tool_profile 'full'", instructions);
+
+            settings.MCPToolExportProfile = "core";
+            StringAssert.Contains("set_tool_profile 'full'", new MCPToolExporter(settings).BuildInstructions());
+        }
+
         private static List<Dictionary<string, object>> TextContent(string text) =>
             new List<Dictionary<string, object>> { new Dictionary<string, object> { ["type"] = "text", ["text"] = text } };
 
@@ -226,6 +552,22 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ALongErrorSpillsBeforeAClientCutsItsMiddle()
+        {
+            var error = KitWright.Editor.Tools.Helpers.ToolResultFormatter.Error(
+                "EXECUTION_FAILED", new { log = new string('x', 20000) }, "KitWrightNextStep");
+
+            var result = MCPRequestHandler.BuildCallResult(error, true, "execute_code", _tempRoot);
+
+            Assert.AreEqual(true, result["isError"]);
+            Assert.AreEqual(error, File.ReadAllText(Directory.GetFiles(_tempRoot, "*.txt").Single()));
+            var inline = (string)((List<Dictionary<string, object>>)result["content"])[0]["text"];
+            Assert.Less(inline.Length, MCPRequestHandler.MaxInlineErrorChars);
+            StringAssert.Contains("EXECUTION_FAILED", inline);
+            StringAssert.EndsWith("\"hint\":\"KitWrightNextStep\"}", inline);
+        }
+
+        [Test]
         public void SpillingKeepsOnlyTheNewestOutputs()
         {
             Directory.CreateDirectory(_tempRoot);
@@ -240,6 +582,40 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(names.Any(name => name.EndsWith("_find_assets.txt")), "The spill just written must survive.");
             Assert.IsFalse(names.Contains("20000101-000000-005_old.txt"), "The oldest go first.");
             Assert.IsTrue(names.Contains("20000101-000000-006_old.txt"));
+        }
+
+        [Test]
+        public void SpillingNeverDeletesTheFileItJustWrote()
+        {
+            // Names that sort after today's: left by a clock set back, or by a calendar with later years.
+            Directory.CreateDirectory(_tempRoot);
+            for (var i = 0; i < 25; i++)
+                File.WriteAllText(Path.Combine(_tempRoot, $"99990101-000000-{i:000}_old.txt"), "old");
+
+            MCPRequestHandler.SpillOversizedText(
+                TextContent(new string('x', MCPRequestHandler.MaxInlineTextChars + 1)), "find_assets", _tempRoot);
+
+            var names = Directory.GetFiles(_tempRoot, "*.txt").Select(Path.GetFileName).ToArray();
+            Assert.AreEqual(MCPRequestHandler.SpilledOutputsKept, names.Length);
+            Assert.IsTrue(names.Any(name => name.EndsWith("_find_assets.txt")), "The spill just written must survive.");
+        }
+
+        [Test]
+        public void SpillNames_UseTheSameCalendarUnderAnyCulture()
+        {
+            var previous = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("ar-SA");
+            try
+            {
+                MCPRequestHandler.SpillOversizedText(
+                    TextContent(new string('x', MCPRequestHandler.MaxInlineTextChars + 1)), "find_assets", _tempRoot);
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = previous;
+            }
+
+            StringAssert.StartsWith(DateTime.Now.Year.ToString(), Path.GetFileName(Directory.GetFiles(_tempRoot, "*.txt").Single()));
         }
 
         [Test]
@@ -404,6 +780,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void BuildContentFromResult_ANotedCapture_SaysHowToReadPointsOffIt()
+        {
+            var uri = KitWright.Editor.Tools.Builtins.ScreenshotFunctions.ImageDataUri(
+                new byte[] { 1, 2, 3 }, "Image 288x512; pass image_width=288, \"as read\".");
+
+            var content = MCPRequestHandler.BuildContentFromResult(uri);
+
+            Assert.AreEqual("image/png", content[0]["mimeType"]);
+            Assert.AreEqual("AQID", content[0]["data"]);
+            StringAssert.Contains("Image 288x512; pass image_width=288, \"as read\".", (string)content[1]["text"]);
+
+            var batch = Newtonsoft.Json.JsonConvert.SerializeObject(new { success = true, data = new { result = uri } });
+            var embedded = MCPRequestHandler.BuildContentFromResult(batch);
+
+            Assert.AreEqual("image/png", embedded[1]["mimeType"]);
+            var lifted = Newtonsoft.Json.Linq.JObject.Parse((string)embedded[0]["text"])["data"]["result"];
+            Assert.AreEqual(0, (int)lifted["image_index"]);
+            StringAssert.Contains("image_width=288", (string)lifted["note"]);
+        }
+
+        [Test]
         public void BuildContentFromResult_PlainJson_IsLeftAlone()
         {
             const string json = "{\"success\":true,\"data\":{\"path\":\"Assets/data.png\"}}";
@@ -414,5 +811,26 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(json, content[0]["text"]);
         }
 
+
+        [Test]
+        public void AResourceReadOverTheInlineLimitIsCutAndSaysSo()
+        {
+            var go = new UnityEngine.GameObject("kw-long-" + new string('x', 70000));
+            try
+            {
+                using (var provider = new MCPResourceProvider(null, null))
+                {
+                    var contents = (List<object>)provider.ReadResource("unity://scene/object/" + go.name)["contents"];
+                    var text = (string)((Dictionary<string, object>)contents[0])["text"];
+
+                    Assert.Less(text.Length, 66000);
+                    StringAssert.Contains("Cut at 65536 of", text);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }

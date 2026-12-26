@@ -2,8 +2,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +19,8 @@ namespace KitWright.Editor.MCP.Server
         private const int AttachTimeoutMs = 1000;
         private const int DetachTimeoutMs = 750;
         private const int ReconnectBackoffMs = 500;
+        // A field so a test need not wait it out.
+        internal static int LostBrokerSeconds = 10;
         private const int RequestExecutionTimeoutSeconds = 300;
         private const int MaxConcurrentPushes = 8;
 
@@ -29,17 +31,17 @@ namespace KitWright.Editor.MCP.Server
         private readonly int _port;
         private readonly string _token;
         private readonly string _clientToken;
-        private readonly string _baseUrl;
         private readonly string _sessionId;
+        private readonly string _unityPid;
         private CancellationTokenSource _cts;
         private volatile bool _isRunning;
 
         // Every broker call blocks a thread pool thread inside a native socket wait. A cancellation
         // token cannot end that wait, and Mono cannot abort a thread parked in it -- the editor
         // then hangs in "Reloading Domain" until the socket times out on its own (35s for a pull,
-        // 30s for a push). Aborting the request is the only thing that frees the thread, so Stop()
+        // 30s for a push). Closing the socket is the only thing that frees the thread, so Stop()
         // needs a handle on whatever is in flight.
-        private readonly HashSet<HttpWebRequest> _inFlight = new HashSet<HttpWebRequest>();
+        private readonly HashSet<TcpClient> _inFlight = new HashSet<TcpClient>();
 
         // Handlers run concurrently, and each push parks a thread pool thread in a blocking socket
         // write; the handlers themselves are not gated, or eight slow tools would bring the
@@ -50,8 +52,8 @@ namespace KitWright.Editor.MCP.Server
         /// Set while <c>beforeAssemblyReload</c> is tearing the server down, so <see cref="Stop"/>
         /// skips its detach POST. That POST is synchronous on the editor thread, and the broker
         /// answers it under a global lock it also holds while writing to other clients, so a slow
-        /// write there can park the editor thread for as long as the broker takes -- the response
-        /// read has no timeout Mono honours. Nothing is lost by skipping it: the next domain's
+        /// write there can park the editor thread until the detach times out. Nothing is lost by
+        /// skipping it: the next domain's
         /// first pull carries a new session id, and the broker requeues the old session's work.
         ///
         /// This is a hazard on the reload path, not the cause of the "Reloading Domain" hang that
@@ -60,22 +62,22 @@ namespace KitWright.Editor.MCP.Server
         /// </summary>
         internal static volatile bool SuppressDetach;
 
-        private HttpWebRequest Track(HttpWebRequest request)
+        private void Track(TcpClient request)
         {
             lock (_inFlight)
             {
                 _inFlight.Add(request);
             }
-
-            return request;
         }
 
-        private void Untrack(HttpWebRequest request)
+        private void Untrack(TcpClient request)
         {
             lock (_inFlight)
             {
                 _inFlight.Remove(request);
             }
+
+            request.Close();
         }
 
         private void AbortInFlight()
@@ -84,7 +86,8 @@ namespace KitWright.Editor.MCP.Server
             {
                 foreach (var request in _inFlight)
                 {
-                    try { request.Abort(); } catch { }
+                    try { request.Client.Shutdown(SocketShutdown.Both); } catch { }
+                    try { request.Close(); } catch { }
                 }
 
                 _inFlight.Clear();
@@ -98,13 +101,18 @@ namespace KitWright.Editor.MCP.Server
             _port = port;
             _token = token ?? string.Empty;
             _clientToken = clientToken ?? string.Empty;
-            _baseUrl = "http://127.0.0.1:" + _port;
             _sessionId = Guid.NewGuid().ToString("N");
+            using (var process = System.Diagnostics.Process.GetCurrentProcess())
+                _unityPid = process.Id.ToString();
         }
 
         public bool IsRunning => _isRunning;
         public bool IsAttachedToExistingServer => true;
         public event Action<MCPRequest, Action<MCPResponse>> OnRequestReceived;
+
+        /// <summary>Raised off the editor thread each time the broker has not taken a connection for about
+        /// <see cref="LostBrokerSeconds"/> s: it exited or was killed, and nothing else starts another one.</summary>
+        public event Action OnBrokerLost;
 
         public Task<bool> StartAsync(CancellationToken ct = default)
         {
@@ -126,7 +134,7 @@ namespace KitWright.Editor.MCP.Server
             _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _isRunning = true;
             _ = Task.Run(() => PollLoopAsync(_cts.Token), _cts.Token);
-            PluginDebugLogger.Log("[KitWright MCP Server] Broker transport attached to " + _baseUrl + "/");
+            PluginDebugLogger.Log("[KitWright MCP Server] Broker transport attached to http://127.0.0.1:" + _port + "/");
             return Task.FromResult(true);
         }
 
@@ -154,19 +162,34 @@ namespace KitWright.Editor.MCP.Server
 
         private async Task PollLoopAsync(CancellationToken ct)
         {
+            DateTime? refusedSince = null;
             while (!ct.IsCancellationRequested && _isRunning)
             {
                 BrokerPullResult pull;
                 try
                 {
                     pull = await Task.Run(() => PullOnce(), ct);
+                    refusedSince = null;
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    if (ex is SocketException)
+                    {
+                        refusedSince = refusedSince ?? DateTime.UtcNow;
+                        if (DateTime.UtcNow - refusedSince.Value > TimeSpan.FromSeconds(LostBrokerSeconds))
+                        {
+                            // Asked again later: the restart this asks for is dropped while the editor is blocked.
+                            OnBrokerLost?.Invoke();
+                            refusedSince = null;
+                        }
+                    }
+                    else
+                        refusedSince = null;
+
                     await DelaySafe(ReconnectBackoffMs, ct);
                     continue;
                 }
@@ -207,13 +230,18 @@ namespace KitWright.Editor.MCP.Server
                 if (request != null)
                 {
                     request.IsBrokerRedelivery = pull.IsRedelivery;
+                    request.BrokerEnqueuedAtUtc = pull.EnqueuedAtUtc;
                     request.SessionId = pull.McpSessionId;
                 }
 
                 var handler = OnRequestReceived;
-                if (request == null || handler == null)
+                if (request == null)
                 {
-                    responseJson = SerializeResponse(CreateError(null, -32000, "MCP server is stopping or not ready."));
+                    responseJson = SerializeResponse(CreateError(null, -32700, "Parse error"));
+                }
+                else if (handler == null)
+                {
+                    responseJson = SerializeResponse(CreateError(requestId, -32000, "MCP server is stopping or not ready."));
                 }
                 else if (!TryTakeSession(request, out issuedSessionId))
                 {
@@ -263,7 +291,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                responseJson = SerializeResponse(CreateError(null, -32603, "Internal error: " + ex.Message));
+                responseJson = SerializeResponse(CreateError(requestId, -32603, "Internal error: " + ex.Message));
             }
 
             responseJson = KeepWithinBrokerLimit(responseJson, requestId);
@@ -290,8 +318,9 @@ namespace KitWright.Editor.MCP.Server
                     _pushGate.Release();
                 }
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (ct.IsCancellationRequested)
             {
+                // Stop closes the socket, which surfaces as an I/O error and not as a cancellation.
                 // The broker will make this request available to the next Unity session.
                 if (notified)
                     MCPToolListChangeNotifier.RestorePending(pull.McpSessionId);
@@ -306,16 +335,7 @@ namespace KitWright.Editor.MCP.Server
 
         private BrokerPullResult PullOnce()
         {
-            var request = (HttpWebRequest)WebRequest.Create(_baseUrl + MCPBrokerProtocol.PullPath);
-            request.Method = "GET";
-            request.Timeout = PullTimeoutMs;
-            request.ReadWriteTimeout = PullTimeoutMs;
-            request.KeepAlive = false;
-            request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
-            request.Headers[MCPBrokerProtocol.TokenHeader] = _token;
-            request.Headers[MCPBrokerProtocol.SessionHeader] = _sessionId;
-            request.Headers[MCPBrokerProtocol.ClientTokenHeader] = _clientToken;
-
+            var request = new TcpClient();
             Track(request);
             if (!_isRunning)
             {
@@ -325,41 +345,43 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                using (var response = (HttpWebResponse)request.GetResponse())
+                var reply = MCPBrokerHttp.Send(request, _port, "GET", MCPBrokerProtocol.PullPath, PullTimeoutMs, null,
+                    SessionHeaders());
+                if (reply.Status == (int)HttpStatusCode.NoContent)
+                    return null;
+
+                if (reply.Status != (int)HttpStatusCode.OK)
+                    throw new InvalidOperationException("Broker pull returned HTTP " + reply.Status);
+
+                var reqIdText = reply.Header(MCPBrokerProtocol.ReqIdHeader);
+                if (string.IsNullOrEmpty(reqIdText) || !long.TryParse(reqIdText, out var reqId))
+                    throw new InvalidOperationException("Broker pull did not include a request id.");
+
+                return new BrokerPullResult
                 {
-                    if (response.StatusCode == HttpStatusCode.NoContent)
-                        return null;
-
-                    if (response.StatusCode != HttpStatusCode.OK)
-                        throw new InvalidOperationException("Broker pull returned HTTP " + (int)response.StatusCode);
-
-                    var reqIdText = response.Headers[MCPBrokerProtocol.ReqIdHeader];
-                    if (string.IsNullOrEmpty(reqIdText) || !long.TryParse(reqIdText, out var reqId))
-                        throw new InvalidOperationException("Broker pull did not include a request id.");
-
-                    var redeliveryText = response.Headers[MCPBrokerProtocol.RedeliveryHeader];
-                    var acceptsSseText = response.Headers[MCPBrokerProtocol.AcceptSseHeader];
-                    int.TryParse(response.Headers[MCPBrokerProtocol.ClientPortHeader], out var clientPort);
-                    using (var stream = response.GetResponseStream())
-                    using (var reader = new StreamReader(stream ?? Stream.Null, Encoding.UTF8))
-                    {
-                        return new BrokerPullResult
-                        {
-                            RequestId = reqId,
-                            IsRedelivery = string.Equals(redeliveryText, "1", StringComparison.Ordinal),
-                            AcceptsSse = string.Equals(acceptsSseText, "1", StringComparison.Ordinal),
-                            ClientPort = clientPort,
-                            McpSessionId = response.Headers[MCPBrokerProtocol.McpSessionHeader] ?? string.Empty,
-                            Body = reader.ReadToEnd()
-                        };
-                    }
-                }
+                    RequestId = reqId,
+                    IsRedelivery = reply.Header(MCPBrokerProtocol.RedeliveryHeader) == "1",
+                    AcceptsSse = reply.Header(MCPBrokerProtocol.AcceptSseHeader) == "1",
+                    EnqueuedAtUtc = long.TryParse(reply.Header(MCPBrokerProtocol.AgeHeader), out var ageMs)
+                        ? DateTime.UtcNow.AddMilliseconds(-ageMs)
+                        : (DateTime?)null,
+                    McpSessionId = reply.Header(MCPBrokerProtocol.McpSessionHeader) ?? string.Empty,
+                    Body = reply.Body
+                };
             }
             finally
             {
                 Untrack(request);
             }
         }
+
+        private (string, string)[] SessionHeaders() => new[]
+        {
+            (MCPBrokerProtocol.TokenHeader, _token),
+            (MCPBrokerProtocol.SessionHeader, _sessionId),
+            (MCPBrokerProtocol.ClientTokenHeader, _clientToken),
+            (MCPBrokerProtocol.UnityPidHeader, _unityPid)
+        };
 
         /// <summary>
         /// Applies the client's Mcp-Session-Id to the request. An `initialize` mints a new session
@@ -394,31 +416,13 @@ namespace KitWright.Editor.MCP.Server
         private void PushOnce(long requestId, string body, string clientContentType = null,
             string issuedSessionId = null, int clientStatus = 0)
         {
-            var request = (HttpWebRequest)WebRequest.Create(_baseUrl + MCPBrokerProtocol.PushPath);
-            request.Method = "POST";
-            request.Timeout = PushTimeoutMs;
-            request.ReadWriteTimeout = PushTimeoutMs;
-            request.ContentType = "application/json; charset=utf-8";
-            request.KeepAlive = false;
-            request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
-            request.Headers[MCPBrokerProtocol.TokenHeader] = _token;
-            request.Headers[MCPBrokerProtocol.SessionHeader] = _sessionId;
-            request.Headers[MCPBrokerProtocol.ReqIdHeader] = requestId.ToString();
-            if (!string.IsNullOrEmpty(clientContentType))
-                request.Headers[MCPBrokerProtocol.ContentTypeHeader] = clientContentType;
-            if (!string.IsNullOrEmpty(issuedSessionId))
-                request.Headers[MCPBrokerProtocol.McpSessionHeader] = issuedSessionId;
-            if (clientStatus != 0)
-                request.Headers[MCPBrokerProtocol.StatusHeader] = clientStatus.ToString();
-
             var bytes = Encoding.UTF8.GetBytes(body ?? string.Empty);
-            request.ContentLength = bytes.Length;
 
+            var request = new TcpClient();
             Track(request);
             // Same guard as PullOnce: a request registered after Stop()'s AbortInFlight has already
-            // emptied the set is one nothing will ever abort, and the response read below has no
-            // timeout Mono honours -- so it would park a thread pool job past the domain unload,
-            // which waits for those jobs with no timeout of its own.
+            // emptied the set is one nothing will ever abort, and it would park a thread pool job past
+            // the domain unload, which waits for those jobs with no timeout of its own.
             if (!_isRunning)
             {
                 Untrack(request);
@@ -427,13 +431,15 @@ namespace KitWright.Editor.MCP.Server
 
             try
             {
-                using (var requestStream = request.GetRequestStream())
-                    requestStream.Write(bytes, 0, bytes.Length);
-
-                using (var response = (HttpWebResponse)request.GetResponse())
-                using (var stream = response.GetResponseStream())
-                using (var reader = new StreamReader(stream ?? Stream.Null, Encoding.UTF8))
-                    reader.ReadToEnd();
+                var reply = MCPBrokerHttp.Send(request, _port, "POST", MCPBrokerProtocol.PushPath, PushTimeoutMs, bytes,
+                    (MCPBrokerProtocol.TokenHeader, _token),
+                    (MCPBrokerProtocol.SessionHeader, _sessionId),
+                    (MCPBrokerProtocol.ReqIdHeader, requestId.ToString()),
+                    (MCPBrokerProtocol.ContentTypeHeader, clientContentType),
+                    (MCPBrokerProtocol.McpSessionHeader, issuedSessionId),
+                    (MCPBrokerProtocol.StatusHeader, clientStatus == 0 ? null : clientStatus.ToString()));
+                if (reply.Status != (int)HttpStatusCode.OK)
+                    throw new InvalidOperationException("Broker push returned HTTP " + reply.Status);
             }
             finally
             {
@@ -453,39 +459,21 @@ namespace KitWright.Editor.MCP.Server
 
         private bool TryPostSession(string path, int timeoutMs)
         {
+            var request = new TcpClient();
+            Track(request);
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(_baseUrl + path);
-                request.Method = "POST";
-                request.Timeout = timeoutMs;
-                request.ReadWriteTimeout = timeoutMs;
-                request.ContentLength = 0;
-                request.KeepAlive = false;
-                request.ServicePoint.ConnectionLimit = MCPBrokerProtocol.ConnectionLimit;
-                request.Headers[MCPBrokerProtocol.TokenHeader] = _token;
-                request.Headers[MCPBrokerProtocol.SessionHeader] = _sessionId;
-                request.Headers[MCPBrokerProtocol.ClientTokenHeader] = _clientToken;
-
-                Track(request);
-                try
-                {
-                    using (var response = (HttpWebResponse)request.GetResponse())
-                    {
-                        using (var stream = response.GetResponseStream())
-                        using (var reader = new StreamReader(stream ?? Stream.Null, Encoding.UTF8))
-                            reader.ReadToEnd();
-                        return response.StatusCode == HttpStatusCode.OK;
-                    }
-                }
-                finally
-                {
-                    Untrack(request);
-                }
+                return MCPBrokerHttp.Send(request, _port, "POST", path, timeoutMs, null, SessionHeaders()).Status ==
+                       (int)HttpStatusCode.OK;
             }
             catch
             {
                 // Best effort for detach. Attach callers treat false as startup failure.
                 return false;
+            }
+            finally
+            {
+                Untrack(request);
             }
         }
 
@@ -583,7 +571,7 @@ namespace KitWright.Editor.MCP.Server
             public long RequestId;
             public bool IsRedelivery;
             public bool AcceptsSse;
-            public int ClientPort;
+            public DateTime? EnqueuedAtUtc;
             public string McpSessionId;
             public string Body;
         }

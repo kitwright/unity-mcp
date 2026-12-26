@@ -87,7 +87,7 @@ If you installed from a Git URL before, remove the Git dependency first, then in
 
 Importing the Asset Store package shows a **This Unity Package has Package Manager dependencies** dialog. Choose **Install/Upgrade** — the package needs `com.unity.nuget.newtonsoft-json`, and skipping the prompt leaves the project without it, which stops every KitWright script from compiling.
 
-If you already chose Skip, the package offers to install the dependency for you on the next domain reload; you can also add it yourself from **Window → Package Manager → + → Add package by name**:
+If you already chose Skip, the package installs the dependency itself on the next domain reload and logs that it did. If that fails, add it yourself from **Window → Package Manager → + → Add package by name**:
 
 ```
 com.unity.nuget.newtonsoft-json
@@ -95,9 +95,9 @@ com.unity.nuget.newtonsoft-json
 
 ### 2. Start the MCP Server
 
-**Menu: Window → KitWright → MCP Window**, then start the server from the **Server** tab.
+**Menu: Window → KitWright → MCP Window**, then press **Connect** on the **Server** tab to start the server.
 
-The server starts on `http://127.0.0.1:8765/` by default.
+The default port is derived from the project path (8765-9755, or the next free one); the MCP Window shows the URL.
 
 **Broker Mode** is the default transport. It runs a tiny local broker with Unity's bundled Mono, keeps the same `127.0.0.1` port for MCP clients, requires no client config change, and holds the connection across Unity script recompiles and Play Mode domain reloads. If the broker cannot start, the server falls back to direct in-process HTTP automatically; you can also turn broker mode off in the **Server** tab to use direct HTTP always.
 
@@ -117,17 +117,17 @@ For Claude Code, Cursor, and Codex, click **Configure + Skills** to also install
 
 If you want project-specific AI guidance for the current Unity project, open the **Skills** tab to choose supported platforms and install the default `unity-mcp-workflow` skill.
 
-If you prefer to edit config files manually, use the examples below as fallback references:
+If you prefer to edit config files manually, use the examples below as fallback references. `<URL from the MCP Window>` carries this project's access token, and the server refuses a request without it: open **Manual Configuration** in the **Server** tab and use its **Copy** button to get the whole entry (for LM Studio, copy the Cursor entry).
 
 <details>
-<summary>Claude Code / Claude Desktop</summary>
+<summary>Claude Code</summary>
 
 ```json
 {
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -142,7 +142,7 @@ If you prefer to edit config files manually, use the examples below as fallback 
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -159,7 +159,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -175,7 +175,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
   "servers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -190,7 +190,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 {
   "mcpServers": {
     "kitwright": {
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -206,7 +206,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
   "mcpServers": {
     "kitwright": {
       "type": "http",
-      "url": "http://127.0.0.1:8765/"
+      "url": "<URL from the MCP Window>"
     }
   }
 }
@@ -219,7 +219,7 @@ LM Studio is not one of the one-click targets — its `mcp.json` location varies
 
 ```toml
 [mcp_servers.kitwright]
-url = "http://127.0.0.1:8765/"
+url = "<URL from the MCP Window>"
 ```
 
 </details>
@@ -248,9 +248,9 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 ## Before You Start
 
 - This package is **Editor-only**. It does not add runtime components to your built game.
-- The MCP server starts on `http://127.0.0.1:8765/` by default.
+- The default port is derived from the project path (8765-9755, or the next free one); the MCP Window shows it.
 - Local MCP server settings are stored in `UserSettings/KitWrightMcpSettings.json`.
-- The package defaults to the `core` MCP tool profile to reduce tool-list noise for AI clients. `core` exposes a compact set of high-signal tools centered on `execute_code`, play mode control, input simulation, screenshots, performance inspection, logs, compilation checks, structured object location and component editing, editor selection / prefab-stage state, live C# API reflection, Unity documentation lookup, and `execute_menu_item` as a low-friction fallback. Switch to `full` in the **Server** tab if you want every tool exposed. A profile only shortens the tool list for the client; it is not an access control, since any client can switch it with `set_tool_profile` and `execute_code` is in every profile. Restrict a tool through your client's tool-approval prompt.
+- The package defaults to the `core` MCP tool profile to reduce tool-list noise for AI clients. `core` exposes a compact set of high-signal tools centered on `execute_code`, play mode control, input simulation, screenshots, performance inspection, logs, compilation checks, test runs, structured object location and component editing, editor selection / prefab-stage state, live C# API reflection, Unity documentation lookup, and `execute_menu_item` as a low-friction fallback. Switch to `full` in the **Server** tab if you want every tool exposed. A profile only shortens the tool list for the client; it is not an access control, since any client can switch it with `set_tool_profile` and `execute_code` is in every profile. Restrict a tool through your client's tool-approval prompt.
 - `execute_code` safety checks and the stricter filesystem guard are enabled by default from the **Settings** tab. The guard blocks obvious destructive snippets, broad `System.IO` writes, raw file streams, and absolute/user/system/traversal paths. It catches accidents, not intent: `safety_checks` is a tool argument, so any client that can call `execute_code` can pass `safety_checks=false` and skip both the source blocklist and the compiled-assembly guard. It is neither a sandbox nor a security boundary — see [SECURITY.md](./SECURITY.md).
 - Plugin debug logging is off by default and can also be enabled from the **Settings** tab. Warnings and errors are always written to the Unity Console.
 - All exposed MCP tools run directly. There is no extra approval toggle.
@@ -268,13 +268,13 @@ Open your AI client and try: *"Create a 3D platformer level with 5 floating plat
 
 ## Highlights
 
-- **Built-in Tools** — Scene editing, assets, scripts, play mode control, screenshots and screenshot diffing, performance analysis, prompts, resources, structured object location, SerializedObject-based component and project-settings editing, animator authoring, compound uGUI controls, editor-state inspection, menu-item fallback, and editor automation across 57 modules. Full list: [TOOLS.md](TOOLS.md)
+- **Built-in Tools** — Scene editing, assets, scripts, play mode control, screenshots and screenshot diffing, performance analysis, prompts, resources, structured object location, SerializedObject-based component and project-settings editing, animator authoring, compound uGUI controls, editor-state inspection, menu-item fallback, and editor automation. Full list: [TOOLS.md](TOOLS.md)
 - **Structured Returns + `instanceId` Chaining** — Tools return `{success, message, data}` JSON with stable `instanceId` fields so agents can chain `by_id` calls reliably instead of re-resolving by name
 - **`IKitWrightCommand` for `execute_code`** — New snippet template with auto-Undo (`ctx.RegisterObjectCreation` / `ctx.RegisterObjectModification` / `ctx.DestroyObject`), structured logs (`ctx.Log/LogWarning/LogError`), and a tracked changelog returned to the agent
 - **Resources & Prompts** — Live project context, scene/selection/error resources, resource templates, and reusable workflow prompts
 - **Input Simulation + Screenshots** — Drive play mode with keyboard/mouse simulation and verify results with game/scene captures
 - **Built-in Updating** — The MCP Window surfaces new releases and either re-pulls the Git package or auto-imports the latest `unitypackage`
-- **Hot Reload Engine** — A code edit is compiled by a bundled patch server and applied to the running Editor by detouring the changed methods, so Unity does not reload the domain; what it cannot patch falls back to a normal recompile. Off with the `EditorPrefs` boolean `KitWright.HotReload.Off`
+- **Hot Reload Engine** — A code edit is compiled by a bundled patch server and applied to the running Editor by detouring the changed methods, so Unity does not reload the domain; what it cannot patch falls back to a normal recompile. Tested only on the Windows Editor with Unity 6000.3; other platforms and versions are untested. Off with the `EditorPrefs` boolean `KitWright.HotReload.Off`. Comes with the Git and OpenUPM installs only: a `.unitypackage` cannot carry the patch server's folder (`Server~`)
 - **Integrations Tab** — Detects Hot Reload, Memory Profiler, Addressables, Input System, Timeline, URP, and Test Framework, and shows which tools each one unlocks
 - **One-Click Client Configuration** — Write MCP config entries for 19 targets directly from the Unity window: Claude Code, Cursor, VS Code (+ Insiders), Codex, Windsurf, Cline, Kiro, Trae, Rider (+ Junie), Kimi Code, Qwen Code, Antigravity, Kilo Code, OpenCode, GitHub Copilot CLI, CodeBuddy CLI, and Roo Code
 - **Tool Exposure Control** — Edit the exact tools exposed by `core` and `full`
@@ -322,7 +322,7 @@ The table below compares this repository with the publicly documented behavior o
 |------|--------------------------|--------------------|
 | Unity-side architecture | Embedded Unity Editor package with built-in HTTP MCP server | Unity bridge plus a Python MCP server, run locally or remote-hosted with API-key auth |
 | Extra local prerequisites | Unity package only for core workflows | Unity + Python 3.10+ + `uv` according to the public quick start |
-| Tool surface | Fine-grained tools across 57 modules, chained by `instanceId` | About 50 wide `manage_*` entrypoints with an `action` enum per tool (Coplay's tool reference, 2026-10) |
+| Tool surface | Fine-grained tools, chained by `instanceId` | About 50 wide `manage_*` entrypoints with an `action` enum per tool (Coplay's tool reference, 2026-10) |
 | Primary workflow style | `execute_code` first, then focused helper tools | `manage_*` families first; `execute_code` is available in the `scripting_ext` group |
 | Default tool exposure | Compact `core` profile with optional `full` expansion | Tool groups toggled per session via `manage_tools` |
 | Asset generation | Not built-in (compose external APIs via `execute_code`) | `generate_image` / `generate_audio` / `generate_model` via fal.ai, Tripo, Meshy, plus Sketchfab import |
@@ -374,7 +374,7 @@ The current open-source package exposes four high-value capability layers:
 ## Built-in Tools
 
 <!-- tools-summary:start -->
-KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 51 of them).
+KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` profile exposes 64 of them).
 
 | Module | Tools | Module | Tools |
 |--------|-------|--------|-------|
@@ -400,7 +400,7 @@ KitWright MCP for Unity ships **298 tool functions across 36 modules** (`core` p
 > 📖 Every tool with its description: [TOOLS.md](TOOLS.md).
 <!-- tools-summary:end -->
 
-> 📊 See [PROFILER_TOOLS.md](PROFILER_TOOLS.md) for the full Profiler tool reference, implementation notes, known limitations, and test report.
+> 📊 See [PROFILER_TOOLS.md](PROFILER_TOOLS.md) for the core Profiler tools, implementation notes, known limitations, and test report; [TOOLS.md](TOOLS.md) lists every Profiler tool.
 
 ## Adding Custom Tools
 
@@ -426,7 +426,7 @@ public static class MyCustomTools
 
 Public static methods on the class are discovered automatically, converted to snake_case (`spawn_enemies`), and exposed via MCP with JSON Schema definitions generated from the parameter list. Mark a method `[ReadOnlyTool]` when it does not modify the scene or project, and clients receive `annotations.readOnlyHint` for it. A parameter with a C# default (`int count = 5`) is optional in the schema; one without a default is required unless it says `Required = false`.
 
-Project-declared tools, including those registered in code with `ToolRegistry.Register`, are exposed under **every** profile, including the default `core`, since writing one is already an explicit opt-in — a custom tool would otherwise be invisible to the profile most clients connect with. They still appear in the **Tool Exposure** tab, so a profile configured there can turn them off like any built-in tool.
+Project-declared tools are exposed under **every** profile, including the default `core`, since writing one is already an explicit opt-in — a custom tool would otherwise be invisible to the profile most clients connect with. They still appear in the **Tool Exposure** tab, so a profile configured there can turn them off like any built-in tool.
 
 ## Architecture
 
@@ -435,7 +435,7 @@ MCP Server (HTTP JSON-RPC 2.0)
     └─ MCPRequestHandler (protocol handling)
         └─ MCPExecutionBridge
             └─ FunctionInvoker (reflection-based invocation)
-                └─ Tool Functions (built-in tools across 57 modules)
+                └─ Tool Functions (built-in tools)
 ```
 
 ```

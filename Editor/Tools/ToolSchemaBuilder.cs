@@ -1,6 +1,8 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System.Reflection;
 using KitWright.Editor.Api.Models;
@@ -13,6 +15,12 @@ namespace KitWright.Editor.Tools
     /// </summary>
     internal static class ToolSchemaBuilder
     {
+        // Model APIs refuse a whole request, every other tool with it, over one property key outside this.
+        private static readonly Regex PropertyKey = new Regex(@"^[a-zA-Z0-9_.-]{1,64}\z");
+
+        // The list is rebuilt on every tools/list; a reload is what can change the answer.
+        private static readonly HashSet<string> Warned = new HashSet<string>();
+
         public static List<ToolDefinition> BuildAll()
         {
             var definitions = new List<ToolDefinition>();
@@ -44,6 +52,15 @@ namespace KitWright.Editor.Tools
         {
             var description = GetMethodDescription(method);
             var parameters = BuildParametersSchema(method);
+
+            var illegal = parameters.properties.Keys.FirstOrDefault(key => !PropertyKey.IsMatch(key));
+            if (illegal != null)
+            {
+                if (Warned.Add(functionName))
+                    UnityEngine.Debug.LogWarning($"[KitWright] Tool '{functionName}' is not listed: its parameter '{illegal}' " +
+                                                 "must be at most 64 characters of a-z, A-Z, 0-9, '_', '.' or '-'. Rename it.");
+                return null;
+            }
 
             return new ToolDefinition
             {
@@ -84,14 +101,18 @@ namespace KitWright.Editor.Tools
                 };
 
                 // Add enum values for enum types
-                if (param.ParameterType.IsEnum)
+                var valueType = Nullable.GetUnderlyingType(param.ParameterType) ?? param.ParameterType;
+                if (valueType.IsEnum)
                 {
                     // An enum constraint would forbid the comma-separated list a [Flags] value takes.
-                    if (param.ParameterType.IsDefined(typeof(FlagsAttribute), false))
-                        propDef.description += $" (one or a comma-separated list of: {string.Join(", ", Enum.GetNames(param.ParameterType))})";
+                    if (valueType.IsDefined(typeof(FlagsAttribute), false))
+                        propDef.description += $" (one or a comma-separated list of: {string.Join(", ", Enum.GetNames(valueType))})";
                     else
-                        propDef.@enum = new List<string>(Enum.GetNames(param.ParameterType));
+                        propDef.@enum = new List<string>(Enum.GetNames(valueType));
                 }
+
+                if (propDef.type == "array")
+                    propDef.items = BuildItems(valueType);
 
                 var snakeName = ToolRegistry.ToSnakeCase(param.Name);
                 schema.properties[snakeName] = propDef;
@@ -105,6 +126,25 @@ namespace KitWright.Editor.Tools
             }
 
             return schema;
+        }
+
+        // Some clients refuse a whole tool list over one array schema without `items`.
+        private static ToolPropertyDef BuildItems(Type listType)
+        {
+            var element = listType.IsArray ? listType.GetElementType() : listType.GetGenericArguments()[0];
+            element = Nullable.GetUnderlyingType(element) ?? element;
+            var items = new ToolPropertyDef { type = GetJsonSchemaType(element) };
+
+            // "string" is also the fallback for a type the schema cannot name; an element is read
+            // from JSON, so such a type arrives as an object.
+            if (items.type == "string" && element != typeof(string) && !element.IsEnum)
+                items.type = element.IsPrimitive ? "integer" : "object";
+            if (element.IsEnum && !element.IsDefined(typeof(FlagsAttribute), false))
+                items.@enum = new List<string>(Enum.GetNames(element));
+            if (items.type == "array")
+                items.items = BuildItems(element);
+
+            return items;
         }
 
         private static string GetJsonSchemaType(Type type)

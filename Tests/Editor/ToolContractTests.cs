@@ -120,6 +120,19 @@ namespace KitWright.Editor.Tests
                 "of a [ToolProvider] becomes a tool, so a helper property ships as one");
         }
 
+        // Some OpenAI-compatible backends refuse the whole request over one longer description.
+        [Test]
+        public void NoToolDescriptionIsOver1024Characters()
+        {
+            var violations = RegisteredTools()
+                .Select(entry => (entry.Key, Length: entry.Value.GetCustomAttribute<DescriptionAttribute>()?.Description.Length ?? 0))
+                .Where(tool => tool.Length > 1024)
+                .Select(tool => $"'{tool.Key}': {tool.Length}")
+                .ToList();
+
+            AssertNone(violations, "tool description(s) over 1024 characters");
+        }
+
         [Test]
         public void EveryToolCarriesADescriptionAnAgentCanActOn()
         {

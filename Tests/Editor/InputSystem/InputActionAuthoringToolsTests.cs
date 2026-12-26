@@ -120,6 +120,30 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnUnknownActionTypeCompositeOrPartIsRefusedAndNothingIsWritten()
+        {
+            Create("Player");
+            Assert.IsTrue(Succeeded(InputActionAssetFunctions.AddInputAction(AssetPath, "Player", "Move", "value")));
+            var before = File.ReadAllText(AssetPath);
+
+            Assert.AreEqual("INVALID_ARGUMENT",
+                Code(InputActionAssetFunctions.AddInputAction(AssetPath, "Player", "Look", "vector2")));
+            Assert.AreEqual("INVALID_ARGUMENT", Code(Composite("Vector2D", "Up=<Keyboard>/w")));
+            Assert.AreEqual("INVALID_COMPOSITE_PARTS", Code(Composite("2DVector", "Up=<Keyboard>/w;Down <Keyboard>/s")));
+            Assert.AreEqual("INVALID_COMPOSITE_PARTS", Code(Composite("2DVector", "Upp=<Keyboard>/w")));
+            Assert.AreEqual("INVALID_COMPOSITE_PARTS", Code(Composite("2DVector", "mode=<Keyboard>/w")));
+            Assert.AreEqual(before, File.ReadAllText(AssetPath));
+
+            // Aliases, parameters and either case are what the Input System itself takes.
+            Assert.IsTrue(Succeeded(Composite("2DVector(mode=2)", "up=<Keyboard>/w;DOWN=<Keyboard>/s;")));
+            Assert.IsTrue(Succeeded(Composite("dpad", "Up=<Keyboard>/w;Up=<Keyboard>/upArrow")));
+            Assert.IsTrue(Succeeded(Composite("Axis", "Negative=<Keyboard>/a;Positive=<Keyboard>/d")));
+        }
+
+        private static object Composite(string type, string parts) =>
+            InputActionAssetFunctions.AddInputCompositeBinding(AssetPath, "Player", "Move", type, parts);
+
+        [Test]
         public void ASimpleBindingAndACompositeBothEndUpOnTheirAction()
         {
             Create("Player");

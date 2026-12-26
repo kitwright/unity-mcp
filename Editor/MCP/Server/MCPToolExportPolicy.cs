@@ -57,13 +57,26 @@ namespace KitWright.Editor.MCP.Server
             "request_recompile",
             "get_compilation_errors",
             "get_reload_recovery_status",
+            "run_tests",
+            "get_test_job",
+            "cancel_test_run",
             "enter_play_mode",
             "exit_play_mode",
+            // Both halves of a basic pair: without open_scene an agent opens a scene from execute_code,
+            // which drops unsaved changes without asking.
+            "open_scene",
             "save_scene",
             "get_editor_state",
             "get_selection",
             "set_selection",
             "get_prefab_stage",
+            "open_prefab_stage",
+            "save_prefab_stage",
+            "close_prefab_stage",
+            "instantiate_prefab",
+            "create_canvas",
+            "get_asset_import_settings",
+            "set_scriptable_object_properties",
             "find_game_objects",
             "get_game_object_info",
             "create_game_object",
@@ -77,6 +90,10 @@ namespace KitWright.Editor.MCP.Server
             "fetch_docs",
             "set_tool_profile",
             "execute_menu_item",
+
+            // Named by EDITOR_NOT_PUMPING, and set_tool_profile cannot run to reveal them behind a dialog.
+            "get_editor_dialog",
+            "dismiss_editor_dialog",
 
             // The skills shipped with the add-on (/match, /playtest, /agentplay) are step-by-step tool
             // scripts, and a tool outside the exported set is not merely slower to reach: it is absent
@@ -171,8 +188,17 @@ namespace KitWright.Editor.MCP.Server
             if (profileConfigured)
                 return ContainsTool(profileTools, toolName);
 
-            return IsInDefaultSet(toolName, profile) || ToolRegistry.IsCustomTool(toolName);
+            return IsInDefaultSet(toolName, profile) || IsListedAsCustom(toolName, profile);
         }
+
+        private static bool IsListedAsCustom(string toolName, MCPToolExportProfile profile) =>
+            ToolRegistry.IsCustomTool(toolName) &&
+            IsBypassingProfile(ToolRegistry.GetMethod(toolName)?.DeclaringType?.Assembly.GetName().Name, profile);
+
+        // The add-on counts as custom so that core lists what its skills call. minimal is the profile
+        // picked to pay for nothing extra; a project's own tools stay in it.
+        internal static bool IsBypassingProfile(string assemblyName, MCPToolExportProfile profile) =>
+            profile != MCPToolExportProfile.Minimal || assemblyName != "KitWright.Editor.Pro";
 
         private static bool IsInDefaultSet(string toolName, MCPToolExportProfile profile)
         {
@@ -205,7 +231,7 @@ namespace KitWright.Editor.MCP.Server
             return (allToolNames ?? Enumerable.Empty<string>())
                 .Where(name => !string.IsNullOrWhiteSpace(name)
                                && !ToolPackageGate.IsUnavailable(name)
-                               && (IsInDefaultSet(name, profile) || ToolRegistry.IsCustomTool(name)));
+                               && (IsInDefaultSet(name, profile) || IsListedAsCustom(name, profile)));
         }
 
         private static bool ContainsTool(IEnumerable<string> tools, string toolName)

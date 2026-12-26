@@ -21,6 +21,8 @@ namespace KitWright.HotReload.Editor
         public string[] instantiations = new string[0];
         // The server detoured every caller the JIT may have inlined this method into, so none keeps its old code.
         public bool callers;
+        // Its code holds the value of a `static readonly` field the patch sets.
+        public bool reads;
     }
 
     [Serializable]
@@ -36,6 +38,8 @@ namespace KitWright.HotReload.Editor
         public string mode;
         // Written here, not by the server: how long the outcome waited for the Editor, and how long applying it took.
         public long delay_ms;
+        // Written here too: whether the running code still differs from the file once the patch is in.
+        public bool needs_recompile;
         public long apply_ms;
         public string patch;
         public string holder;
@@ -43,10 +47,10 @@ namespace KitWright.HotReload.Editor
         public string[] members = new string[0];
         public string[] partial = new string[0];
         public string[] details = new string[0];
-        public string[] run_once = new string[0];
         public string[] static_inits = new string[0];
         public string[] field_defaults = new string[0];
         public string[] field_initializers = new string[0];
+        public string[] field_carry_overs = new string[0];
         public string[] unity_messages = new string[0];
         // "method\tholder" of each method the patch adds to an existing type.
         public string[] new_methods = new string[0];
@@ -102,6 +106,7 @@ namespace KitWright.HotReload.Editor
                 var tab = entry.IndexOf('\t');
                 if (tab > 0) FieldStore.SetDefault(entry.Substring(0, tab), entry.Substring(tab + 1));
             }
+            foreach (var key in outcome.field_carry_overs) FieldStore.SetCarryOver(key);
             // After a domain reload only the newest patch comes back, and it may use types an earlier one declared.
             foreach (var entry in outcome.requires)
             {
@@ -158,8 +163,7 @@ namespace KitWright.HotReload.Editor
                     {
                         Step("detour " + d.original);
                         // Once patched the method is NoInlining, so the bit only speaks of the JIT before the first patch.
-                        // A constructor's callers are detoured with it (the server re-sends them), so they JIT again.
-                        if (!closedFrom.IsConstructor && !d.callers)
+                        if (!d.callers)
                         {
                             // The callers that inlined the original keep it for good, so every later patch of it says so too.
                             if (inlinedOnce.Contains(closedFrom)) inlined.Add(d.original);
@@ -177,41 +181,48 @@ namespace KitWright.HotReload.Editor
                         harmony.Patch(closedFrom, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(recompileOnly ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
                     }
                 }
+                if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
+                    foreach (var stale in before.Where(m => !now.Contains(m)))
+                    {
+                        harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
+                        targets.Remove(stale);
+                    }
+                patchedByAssembly[outcome.assembly] = now;
             }
             catch
             {
                 // Half of a patch mixes two versions of the code; fall back to the compiled one as a whole.
-                foreach (var m in now)
-                {
-                    harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
-                    targets.Remove(m);
-                }
+                foreach (var m in now) Restore(m);
                 Revert(outcome.assembly);
                 throw;
             }
 
-            if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
-                foreach (var stale in before.Where(m => !now.Contains(m)))
-                {
-                    harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
-                    targets.Remove(stale);
-                }
-            patchedByAssembly[outcome.assembly] = now;
-
             Step("initializers");
             try
             {
-                foreach (var name in outcome.run_once)
-                    holder.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                var anyRan = false;
                 foreach (var entry in outcome.static_inits)
                 {
                     var parts = entry.Split('\t');
                     if (parts.Length != 3) continue;
                     var key = outcome.assembly + ":" + parts[0];
                     if (initsRun.TryGetValue(key, out var ran) && ran == parts[1]) continue;
+                    var type = parts[0].Substring(0, parts[0].IndexOf("::", StringComparison.Ordinal));
+                    var owner = original.GetType(type.Replace('/', '+'));
+                    // First access would run the loaded static constructor in the middle of the new one, or after it.
+                    RuntimeHelpers.RunClassConstructor(owner.TypeHandle);
+                    KeepReadonlyObjects(owner);
                     holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
+                    // The whole static constructor and one of its initializers undo each other, so running either makes the other new again.
+                    foreach (var other in initsRun.Keys.Where(k => k.StartsWith($"{outcome.assembly}:{type}::", StringComparison.Ordinal) && IsWhole(k) != IsWhole(key)).ToList())
+                        initsRun.Remove(other);
                     initsRun[key] = parts[1];
+                    anyRan = true;
                 }
+                if (anyRan)
+                    foreach (var d in outcome.detours.Where(d => d.reads))
+                        foreach (var (reader, _) in Versions(original.ManifestModule.ResolveMethod(d.token), null, d.instantiations))
+                            harmony.Patch(reader);
             }
             catch
             {
@@ -220,6 +231,18 @@ namespace KitWright.HotReload.Editor
                 throw;
             }
             return inlined;
+        }
+
+        private static bool IsWhole(string initializer) => initializer.EndsWith("::.cctor", StringComparison.Ordinal);
+
+        // Mono compiles the object of a `static readonly` field into the code that reads it, where the garbage collector does
+        // not look: code that is running, or that no patch reaches, would go on with freed memory once the field has a new one.
+        private static readonly List<object> replacedObjects = new List<object>();
+
+        private static void KeepReadonlyObjects(Type type)
+        {
+            foreach (var field in type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (field.IsInitOnly && !field.FieldType.IsValueType && !field.FieldType.IsPointer) replacedObjects.Add(field.GetValue(null));
         }
 
         // Set by the engine to its applying flag: the last line left there names the step an Editor that died inside Apply was on.
@@ -282,7 +305,9 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        private static Type FindType(string name)
+        private static Type FindType(string name) => name.IndexOf('[') < 0 ? FindLoaded(name) : Type.GetType(name, null, (_, part, _) => FindLoaded(part), false);
+
+        private static Type FindLoaded(string name)
         {
             var type = Type.GetType(name);
             if (type != null) return type;
@@ -303,12 +328,17 @@ namespace KitWright.HotReload.Editor
             // An edit made again after the files went back to the baseline is a new edit: its initializer runs again.
             foreach (var key in initsRun.Keys.Where(k => k.StartsWith(assembly + ":", StringComparison.Ordinal)).ToList()) initsRun.Remove(key);
             if (!patchedByAssembly.TryGetValue(assembly, out var patched)) return;
-            foreach (var m in patched)
-            {
-                harmony.Unpatch(m, HarmonyPatchType.Transpiler, HarmonyId);
-                targets.Remove(m);
-            }
+            foreach (var m in patched) Restore(m);
             patchedByAssembly.Remove(assembly);
+        }
+
+        // Harmony rebuilds a method to unpatch it, so the one it could not patch throws here again: that must not
+        // leave the rest of the patch standing, nor hide the error that started the revert.
+        private static void Restore(MethodBase method)
+        {
+            try { harmony.Unpatch(method, HarmonyPatchType.Transpiler, HarmonyId); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning($"[KitWright] hot reload could not restore {method}: {e.Message}"); }
+            targets.Remove(method);
         }
 
         private static IEnumerable<CodeInstruction> Unchanged(IEnumerable<CodeInstruction> instructions) => instructions;

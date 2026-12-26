@@ -62,7 +62,7 @@ namespace KitWright.Editor.Tools
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError($"[KitWright] Manual tool '{functionCall.FunctionName}' failed: {ex.Message}");
+                    Debug.LogWarning($"[KitWright] Manual tool '{functionCall.FunctionName}' failed: {ex.Message}");
                     return ToolResultFormatter.Error("MANUAL_TOOL_FAILED",
                         new { tool = functionCall.FunctionName, message = ex.Message });
                 }
@@ -117,13 +117,13 @@ namespace KitWright.Editor.Tools
                         },
                         "Pass one of the candidate ids as the target (find_method=by_id where the tool has that parameter).");
 
-                Debug.LogError($"[KitWright] Function '{functionCall.FunctionName}' failed: {inner.Message}\n{inner.StackTrace}");
+                Debug.LogWarning($"[KitWright] Function '{functionCall.FunctionName}' failed: {inner.Message}\n{inner.StackTrace}");
                 return ToolResultFormatter.Error("FUNCTION_FAILED",
                     new { function = functionCall.FunctionName, message = inner.Message });
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright] Function invoke error for '{functionCall.FunctionName}': {ex.Message}");
+                Debug.LogWarning($"[KitWright] Function invoke error for '{functionCall.FunctionName}': {ex.Message}");
                 return ToolResultFormatter.Error("FUNCTION_INVOKE_ERROR",
                     new { function = functionCall.FunctionName, message = ex.Message });
             }
@@ -155,17 +155,17 @@ namespace KitWright.Editor.Tools
         internal static string SerializeResult(object value)
         {
             if (value == null)
-                return JsonConvert.SerializeObject(Response.Success("OK"));
+                return ServerJson.Serialize(Response.Success("OK"));
             if (value is string s)
                 return WrapLegacyStringResult(s);
             try
             {
-                return JsonConvert.SerializeObject(IsEnvelopeObject(value) ? value : Response.Success("OK", value));
+                return ServerJson.Serialize(IsEnvelopeObject(value) ? value : Response.Success("OK", value));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool result: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Success(value.ToString() ?? "OK"));
+                return ServerJson.Serialize(Response.Success(value.ToString() ?? "OK"));
             }
         }
 
@@ -193,14 +193,14 @@ namespace KitWright.Editor.Tools
         internal static string WrapLegacyStringResult(string s)
         {
             if (s == null)
-                return JsonConvert.SerializeObject(Response.Success("OK"));
+                return ServerJson.Serialize(Response.Success("OK"));
             if (s.StartsWith("data:", StringComparison.Ordinal))
                 return s;
             if (IsEnvelopeJson(s))
                 return s;
             if (TryParseJsonPayload(s, out var payload))
-                return JsonConvert.SerializeObject(Response.Success("OK", payload));
-            return JsonConvert.SerializeObject(Response.Success(s));
+                return ServerJson.Serialize(Response.Success("OK", payload));
+            return ServerJson.Serialize(Response.Success(s));
         }
 
         // A legacy tool that hand-builds JSON without a `success` field would otherwise have its
@@ -228,17 +228,8 @@ namespace KitWright.Editor.Tools
         private static bool IsEnvelopeJson(string s)
         {
             var trimmed = s.TrimStart();
-            if (trimmed.Length == 0 || trimmed[0] != '{')
-                return false;
-            try
-            {
-                var obj = JObject.Parse(s);
-                return obj.TryGetValue("success", out var token) && token.Type == JTokenType.Boolean;
-            }
-            catch
-            {
-                return false;
-            }
+            return trimmed.Length > 0 && trimmed[0] == '{' &&
+                   JsonParse.Member(s, "success", wholeDocument: true)?.Type == JTokenType.Boolean;
         }
 
         private static string FindMissingManualParameter(
@@ -409,7 +400,7 @@ namespace KitWright.Editor.Tools
             var bestDistance = 3;
             foreach (var name in accepted)
             {
-                var distance = EditDistance(key, name);
+                var distance = ObjectsHelper.EditDistance(key, name);
                 if (distance < bestDistance && distance < key.Length)
                 {
                     best = name;
@@ -418,27 +409,6 @@ namespace KitWright.Editor.Tools
             }
 
             return best;
-        }
-
-        private static int EditDistance(string a, string b)
-        {
-            var row = new int[b.Length + 1];
-            for (int j = 0; j <= b.Length; j++)
-                row[j] = j;
-
-            for (int i = 1; i <= a.Length; i++)
-            {
-                var diagonal = row[0];
-                row[0] = i;
-                for (int j = 1; j <= b.Length; j++)
-                {
-                    var above = row[j];
-                    row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
-                    diagonal = above;
-                }
-            }
-
-            return row[b.Length];
         }
 
         private object[] BuildArguments(MethodInfo method, Dictionary<string, string> parameters)
@@ -571,7 +541,7 @@ namespace KitWright.Editor.Tools
                 var element = targetType.IsArray ? targetType.GetElementType() : targetType.GetGenericArguments()[0];
                 if (IsIntegralType(element))
                     RequireIntegerElements(array);
-                return array.ToObject(targetType);
+                return array.To(targetType);
             }
 
             return Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);

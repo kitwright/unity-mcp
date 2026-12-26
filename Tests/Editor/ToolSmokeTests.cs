@@ -56,6 +56,12 @@ namespace KitWright.Editor.Tests
                     assetPath,
                     "{\"maxTextureSize\":64,\"unknownField\":true}");
                 AssertError(invalid, "INVALID_SETTINGS");
+                StringAssert.Contains("textureCompression", Newtonsoft.Json.JsonConvert.SerializeObject(invalid),
+                    "an unknown field answers with the writable ones");
+                StringAssert.Contains("set_texture_as_sprite", Newtonsoft.Json.JsonConvert.SerializeObject(
+                    AssetImportFunctions.SetAssetImportSettings(assetPath, "{\"textureType\":\"Sprite\"}")));
+                StringAssert.Contains("Uncompressed", Newtonsoft.Json.JsonConvert.SerializeObject(
+                    AssetImportFunctions.SetAssetImportSettings(assetPath, "{\"textureCompression\":\"bogus\"}")));
                 Assert.AreEqual(originalSize, ((TextureImporter)AssetImporter.GetAtPath(assetPath)).maxTextureSize);
 
                 var valid = AssetImportFunctions.SetAssetImportSettings(
@@ -93,6 +99,18 @@ namespace KitWright.Editor.Tests
             {
                 cube.name = "CapabilityCube_" + Guid.NewGuid().ToString("N");
                 AssertSuccess(MeshFunctions.GetMeshInfo(cube.name));
+
+                var parent = new GameObject("KwSmokeMeshParent");
+                try
+                {
+                    cube.transform.SetParent(parent.transform);
+                    AssertSuccess(MeshFunctions.GetMeshInfo(parent.name));
+                }
+                finally
+                {
+                    cube.transform.SetParent(null);
+                    UnityEngine.Object.DestroyImmediate(parent);
+                }
 #if KITWRIGHT_PHYSICS
                 AssertSuccess(PhysicsQueryFunctions.PhysicsRaycast("0,0,-5", "0,0,1", 20f));
                 AssertSuccess(PhysicsQueryFunctions.PhysicsOverlap("0,0,0", "box", size: "2,2,2"));
@@ -234,6 +252,16 @@ namespace KitWright.Editor.Tests
                     Newtonsoft.Json.JsonConvert.SerializeObject(data));
                 AssertSuccess(ReferenceFunctions.FindBrokenReferences("assets", prefabPath));
 
+                // Batch mode has no index ready: the default call must scan, not build one first.
+                var defaultTask = ReferenceFunctions.FindReferences(materialPath);
+                while (!defaultTask.IsCompleted)
+                    yield return null;
+                if (UnityEngine.Application.isBatchMode)
+                {
+                    Assert.AreEqual("manual_scan", GetProperty<string>(GetProperty<object>(defaultTask.Result, "data"), "reverse_scan_method"));
+                    Assert.Greater(GetProperty<int>(GetProperty<object>(defaultTask.Result, "data"), "scanned"), 0, "the scan had no time left");
+                }
+
                 var limitedTask = ReferenceFunctions.FindReferences(
                     materialPath,
                     include_referenced_by: true,
@@ -250,11 +278,117 @@ namespace KitWright.Editor.Tests
                 Assert.AreEqual(1, GetProperty<int>(limitedData, "scanned"));
                 Assert.IsTrue(GetProperty<bool>(limitedData, "referenced_by_truncated"));
                 Assert.AreEqual("asset_limit", GetProperty<string>(limitedData, "reverse_scan_stop_reason"));
+                StringAssert.Contains("INCOMPLETE", GetProperty<string>(limitedTask.Result, "message"));
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(go);
                 DeleteTempFolder();
+            }
+        }
+
+        [Test]
+        public void FindBrokenReferences_RefusesScenesAndFoldersAndReadsSubAssets()
+        {
+            EnsureFolder(TempFolder);
+            var mainPath = TempFolder + "/holder.mat";
+            var texturePath = TempFolder + "/doomed.asset";
+            var gonePath = TempFolder + "/gone.asset";
+            try
+            {
+                AssertError(ReferenceFunctions.FindBrokenReferences("assets", TempFolder), "INVALID_PARAM");
+                AssertError(ReferenceFunctions.FindBrokenReferences("assets", TempFolder + "/any.unity"), "INVALID_PARAM");
+
+                var shader = Shader.Find("Sprites/Default");
+                var main = new Material(shader);
+                AssetDatabase.CreateAsset(main, mainPath);
+                var texture = new Texture2D(2, 2);
+                AssetDatabase.CreateAsset(texture, texturePath);
+                var sub = new Material(shader) { name = "sub", mainTexture = texture };
+                AssetDatabase.AddObjectToAsset(sub, main);
+                EditorUtility.SetDirty(main);
+                AssetDatabase.SaveAssetIfDirty(main);
+                AssetDatabase.DeleteAsset(texturePath);
+                StringAssert.Contains("::sub", BrokenFindings(mainPath));
+
+                File.WriteAllText(gonePath,
+                    "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!114 &11400000\nMonoBehaviour:\n" +
+                    "  m_Script: {fileID: 11500000, guid: 0123456789abcdef0123456789abcdef, type: 3}\n  m_Name: gone\n");
+                AssetDatabase.ImportAsset(gonePath, ImportAssetOptions.ForceSynchronousImport);
+                StringAssert.Contains("missing_script", BrokenFindings(gonePath));
+            }
+            finally
+            {
+                DeleteTempFolder();
+            }
+        }
+
+        private static string BrokenFindings(string path)
+        {
+            var result = ReferenceFunctions.FindBrokenReferences("assets", path);
+            AssertSuccess(result);
+            return Newtonsoft.Json.JsonConvert.SerializeObject(GetProperty<object>(result, "data"));
+        }
+
+        [Test]
+        public void FindReferences_SeesAPrefabInstanceHeldOnlyByItsTransform()
+        {
+            EnsureFolder(TempFolder);
+            var prefabPath = TempFolder + "/empty.prefab";
+            var source = new GameObject("empty");
+            GameObject instance = null;
+            try
+            {
+                var prefab = PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+
+                // No await on this path, so the task is already complete.
+                var result = ReferenceFunctions.FindReferences(prefabPath, include_referenced_by: false).Result;
+
+                AssertSuccess(result);
+                var data = GetProperty<object>(result, "data");
+                Assert.IsNotEmpty((IEnumerable)GetProperty<object>(data, "referenced_by_scene"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(source);
+                if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+                DeleteTempFolder();
+            }
+        }
+
+        private sealed class ReferenceHolder : ScriptableObject
+        {
+            [Serializable]
+            public class Inner
+            {
+                public Material material;
+            }
+
+            public int[] numbers = new int[4];
+            public Inner[] nested = { new Inner() };
+            public ExposedReference<Material> exposed;
+        }
+
+        [Test]
+        public void ReferenceScan_ReachesNestedListsAndExposedReferences()
+        {
+            var holder = ScriptableObject.CreateInstance<ReferenceHolder>();
+            try
+            {
+                using (var serialized = new SerializedObject(holder))
+                {
+                    var paths = new System.Collections.Generic.List<string>();
+                    foreach (var property in ReferenceFunctions.ObjectReferences(serialized))
+                        paths.Add(property.propertyPath);
+
+                    CollectionAssert.Contains(paths, "nested.Array.data[0].material");
+                    CollectionAssert.Contains(paths, "exposed.defaultValue");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
             }
         }
 

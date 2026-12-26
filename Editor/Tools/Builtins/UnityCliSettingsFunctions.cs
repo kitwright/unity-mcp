@@ -39,11 +39,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             // Fixed Timestep is a compound property in Unity 6, so the Time API is the one writing that works on every version;
             // in Edit Mode it writes the TimeManager page.
-            if (!TryParse(settings, out var json, out var error)) return error;
-
-            var unknown = json.Properties().Select(p => p.Name).Where(n => n != "fixedDeltaTime" && n != "maximumDeltaTime" && n != "timeScale").ToArray();
-            if (unknown.Length > 0)
-                return Response.Error("UNKNOWN_SETTING", new { unknown, valid = new[] { "fixedDeltaTime", "maximumDeltaTime", "timeScale" } });
+            if (!TryParse(settings, out var json, out var error,
+                    ("fixedDeltaTime", Number), ("maximumDeltaTime", Number), ("timeScale", Number))) return error;
 
             var fixedStep = Float(json, "fixedDeltaTime");
             var maxStep = Float(json, "maximumDeltaTime");
@@ -53,9 +50,9 @@ namespace KitWright.Editor.Tools.Builtins
                     "The two timesteps must be above 0 and timeScale 0 or more.");
 
             var changes = new List<string>();
-            if (fixedStep != null) changes.Add($"fixedDeltaTime {Time.fixedDeltaTime} -> {fixedStep}");
-            if (maxStep != null) changes.Add($"maximumDeltaTime {Time.maximumDeltaTime} -> {maxStep}");
-            if (scale != null) changes.Add($"timeScale {Time.timeScale} -> {scale}");
+            if (fixedStep != null) changes.Add(FormattableString.Invariant($"fixedDeltaTime {Time.fixedDeltaTime} -> {fixedStep}"));
+            if (maxStep != null) changes.Add(FormattableString.Invariant($"maximumDeltaTime {Time.maximumDeltaTime} -> {maxStep}"));
+            if (scale != null) changes.Add(FormattableString.Invariant($"timeScale {Time.timeScale} -> {scale}"));
 
             var gate = Gate(confirm, dry_run, changes);
             if (gate != null) return gate;
@@ -75,7 +72,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error,
+                    ("level", Whole), ("vSyncCount", Whole), ("antiAliasing", Whole))) return error;
 
             var changes = new List<string>();
             var level = Int(json, "level");
@@ -126,7 +124,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error, ("companyName", Scalar), ("productName", Scalar),
+                    ("bundleVersion", Scalar), ("scriptingBackend", Scalar), ("apiCompatibilityLevel", Scalar))) return error;
 
             var named = SelectedTarget();
             var changes = new List<string>();
@@ -161,14 +160,14 @@ namespace KitWright.Editor.Tools.Builtins
 
         // ---- Graphics ----
 
-        [Description("Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}, or an empty value / '{}' for the " +
-                     "built-in pipeline. Needs confirm=true; dry_run previews. Not undoable.")]
+        [Description("Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}; null or '' " +
+                     "there means built-in. Needs confirm=true; dry_run previews. Not undoable.")]
         public static object SetGraphicsSettings(
             [ToolParam("JSON object with renderPipelineAsset")] string settings,
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error, ("renderPipelineAsset", t => t is JObject || Scalar(t)))) return error;
             if (!json.ContainsKey("renderPipelineAsset"))
                 return Response.Success("Nothing to change.", new { applied = new string[0] });
 
@@ -204,7 +203,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error,
+                    ("axis", Scalar), ("sensitivity", Number), ("gravity", Number), ("dead", Number))) return error;
 
             var axisName = Text(json, "axis");
             if (string.IsNullOrWhiteSpace(axisName))
@@ -225,7 +225,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 var value = Float(json, name);
                 if (value != null)
-                    changes.Add($"{axisName}.{name} {matches[0].FindPropertyRelative(name).floatValue} -> {value}");
+                    changes.Add(FormattableString.Invariant($"{axisName}.{name} {matches[0].FindPropertyRelative(name).floatValue} -> {value}"));
             }
 
             var gate = Gate(confirm, dry_run, changes);
@@ -265,7 +265,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error, ("addTags", t => t is JArray a && a.All(Scalar)),
+                    ("removeTags", t => t is JArray a && a.All(Scalar)), ("setLayers", t => t is JArray a && a.All(e => e is JObject)))) return error;
 
             var add = Strings(json["addTags"]);
             var remove = Strings(json["removeTags"]);
@@ -343,14 +344,16 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Set EditorUserBuildSettings fields: {developmentBuild, allowDebugging, connectWithProfiler, buildScriptsOnly, " +
                      "symlinkSources, il2CppCodeGeneration: OptimizeSpeed|OptimizeSize} as a JSON object. Scenes are modify_build_scenes, " +
-                     "the target is switch_build_target. Needs confirm=true; dry_run previews.")]
+                     "the target is switch_build_target. Needs confirm=true; dry_run previews. build ignores the first " +
+                     "four: pass the wanted ones as its options, e.g. Development,AllowDebugging.")]
         [ToolProvider("Build")]
         public static object SetBuildSettings(
             [ToolParam("JSON object of the fields to change")] string settings,
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            if (!TryParse(settings, out var json, out var error)) return error;
+            if (!TryParse(settings, out var json, out var error, ("developmentBuild", Flag), ("allowDebugging", Flag),
+                    ("connectWithProfiler", Flag), ("buildScriptsOnly", Flag), ("symlinkSources", Flag), ("il2CppCodeGeneration", Scalar))) return error;
 
             Il2CppCodeGeneration generation = default;
             var generationText = Text(json, "il2CppCodeGeneration");
@@ -409,7 +412,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryParse(settings, out var json, out var error)) return error;
 
             var inputType = PipelineType("Unity.Pipeline.Editor.Commands.ProjectSettings.RuntimePipelineSettingsInput");
-            return InvokePipeline("Set", new[] { inputType != null ? json.ToObject(inputType) : null, confirm, dry_run });
+            return InvokePipeline("Set", new[] { inputType != null ? json.To(inputType) : null, confirm, dry_run });
         }
 
         // ---- shared ----
@@ -455,9 +458,46 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        private static float? Float(JObject json, string name)
+        // Refuses a key the tool does not know and a value it cannot read: both used to be skipped, with a success answer.
+        private static bool TryParse(string text, out JObject json, out object error, params (string name, Func<JToken, bool> accepts)[] fields)
         {
-            var token = json[name];
+            if (!TryParse(text, out json, out error)) return false;
+
+            var valid = fields.Select(f => f.name).ToArray();
+            var unknown = json.Properties().Select(p => p.Name).Except(valid).ToArray();
+            if (unknown.Length > 0)
+            {
+                error = Response.Error("UNKNOWN_SETTING", new { unknown, valid });
+                return false;
+            }
+
+            foreach (var (name, accepts) in fields)
+            {
+                var token = json[name];
+                if (token == null || token.Type == JTokenType.Null || accepts(token)) continue;
+
+                var kind = accepts.Method.Name == nameof(Flag) ? "a JSON boolean (true or false, not a string)"
+                    : accepts.Method.Name == nameof(Number) ? "a number"
+                    : accepts.Method.Name == nameof(Whole) ? "a whole number"
+                    : accepts.Method.Name == nameof(Scalar) ? "a single value, not an array or object"
+                    : "the array or object shape in the tool description";
+                error = Response.Error("INVALID_PARAM", new { param = name, provided = token.ToString(Newtonsoft.Json.Formatting.None) },
+                    $"'{name}' needs {kind}.");
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool Number(JToken token) => Float(token) != null;
+        private static bool Whole(JToken token) => Float(token) is float f && f == Mathf.Floor(f);
+        private static bool Flag(JToken token) => token.Type == JTokenType.Boolean;
+        private static bool Scalar(JToken token) => token is JValue;
+
+        private static float? Float(JObject json, string name) => Float(json[name]);
+
+        private static float? Float(JToken token)
+        {
             if (token == null || token.Type == JTokenType.Null) return null;
             return token.Type == JTokenType.Integer || token.Type == JTokenType.Float
                 ? token.Value<float>()
@@ -496,7 +536,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                var result = JObject.FromObject(target.Invoke(null, args));
+                var result = ServerJson.ObjectFrom(target.Invoke(null, args));
                 var success = (result["Success"] ?? result["success"])?.Value<bool>() ?? true;
                 return success ? Response.Success("Pipeline runtime settings.", result) : Response.Error("PIPELINE_SETTINGS_FAILED", result);
             }

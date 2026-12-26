@@ -4,6 +4,7 @@ using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -12,18 +13,16 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("GameObject")]
     internal static class GameObjectFunctions
     {
-        [Description("Create a GameObject in the scene: empty, or a primitive (Cube, Sphere, Capsule, Cylinder, Plane, Quad) with its mesh and collider. " +
-                     "Position and rotation are world space, scale is local; an omitted one is left as Unity creates it, except that a primitive " +
-                     "under a parent defaults to local scale 1. " +
-                     "Returns the new instanceId so it can be targeted by_id in follow-up calls, plus the components of a primitive.")]
+        [Description("Create an empty GameObject or a primitive (with mesh and collider) in the scene. " +
+                     "Returns its instanceId, plus a primitive's components.")]
         public static object CreateGameObject(
             [ToolParam("Name of the new GameObject")] string name,
-            [ToolParam("Parent GameObject identifier (instance id, name, or path)", Required = false)] string parent = null,
-            [ToolParam("How to resolve parent: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Primitive type: Cube, Sphere, Capsule, Cylinder, Plane, Quad. Empty = an empty GameObject.", Required = false)] string primitive = null,
-            [ToolParam("Position as 'x,y,z'", Required = false)] string position = null,
-            [ToolParam("Euler rotation as 'x,y,z'", Required = false)] string rotation = null,
-            [ToolParam("Scale as 'x,y,z'", Required = false)] string scale = null)
+            [ToolParam("Parent: instance id, name or path", Required = false)] string parent = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("Cube, Sphere, Capsule, Cylinder, Plane or Quad. Default: empty GameObject.", Required = false)] string primitive = null,
+            [ToolParam("World 'x,y,z'", Required = false)] string position = null,
+            [ToolParam("World Euler 'x,y,z'", Required = false)] string rotation = null,
+            [ToolParam("Local 'x,y,z'. A primitive under a parent defaults to 1,1,1.", Required = false)] string scale = null)
         {
             ObjectsHelper.ValidateFindMethod(find_method);
 
@@ -61,7 +60,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 parentGo = ObjectsHelper.FindObject(parent, find_method);
                 if (parentGo == null)
-                    return Response.Error("PARENT_NOT_FOUND", new { parent, find_method });
+                    return ObjectsHelper.NotFound("parent", parent, find_method, "PARENT_NOT_FOUND");
             }
 
             GameObject go;
@@ -72,10 +71,11 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
                 go = new GameObject(name);
+            if (parentGo == null) StageUtility.PlaceGameObjectInCurrentStage(go);
+            else go.transform.SetParent(parentGo.transform, true);
+            // After parenting: registering dirties the scene (or stage) the object is in right then.
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
 
-            if (parentGo != null)
-                Undo.SetTransformParent(go.transform, parentGo.transform, $"Set parent of {name}");
             if (hasPos) go.transform.position = pos;
             if (hasRot) go.transform.eulerAngles = rot;
             if (hasScl) go.transform.localScale = scl;
@@ -88,10 +88,10 @@ namespace KitWright.Editor.Tools.Builtins
                 : Response.Success($"Created GameObject '{name}'.", GameObjectSerializer.DescribeCreated(go));
         }
 
-        [Description("Delete a GameObject. Targets resolved through ObjectsHelper (instance id, name, path, tag, layer, component).")]
+        [Description("Delete a GameObject.")]
         public static object DeleteGameObject(
-            [ToolParam("Identifier of the GameObject to delete")] string target,
-            [ToolParam("How to resolve the target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject to delete")] string target,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -112,10 +112,17 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            var dup = Object.Instantiate(go, go.transform.parent, false);
-            Undo.RegisterCreatedObjectUndo(dup, $"Duplicate {go.name}");
+            // What Ctrl+D runs: Instantiate would unpack every prefab instance in the copy.
+            Selection.activeGameObject = go;
+            Unsupported.DuplicateGameObjectsUsingPasteboard();
+            var dup = Selection.activeGameObject;
+            if (dup == null || dup == go)
+                return Response.Error("DUPLICATE_FAILED", new { target = go.name }, "Unity did not duplicate it; see get_console_logs.");
+
             dup.transform.SetSiblingIndex(go.transform.GetSiblingIndex() + 1);
             dup.name = string.IsNullOrEmpty(new_name) ? go.name + " (Copy)" : new_name;
+            if (PrefabUtility.IsPartOfPrefabInstance(dup))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(dup);
             Selection.activeGameObject = dup;
 
             return Response.Success($"Duplicated '{go.name}' as '{dup.name}'.",
@@ -139,13 +146,13 @@ namespace KitWright.Editor.Tools.Builtins
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), name = go.name });
         }
 
-        [Description("Set position, rotation, and/or scale on a GameObject's transform.")]
+        [Description("Set a GameObject's position, rotation and/or scale.")]
         public static object SetTransform(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("Position as 'x,y,z'", Required = false)] string position = null,
-            [ToolParam("Euler rotation as 'x,y,z'", Required = false)] string rotation = null,
-            [ToolParam("Scale as 'x,y,z'", Required = false)] string scale = null,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam("World 'x,y,z'", Required = false)] string position = null,
+            [ToolParam("World Euler 'x,y,z'", Required = false)] string rotation = null,
+            [ToolParam("Local 'x,y,z'", Required = false)] string scale = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -187,7 +194,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var childGo = ObjectsHelper.FindObject(child, find_method);
             if (childGo == null)
-                return Response.Error("CHILD_NOT_FOUND", new { target = child, find_method });
+                return ObjectsHelper.NotFound("target", child, find_method, "CHILD_NOT_FOUND");
 
             if (IsLockedPrefabInstanceChild(childGo))
                 return Response.Error("PREFAB_INSTANCE_CHILD",
@@ -209,7 +216,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var parentGo = ObjectsHelper.FindObject(parent, find_method);
             if (parentGo == null)
-                return Response.Error("PARENT_NOT_FOUND", new { target = parent, find_method });
+                return ObjectsHelper.NotFound("target", parent, find_method, "PARENT_NOT_FOUND");
 
             // Cycle protection: prevent setting parent to self or own descendant
             var t = parentGo.transform;
@@ -238,13 +245,11 @@ namespace KitWright.Editor.Tools.Builtins
                 new { child = child.name, requestedParent = parent != null ? parent.name : null, currentParent = child.transform.parent != null ? child.transform.parent.name : null },
                 "Unity refused the change and left the hierarchy as it was; see the console for the reason.");
 
-        [Description("Add a component to a GameObject. Returns the new component's instanceId. component_type is a type name, or a " +
-                     "MonoBehaviour's script asset path ('Assets/Scripts/Player.cs'), whose class is read from the MonoScript so it may " +
-                     "be named differently from the file. A script that has not compiled yet answers SCRIPT_NOT_COMPILED: request_recompile, then retry.")]
+        [Description("Add a component to a GameObject. Returns its instanceId. SCRIPT_NOT_COMPILED: request_recompile, then retry.")]
         public static object AddComponent(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("Component type name (e.g. 'Rigidbody', 'BoxCollider', 'AudioSource') or script asset path ending in .cs")] string component_type,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam("Type name ('Rigidbody') or a MonoBehaviour's .cs asset path; the class may differ from the file name.")] string component_type,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method);
             if (go == null)
@@ -295,24 +300,54 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
+            if (string.Equals(component_type?.Trim(), "MissingScript", System.StringComparison.OrdinalIgnoreCase))
+                return RemoveMissingScripts(go);
+
+            var missing = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);
+            var missingHint = missing > 0
+                ? $"'{go.name}' has {missing} missing script(s); pass component_type='MissingScript' to remove them."
+                : null;
+
             var type = TypeResolver.ResolveComponent(component_type);
             if (type == null)
-                return TypeResolver.UnresolvedError(component_type, "COMPONENT_TYPE_NOT_FOUND", "component_type");
+                return missing > 0
+                    ? Response.Error("COMPONENT_TYPE_NOT_FOUND", new { component_type }, missingHint)
+                    : TypeResolver.UnresolvedError(component_type, "COMPONENT_TYPE_NOT_FOUND", "component_type");
 
             if (type == typeof(Transform))
                 return Response.Error("CANNOT_REMOVE_TRANSFORM", new { target = go.name });
 
             var matches = go.GetComponents(type);
             if (matches == null || matches.Length == 0)
-                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type, target = go.name });
+                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type, target = go.name }, missingHint);
             if (index < 0 || index >= matches.Length)
                 return Response.Error("INDEX_OUT_OF_RANGE", new { index, count = matches.Length });
 
             var comp = matches[index];
             Undo.DestroyObjectImmediate(comp);
+            // Unity refuses with only a console message, for example when another component requires this one.
+            if (comp != null)
+                return Response.Error("REMOVE_COMPONENT_FAILED", new { component_type, target = go.name },
+                    "Unity kept the component, usually because another component on the object requires it; get_console_logs names it.");
 
             return Response.Success($"Removed {component_type} from '{go.name}'.",
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), type = type.Name, remaining = matches.Length - 1 });
+        }
+
+        private static object RemoveMissingScripts(GameObject go)
+        {
+            if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go) == 0)
+                return Response.Error("COMPONENT_NOT_PRESENT", new { component_type = "MissingScript", target = go.name });
+
+            Undo.RegisterCompleteObjectUndo(go, $"Remove missing scripts from {go.name}");
+            var removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(go);
+            if (removed == 0)
+                return Response.Error("REMOVE_COMPONENT_FAILED", new { component_type = "MissingScript", target = go.name },
+                    "Unity kept them; on a prefab instance, open the source prefab with open_prefab_stage and remove them there.");
+
+            EditorUtility.SetDirty(go);
+            return Response.Success($"Removed {removed} missing script(s) from '{go.name}'. Undo may not bring back their saved values.",
+                new { instanceId = ObjectIdCodec.GetSerializableId(go), removed });
         }
 
         [Description("Set tag and/or layer on a GameObject.")]
@@ -343,9 +378,9 @@ namespace KitWright.Editor.Tools.Builtins
             var tagDefined = hasTag && System.Array.IndexOf(UnityEditorInternal.InternalEditorUtility.tags, tag) >= 0;
             var layerIndex = hasLayer ? LayerMask.NameToLayer(layer) : -1;
             if (hasTag && !tagDefined)
-                warnings.Add($"Tag '{tag}' is not defined; add it with set_tags_layers first.");
+                warnings.Add($"Tag '{tag}' is not defined; add it with set_tags_layers (extended profile) first.");
             if (hasLayer && layerIndex < 0)
-                warnings.Add($"Layer '{layer}' is not defined; add it with set_tags_layers first.");
+                warnings.Add($"Layer '{layer}' is not defined; add it with set_tags_layers (extended profile) first.");
 
             // A call that applied nothing is not a success; one that applied one half and could not
             // apply the other still is, with the warning saying which.
@@ -389,35 +424,36 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(go, $"Set active {go.name}");
             go.SetActive(active);
-            return Response.Success($"Set '{go.name}' active = {active}.",
-                new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf });
+            var note = active && !go.activeInHierarchy && go.scene.IsValid()
+                ? " It is still inactive in the hierarchy because a parent is inactive; activate the parent too."
+                : string.Empty;
+            return Response.Success($"Set '{go.name}' active = {active}.{note}",
+                new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf, activeInHierarchy = go.activeInHierarchy });
         }
 
-        [Description("Find GameObjects by id/name/path/tag/layer/component. Returns full structured results so the agent can chain by_id calls. " +
-                     "A page cut short by max reports a next_cursor; pass it back as cursor for the rest instead of raising max and re-reading page one.")]
+        [Description("Find GameObjects by id, name, path, tag, layer or component. A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static object FindGameObjects(
-            [ToolParam("Search query (id, name, path, tag name, layer name/index, or component type)")] string query,
-            [ToolParam("Search method: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include inactive objects", Required = false)] string include_inactive = null,
-            [ToolParam("Limit results to children of this GameObject identifier (used with find_method=by_*)", Required = false)] string in_parent = null,
-            [ToolParam("Maximum results to return (default 50)", Required = false)] string max = "50",
+            [ToolParam("Id, name, path, tag, layer name/index or component type; the last three need find_method.")] string query,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("Default false.", Required = false)] bool? include_inactive = null,
+            [ToolParam("Search only under this GameObject", Required = false)] string in_parent = null,
+            [ToolParam("Page size. Default 50.", Required = false)] int? max = null,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            bool inactive = include_inactive == "true" || include_inactive == "1";
+            var inactive = include_inactive == true;
             GameObject root = null;
             if (!string.IsNullOrEmpty(in_parent))
             {
                 root = ObjectsHelper.FindObject(in_parent, null, searchInactive: inactive);
                 if (root == null)
-                    return Response.Error("PARENT_NOT_FOUND", new { in_parent });
+                    return ObjectsHelper.NotFound("in_parent", in_parent, null, "PARENT_NOT_FOUND");
             }
 
             var matches = ObjectsHelper.FindObjects(query, find_method, findAll: true,
-                searchInactive: inactive, searchInChildren: root != null, root: root);
+                searchInactive: inactive, root: root);
 
-            int.TryParse(max, out var cap);
-            if (cap <= 0) cap = 50;
+            var cap = max > 0 ? max.Value : 50;
             var total = matches.Count;
             var page = Paging.Page(matches, cursor, cap);
             var nextCursor = Paging.Next(cursor, page.Count, total);
@@ -427,7 +463,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 // "Found 0" read as "no such object" while 39 inactive ones matched.
                 var hidden = ObjectsHelper.FindObjects(query, find_method, findAll: true,
-                    searchInactive: true, searchInChildren: root != null, root: root).Count;
+                    searchInactive: true, root: root).Count;
                 if (hidden > 0)
                     message += $" {hidden} inactive match(es) hidden; include_inactive=true shows them.";
             }
@@ -439,17 +475,16 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Get full info on a GameObject: transform, components (with instance ids), active state, tag, layer.")]
         [ReadOnlyTool]
         public static object GetGameObjectInfo(
-            [ToolParam("Identifier of the GameObject")] string target,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Include immediate children list", Required = false)] string include_children = null)
+            [ToolParam("GameObject")] string target,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("List immediate children. Default false.", Required = false)] bool? include_children = null)
         {
             var go = ObjectsHelper.FindObject(target, find_method, searchInactive: true);
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            bool kids = include_children == "true" || include_children == "1";
             return Response.Success($"GameObject '{go.name}'.",
-                GameObjectSerializer.Describe(go, includeComponents: true, includeChildren: kids));
+                GameObjectSerializer.Describe(go, includeComponents: true, includeChildren: include_children == true));
         }
 
     }

@@ -71,10 +71,10 @@ namespace KitWright.Editor.Tools.Builtins
                     return writeError;
 
                 var percent = pixelsA.Length == 0 ? 0f : (float)differing * 100f / pixelsA.Length;
-                return JsonConvert.SerializeObject(Response.Success(
+                return ServerJson.Serialize(Response.Success(
                     differing == 0
-                        ? $"Identical within tolerance {tolerance} (largest channel move was {maxDelta}/255)."
-                        : $"{percent:0.###}% of pixels differ ({differing} of {pixelsA.Length}), largest channel move {maxDelta}/255.",
+                        ? FormattableString.Invariant($"Identical within tolerance {tolerance} (largest channel move was {maxDelta}/255).")
+                        : FormattableString.Invariant($"{percent:0.###}% of pixels differ ({differing} of {pixelsA.Length}), largest channel move {maxDelta}/255."),
                     new
                     {
                         width = a.width,
@@ -145,7 +145,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory();
                 if (!TryResolveScreenshotOutputPath(outputPath, "diff", projectRoot, out var resolved, out var pathError))
                 {
-                    error = ToolResultFormatter.Error("DIFF_SAVE_FAILED", pathError);
+                    error = ToolResultFormatter.Error(SaveErrorCode(pathError, "DIFF_SAVE_FAILED"), pathError);
                     return false;
                 }
 

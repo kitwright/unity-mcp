@@ -1,12 +1,77 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System;
+using System.IO;
+using System.Reflection;
 using KitWright.Editor.Tools.Builtins;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
     public sealed class PackageFunctionsTests
     {
+        [Test]
+        public void AResolveThatChangesNothingDoesNotStayInProgress()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var type = typeof(PackageFunctions);
+            var fields = new[] { "lastRequest", "lastRequestWhat", "resolveRequestedUtc", "resolveCompletedUtc" };
+            var backup = Array.ConvertAll(fields, name => type.GetField(name, hidden).GetValue(null));
+
+            try
+            {
+                type.GetField("lastRequest", hidden).SetValue(null, null);
+                type.GetField("lastRequestWhat", hidden).SetValue(null, "resolve");
+                type.GetField("resolveRequestedUtc", hidden).SetValue(null, (DateTime?)DateTime.UtcNow.AddMinutes(-3));
+                type.GetField("resolveCompletedUtc", hidden).SetValue(null, null);
+
+                var response = JObject.FromObject(PackageFunctions.PackageStatus());
+
+                Assert.AreEqual("no_change_seen", (string)response["data"]["status"], response.ToString());
+            }
+            finally
+            {
+                for (var i = 0; i < fields.Length; i++)
+                    type.GetField(fields[i], hidden).SetValue(null, backup[i]);
+            }
+        }
+
+        [Test]
+        public void ListManifestNamesEmbeddedPackagesBesideTheManifest()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "kw-manifest-" + Guid.NewGuid().ToString("N"));
+            var manifest = Path.Combine(folder, "manifest.json");
+            void Package(string dir, string json)
+            {
+                Directory.CreateDirectory(Path.Combine(folder, dir));
+                File.WriteAllText(Path.Combine(folder, dir, "package.json"), json);
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(folder, "not-a-package"));
+                File.WriteAllText(manifest, "{\"dependencies\":{}}");
+                StringAssert.DoesNotContain("Embedded", PackageFunctions.ListManifest(manifest));
+
+                Package("some-folder", "{\"name\":\"com.test.embedded\"}");
+                Package("broken", "{");
+                Package("ignored~", "{\"name\":\"com.test.tilde\"}");
+                Package(".hidden", "{\"name\":\"com.test.dot\"}");
+                var listed = PackageFunctions.ListManifest(manifest);
+
+                StringAssert.Contains("com.test.embedded", listed);
+                StringAssert.Contains("broken", listed);
+                StringAssert.DoesNotContain("not-a-package", listed);
+                StringAssert.DoesNotContain("com.test.tilde", listed);
+                StringAssert.DoesNotContain("com.test.dot", listed);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
         [Test]
         public void ARegistryIdIsNotARemoteSource()
         {

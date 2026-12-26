@@ -1,13 +1,16 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Services;
+using KitWright.Editor.Threading;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -39,7 +42,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Start a player build and return at once; poll build_status until it is completed. The editor is busy while " +
-                     "the build runs, so other tools answer only afterwards, but build_status always answers. Requires confirm=true " +
+                     "the build runs, so only build_status answers. Requires confirm=true " +
                      "(dry_run validates without building). By default builds the enabled scenes from Build Settings to the active " +
                      "build target. An output folder inside a system directory, or that is the project root, contains the project, or is " +
                      "Assets, ProjectSettings, Library, Packages, UserSettings, Temp or Logs, is refused (OUTPUT_PATH_REFUSED). " +
@@ -72,6 +75,14 @@ namespace KitWright.Editor.Tools.Builtins
             var profile = FindProfile(profile_name, out var profileError);
             if (profileError != null) return profileError;
 
+            if (profile is UnityEngine.Object profileAsset)
+            {
+                if (!string.IsNullOrWhiteSpace(target) || !string.IsNullOrWhiteSpace(scenes))
+                    return Response.Error("INVALID_PARAM", new { profile_name, target, scenes },
+                        "A Build Profile has its own platform and scenes: pass profile_name without target and scenes.");
+                buildTarget = ProfileTarget(profileAsset, buildTarget);
+            }
+
             var sceneArray = string.IsNullOrWhiteSpace(scenes)
                 ? EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray()
                 : scenes.Split(',').Select(BuildFunctions.NormalizeScenePath).Where(s => s.Length > 0).ToArray();
@@ -102,6 +113,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (!confirm)
                 return Response.Error("CONFIRM_REQUIRED", plan, "A build blocks the editor for its whole duration. Pass confirm=true to run it, or dry_run=true to only validate.");
 
+            var refusal = UnsavedBuildRefusal();
+            if (refusal != null)
+                return refusal;
+
             lock (Gate)
             {
                 status = "queued";
@@ -110,16 +125,34 @@ namespace KitWright.Editor.Tools.Builtins
 
             SessionState.EraseString(ResultKey);
 
-            // delayCall waits for a GUI tick that a background editor may not get; update is what the MCP pump itself runs on.
-            EditorApplication.CallbackFunction start = null;
-            start = () =>
-            {
-                EditorApplication.update -= start;
-                Run(buildTarget, outputPath, sceneArray, buildOptions, profile);
-            };
-            EditorApplication.update += start;
+            EditorThreadHelper.OnNextUpdate(() => Run(buildTarget, outputPath, sceneArray, buildOptions, profile));
 
             return Response.Success("Queued the build. Poll build_status.", plan);
+        }
+
+        // BuildPlayer raises a dialog for a modified stage or scene, and reads the files from disk.
+        internal static string UnsavedBuildRefusal()
+        {
+            var refusal = PrefabFunctions.DirtyStageRefusal() ?? OpenFileSync.Sync(out _);
+            if (refusal != null)
+                return refusal;
+
+            var dirty = new List<string>();
+            for (var i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isDirty)
+                    dirty.Add(string.IsNullOrEmpty(scene.path) ? scene.name : scene.path);
+            }
+
+            return dirty.Count == 0
+                ? null
+                : ToolResultFormatter.Error("SCENE_HAS_UNSAVED_CHANGES", new { scenes = dirty },
+                    SceneManager.sceneCount == 1
+                        ? "Nothing was built. Call save_scene first."
+                        // save_scene reaches only the active scene.
+                        : "Nothing was built. save_scene saves the active scene; for another, close_scene (saves it), " +
+                          "then open_scene with additive=true.");
         }
 
         [Description("Report the current or most recent build started with build: idle, queued, building or completed. A completed " +
@@ -169,16 +202,21 @@ namespace KitWright.Editor.Tools.Builtins
         internal static void RecordSwitchRequest(BuildTarget target) =>
             SessionState.SetString(SwitchKey, target + "|" + DateTime.UtcNow.Ticks);
 
+        // A request older than the give-up time, so the status answers failed at once.
+        internal static void RecordSwitchFailure(BuildTarget target) =>
+            SessionState.SetString(SwitchKey, target + "|0");
+
         private static void Run(BuildTarget target, string outputPath, string[] scenes, BuildOptions buildOptions, object profile)
         {
             lock (Gate) status = "building";
+            EditorThreadHelper.BusyWith = "A player build started by build is running. Poll build_status until it says completed.";
 
             string snapshot;
             try
             {
                 var report = Execute(target, outputPath, scenes, buildOptions, profile);
                 var summary = report.summary;
-                snapshot = JsonConvert.SerializeObject(new
+                snapshot = ServerJson.Serialize(new
                 {
                     result = summary.result.ToString(),
                     target = target.ToString(),
@@ -193,7 +231,11 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (Exception ex)
             {
-                snapshot = JsonConvert.SerializeObject(new { result = "Exception", target = target.ToString(), outputPath, message = ex.Message });
+                snapshot = ServerJson.Serialize(new { result = "Exception", target = target.ToString(), outputPath, message = ex.Message });
+            }
+            finally
+            {
+                EditorThreadHelper.BusyWith = null;
             }
 
             SessionState.SetString(ResultKey, snapshot);
@@ -248,6 +290,13 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return true;
+        }
+
+        // BuildProfile keeps its platform internal.
+        internal static BuildTarget ProfileTarget(UnityEngine.Object profile, BuildTarget fallback)
+        {
+            var property = new SerializedObject(profile).FindProperty("m_BuildTarget");
+            return property != null ? (BuildTarget)property.intValue : fallback;
         }
 
         private static object FindProfile(string name, out object error)

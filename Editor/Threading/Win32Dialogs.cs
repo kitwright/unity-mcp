@@ -31,6 +31,21 @@ namespace KitWright.Editor.Threading
         private static extern bool IsWindowEnabled(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint command);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLongW(IntPtr hWnd, int index);
+
+        [DllImport("user32.dll")]
+        private static extern int GetDlgCtrlID(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         private static extern bool EnumChildWindows(IntPtr hWnd, EnumWindowsProc callback, IntPtr param);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -52,7 +67,14 @@ namespace KitWright.Editor.Threading
         private const uint BM_CLICK = 0x00F5;
         private const uint WM_CLOSE = 0x0010;
         private const uint WM_GETTEXT = 0x000D;
+        private const uint WM_COMMAND = 0x0111;
         private const uint SMTO_ABORTIFHUNG = 0x0002;
+        private const uint GW_OWNER = 4;
+        private const int GWL_STYLE = -16;
+        private const int WS_VISIBLE = 0x10000000;
+        private const string DialogClass = "#32770";
+
+        private const int CloseWaitMs = 1500;
 
         // Long enough that a pumping editor always answers, short enough that one that is not
         // pumping costs a probe a quarter second per window instead of the rest of the session.
@@ -62,27 +84,72 @@ namespace KitWright.Editor.Threading
         private const uint ClickTimeoutMs = 5000;
 #endif
 
-        /// <summary>The blocking dialog's title and buttons, or null when nothing conclusive is visible.</summary>
+        /// <summary>
+        /// The blocking dialog's title, message and buttons, or null when nothing conclusive is visible.
+        /// A progress bar asks nothing, so it is not one.
+        /// </summary>
         public static string BlockingDialog()
         {
-            if (!TryDescribeBlockingDialog(out var title, out _, out var buttons))
+            if (!TryDescribeBlockingDialog(out var title, out var message, out var buttons, out var progress) || progress)
                 return null;
 
-            return buttons.Length == 0 ? title : $"{title} [buttons: {string.Join(" | ", buttons)}]";
+            return Describe(title, message, buttons);
         }
 
-        internal static bool TryDescribeBlockingDialog(out string title, out string message, out string[] buttons)
+        internal static string Describe(string title, string message, string[] buttons)
+        {
+            const int maxMessage = 300;
+            var text = title;
+            if (!string.IsNullOrWhiteSpace(message))
+            {
+                var body = string.Join(" ", message.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+                text += ": " + (body.Length > maxMessage ? body.Substring(0, maxMessage) + "..." : body);
+            }
+
+            return buttons.Length == 0 ? text : $"{text} [buttons: {string.Join(" | ", buttons)}]";
+        }
+
+        internal static bool TryDescribeBlockingDialog(
+            out string title, out string message, out string[] buttons, out bool progress)
         {
             message = null;
             buttons = Array.Empty<string>();
+            progress = false;
 
             var dialog = FindBlockingDialog(out title);
             if (dialog == IntPtr.Zero)
                 return false;
 
+            progress = HasProgressBar(dialog);
             message = BodyText(dialog);
             buttons = ButtonCaptions(dialog);
             return true;
+        }
+
+        /// <summary>
+        /// Whether Unity has a progress bar up. Its own method because the main window stays enabled
+        /// under some of them, and the pump stalls all the same.
+        /// </summary>
+        internal static bool ProgressBarShowing()
+        {
+            var showing = false;
+#if UNITY_EDITOR_WIN
+            try
+            {
+                var ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+                EnumWindows((hWnd, _) =>
+                {
+                    GetWindowThreadProcessId(hWnd, out var pid);
+                    showing = pid == ownPid && IsWindowVisible(hWnd) && HasProgressBar(hWnd);
+                    return !showing;
+                }, IntPtr.Zero);
+            }
+            catch
+            {
+                return false;
+            }
+#endif
+            return showing;
         }
 
         /// <summary>Clicks a button by caption. Returns null on success, or why it refused.</summary>
@@ -107,7 +174,7 @@ namespace KitWright.Editor.Threading
                            $"Pass button='{CloseCaption}' to close it, which is what its title-bar X does.";
 
                 PostMessageW(dialog, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                return null;
+                return WaitUntilClosed(dialog) ? null : StillOpen(title, caption);
             }
 
             var target = FindButton(dialog, caption);
@@ -119,10 +186,61 @@ namespace KitWright.Editor.Threading
             // delivered; only the wait for its acknowledgement is bounded.
             SendMessageTimeoutPtr(
                 target, BM_CLICK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, ClickTimeoutMs, out _);
-            return null;
+            if (WaitUntilClosed(dialog))
+                return null;
+
+            // BM_CLICK can be lost on a dialog that is not active; the command it stands for is not. A dialog
+            // that is disabled meanwhile took the click and is waiting on one of its own.
+            if (IsWindowEnabled(dialog))
+            {
+                SendMessageTimeoutPtr(dialog, WM_COMMAND, (IntPtr)GetDlgCtrlID(target), target,
+                    SMTO_ABORTIFHUNG, ClickTimeoutMs, out _);
+                if (WaitUntilClosed(dialog))
+                    return null;
+            }
+
+            return StillOpen(title, caption);
 #else
             return "Dismissing editor dialogs is implemented for Windows only.";
 #endif
+        }
+
+        /// <summary>One titled top-level window of this process, as the picker needs it.</summary>
+        internal struct DialogWindow
+        {
+            public bool IsDialog;
+            public bool Visible;
+            public bool Enabled;
+            public bool OwnerDisabled;
+            // Windows hides the windows a minimized one owns.
+            public bool OwnerMinimized;
+        }
+
+        /// <summary>Index of the window blocking the editor, or -1 when none can be told for sure.</summary>
+        internal static int PickBlockingDialog(IReadOnlyList<DialogWindow> windows)
+        {
+            var only = -1;
+            var enabled = 0;
+            var anyDisabled = false;
+            for (var i = 0; i < windows.Count; i++)
+            {
+                var window = windows[i];
+                if (!window.Visible && !window.OwnerMinimized)
+                    continue;
+
+                // A native dialog with a disabled owner is modal, however many other windows stayed enabled.
+                if (window.IsDialog && window.Enabled && window.OwnerDisabled)
+                    return i;
+
+                if (!window.Enabled)
+                    anyDisabled = true;
+                else if (enabled++ == 0)
+                    only = i;
+            }
+
+            // Unity's own modal windows are not Win32 dialogs: with a second window enabled, naming one
+            // would be a guess.
+            return anyDisabled && enabled == 1 ? only : -1;
         }
 
         private static IntPtr FindBlockingDialog(out string title)
@@ -132,39 +250,45 @@ namespace KitWright.Editor.Threading
             try
             {
                 var ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-                var dialog = IntPtr.Zero;
-                string found = null;
-                var enabledCount = 0;
-                var anyDisabled = false;
+                var handles = new List<IntPtr>();
+                var titles = new List<string>();
+                var windows = new List<DialogWindow>();
 
                 EnumWindows((hWnd, _) =>
                 {
                     GetWindowThreadProcessId(hWnd, out var pid);
-                    if (pid != ownPid || !IsWindowVisible(hWnd))
+                    if (pid != ownPid)
+                        return true;
+
+                    var visible = IsWindowVisible(hWnd);
+                    var ownerMinimized = IsOwnerMinimized(hWnd);
+                    if (!visible && !ownerMinimized)
                         return true;
 
                     var text = TextOf(hWnd);
                     if (text.Length == 0)
                         return true;
 
-                    if (!IsWindowEnabled(hWnd))
-                        anyDisabled = true;
-                    else if (enabledCount++ == 0)
+                    var owner = GetWindow(hWnd, GW_OWNER);
+                    handles.Add(hWnd);
+                    titles.Add(text);
+                    windows.Add(new DialogWindow
                     {
-                        dialog = hWnd;
-                        found = text;
-                    }
-
+                        IsDialog = ClassOf(hWnd) == DialogClass,
+                        Visible = visible,
+                        Enabled = IsWindowEnabled(hWnd),
+                        OwnerDisabled = owner != IntPtr.Zero && !IsWindowEnabled(owner),
+                        OwnerMinimized = ownerMinimized
+                    });
                     return true;
                 }, IntPtr.Zero);
 
-                // A modal disables the window it owns; two enabled windows means floating editor
-                // windows are in play and naming the wrong one is worse than staying vague.
-                if (!anyDisabled || enabledCount != 1)
+                var picked = PickBlockingDialog(windows);
+                if (picked < 0)
                     return IntPtr.Zero;
 
-                title = found;
-                return dialog;
+                title = titles[picked];
+                return handles[picked];
             }
             catch
             {
@@ -176,6 +300,36 @@ namespace KitWright.Editor.Threading
         }
 
 #if UNITY_EDITOR_WIN
+        private static bool IsOwnerMinimized(IntPtr hWnd)
+        {
+            for (var owner = GetWindow(hWnd, GW_OWNER); owner != IntPtr.Zero; owner = GetWindow(owner, GW_OWNER))
+            {
+                if (IsIconic(owner))
+                    return true;
+            }
+
+            return false;
+        }
+
+        // IsWindowVisible answers for the parents too, which says no to every control of a hidden dialog.
+        private static bool IsShownInParent(IntPtr child) => (GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) != 0;
+
+        private static bool WaitUntilClosed(IntPtr dialog)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (IsWindow(dialog))
+            {
+                if (clock.ElapsedMilliseconds >= CloseWaitMs)
+                    return false;
+                System.Threading.Thread.Sleep(20);
+            }
+
+            return true;
+        }
+
+        private static string StillOpen(string title, string caption) =>
+            $"'{caption}' was sent to '{title}' and it is still open, or opened another dialog. Call get_editor_dialog.";
+
         // Returning false from the visitor stops the walk, the way EnumChildWindows itself works.
         private static void ForEachChild(IntPtr dialog, Func<IntPtr, bool> visit)
         {
@@ -202,6 +356,19 @@ namespace KitWright.Editor.Threading
             return parts.Count == 0 ? null : string.Join("\n", parts);
         }
 
+        // Class names are read without a window message, so this answers while the editor thread is busy.
+        private static bool HasProgressBar(IntPtr window)
+        {
+            var found = false;
+            ForEachChild(window, child =>
+            {
+                found = IsShownInParent(child) &&
+                        ClassOf(child).Equals("msctls_progress32", StringComparison.OrdinalIgnoreCase);
+                return !found;
+            });
+            return found;
+        }
+
         private static IntPtr FindButton(IntPtr dialog, string caption)
         {
             var match = IntPtr.Zero;
@@ -219,7 +386,7 @@ namespace KitWright.Editor.Threading
 
         private static bool IsButton(IntPtr hWnd)
         {
-            return ClassOf(hWnd).Equals("Button", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(hWnd);
+            return ClassOf(hWnd).Equals("Button", StringComparison.OrdinalIgnoreCase) && IsShownInParent(hWnd);
         }
 
         private static string CaptionOf(IntPtr hWnd) => TextOf(hWnd).Replace("&", string.Empty);
@@ -270,6 +437,7 @@ namespace KitWright.Editor.Threading
         }
 #else
         private static string BodyText(IntPtr dialog) => null;
+        private static bool HasProgressBar(IntPtr window) => false;
         private static string[] ButtonCaptions(IntPtr dialog) => Array.Empty<string>();
 #endif
     }

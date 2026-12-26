@@ -37,6 +37,21 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(new Vector2(4f, 5f), v2);
         }
 
+        [TestCase("[1, 2, 3]")]
+        [TestCase("{\"x\":1,\"y\":2,\"z\":3}")]
+        public void TryParseVector3_TakesTheArrayAndObjectForms(string text)
+        {
+            Assert.IsTrue(ValueConverter.TryParseVector3(text, out var v, out var error), error);
+            Assert.AreEqual(new Vector3(1f, 2f, 3f), v);
+        }
+
+        [TestCase("{\"x\":1,\"y\":2}")]
+        [TestCase("{\"a\":1,\"b\":2,\"c\":3}")]
+        [TestCase("{\"x\":1,\"y\":2,\"z\":3,\"w\":4}")]
+        [TestCase("{\"x\":1,")]
+        public void TryParseVector3_RefusesAnObjectThatIsNotXyz(string text) =>
+            Assert.IsFalse(ValueConverter.TryParseVector3(text, out _, out _));
+
         [TestCase("Linear", true)]
         [TestCase("exponential", true)]
         [TestCase(" ExponentialSquared ", true)]

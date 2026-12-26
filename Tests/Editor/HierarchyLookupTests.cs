@@ -7,6 +7,9 @@ using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -48,6 +51,59 @@ namespace KitWright.Editor.Tests
 
         private static string Unique(string stem) => stem + "_" + Guid.NewGuid().ToString("N");
 
+        [Test]
+        public void AParentThatIsNotFound_ComesWithCandidatesAndAHint()
+        {
+            var parent = Make(Unique("KwParent"));
+            var child = Make(Unique("KwChild"));
+
+            var answer = Refused("set_parent", "child", child.name, "parent", parent.name.ToLowerInvariant());
+
+            Assert.AreEqual("PARENT_NOT_FOUND", (string)answer["code"]);
+            StringAssert.Contains(parent.name, answer["data"]["candidates"].ToString());
+            Assert.IsNotEmpty((string)answer["hint"]);
+        }
+
+        [Test]
+        public void GetGameObjectInfo_ListsComponentsAndChildrenAndRefusesAMissingName()
+        {
+            var parent = Make(Unique("KwInfo"), null, typeof(Camera));
+            var child = Make(Unique("KwInfoChild"), parent.transform);
+
+            var answer = Ok("get_game_object_info", "target", parent.name, "include_children", "True").ToString();
+
+            StringAssert.Contains("Camera", answer);
+            StringAssert.Contains(child.name, answer);
+            Refused("get_game_object_info", "target", Unique("KwNoSuchObject"));
+        }
+
+        [Test]
+        public void FindGameObjects_ReadsFlagsInAnyCaseAndRefusesAnUnreadableValue()
+        {
+            var hidden = Make(Unique("KwFlagKid"), Make(Unique("KwFlagParent")).transform);
+            hidden.SetActive(false);
+
+            Assert.AreEqual(1, ((JArray)Ok("find_game_objects", "query", hidden.name, "include_inactive", "True")["data"]).Count);
+            Refused("find_game_objects", "query", hidden.name, "include_inactive", "maybe");
+            Refused("find_game_objects", "query", hidden.name, "max", "all");
+        }
+
+        [Test]
+        public void AnActiveOnlySearch_LeavesOutASwitchedOffRootAndWhatIsUnderIt()
+        {
+            var name = Unique("KwTwin");
+            var off = Make(name);
+            var under = Make(Unique("KwUnderOff"), off.transform);
+            off.SetActive(false);
+            var on = Make(name, Make(Unique("KwOnParent")).transform);
+
+            var found = (JArray)Ok("find_game_objects", "query", name, "include_inactive", "False")["data"];
+            Assert.AreEqual(1, found.Count, found.ToString());
+            Assert.AreSame(on, ObjectsHelper.FindObject(name));
+            Assert.AreEqual(0, ((JArray)Ok("find_game_objects", "query", under.name, "include_inactive", "False")["data"]).Count);
+            Assert.AreEqual(2, ((JArray)Ok("find_game_objects", "query", name, "include_inactive", "True")["data"]).Count);
+        }
+
 #if KITWRIGHT_PHYSICS
         [Test]
         public void WriteProperties_ReflectionWriteSurvivesALaterSerializedWriteInTheSameCall()
@@ -62,6 +118,27 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(body.useGravity);
         }
 #endif
+
+        [Test]
+        public void ANumberThatIsNoGameObjectsId_IsTakenForAName()
+        {
+            var level = new GameObject("12");
+            var other = new GameObject("KwOther");
+            try
+            {
+                Assert.AreSame(level, ObjectsHelper.FindObject("12"));
+                Assert.IsNull(ObjectsHelper.FindObject("12", ObjectsHelper.MethodById), "an id was asked for");
+                Assert.IsNull(ObjectsHelper.FindObject("13"));
+
+                other.name = ObjectIdCodec.GetSerializableId(level);
+                Assert.AreSame(level, ObjectsHelper.FindObject(other.name), "an id wins over a name");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(level);
+                UnityEngine.Object.DestroyImmediate(other);
+            }
+        }
 
         [Test]
         public void ByPath_TwoSiblingsShareAName_IsAmbiguousInsteadOfTakingTheFirst()
@@ -301,5 +378,31 @@ namespace KitWright.Editor.Tests
             }
         }
 #endif
+
+        [Test]
+        public void AmbiguousAcrossAPrefabStageAndTheScene_TheCandidatesSayWhichIsWhich()
+        {
+            var name = Unique("KwStaged");
+            var path = "Assets/" + name + ".prefab";
+            var go = Make(name);
+            PrefabUtility.SaveAsPrefabAsset(go, path);
+            try
+            {
+                PrefabStageUtility.OpenPrefab(path);
+
+                var ambiguous = Assert.Throws<AmbiguousTargetException>(() => ObjectsHelper.FindObject(name));
+                var candidates = JsonConvert.SerializeObject(ambiguous.Candidates);
+
+                StringAssert.Contains("prefab stage " + path, candidates);
+                StringAssert.Contains("\"scene\":\"" + SceneName(go) + "\"", candidates);
+            }
+            finally
+            {
+                StageUtility.GoToMainStage();
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        private static string SceneName(GameObject go) => go.scene.name.Length == 0 ? "Untitled" : go.scene.name;
     }
 }

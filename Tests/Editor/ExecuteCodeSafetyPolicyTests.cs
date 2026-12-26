@@ -31,6 +31,17 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void StrictSafety_BlocksUncPathsButNotALoneBackslash()
+        {
+            AssertBlocked("var path = \"\\\\\\\\server\\\\share\";", true, "Absolute");
+            AssertBlocked("var path = @\"\\\\server\\share\";", true, "UNC");
+            AssertBlocked("var path = $@\"\\\\{host}\\share\";", true, "UNC");
+            AssertAllowed("path.Replace(\"\\\\\", \"/\");", true);
+            AssertAllowed("Regex.IsMatch(s, \"\\\\d+\");", true);
+            AssertAllowed("Regex.IsMatch(s, @\"\\d+\");", true);
+        }
+
+        [Test]
         public void NonStrictSafety_DoesNotApplyStrictFilesystemRules()
         {
             AssertAllowed("File.WriteAllText(\"Assets/test.txt\", \"x\");", false);
@@ -107,24 +118,6 @@ namespace KitWright.Editor.Tests
                 ScriptExecutionFunctions.BuildCodeForCompilation(ambiguous, "TempScript", false, out _));
             StringAssert.DoesNotContain("UnityEngine.Object",
                 ScriptExecutionFunctions.BuildCodeForCompilation(systemOnly, "TempScript", false, out _));
-        }
-
-        [Test]
-        public void HintForCompileErrors_NamesTheCommandSignatureAndStaysQuietOtherwise()
-        {
-            var wrongSignature = new[]
-            {
-                new ScriptCompilationError
-                {
-                    code = "CS0738",
-                    text = "'A' does not implement interface member 'IKitWrightCommand.Execute(ExecutionContext)'."
-                }
-            };
-            var unrelated = new[] { new ScriptCompilationError { code = "CS0103", text = "The name 'x' does not exist" } };
-
-            StringAssert.Contains("void Execute(ExecutionContext ctx)",
-                ScriptExecutionFunctions.HintForCompileErrors(wrongSignature));
-            Assert.IsNull(ScriptExecutionFunctions.HintForCompileErrors(unrelated));
         }
 
         [Test]
@@ -304,6 +297,11 @@ namespace KitWright.Editor.Tests
         [TestCase("var path = \"/var/log/syslog\";", "Absolute")]
         [TestCase("var path = \"/private/tmp/x\";", "Absolute")]
         [TestCase("var path = \"/tmp/x\";", "Absolute")]
+        [TestCase("var path = \"/Volumes/Work/x\";", "Absolute")]
+        [TestCase("var path = \"/opt/x\";", "Absolute")]
+        [TestCase("var path = \"/mnt/data/x\";", "Absolute")]
+        [TestCase("var path = \"/media/user/x\";", "Absolute")]
+        [TestCase("var path = \"/srv/x\";", "Absolute")]
         [TestCase("var path = @\"C:\\Windows\\System32\\cmd.exe\";", "Absolute")]
         [TestCase("var path = @\"D:\\SomeFolder\\file.txt\";", "Absolute")]
         public void StrictRule_BlocksAbsoluteOrSystemPaths(string code, string expectedReasonPart)
@@ -379,6 +377,7 @@ namespace KitWright.Editor.Tests
         [TestCase("var file = \"test\";", true)]
         [TestCase("Debug.Log(\"Hello World\");", true)]
         [TestCase("var path = \"Assets/Scripts/MyScript.cs\";", true)]
+        [TestCase("Debug.Log(\"Loading...\\n\" + name);", true)]
         public void StrictRules_AllowsSafePatterns(string code, bool strict)
         {
             AssertAllowed(code, strict);

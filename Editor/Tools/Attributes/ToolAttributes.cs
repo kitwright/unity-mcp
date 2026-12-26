@@ -59,7 +59,7 @@ namespace KitWright.Editor.Tools
     public class ReadOnlyToolAttribute : Attribute { }
 
     /// Broker redelivery after a domain reload runs this tool again instead of answering "interrupted".
-    /// Not implied by [ReadOnlyTool]: input-simulation tools carry that one and would press the key twice.
+    /// The package's own [ReadOnlyTool] tools do so without it; a project's tool has to say so itself.
     [AttributeUsage(AttributeTargets.Method)]
     public class ReplaySafeToolAttribute : Attribute { }
 
@@ -68,6 +68,11 @@ namespace KitWright.Editor.Tools
     /// modal dialog owns the editor loop and nothing queued can run.
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class OffEditorThreadAttribute : Attribute { }
+
+    /// Presses the running game's buttons, so it is not [ReadOnlyTool]. It changes no project data, though, and runs
+    /// beside changing calls: a held key or a second finger must not wait for them.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class SimulatesInputAttribute : Attribute { }
 
     /// A tool that legitimately blocks the editor for minutes (a player build, a NavMesh bake).
     /// The transports widen their per-request timeout to this budget instead of answering

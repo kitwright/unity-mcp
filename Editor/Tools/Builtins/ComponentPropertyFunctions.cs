@@ -19,45 +19,24 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("GameObject")]
     internal static class ComponentPropertyFunctions
     {
-        [Description("Get all serialized properties on a component, including [SerializeField] private fields. " +
-                     "Component can be addressed by type name on a GameObject, or directly by component instanceId. " +
-                     "On a component with many properties, pass name_filter to return only the ones you need — " +
-                     "the response then reports how many were left out, so a filtered read is never mistaken for the whole component. " +
-                     "An enum reads as its name (a [Flags] mask as { name, value }), Type is given only where the value's shape " +
-                     "does not show it, and an object reference carries assetPath, so a read can be fed back to " +
-                     "set_component_properties. descend also returns nested and array element properties, capped by max_properties.")]
+        [Description("Read a component's serialized properties (private [SerializeField] too). Enums read as names ([Flags] as " +
+                     "{name, value}), object references carry assetPath, so values feed back into set_component_properties.")]
         [ReadOnlyTool]
         public static object GetComponentProperties(
-            [ToolParam("GameObject identifier (omit if using component_instance_id)", Required = false)] string target = null,
-            [ToolParam("Component type name (e.g. 'Rigidbody'). Omit if using component_instance_id.", Required = false)] string component = null,
-            [ToolParam("Component instanceId (alternative to target+component)", Required = false)] string component_instance_id = null,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
-            [ToolParam("Comma-separated name substrings; a property is kept if it contains any of them (case-insensitive). Matches Unity's serialized names, so 'resolution' finds 'm_ReferenceResolution'. Empty = every property.", Required = false)] string name_filter = null,
-            [ToolParam("Also return nested and array/list element properties, named by full path (e.g. 'm_Sizes.Array.data[0]'). Off by default: arrays then read as '<Array length=N>'.", Required = false)] bool descend = false,
-            [ToolParam("Stop after this many properties (1-5000). Mostly matters with descend, where an array of a few thousand elements is one property per element. The response reports the untruncated total.", Required = false)] int max_properties = 400,
-            [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
+            [ToolParam("GameObject (omit with component_instance_id).", Required = false)] string target = null,
+            [ToolParam("Component type, e.g. 'Rigidbody'.", Required = false)] string component = null,
+            [ToolParam("Instead of target+component.", Required = false)] string component_instance_id = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null,
+            [ToolParam("Comma-separated substrings of serialized names ('resolution' finds m_ReferenceResolution).", Required = false)] string name_filter = null,
+            [ToolParam("Include nested and array element properties; else arrays show '<Array length=N>'. Default false.", Required = false)] bool descend = false,
+            [ToolParam("1-5000, default 400.", Required = false)] int max_properties = 400,
+            [ToolParam("next_cursor from a previous call.", Required = false)] int cursor = 0)
         {
             var resolved = ResolveComponent(target, component, component_instance_id, find_method);
             if (resolved.Error != null) return resolved.Error;
 
-            max_properties = Mathf.Clamp(max_properties, 1, 5000);
-            cursor = Mathf.Clamp(cursor, 0, 1000000);
-            var terms = SplitFilterTerms(name_filter);
-            Func<string, bool> keep = null;
-            if (terms.Length > 0)
-                keep = name => MatchesAnyTerm(name, terms);
-            var window = ComponentSerializer.ReadProperties(resolved.Component, out var total, out var kept, keep,
-                descend: descend, maxProperties: cursor + max_properties);
-            // The window already stops at cursor + max_properties, so skipping is the whole page.
-            var props = window.Skip(cursor).ToList();
-
             var typeName = resolved.Component.GetType().Name;
-            var pageSuffix = Paging.Suffix(cursor, props.Count, kept);
-            var message = terms.Length > 0
-                ? $"{props.Count} of {total} properties on {typeName} (filter: {name_filter}).{pageSuffix}"
-                : total > props.Count
-                    ? $"{props.Count} of {total} properties on {typeName}.{pageSuffix}"
-                    : $"{props.Count} properties on {typeName}.";
+            var (props, message) = ReadPage(resolved.Component, name_filter, descend, max_properties, cursor);
 
             return Response.Success(message,
                 new
@@ -67,6 +46,30 @@ namespace KitWright.Editor.Tools.Builtins
                     gameObject = new { instanceId = ObjectIdCodec.GetSerializableId(resolved.Component.gameObject), name = resolved.Component.gameObject.name },
                     properties = props.Select(Lean).ToList()
                 });
+        }
+
+        internal static (List<ComponentSerializer.PropertySnapshot> Properties, string Message) ReadPage(
+            UnityEngine.Object target, string nameFilter, bool descend, int maxProperties, int cursor)
+        {
+            maxProperties = Mathf.Clamp(maxProperties, 1, 5000);
+            cursor = Mathf.Clamp(cursor, 0, 1000000);
+            var terms = SplitFilterTerms(nameFilter);
+            Func<string, bool> keep = null;
+            if (terms.Length > 0)
+                keep = name => MatchesAnyTerm(name, terms);
+            var window = ComponentSerializer.ReadProperties(target, out var total, out var kept, keep,
+                descend: descend, maxProperties: cursor + maxProperties);
+            // The window already stops at cursor + maxProperties, so skipping is the whole page.
+            var props = window.Skip(cursor).ToList();
+
+            var typeName = target.GetType().Name;
+            var pageSuffix = Paging.Suffix(cursor, props.Count, kept);
+            var message = terms.Length > 0
+                ? $"{props.Count} of {total} properties on {typeName} (filter: {nameFilter}).{pageSuffix}"
+                : total > props.Count
+                    ? $"{props.Count} of {total} properties on {typeName}.{pageSuffix}"
+                    : $"{props.Count} properties on {typeName}.";
+            return (props, message);
         }
 
         // The value's own shape already says number, bool, text, vector or colour, so Type is kept only
@@ -83,8 +86,9 @@ namespace KitWright.Editor.Tools.Builtins
             var value = property.Value;
             if (property.Type == "Enum" && value != null)
             {
-                var name = JObject.FromObject(value)["name"];
-                if (name != null && name.Type == JTokenType.String)
+                var read = ServerJson.ObjectFrom(value);
+                var name = read["name"];
+                if (name != null && name.Type == JTokenType.String && read.Value<long>("value") <= int.MaxValue)
                     value = name.ToString();
             }
 
@@ -113,16 +117,15 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        [Description("Set multiple properties on a component in one call. " +
-                     "Pass `properties` as a JSON object: {\"mass\": 5, \"isKinematic\": true, \"material\": {\"fileID\": 12345}}. " +
-                     "{\"enabled\": false} toggles a Behaviour, Renderer or Collider. With several components of one type, pass " +
-                     "component_instance_id (get_game_object_info lists them). Returns per-field success so partial failures are diagnosable.")]
+        [Description("Set several properties on a component. Returns per-field success.")]
         public static object SetComponentProperties(
-            [ToolParam("JSON object of property→value pairs")] string properties,
-            [ToolParam("GameObject identifier (omit if using component_instance_id)", Required = false)] string target = null,
-            [ToolParam("Component type name (omit if using component_instance_id)", Required = false)] string component = null,
-            [ToolParam("Component instanceId (alternative to target+component)", Required = false)] string component_instance_id = null,
-            [ToolParam("How to resolve target: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("JSON object, e.g. {\"mass\": 5, \"material\": {\"fileID\": 12345}}. A struct takes an object of its fields; " +
+                       "'waves.Array.data[0].count' writes one element; \"enabled\" toggles a Behaviour, Renderer or Collider.")] string properties,
+            [ToolParam("GameObject, with component", Required = false)] string target = null,
+            [ToolParam("Component type name", Required = false)] string component = null,
+            [ToolParam("Instead of target+component; needed when several share a type (get_game_object_info lists ids).",
+                Required = false)] string component_instance_id = null,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             if (string.IsNullOrWhiteSpace(properties))
                 return Response.Error("PROPERTIES_REQUIRED");
@@ -155,13 +158,13 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
-        private struct ResolvedComponent
+        internal struct ResolvedComponent
         {
             public Component Component;
             public object Error;
         }
 
-        private static ResolvedComponent ResolveComponent(string target, string componentName, string componentInstanceId, string findMethod)
+        internal static ResolvedComponent ResolveComponent(string target, string componentName, string componentInstanceId, string findMethod)
         {
             // Direct component instanceId path (preferred when GameObject has multiple of same type)
             if (!string.IsNullOrEmpty(componentInstanceId))

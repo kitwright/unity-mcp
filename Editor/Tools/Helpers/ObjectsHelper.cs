@@ -89,9 +89,12 @@ namespace KitWright.Editor.Tools.Helpers
         /// one object matches, so a destructive tool never picks an arbitrary one.
         /// </summary>
         public static GameObject FindObject(string target, string searchMethod = null,
-            bool searchInactive = false, bool searchInChildren = false, GameObject root = null)
+            bool searchInactive = false, GameObject root = null)
         {
-            var list = FindObjects(target, searchMethod, findAll: false, searchInactive, searchInChildren, root);
+            var list = FindObjects(target, searchMethod, findAll: false, searchInactive, root);
+            // Otherwise set_active(true) could never name a switched-off child. An active match still wins.
+            if (list.Count == 0 && !searchInactive)
+                list = FindObjects(target, searchMethod, findAll: false, searchInactive: true, root);
             return list.Count > 0 ? list[0] : null;
         }
 
@@ -101,9 +104,9 @@ namespace KitWright.Editor.Tools.Helpers
         /// and finds inactive objects across every loaded scene (and the open prefab stage) --
         /// all things <c>GameObject.Find</c> cannot do.
         /// </summary>
-        public static GameObject FindTarget(string target, bool searchInChildren = false, GameObject root = null)
+        public static GameObject FindTarget(string target)
         {
-            return FindObject(target, MethodByIdOrNameOrPath, searchInactive: true, searchInChildren, root);
+            return FindObject(target, MethodByIdOrNameOrPath, searchInactive: true);
         }
 
         /// <summary>
@@ -112,8 +115,7 @@ namespace KitWright.Editor.Tools.Helpers
         /// When the active prefab stage is open it is searched in addition to the active scene.
         /// </summary>
         public static List<GameObject> FindObjects(string target, string searchMethod = null,
-            bool findAll = true, bool searchInactive = false, bool searchInChildren = false,
-            GameObject root = null)
+            bool findAll = true, bool searchInactive = false, GameObject root = null)
         {
             ValidateFindMethod(searchMethod);
 
@@ -124,21 +126,13 @@ namespace KitWright.Editor.Tools.Helpers
             // Auto-detect default method
             if (string.IsNullOrEmpty(searchMethod))
             {
+                // An object may be named "12", like the button of a level.
                 if (ObjectIdCodec.LooksLikeId(target))
-                    searchMethod = MethodById;
+                    searchMethod = ObjectIdCodec.ToObject(target) is GameObject ? MethodById : MethodByName;
                 else if (target.Contains('/'))
                     searchMethod = MethodByPath;
                 else
                     searchMethod = MethodByName;
-            }
-
-            // Resolve a child-search root first, if requested
-            GameObject rootObj = root;
-            if (searchInChildren && rootObj == null)
-            {
-                rootObj = FindObject(target, MethodByIdOrNameOrPath, searchInactive: true);
-                if (rootObj == null)
-                    return results;
             }
 
             switch (searchMethod)
@@ -152,7 +146,7 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByName:
                 {
-                    foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                    foreach (var go in EnumerateSearchPool(root, searchInactive))
                     {
                         if (go.name == target)
                             results.Add(go);
@@ -161,9 +155,9 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByPath:
                 {
-                    if (rootObj != null)
+                    if (root != null)
                     {
-                        AddPathMatches(rootObj.transform, target, results);
+                        AddPathMatches(root.transform, target, results);
                     }
                     else
                     {
@@ -171,44 +165,23 @@ namespace KitWright.Editor.Tools.Helpers
                         foreach (var scene in EnumerateLoadedScenes())
                         {
                             foreach (var sceneRoot in scene.GetRootGameObjects())
-                            {
-                                if (sceneRoot.name == target.Split('/')[0])
-                                {
-                                    var rest = target.Contains('/') ? target.Substring(target.IndexOf('/') + 1) : null;
-                                    if (rest == null)
-                                    {
-                                        results.Add(sceneRoot);
-                                    }
-                                    else
-                                    {
-                                        AddPathMatches(sceneRoot.transform, rest, results);
-                                    }
-                                }
-                            }
+                                AddRootedPathMatches(sceneRoot, target, results);
                         }
                         var prefabStage = PrefabStageUtility.GetCurrentPrefabStage();
                         if (prefabStage != null && prefabStage.prefabContentsRoot != null)
                         {
-                            var stageRoot = prefabStage.prefabContentsRoot;
-                            if (stageRoot.name == target.Split('/')[0])
-                            {
-                                var rest = target.Contains('/') ? target.Substring(target.IndexOf('/') + 1) : null;
-                                if (rest == null)
-                                {
-                                    results.Add(stageRoot);
-                                }
-                                else
-                                {
-                                    AddPathMatches(stageRoot.transform, rest, results);
-                                }
-                            }
+                            // A UI prefab sits under 'Canvas (Environment)', where the paths tools return start;
+                            // paths starting at the prefab's own root keep working.
+                            AddRootedPathMatches(prefabStage.prefabContentsRoot, target, results);
+                            foreach (var stageRoot in prefabStage.scene.GetRootGameObjects())
+                                AddRootedPathMatches(stageRoot, target, results);
                         }
                     }
                     break;
                 }
                 case MethodByTag:
                 {
-                    foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                    foreach (var go in EnumerateSearchPool(root, searchInactive))
                     {
                         try
                         {
@@ -229,7 +202,7 @@ namespace KitWright.Editor.Tools.Helpers
                         layerIndex = LayerMask.NameToLayer(target);
                     if (layerIndex >= 0)
                     {
-                        foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                        foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
                             if (go.layer == layerIndex)
                                 results.Add(go);
@@ -248,7 +221,7 @@ namespace KitWright.Editor.Tools.Helpers
                     }
                     else
                     {
-                        foreach (var go in EnumerateSearchPool(rootObj, searchInactive))
+                        foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
                             if (go.GetComponent(compType) != null)
                                 results.Add(go);
@@ -263,24 +236,61 @@ namespace KitWright.Editor.Tools.Helpers
                     if (target.Contains('/'))
                     {
                         // Re-enter as path
-                        return FindObjects(target, MethodByPath, findAll, searchInactive, searchInChildren, root);
+                        return FindObjects(target, MethodByPath, findAll, searchInactive, root);
                     }
-                    return FindObjects(target, MethodByName, findAll, searchInactive, searchInChildren, root);
+                    return FindObjects(target, MethodByName, findAll, searchInactive, root);
                 }
             }
 
             var distinct = results.Distinct().ToList();
+
+            // Listing only. A single-target resolve keeps the stage's inactive objects, or an active
+            // namesake in the scene behind would be taken instead of reported as ambiguous.
+            if (findAll && !searchInactive && root == null && searchMethod != MethodById && searchMethod != MethodByPath
+                && PrefabStageUtility.GetCurrentPrefabStage() is { } stage)
+                distinct.RemoveAll(go => !go.activeInHierarchy && stage.IsPartOfPrefabContents(go));
+
             if (!findAll && distinct.Count > 1)
+            {
+                // The same path in a scene and in the open prefab stage reads alike without this.
+                var differ = distinct.Select(go => go.scene).Distinct().Count() > 1;
                 throw new AmbiguousTargetException(target, distinct.Count,
                     distinct.Take(MaxCandidates)
-                        .Select(go => (object)new
+                        .Select(go =>
                         {
-                            id = ObjectIdCodec.GetSerializableId(go),
-                            path = GetGameObjectPath(go)
+                            var candidate = new Dictionary<string, object>
+                            {
+                                ["id"] = ObjectIdCodec.GetSerializableId(go),
+                                ["path"] = GetGameObjectPath(go)
+                            };
+                            if (differ)
+                                candidate["scene"] = DescribeScene(go.scene);
+                            return (object)candidate;
                         })
                         .ToList());
+            }
 
             return distinct;
+        }
+
+        private static string DescribeScene(Scene scene)
+        {
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && scene == stage.scene)
+                return "prefab stage " + stage.assetPath;
+            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+        }
+
+        private static void AddRootedPathMatches(GameObject top, string path, List<GameObject> results)
+        {
+            var slash = path.IndexOf('/');
+            if (top.name != (slash < 0 ? path : path.Substring(0, slash)))
+                return;
+
+            if (slash < 0)
+                results.Add(top);
+            else
+                AddPathMatches(top.transform, path.Substring(slash + 1), results);
         }
 
         // Transform.Find follows only the first child of each name, so same-named siblings never
@@ -316,29 +326,16 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         /// <summary>
-        /// Enumerate every GameObject considered "in scope" — active scene roots, additively-loaded
-        /// scenes, and the open prefab stage. <paramref name="includeInactive"/> uses
-        /// <c>Resources.FindObjectsOfTypeAll</c> to also surface inactive editor-time objects.
+        /// Enumerate every GameObject considered "in scope": every loaded scene and the open prefab stage.
+        /// Walked from the roots because <c>Resources.FindObjectsOfTypeAll</c> also returns preview-scene objects.
         /// </summary>
         private static IEnumerable<GameObject> EnumerateSearchPool(GameObject root, bool includeInactive)
         {
             if (root != null)
             {
+                if (!includeInactive && !root.activeInHierarchy) yield break;
                 foreach (var t in root.GetComponentsInChildren<Transform>(includeInactive))
                     yield return t.gameObject;
-                yield break;
-            }
-
-            if (includeInactive)
-            {
-                foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>())
-                {
-                    if (!go.scene.IsValid())
-                        continue;
-                    if (go.hideFlags == HideFlags.NotEditable || go.hideFlags == HideFlags.HideAndDontSave)
-                        continue;
-                    yield return go;
-                }
                 yield break;
             }
 
@@ -346,7 +343,9 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 foreach (var sceneRoot in scene.GetRootGameObjects())
                 {
-                    foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(false))
+                    // GetComponentsInChildren(false) still returns the object it is called on when that one is inactive.
+                    if (!includeInactive && !sceneRoot.activeSelf) continue;
+                    foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(includeInactive))
                         yield return t.gameObject;
                 }
             }
@@ -411,11 +410,12 @@ namespace KitWright.Editor.Tools.Helpers
         /// do exist. <paramref name="paramName"/> is the tool's own parameter name so the echoed
         /// value tells the agent which argument to change.
         /// </summary>
-        public static object NotFound(string paramName, string value, string findMethod = null)
+        public static object NotFound(string paramName, string value, string findMethod = null,
+            string code = NotFoundCode)
         {
             var candidates = SuggestTargets(value);
             var idOccupant = DescribeIdOccupant(value);
-            return Response.Error(NotFoundCode,
+            return Response.Error(code,
                 NotFoundData(paramName, value, findMethod, candidates, idOccupant),
                 NotFoundHint(value, candidates.Count, idOccupant));
         }

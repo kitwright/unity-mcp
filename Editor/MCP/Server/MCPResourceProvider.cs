@@ -3,34 +3,25 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
     internal class MCPResourceProvider : IDisposable
     {
-        private static readonly HashSet<string> UnsafeEditModePropertyNames = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "material",
-            "materials",
-            "mesh"
-        };
-
         private readonly EditorContextBuilder _contextBuilder;
         private readonly MCPInteractionLog _interactionLog;
         private readonly object _lock = new object();
         private readonly string _projectName;
 
         private string _cachedProjectSummary;
-        private string _cachedProjectContext;
         private DateTime _projectSummaryCachedAt = DateTime.MinValue;
-        private DateTime _projectContextCachedAt = DateTime.MinValue;
         private bool _projectSummaryDirty = true;
         private bool _disposed;
 
@@ -63,15 +54,18 @@ namespace KitWright.Editor.MCP.Server
         {
             return new List<Dictionary<string, object>>
             {
-                CreateResourceTemplate("unity://scene/object/{name}", "Scene Object", "Inspect a scene object by name."),
+                CreateResourceTemplate("unity://scene/object/{name}", "Scene Object", "Inspect a scene object by name, path or instance id."),
                 CreateResourceTemplate("unity://asset/path/{asset_path}", "Asset By Path", "Read a script or text asset by project path."),
-                CreateResourceTemplate("unity://component/gameobject/{name}/component/{type}", "Component Details", "Inspect a component on a GameObject.")
+                CreateResourceTemplate("unity://component/gameobject/{name}/component/{type}", "Component Details", "Inspect a component on a GameObject, given by name, path or instance id.")
             };
         }
 
+        /// <summary>Null when the server has no such resource.</summary>
         public Dictionary<string, object> ReadResource(string uri)
         {
-            var text = ResolveResourceText(uri);
+            var text = Cap(uri, ResolveResourceText(uri));
+            if (text == null)
+                return null;
 
             return new Dictionary<string, object>
             {
@@ -81,10 +75,24 @@ namespace KitWright.Editor.MCP.Server
                     {
                         ["uri"] = uri,
                         ["mimeType"] = "text/plain",
-                        ["text"] = text ?? "Resource not found."
+                        ["text"] = text
                     }
                 }
             };
+        }
+
+        // A resource read has no spill file, so what is over the inline limit of a tool result is left out.
+        private static string Cap(string uri, string text)
+        {
+            const int limit = MCPRequestHandler.MaxInlineTextChars;
+            if (text == null || text.Length <= limit)
+                return text;
+
+            var length = char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
+            var note = $"\n\n[Cut at {length} of {text.Length} characters.";
+            if (uri == "unity://scene/active" || uri == "unity://scene/current")
+                note += " get_hierarchy pages through the scene.";
+            return text.Substring(0, length) + note + "]";
         }
 
         public void Dispose()
@@ -104,7 +112,7 @@ namespace KitWright.Editor.MCP.Server
             switch (uri)
             {
                 case "unity://project/context":
-                    return GetProjectContextCached();
+                    return BuildProjectContext();
                 case "unity://project/summary":
                     return GetProjectSummaryCached();
                 case "unity://scene/active":
@@ -121,10 +129,7 @@ namespace KitWright.Editor.MCP.Server
             }
 
             if (uri.StartsWith("unity://scene/object/", StringComparison.OrdinalIgnoreCase))
-            {
-                var name = Uri.UnescapeDataString(uri.Substring("unity://scene/object/".Length));
-                return BuildSceneObjectSummary(name) ?? "Scene object not found: " + name;
-            }
+                return BuildSceneObjectSummary(Uri.UnescapeDataString(uri.Substring("unity://scene/object/".Length)));
 
             if (uri.StartsWith("unity://asset/path/", StringComparison.OrdinalIgnoreCase))
             {
@@ -139,13 +144,10 @@ namespace KitWright.Editor.MCP.Server
                 if (split.Length != 2)
                     return "Invalid component resource URI.";
 
-                var gameObjectName = Uri.UnescapeDataString(split[0]);
-                var componentType = Uri.UnescapeDataString(split[1]);
-                return BuildComponentSummary(gameObjectName, componentType) ??
-                       "Component not found: " + gameObjectName + " / " + componentType;
+                return BuildComponentSummary(Uri.UnescapeDataString(split[0]), Uri.UnescapeDataString(split[1]));
             }
 
-            return "Resource not found: " + uri;
+            return null;
         }
 
         private string ReadAssetByPath(string assetPath)
@@ -176,11 +178,14 @@ namespace KitWright.Editor.MCP.Server
             using (var reader = new StreamReader(fullPath))
                 read = reader.ReadBlock(buffer, 0, buffer.Length);
 
-            var content = read > MaxAssetChars
-                ? new string(buffer, 0, MaxAssetChars) + "\n... (truncated)"
-                : new string(buffer, 0, read);
+            if (Array.IndexOf(buffer, '\0', 0, read) >= 0)
+                return $"{assetPath} is not a text file ({new FileInfo(fullPath).Length} bytes).";
 
-            return $"[{assetPath}]\n{content}";
+            if (read <= MaxAssetChars)
+                return $"[{assetPath}]\n{new string(buffer, 0, read)}";
+
+            var length = char.IsHighSurrogate(buffer[MaxAssetChars - 1]) ? MaxAssetChars - 1 : MaxAssetChars;
+            return $"[{assetPath}]\n{new string(buffer, 0, length)}\n... (truncated)";
         }
 
         private const int MaxAssetChars = 12000;
@@ -190,23 +195,6 @@ namespace KitWright.Editor.MCP.Server
             lock (_lock)
             {
                 _projectSummaryDirty = true;
-            }
-        }
-
-        private string GetProjectContextCached()
-        {
-            var now = DateTime.UtcNow;
-            lock (_lock)
-            {
-                if (!string.IsNullOrEmpty(_cachedProjectContext) &&
-                    (now - _projectContextCachedAt).TotalSeconds < 1.0d)
-                {
-                    return _cachedProjectContext;
-                }
-
-                _cachedProjectContext = BuildProjectContext();
-                _projectContextCachedAt = now;
-                return _cachedProjectContext;
             }
         }
 
@@ -304,28 +292,29 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString().Trim();
         }
 
-        private static string BuildSceneObjectSummary(string objectName)
+        private static string BuildSceneObjectSummary(string target)
         {
-            var scene = EditorSceneManager.GetActiveScene();
-            if (!scene.IsValid())
-                return null;
-
-            var roots = scene.GetRootGameObjects();
-            for (int i = 0; i < roots.Length; i++)
+            try
             {
-                var match = FindTransformByName(roots[i].transform, objectName);
-                if (match != null)
-                    return BuildSceneObjectSummary(match);
+                var gameObject = ObjectsHelper.FindObject(target, searchInactive: true);
+                return gameObject != null
+                    ? BuildSceneObjectSummary(gameObject.transform)
+                    : $"Scene object not found: {target}\n{ObjectsHelper.NotFoundText("name", target)}";
             }
-
-            return null;
+            catch (AmbiguousTargetException ex)
+            {
+                return DescribeNamesakes(ex);
+            }
         }
+
+        private static string DescribeNamesakes(AmbiguousTargetException ex) =>
+            $"{ex.Message} Read it by path or id: {ServerJson.Serialize(ex.Candidates)}";
 
         private static string BuildSceneObjectSummary(Transform node)
         {
             var sb = new StringBuilder();
             sb.AppendLine("GameObject: " + node.name);
-            sb.AppendLine("Path: " + GetHierarchyPath(node));
+            sb.AppendLine("Path: " + ObjectsHelper.GetGameObjectPath(node.gameObject));
             sb.AppendLine("Active: " + node.gameObject.activeInHierarchy);
             sb.AppendLine("Position: " + node.position);
             sb.AppendLine("Rotation: " + node.eulerAngles);
@@ -335,32 +324,19 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString().Trim();
         }
 
-        private static string BuildComponentSummary(string gameObjectName, string componentType)
+        private static string BuildComponentSummary(string target, string componentType)
         {
-            var scene = EditorSceneManager.GetActiveScene();
-            if (!scene.IsValid())
-                return null;
-
-            var roots = scene.GetRootGameObjects();
-            for (int i = 0; i < roots.Length; i++)
+            try
             {
-                var match = FindTransformByName(roots[i].transform, gameObjectName);
-                if (match == null)
-                    continue;
-
-                var components = match.GetComponents<Component>();
-                for (int j = 0; j < components.Length; j++)
-                {
-                    var component = components[j];
-                    if (component == null)
-                        continue;
-
-                    if (string.Equals(component.GetType().Name, componentType, StringComparison.OrdinalIgnoreCase))
-                        return BuildComponentSummary(match.gameObject, component);
-                }
+                var resolved = ComponentPropertyFunctions.ResolveComponent(target, componentType, null, null);
+                return resolved.Component != null
+                    ? BuildComponentSummary(resolved.Component.gameObject, resolved.Component)
+                    : $"Component not found: {target} / {componentType}\n{ServerJson.Serialize(resolved.Error)}";
             }
-
-            return null;
+            catch (AmbiguousTargetException ex)
+            {
+                return DescribeNamesakes(ex);
+            }
         }
 
         private static string BuildComponentSummary(GameObject gameObject, Component component)
@@ -368,76 +344,18 @@ namespace KitWright.Editor.MCP.Server
             var sb = new StringBuilder();
             sb.AppendLine("Component: " + component.GetType().Name);
             sb.AppendLine("GameObject: " + gameObject.name);
-            sb.AppendLine("Path: " + GetHierarchyPath(gameObject.transform));
+            sb.AppendLine("Path: " + ObjectsHelper.GetGameObjectPath(gameObject));
             sb.AppendLine();
 
-            var properties = component.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-            for (int i = 0; i < properties.Length; i++)
-            {
-                var property = properties[i];
-                if (!IsSafeToReadInEditMode(property))
-                    continue;
-
-                try
-                {
-                    var value = property.GetValue(component, null);
-                    sb.AppendLine(property.Name + " = " + FormatValue(value));
-                }
-                catch
-                {
-                }
-            }
-
-            var fields = component.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance);
-            for (int i = 0; i < fields.Length; i++)
-            {
-                var field = fields[i];
-                try
-                {
-                    var value = field.GetValue(component);
-                    sb.AppendLine(field.Name + " = " + FormatValue(value));
-                }
-                catch
-                {
-                }
-            }
+            // Serialized data only: a public getter such as TMP_Text.fontMaterial creates an instance
+            // and writes it back to the component.
+            var properties = ComponentSerializer.ReadProperties(component, out var total, maxProperties: 100);
+            foreach (var property in properties)
+                sb.AppendLine(property.Name + " = " + ServerJson.Serialize(property.Value));
+            if (total > properties.Count)
+                sb.AppendLine($"... ({total - properties.Count} more; use get_component_properties)");
 
             return sb.ToString().Trim();
-        }
-
-        private static bool IsSafeToReadInEditMode(PropertyInfo property)
-        {
-            if (property == null)
-                return false;
-
-            if (property.GetMethod == null || property.GetMethod.IsStatic)
-                return false;
-
-            if (!property.CanRead || property.GetIndexParameters().Length > 0)
-                return false;
-
-            if (property.GetCustomAttribute<ObsoleteAttribute>() != null)
-                return false;
-
-            return !UnsafeEditModePropertyNames.Contains(property.Name);
-        }
-
-        private static string FormatValue(object value)
-        {
-            return value == null ? "null" : value.ToString();
-        }
-
-        private static string GetHierarchyPath(Transform transform)
-        {
-            var parts = new List<string>();
-            var current = transform;
-            while (current != null)
-            {
-                parts.Insert(0, current.name);
-                current = current.parent;
-            }
-
-            return string.Join("/", parts);
         }
 
         private static string GetComponentSummary(GameObject gameObject)
@@ -459,24 +377,6 @@ namespace KitWright.Editor.MCP.Server
             }
 
             return names.Count > 0 ? string.Join(", ", names) : "(none)";
-        }
-
-        private static Transform FindTransformByName(Transform current, string objectName)
-        {
-            if (current == null)
-                return null;
-
-            if (string.Equals(current.name, objectName, StringComparison.OrdinalIgnoreCase))
-                return current;
-
-            for (int i = 0; i < current.childCount; i++)
-            {
-                var match = FindTransformByName(current.GetChild(i), objectName);
-                if (match != null)
-                    return match;
-            }
-
-            return null;
         }
 
         private static Dictionary<string, object> CreateResource(string uri, string name, string description)

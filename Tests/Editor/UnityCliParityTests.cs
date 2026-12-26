@@ -77,6 +77,20 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Json(UnityCliSettingsFunctions.SetRuntimePipelineSettings("{\"port\":0}", dry_run: true)).ContainsKey("success"));
         }
 
+        // Both were skipped, and the answer was a success with nothing applied.
+        [Test]
+        public void SettingsTools_RefuseAnUnknownKeyAndAValueOfTheWrongType()
+        {
+            Error(UnityCliSettingsFunctions.SetTimeSettings("{\"timescale\":2}", dry_run: true), "UNKNOWN_SETTING");
+            Error(UnityCliSettingsFunctions.SetPlayerSettings("{\"version\":\"1.0\"}", dry_run: true), "UNKNOWN_SETTING");
+            Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":\"abc\"}", dry_run: true), "INVALID_PARAM");
+            Error(UnityCliSettingsFunctions.SetQualitySettings("{\"vSyncCount\":1.5}", dry_run: true), "INVALID_PARAM");
+            var asText = UnityCliSettingsFunctions.SetBuildSettings("{\"developmentBuild\":\"true\"}", dry_run: true);
+            Error(asText, "INVALID_PARAM");
+            StringAssert.Contains("boolean", Json(asText).Value<string>("hint"));
+            Error(UnityCliSettingsFunctions.SetTagsLayers("{\"addTags\":\"KwTag\"}", dry_run: true), "INVALID_PARAM");
+        }
+
         [Test]
         public void TagsAndLayers_AreAddedAndRemovedThroughTheTypedTool()
         {
@@ -161,6 +175,47 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ExecuteCodeFile_RunsAnEntryThatOnlyCompilesUnguarded()
+        {
+            var file = Folder + "/Pattern.cs";
+            File.WriteAllText(file, "public static class ParityPattern { public static int Go() { var t = 0; for (; true;) if (++t == 1) return t; } }");
+
+            var run = Success(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityPattern.Go").Result);
+            Assert.AreEqual(1, (int)run["data"]["result"]);
+            StringAssert.Contains("unguarded", run.Value<string>("message"));
+        }
+
+        // A cancelled call is what a loop check can be made to throw on without waiting out its budget.
+        [Test]
+        public void ExecuteCodeFile_EntryLoopsAreGuarded()
+        {
+            var file = Folder + "/Loop.cs";
+            File.WriteAllText(file, "public static class ParityLoop { public static int Go() { int i = 0; while (i < 100000) i++; return i; } }");
+
+            using (var cancelled = new System.Threading.CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                using (KitWright.Editor.MCP.Server.RequestCancellation.Enter(cancelled.Token))
+                    Error(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityLoop.Go").Result, "RUN_FAILED");
+            }
+
+            Success(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityLoop.Go").Result);
+        }
+
+        [Test]
+        public void ExecuteCodeFile_ReportsEntryCompileErrorsOnTheFileLine()
+        {
+            var file = Folder + "/Broken.cs";
+            File.WriteAllText(file, "public static class ParityBroken {\n  public static int Go() { return 2 }\n}");
+
+            var json = Json(EditorUtilityFunctions.ExecuteCodeFile(file, entry: "ParityBroken.Go", defines: "[\"KW_PARITY_A\"]").Result);
+            Assert.AreEqual("COMPILATION_FAILED", json.Value<string>("code"), json.ToString());
+            var first = (string)json["data"]["errors"][0];
+            StringAssert.StartsWith("(2,", first);
+            StringAssert.Contains("CS1002", first);
+        }
+
+        [Test]
         public void ExecuteCodeFile_ReportsEntryWarningsOnTheFileLine_PastItsDefines()
         {
             var file = Folder + "/Warn.cs";
@@ -219,6 +274,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnimationCurve_WarnsAboutAMisspelledPropertyAndShowsTheKeyShape()
+        {
+            var path = Folder + "/Typo.anim";
+            AssetDatabase.CreateAsset(new AnimationClip(), path);
+            const string keys = "[{\"time\":0,\"value\":0},{\"time\":1,\"value\":2}]";
+
+            var typo = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "localPositon.x", keys, dry_run: true));
+            StringAssert.Contains("m_LocalPosition.x", (string)typo["data"]["warning"]);
+            var right = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "m_LocalPosition.x", keys, dry_run: true));
+            Assert.IsTrue(string.IsNullOrEmpty((string)right["data"]["warning"]), right.ToString());
+            var pairs = Json(UnityCliAssetFunctions.SetAnimationCurve(path, "Transform", "m_LocalPosition.x", "[[0,1]]"));
+            StringAssert.Contains("\"time\"", (string)pairs["hint"]);
+        }
+
+        [Test]
         public void AnimationCurve_OmittedTangentsAreLinearByDefault_OrFlat()
         {
             var path = Folder + "/Shape.anim";
@@ -244,6 +314,17 @@ namespace KitWright.Editor.Tests
         {
             Assert.IsTrue(Json(UnityCliAssetFunctions.Search("t:Material", 3)).ContainsKey("success"));
             Error(UnityCliAssetFunctions.Search(" "), "INVALID_PARAM");
+            StringAssert.Contains("find_game_objects", Json(UnityCliAssetFunctions.Search("h: KwNoSuchObject_7f3a"))["message"].ToString());
+            StringAssert.DoesNotContain("find_game_objects", Json(UnityCliAssetFunctions.Search("p: KwNoSuchAsset_7f3a"))["message"].ToString());
+        }
+
+        // Menu items are the one source that needs no index and no scene to be caught up.
+        [Test]
+        public void Search_SaysHowManyMatchedWhenTheLimitCuts()
+        {
+            var answer = Json(UnityCliAssetFunctions.Search("m: Assets", 1));
+
+            StringAssert.IsMatch(@"Showing 1 of \d+ result", (string)answer["message"]);
         }
     }
 }

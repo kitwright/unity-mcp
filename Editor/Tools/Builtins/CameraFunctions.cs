@@ -97,7 +97,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            string sizeInfo = ortho ? $"orthographicSize={camera.orthographicSize}" : $"fov={camera.fieldOfView}";
+            string sizeInfo = ortho ? FormattableString.Invariant($"orthographicSize={camera.orthographicSize}") : FormattableString.Invariant($"fov={camera.fieldOfView}");
             return $"Camera '{camera.gameObject.name}' set to {(ortho ? "orthographic" : "perspective")}, {sizeInfo}";
         }
 
@@ -121,6 +121,9 @@ namespace KitWright.Editor.Tools.Builtins
                              !ValueConverter.TryParseColor(background_color, Color.black, out backgroundColor, out colorError)))
                 return ToolResultFormatter.Error("INVALID_PARAM",
                     new { param = "background_color", provided = background_color, detail = colorError ?? "the color is blank" });
+            if (hasColor && !UIFunctions.IsUnitColor(backgroundColor))
+                return ToolResultFormatter.Error("INVALID_PARAM",
+                    new { param = "background_color", provided = background_color, detail = UIFunctions.UnitColorDetail(backgroundColor) });
 
             CameraClearFlags? flags = null;
             if (!string.IsNullOrEmpty(clear_flags))
@@ -151,7 +154,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (far.HasValue)
                 camera.farClipPlane = far.Value;
             if (near.HasValue || far.HasValue)
-                changes.Append($"near={camera.nearClipPlane} far={camera.farClipPlane} ");
+                changes.Append(FormattableString.Invariant($"near={camera.nearClipPlane} far={camera.farClipPlane} "));
             if (hasColor)
             {
                 camera.backgroundColor = backgroundColor;
@@ -165,7 +168,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (depth.HasValue)
             {
                 camera.depth = depth.Value;
-                changes.Append($"depth={camera.depth} ");
+                changes.Append(FormattableString.Invariant($"depth={camera.depth} "));
             }
 
             return $"Camera '{camera.gameObject.name}' updated: {changes}";

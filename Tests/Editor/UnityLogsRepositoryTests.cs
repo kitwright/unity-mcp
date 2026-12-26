@@ -1,9 +1,12 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System.Collections.Generic;
 using System.Linq;
+using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services.UnityLogs;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -57,6 +60,86 @@ namespace KitWright.Editor.Tests
 
                 StringAssert.Contains("reset: true", repository.GetRecentLogs(count: 1, sinceSeq: 1));
             }
+        }
+
+        [Test]
+        public void NewErrors_AreReportedOnce_AndSurviveAReloadWithoutReplaying()
+        {
+            using (var first = new UnityLogsRepository())
+            using (var second = new UnityLogsRepository())
+            {
+                first.StartListening();
+                LogAssert.Expect(LogType.Error, "KitWrightErrorBeforeTheFirstCall");
+                Debug.LogError("KitWrightErrorBeforeTheFirstCall");
+                first.WatchErrors();
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "[MCP] KitWrightAgentWrote");
+                Debug.LogError("[MCP] KitWrightAgentWrote");
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightShownByRead");
+                Debug.LogError("KitWrightShownByRead");
+                first.GetRecentLogs(logType: "error", filterText: "KitWrightShownByRead");
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightNewOne\nsecond line");
+                Debug.LogError("KitWrightNewOne\nsecond line");
+                var envelope = MCPExecutionBridge.AppendConsoleErrors("{\"success\":true,\"message\":\"ok\"}", first);
+                StringAssert.StartsWith("{\"success\":true,\"console_errors\":\"1 new Console error since", envelope);
+                StringAssert.Contains("first: KitWrightNewOne (get_console_logs", envelope);
+                Assert.IsNull(first.TakeNewErrors());
+
+                LogAssert.Expect(LogType.Error, "KitWrightAcrossReload");
+                Debug.LogError("KitWrightAcrossReload");
+                first.StopListening();
+                second.Restore(first.Snapshot());
+                second.WatchErrors();
+                var image = MCPExecutionBridge.AppendConsoleErrors("data:image/png;note=a;base64,AAAA", second);
+                StringAssert.StartsWith("data:image/png;note=a%201%20new%20Console%20error", image);
+                StringAssert.EndsWith(";base64,AAAA", image);
+                Assert.IsNull(second.TakeNewErrors());
+            }
+        }
+
+        [Test]
+        public void CompileErrors_AreNotReportedTwice_NorAfterTheNextCompile()
+        {
+            using (var repository = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                void Log(string message) => receive.Invoke(repository, new object[] { message, string.Empty, LogType.Error });
+
+                repository.WatchErrors();
+                Log("Assets\\Kw (1)\\Foo.cs(12,5): error CS0246: The type 'A' could not be found");
+                Log("Assets\\Kw (1)\\Bar.cs(1,2): error CS0117: 'B' has no 'c'");
+                repository.AbsorbCompileErrorsIn("{\"issues\":\"- [Error] Assets\\\\Kw (1)\\\\Foo.cs(12,5): error CS0246: The type\"}");
+                StringAssert.Contains("1 new Console error since your previous call, first: Assets\\Kw (1)\\Bar.cs", repository.TakeNewErrors());
+
+                Log("Assets\\Kw (1)\\Foo.cs(12,5): error CS0246: The type 'A' could not be found");
+                Log("Game: Foo(1,2): something else");
+                repository.DropCompileErrors();
+                StringAssert.Contains("1 new Console error since your previous call, first: Game: Foo", repository.TakeNewErrors());
+
+                var left = repository.GetRecentLogs(count: 10);
+                StringAssert.DoesNotContain("error CS", left);
+                Assert.AreEqual(1, SessionErrors(left), left);
+            }
+        }
+
+        [Test]
+        public void ConsoleRead_CountsAsShowingErrors_OnlyWhenItListsThem()
+        {
+            var console = new Dictionary<string, string> { ["source"] = "console" };
+            bool Showed(Dictionary<string, string> parameters, string result) =>
+                MCPExecutionBridge.ConsoleReadShowedErrors("get_console_logs", parameters, result);
+
+            Assert.IsTrue(Showed(console, "[ERROR] boom"));
+            Assert.IsFalse(Showed(console, "[WARN] careful"));
+            Assert.IsFalse(Showed(new Dictionary<string, string>(), "[ERROR] boom"));
+            console["filter_text"] = "boom";
+            Assert.IsFalse(Showed(console, "[ERROR] boom"));
         }
 
         // A domain reload hands the cache over through Snapshot/Restore; seqs must keep rising after
@@ -319,6 +402,70 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetRecentLogs_ShowsWhereAnErrorWasRaisedWithoutTheWholeTrace()
+        {
+            var token = "KitWrightErrorFrame_" + System.Guid.NewGuid().ToString("N");
+
+            using (var repository = new UnityLogsRepository())
+            {
+                // Handed in directly: a real error log would fail the test that raised it.
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                const string trace = "UnityEngine.Debug:LogError (object)\n" +
+                                     "Pkg.Log:Error () (at Packages/com.x/Log.cs:3)\n" +
+                                     "Foo.Bar () (at Assets/Foo.cs:12)\n" +
+                                     "Foo.Update () (at Assets/Foo.cs:30)\n";
+                receive.Invoke(repository, new object[] { token + " error", trace, LogType.Exception });
+                receive.Invoke(repository, new object[] { token + " info", trace, LogType.Log });
+
+                var logs = repository.GetRecentLogs(count: 10, filterText: token);
+
+                Assert.That(logs, Does.Contain(token + " error\n    Foo.Bar () (at Assets/Foo.cs:12)"));
+                Assert.That(logs, Does.Not.Contain("Foo.cs:30"), "one frame, not the trace");
+                Assert.That(logs, Does.Contain(token + " info"));
+                Assert.That(logs.Split(new[] { "Foo.cs:12" }, System.StringSplitOptions.None).Length, Is.EqualTo(2),
+                    "an ordinary log gains nothing");
+            }
+        }
+
+        [Test]
+        public void Snapshot_CarriesEntriesAcrossADomainReload()
+        {
+            var token = "KitWrightReload_" + System.Guid.NewGuid().ToString("N");
+
+            using (var before = new UnityLogsRepository())
+            using (var after = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                receive.Invoke(before, new object[] { token, "Foo.Bar () (at Assets/Foo.cs:12)\n", LogType.Exception });
+                after.Restore(before.Snapshot());
+
+                var logs = after.GetRecentLogs(count: 10, filterText: token, includeTimestamps: true);
+
+                Assert.That(logs, Is.EqualTo(before.GetRecentLogs(count: 10, filterText: token, includeTimestamps: true)));
+                Assert.That(logs, Does.Contain("Foo.cs:12"));
+            }
+        }
+
+        [Test]
+        public void PlayModeErrors_ListARepeatedErrorOnce()
+        {
+            using (var repository = new UnityLogsRepository())
+            {
+                var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                for (var i = 0; i < 3; i++)
+                    receive.Invoke(repository, new object[] { "KitWrightPerFrame", "Foo.Update () (at Assets/Foo.cs:12)\n", LogType.Exception });
+
+                var errors = Tools.Builtins.CompilationFunctions.ReadPlayModeErrors(repository);
+
+                Assert.AreEqual(errors.IndexOf("KitWrightPerFrame"), errors.LastIndexOf("KitWrightPerFrame"), errors);
+                StringAssert.Contains("x3", errors);
+            }
+        }
+
+        [Test]
         public void FormatStackTrace_NormalizesLineEndingsAndCapsLength()
         {
             var normalized = UnityLogsRepository.FormatStackTrace("First\r\nSecond\rThird\n");
@@ -330,6 +477,82 @@ namespace KitWright.Editor.Tests
             var truncated = UnityLogsRepository.FormatStackTrace(longTrace);
             Assert.That(truncated, Does.StartWith("\n    " + new string('s', 2000)));
             Assert.That(truncated, Does.EndWith("... (+105 chars)"));
+        }
+
+        [Test]
+        public void FormatStackTrace_DropsLogCallFramesAndAssemblyHashes()
+        {
+            var formatted = UnityLogsRepository.FormatStackTrace(
+                "UnityEngine.Debug:LogError (object)\r\n" +
+                "System.Foo.Bar () (at <0123456789abcdef0123456789abcdef>:0)\r\n" +
+                "Game.Run () (at Assets/Game.cs:7)\n");
+
+            Assert.AreEqual("\n    System.Foo.Bar ()\n    Game.Run () (at Assets/Game.cs:7)", formatted);
+            Assert.IsEmpty(UnityLogsRepository.FormatStackTrace("UnityEngine.Debug:Log (object)\n"));
+        }
+
+        // Values of UnityEditor.ConsoleWindow.Mode.
+        [TestCase(1 << 0, "ERROR")]
+        [TestCase(1 << 1, "ERROR")]
+        [TestCase(1 << 2, "LOG")]
+        [TestCase(1 << 4, "ERROR")]
+        [TestCase(1 << 6, "ERROR")]
+        [TestCase(1 << 7, "WARN")]
+        [TestCase(1 << 8, "ERROR")]
+        [TestCase(1 << 9, "WARN")]
+        [TestCase(1 << 10, "LOG")]
+        [TestCase(1 << 11, "ERROR")]
+        [TestCase(1 << 12, "WARN")]
+        [TestCase(1 << 17, "ERROR")]
+        [TestCase(1 << 20, "ERROR")]
+        [TestCase(1 << 21, "ERROR")]
+        [TestCase(1 << 22, "LOG")]
+        [TestCase(1 << 9 | 1 << 17, "ERROR")]
+        public void ConsoleModeLabel_FollowsTheConsoleWindow(int mode, string label)
+        {
+            Assert.AreEqual(label, Tools.Builtins.VisualFeedbackFunctions.ConsoleModeLabel(mode));
+        }
+
+        [Test]
+        public void ConsoleRead_ListsExceptionsAndAssertionsAsErrors()
+        {
+            var token = "KitWrightModes_" + System.Guid.NewGuid().ToString("N");
+            LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex(token));
+            Debug.LogException(new System.Exception(token + " exception"));
+            LogAssert.Expect(LogType.Assert, token + " assert");
+            Debug.LogAssertion(token + " assert");
+
+            var errors = Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs("error", source: "console", filter_text: token);
+
+            Assert.That(errors, Does.Contain(token + " exception"));
+            Assert.That(errors, Does.Contain(token + " assert"));
+        }
+
+        [Test]
+        public void ConsoleRead_SeesPastTheSearchBox_AndPutsItsTextBack()
+        {
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var entries = System.Type.GetType("UnityEditor.LogEntries, UnityEditor");
+            var set = entries.GetMethod("SetFilteringText", any);
+            var get = entries.GetMethod("GetFilteringText", any);
+            var token = "KitWrightSearch_" + System.Guid.NewGuid().ToString("N");
+            var before = (string)get.Invoke(null, null);
+            LogAssert.Expect(LogType.Error, token);
+            Debug.LogError(token);
+            try
+            {
+                set.Invoke(null, new object[] { "matches nothing " + token });
+
+                var errors = Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs("error", source: "console", filter_text: token);
+
+                Assert.That(errors, Does.Contain("[ERROR] " + token));
+                Assert.AreEqual("matches nothing " + token, get.Invoke(null, null));
+            }
+            finally
+            {
+                set.Invoke(null, new object[] { before ?? string.Empty });
+            }
         }
 
         [Test]

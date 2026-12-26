@@ -8,6 +8,7 @@ using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -43,6 +44,8 @@ namespace KitWright.Editor.Tools.Builtins
                     name,
                     hint = "Use a plain name: not empty, no folders, '..', ':', characters a file name cannot hold or a Windows device name (CON, NUL, COM1 ...)."
                 });
+            var tooLong = AssetFunctions.LongNameError($"Assets/{name}.asset");
+            if (tooLong != null) return tooLong;
             if (!(IsTerrainSize(width) && IsTerrainSize(length) && IsTerrainSize(height)))
                 return Response.Error("INVALID_SIZE", new
                 {
@@ -66,6 +69,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             var go = Terrain.CreateTerrainGameObject(data);
             go.name = name;
+            StageUtility.PlaceGameObjectInCurrentStage(go);
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
             go.transform.position = pos;
 
@@ -126,8 +130,8 @@ namespace KitWright.Editor.Tools.Builtins
             SaveTerrainData(d);
 
             var message = clamped
-                ? $"Flattened '{terrain.name}' to {applied} units (requested {height}, clamped to the terrain's height range)."
-                : $"Flattened '{terrain.name}' to {applied} units.";
+                ? System.FormattableString.Invariant($"Flattened '{terrain.name}' to {applied} units (requested {height}, clamped to the terrain's height range).")
+                : System.FormattableString.Invariant($"Flattened '{terrain.name}' to {applied} units.");
             return Response.Success(message, new { target = terrain.name, height = applied, requestedHeight = height, normalized, clamped });
         }
 
@@ -151,7 +155,7 @@ namespace KitWright.Editor.Tools.Builtins
             d.SetHeights(0, 0, heights);
             SaveTerrainData(d);
 
-            return Response.Success($"Adjusted '{terrain.name}' by {delta} units.", new { target = terrain.name, delta });
+            return Response.Success(System.FormattableString.Invariant($"Adjusted '{terrain.name}' by {delta} units."), new { target = terrain.name, delta });
         }
 
         [Description("Add a TerrainLayer (texture) to a terrain. Provide the asset path of a TerrainLayer asset, or a Texture2D to wrap in a new layer.")]
@@ -206,7 +210,7 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        [Description("Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer). Layer index refers to terrain_layers order.")]
+        [Description("Paint a single terrain layer across the entire terrain at full opacity (fills the splatmap with that layer, replacing all existing painting). Layer index refers to terrain_layers order.")]
         public static object PaintTerrainLayer(
             [ToolParam("Terrain GameObject name, path, or instance ID")] string target,
             [ToolParam("Index of the layer to paint (0-based, see get_terrain_info)")] int layer_index)
@@ -223,7 +227,8 @@ namespace KitWright.Editor.Tools.Builtins
                 for (int x = 0; x < w; x++)
                     maps[y, x, layer_index] = 1f;
 
-            Undo.RegisterCompleteObjectUndo(d, "Paint Terrain Layer");
+            // The weights live in the alphamap textures; registering only the TerrainData does not undo them.
+            Undo.RegisterCompleteObjectUndo(d.alphamapTextures.Cast<UnityEngine.Object>().Append(d).ToArray(), "Paint Terrain Layer");
             d.SetAlphamaps(0, 0, maps);
             SaveTerrainData(d);
 

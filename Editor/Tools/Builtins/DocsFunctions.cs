@@ -32,31 +32,28 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static readonly Regex CodeExampleRegex =
-            new Regex(@"<pre[^>]*\bclass=""[^""]*codeExample[^""]*""[^>]*>(.*?)</pre>",
+            new Regex(@"<pre[^>]*\b(?:class=""[^""]*codeExample[^""]*""|(?<mui>data-code-block=""true""))[^>]*>(?<code>.*?)</pre>",
                 RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        private static readonly Regex InlineCodeRegex =
+            new Regex(@"<div[^>]*\bdata-inline-code=""true""[^>]*><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         private static readonly Regex ScriptOrStyleRegex =
             new Regex(@"<(script|style)\b[^>]*>.*?</\1>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         private static readonly Regex BlockBreakRegex =
             new Regex(@"</(p|div|li|tr|h[1-6]|pre|table|ul|ol)\s*>|<br\s*/?>", RegexOptions.IgnoreCase);
+        private static readonly Regex LineBreakRegex = new Regex(@"<br\s*/?>", RegexOptions.IgnoreCase);
         private static readonly Regex TagRegex = new Regex("<[^>]+>", RegexOptions.Singleline);
         private static readonly Regex HorizontalSpaceRegex = new Regex(@"[ \t]+");
         private static readonly Regex BlankLinesRegex = new Regex(@"\n{3,}");
 
-        [Description("Fetch Unity documentation pages and return them as plain text, so usage notes and code examples arrive without a separate web fetch. " +
-                     "Accepts a comma-separated list (up to 10) for batch lookup: a bare name hits the ScriptReference " +
-                     "('Physics.Raycast', 'AI.NavMeshAgent'), a 'manual:' prefix hits the Unity Manual by slug ('manual:execution-order'). " +
-                     "Docs are for the editor's own Unity version. Each page comes back as a markdown section: its URL, the page prose, " +
-                     "then every code example repeated in its own fenced block, so the runnable code is still there when max_chars truncates the prose. " +
-                     "Pair with reflect_api: reflect_api confirms a member exists on this version, fetch_docs explains how to use it. " +
-                     "A page that does not exist is reported as NOT FOUND with a search URL to try instead.")]
+        [Description("Unity docs for this Editor version as markdown, code examples kept. Use reflect_api to check a member exists.")]
         // Returns plain text, not the usual JSON envelope: the payload is mostly prose and code, so
         // JSON would escape every newline and quote in it, and a client that linkifies the raw result
         // swallows the closing quote and the next field into the URL. On its own line, a URL ends
         // where the line ends.
         [ReadOnlyTool]
         public static async Task<string> FetchDocs(
-            [ToolParam("Comma-separated pages, e.g. 'Physics.Raycast,Transform.Rotate' or 'manual:execution-order'")] string pages,
-            [ToolParam("Maximum characters of text kept per page (default 4000, clamped to 500-20000)", Required = false)] int max_chars = 4000)
+            [ToolParam("Up to 10, comma-separated: ScriptReference names ('Physics.Raycast') or 'manual:<slug>'.")] string pages,
+            [ToolParam("Per page, 500-20000, default 4000.", Required = false)] int max_chars = 4000)
         {
             if (string.IsNullOrWhiteSpace(pages)) return ToolResultFormatter.Error("EMPTY_PAGES");
 
@@ -74,14 +71,16 @@ namespace KitWright.Editor.Tools.Builtins
             var limit = Mathf.Clamp(max_chars, MinChars, MaxChars);
             var report = new StringBuilder();
             var found = 0;
+            var failed = 0;
 
             // All requested at once: the pages are independent, and one at a time a five-page call
             // waited out five round trips in a row.
             var fetches = requested.Select(entry =>
             {
                 var pageName = PageName(entry, out var manual);
-                return pageName.Length == 0 ? Task.FromResult<DocPage>(null)
-                    : GetPageAsync(manual ? ManualUrl(pageName) : ScriptReferenceUrl(pageName));
+                return pageName.Length == 0 ? null
+                    : FindPageAsync(manual ? new[] { ManualUrl(pageName) }
+                        : ScriptReferenceCandidates(pageName).Select(ScriptReferenceUrl).ToArray());
             }).ToList();
 
             for (var e = 0; e < requested.Count; e++)
@@ -95,8 +94,14 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
                 }
 
-                var url = isManual ? ManualUrl(name) : ScriptReferenceUrl(name);
-                var page = await fetches[e];
+                var (page, url, failure) = await fetches[e];
+
+                if (failure != null)
+                {
+                    failed++;
+                    report.Append($"\n## {entry} — FETCH FAILED\n<{url}>\n\n{failure}\n{NotChecked}\n");
+                    continue;
+                }
 
                 if (page == null)
                 {
@@ -123,6 +128,9 @@ namespace KitWright.Editor.Tools.Builtins
                     report.Append($"\n### Example {i + 1}\n```csharp\n{page.Examples[i]}\n```\n");
             }
 
+            if (failed == requested.Count)
+                return ToolResultFormatter.Error("FETCH_FAILED", new { pages = report.ToString().Trim() }, NotChecked);
+
             var header = $"Fetched {found}/{requested.Count} page(s) for Unity {Application.unityVersion}.";
             if (dropped > 0)
                 header += $" {dropped} page(s) past the {MaxPagesPerCall}-per-call limit were dropped.";
@@ -136,15 +144,33 @@ namespace KitWright.Editor.Tools.Builtins
             return isManual ? entry.Substring("manual:".Length).Trim() : entry;
         }
 
-        private static async Task<DocPage> GetPageAsync(string url)
+        private const string NotChecked =
+            "The page was not checked, which says nothing about whether the API exists. Check the network or proxy, or use reflect_api.";
+
+        private static async Task<(DocPage page, string url, string failure)> FindPageAsync(string[] urls)
+        {
+            foreach (var url in urls)
+            {
+                var (page, failure) = await GetPageAsync(url);
+                if (page != null || failure != null) return (page, url, failure);
+            }
+
+            return (null, urls[0], null);
+        }
+
+        // Only a 404 says the page does not exist: offline, a proxy, a timeout or a 5xx say nothing about the API.
+        internal static string FetchFailure(long responseCode, string error) =>
+            responseCode == 404 ? null : $"{error} (HTTP {responseCode})";
+
+        private static async Task<(DocPage page, string failure)> GetPageAsync(string url)
         {
             lock (PageCache)
             {
                 if (PageCache.TryGetValue(url, out var cached))
-                    return cached;
+                    return (cached, null);
             }
 
-            string html = null;
+            string html;
             using (var request = UnityWebRequest.Get(url))
             {
                 request.timeout = 20;
@@ -154,39 +180,50 @@ namespace KitWright.Editor.Tools.Builtins
                 while (!operation.isDone)
                     await Task.Delay(50);
 
-                if (request.result == UnityWebRequest.Result.Success)
-                    html = request.downloadHandler.text;
-            }
+                if (request.result != UnityWebRequest.Result.Success)
+                    return (null, FetchFailure(request.responseCode, request.error));
 
-            if (html == null)
-                return null;
+                html = request.downloadHandler.text;
+            }
 
             var page = new DocPage { Text = HtmlToText(html), Examples = ExtractExamples(html) };
             lock (PageCache)
             {
                 PageCache[url] = page;
             }
-            return page;
+            return (page, null);
         }
 
-        // ScriptReference wraps every runnable snippet in <pre class="codeExampleCS">.
+        // docs.unity.com (Unity 6) renders one <span> per line of code with no newline between them.
+        private static string BreakCodeLines(string html) =>
+            html.Replace("<span class=\"MuiSkeleton-root", "\n<span class=\"MuiSkeleton-root");
+
+        // 2022.3 wraps every runnable snippet in <pre class="codeExampleCS">; Unity 6 marks every code
+        // block alike, signature declarations included, so only the ones longer than a line are examples.
         internal static string[] ExtractExamples(string html)
         {
             if (string.IsNullOrEmpty(html)) return new string[0];
 
-            return CodeExampleRegex.Matches(html)
+            return CodeExampleRegex.Matches(BreakCodeLines(html))
                 .Cast<Match>()
-                .Select(m => WebUtility.HtmlDecode(TagRegex.Replace(m.Groups[1].Value, string.Empty))
-                    .Replace("\r\n", "\n").Trim())
-                .Where(snippet => snippet.Length > 0)
+                .Select(m => (mui: m.Groups["mui"].Success,
+                    code: WebUtility.HtmlDecode(TagRegex.Replace(LineBreakRegex.Replace(m.Groups["code"].Value, "\n"), string.Empty))
+                        .Replace("\r\n", "\n").Trim()))
+                .Where(s => s.code.Length > 0 && (!s.mui || s.code.IndexOf('\n') >= 0))
+                .Select(s => s.code)
                 .ToArray();
         }
 
-        private static string ScriptReferenceUrl(string symbol)
+        // Properties, fields and constructors are filed as Type-member; enum values and nested types keep the dot.
+        internal static string[] ScriptReferenceCandidates(string symbol)
         {
             var page = symbol.Trim().Replace("UnityEngine.", "").Replace("UnityEditor.", "");
-            return $"https://docs.unity3d.com/{DocVersion()}/Documentation/ScriptReference/{page}.html";
+            var dot = page.LastIndexOf('.');
+            return dot < 0 ? new[] { page } : new[] { page, page.Substring(0, dot) + "-" + page.Substring(dot + 1) };
         }
+
+        private static string ScriptReferenceUrl(string page) =>
+            $"https://docs.unity3d.com/{DocVersion()}/Documentation/ScriptReference/{page}.html";
 
         private static string ManualUrl(string slug)
         {
@@ -214,7 +251,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
 
-            var body = ScriptOrStyleRegex.Replace(html, " ");
+            var body = BreakCodeLines(InlineCodeRegex.Replace(ScriptOrStyleRegex.Replace(html, " "), "$1"));
 
             var headingIndex = body.IndexOf("<h1", StringComparison.OrdinalIgnoreCase);
             if (headingIndex > 0)
@@ -239,6 +276,11 @@ namespace KitWright.Editor.Tools.Builtins
                 var tagStart = body.LastIndexOf('<', footerIndex);
                 body = body.Substring(0, tagStart > 0 ? tagStart : footerIndex);
             }
+
+            // Unity 6 pages: the copyright, terms and "On this page" list all start at a <footer> element.
+            var muiFooterIndex = body.IndexOf("<footer", StringComparison.OrdinalIgnoreCase);
+            if (muiFooterIndex > 0)
+                body = body.Substring(0, muiFooterIndex);
 
             body = BlockBreakRegex.Replace(body, "\n");
             body = TagRegex.Replace(body, string.Empty);
