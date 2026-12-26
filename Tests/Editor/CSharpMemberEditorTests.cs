@@ -385,6 +385,16 @@ public class Trap
             Assert.IsFalse(mask.Contains("}"), "A brace inside a string or comment reached the mask.");
             StringAssert.Contains("int b;", mask);
         }
+
+        [Test]
+        public void DeleteMethod_TakesAllOfAMethodWithAStringInsideAHole()
+        {
+            const string source = "class A\n{\n    void B() { }\n\n    void C()\n    {\n        Log($\"{s.Replace(\"}\", \"\")}\");\n        Log(1);\n    }\n}\n";
+
+            var result = ApplyTo(source, CSharpMemberEditor.OpDelete, "C");
+
+            Assert.AreEqual("class A\n{\n    void B() { }\n\n}\n", result.Source, result.Message);
+        }
     }
 
     public sealed class CSharpSyntaxCheckTests
@@ -478,5 +488,22 @@ public class Trap
             Assert.IsNotNull(problem);
             StringAssert.Contains("Unterminated char literal", problem);
         }
+
+        [TestCase("s = $\"{n.ToString().Replace(\"}\", \"\")}\";")]
+        [TestCase("s = $\"x{(f ? \" (\" : \"\")}\";")]
+        [TestCase("s = $\"{string.Join(\")\", a)}\";")]
+        [TestCase("s = $@\"{d[\"{\"]} \"\"{{ }}\"\"\";")]
+        [TestCase("s = $\"{t:hh\\:mm} {d:dd//MM 'at'} {x,5:N2} {{{y}}} {global::A.B}\";")]
+        [TestCase("s = $\"{(c ? '}' : ')') /* ) */}{new[] { 1 }.Length}{$\"{\"]\"}\"}\";")]
+        public void InterpolationHolesAreReadAsCode(string statement) =>
+            Assert.IsNull(CSharpSyntaxCheck.FindProblem("class A { void M() { " + statement + " } }"));
+
+        [TestCase("s = $\"x}\";")]
+        [TestCase("s = $\"{F(x}\";")]
+        [TestCase("s = $\"{x)}\";")]
+        [TestCase("s = $\"{x\";")]
+        [TestCase("s = $\"{x:N2\";")]
+        public void ABrokenInterpolationHoleIsReported(string statement) =>
+            Assert.IsNotNull(CSharpSyntaxCheck.FindProblem("class A { void M() { " + statement + " } }"));
     }
 }

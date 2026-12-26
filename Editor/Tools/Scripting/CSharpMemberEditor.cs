@@ -235,126 +235,167 @@ namespace KitWright.Editor.Tools.Scripting
         internal static string Mask(string source) => Mask(source, out _);
 
         /// <param name="unterminated">
-        /// The construct still open at end of file, or null. Everything after it was blanked, so a
-        /// caller that only counts braces would otherwise report the wrong problem.
+        /// The first broken literal or comment, as a sentence, or null. What it covers is blanked, so a caller
+        /// that only counts braces would otherwise report the wrong problem.
         /// </param>
         internal static string Mask(string source, out string unterminated)
         {
             unterminated = null;
             if (string.IsNullOrEmpty(source)) return source ?? string.Empty;
 
-            var masked = new char[source.Length];
-            bool inString = false, inVerbatim = false, inChar = false;
-            bool inLineComment = false, inBlockComment = false;
-            var rawQuotes = 0;
-
-            for (var i = 0; i < source.Length; i++)
+            var masked = source.ToCharArray();
+            for (var i = 0; i < source.Length;)
             {
-                char c = source[i];
-                char next = i + 1 < source.Length ? source[i + 1] : '\0';
+                var start = i;
+                if (!TrySkipTrivia(source, ref i, ref unterminated)) { i++; continue; }
 
-                if (c == '\n')
-                {
-                    inLineComment = false;
-                    // A non-verbatim string or a char literal cannot span lines; closing them here
-                    // stops one stray quote or apostrophe from blanking the rest of the file.
-                    if (inString && !inVerbatim) inString = false;
-                    inChar = false;
-                    masked[i] = c;
-                    continue;
-                }
-
-                if (inLineComment) { masked[i] = ' '; continue; }
-
-                if (inBlockComment)
-                {
-                    masked[i] = ' ';
-                    if (c == '*' && next == '/' && i + 1 < source.Length) { inBlockComment = false; masked[++i] = ' '; }
-                    continue;
-                }
-
-                if (rawQuotes > 0)
-                {
-                    masked[i] = ' ';
-                    if (c != '"') continue;
-
-                    var closing = QuoteRun(source, i);
-                    for (var q = 1; q < closing; q++) masked[++i] = ' ';
-                    if (closing >= rawQuotes) rawQuotes = 0;
-                    continue;
-                }
-
-                if (inString)
-                {
-                    masked[i] = ' ';
-                    if (inVerbatim)
-                    {
-                        if (c == '"' && next == '"') { masked[++i] = ' '; continue; }
-                        if (c == '"') { inString = false; inVerbatim = false; }
-                    }
-                    else
-                    {
-                        if (c == '\\' && i + 1 < source.Length) { masked[++i] = ' '; continue; }
-                        if (c == '"') inString = false;
-                    }
-                    continue;
-                }
-
-                if (inChar)
-                {
-                    masked[i] = ' ';
-                    if (c == '\\' && i + 1 < source.Length) { masked[++i] = ' '; continue; }
-                    if (c == '\'') inChar = false;
-                    continue;
-                }
-
-                // A directive is not code: '#region Don't (x' must not open a literal or a bracket.
-                if (c == '#' && OwnLine(source, i)) { inLineComment = true; masked[i] = ' '; continue; }
-
-                if (c == '/' && next == '/') { inLineComment = true; masked[i] = ' '; continue; }
-                if (c == '/' && next == '*') { inBlockComment = true; masked[i] = ' '; continue; }
-
-                // A raw string opens on three or more quotes, after any run of '$' (a raw string takes
-                // no '@' — there, four quotes are a verbatim string holding one), and closes on a quote
-                // run at least as long. Rule borrowed from CoplayDev/unity-mcp
-                // MCPForUnity/Editor/Tools/ManageScript.cs (CSharpLexer raw-string branch).
-                if (c == '"' || c == '$')
-                {
-                    var afterPrefix = i;
-                    while (afterPrefix < source.Length && source[afterPrefix] == '$')
-                        afterPrefix++;
-
-                    var opening = QuoteRun(source, afterPrefix);
-                    if (opening >= 3)
-                    {
-                        rawQuotes = opening;
-                        for (var j = i; j < afterPrefix + opening; j++) masked[j] = ' ';
-                        i = afterPrefix + opening - 1;
-                        continue;
-                    }
-                }
-
-                if (c == '@' && next == '"') { inString = true; inVerbatim = true; masked[i] = ' '; masked[++i] = ' '; continue; }
-                if (c == '$' && next == '"') { inString = true; masked[i] = ' '; masked[++i] = ' '; continue; }
-                if (((c == '$' && next == '@') || (c == '@' && next == '$')) && i + 2 < source.Length && source[i + 2] == '"')
-                {
-                    inString = true; inVerbatim = true;
-                    masked[i] = ' '; masked[++i] = ' '; masked[++i] = ' ';
-                    continue;
-                }
-                if (c == '"') { inString = true; masked[i] = ' '; continue; }
-                if (c == '\'') { inChar = true; masked[i] = ' '; continue; }
-
-                masked[i] = c;
+                for (var j = start; j < i; j++)
+                    if (masked[j] != '\n') masked[j] = ' ';
             }
-
-            if (inBlockComment) unterminated = "block comment";
-            else if (inString && inVerbatim) unterminated = "verbatim string";
-            else if (rawQuotes > 0) unterminated = "raw string";
-            else if (inChar) unterminated = "char literal";
 
             return new string(masked);
         }
+
+        /// <summary>
+        /// Moves <paramref name="i"/> past the comment, directive or literal that starts there; false when none does.
+        /// <paramref name="problem"/> keeps the first thing found broken.
+        /// </summary>
+        internal static bool TrySkipTrivia(string source, ref int i, ref string problem)
+        {
+            var c = source[i];
+            var next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+            // A directive is not code: '#region Don't (x' must not open a literal or a bracket.
+            if ((c == '/' && next == '/') || (c == '#' && OwnLine(source, i)))
+            {
+                var end = source.IndexOf('\n', i);
+                i = end < 0 ? source.Length : end;
+                return true;
+            }
+
+            if (c == '/' && next == '*')
+            {
+                var end = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (end < 0) problem ??= Unterminated("block comment");
+                i = end < 0 ? source.Length : end + 2;
+                return true;
+            }
+
+            if (c == '\'')
+            {
+                i = SkipLiteral(source, i, false, false, ref problem);
+                return true;
+            }
+
+            var quote = i;
+            bool verbatim = false, interpolated = false;
+            while (quote < source.Length && (source[quote] == '@' || source[quote] == '$'))
+            {
+                verbatim |= source[quote] == '@';
+                interpolated |= source[quote] == '$';
+                quote++;
+            }
+
+            var opening = QuoteRun(source, quote);
+            if (opening == 0) return false;
+
+            // A raw string opens on three or more quotes, after any run of '$' (it takes no '@': there, four quotes
+            // are a verbatim string holding one), and closes on a quote run at least as long.
+            if (!verbatim && opening >= 3)
+            {
+                for (var j = quote + opening; j < source.Length; j++)
+                {
+                    var closing = QuoteRun(source, j);
+                    if (closing >= opening) { i = j + closing; return true; }
+                    if (closing > 0) j += closing - 1;
+                }
+
+                problem ??= Unterminated("raw string");
+                i = source.Length;
+                return true;
+            }
+
+            i = SkipLiteral(source, quote, verbatim, interpolated, ref problem);
+            return true;
+        }
+
+        private static string Unterminated(string what) => $"Unterminated {what}: it is still open at end of file.";
+
+        private static int SkipLiteral(string source, int open, bool verbatim, bool interpolated, ref string problem)
+        {
+            var quote = source[open];
+            for (var i = open + 1; i < source.Length;)
+            {
+                var c = source[i];
+                var next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+                // Only a verbatim string spans lines: one stray apostrophe must not blank the rest of the file.
+                if (c == '\n' && !verbatim) return i;
+
+                if (c == '\\' && !verbatim) i += next == '\n' ? 1 : 2;
+                else if (c == quote)
+                {
+                    if (!verbatim || next != quote) return i + 1;
+                    i += 2;
+                }
+                else if (interpolated && (c == '{' || c == '}'))
+                {
+                    if (next == c) i += 2;
+                    else if (c == '{') i = SkipHole(source, i + 1, ref problem);
+                    else
+                    {
+                        problem ??= LineOf(source, i) + "'}' in an interpolated string has to be written '}}'.";
+                        i++;
+                    }
+                }
+                else i++;
+            }
+
+            if (verbatim) problem ??= Unterminated("verbatim string");
+            else if (quote == '\'') problem ??= Unterminated("char literal");
+            return source.Length;
+        }
+
+        // A hole is code, so a string inside it may hold quotes and brackets of its own.
+        private static int SkipHole(string source, int i, ref string problem)
+        {
+            var start = i;
+            int braces = 0, parens = 0;
+            while (i < source.Length)
+            {
+                if (TrySkipTrivia(source, ref i, ref problem)) continue;
+
+                var c = source[i++];
+                if (c == '{') braces++;
+                else if (c == '(' || c == '[') parens++;
+                else if (c == ')' || c == ']') parens--;
+                else if (c == '}' && braces > 0) braces--;
+                else if (c == '}')
+                {
+                    if (parens != 0) break;
+                    return i;
+                }
+                else if (c == ':' && braces == 0 && parens == 0)
+                {
+                    if (i < source.Length && source[i] == ':') { i++; continue; }
+
+                    // The format clause is text: '{d:dd//MM}' holds no comment.
+                    while (i < source.Length && source[i] != '}' && source[i] != '\n')
+                    {
+                        if (source[i] == '"' && QuoteRun(source, i) < 2) break;
+                        i += source[i] == '"' || source[i] == '\\' ? 2 : 1;
+                    }
+
+                    if (i < source.Length && source[i] == '}') return i + 1;
+                    break;
+                }
+            }
+
+            problem ??= LineOf(source, start) + "a '{' hole in an interpolated string does not close properly.";
+            return Math.Min(i, source.Length);
+        }
+
+        private static string LineOf(string source, int index) => $"Line {source.Take(index).Count(c => c == '\n') + 1}: ";
 
         private static int QuoteRun(string source, int index)
         {
@@ -523,7 +564,7 @@ namespace KitWright.Editor.Tools.Scripting
 
             // A block comment opened on the previous member's line belongs to that member.
             Mask(source.Substring(boundary + 1, start - boundary - 1), out var open);
-            if (open == "block comment") return first;
+            if (open != null && open.StartsWith("Unterminated block comment", StringComparison.Ordinal)) return first;
 
             return LineStart(source, SkipWhitespace(source, start));
         }
@@ -685,7 +726,7 @@ namespace KitWright.Editor.Tools.Scripting
 
             var mask = CSharpMemberEditor.Mask(source, out var unterminated);
             if (unterminated != null)
-                return $"Unterminated {unterminated}: it is still open at end of file.";
+                return unterminated;
 
             var openers = new Stack<KeyValuePair<char, int>>();
             var line = 1;
