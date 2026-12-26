@@ -250,6 +250,24 @@ namespace KitWright.Editor.Tests
                     AnimationFunctions.AddAnimatorTransition(ControllerPath, "A", missing, has_exit_time: true), missing);
         }
 
+        [Test]
+        public void AnimationAnswers_UseADotUnderACommaCulture()
+        {
+            AnimationFunctions.AddAnimatorState(ControllerPath, "Hit");
+            string Text(object answer) => answer as string ?? JObject.FromObject(answer).ToString();
+            using (new CommaCulture())
+            {
+                StringAssert.Contains("duration=0.25", AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", has_exit_time: true));
+                StringAssert.Contains("-0.5", Text(
+                    AnimationFunctions.AddAnimatorTransition(ControllerPath, "any", "Hit", duration: -0.5f)));
+                StringAssert.Contains("\"1.5\"", Text(
+                    AnimationInspectFunctions.AddAnimatorLayer(ControllerPath, "Upper", weight: 1.5f)));
+                StringAssert.Contains("length is now 1.5s", Text(UnityCliAssetFunctions.SetAnimationCurve(
+                    ClipPath, "Transform", "m_LocalPosition.x", "[{\"time\":0,\"value\":0},{\"time\":1.5,\"value\":1}]")));
+                StringAssert.Contains("\"-0.5\"", Text(LightingFunctions.SetLightingSettings(fog_density: -0.5f)));
+            }
+        }
+
         // A new clip has length 0; a curve is what makes it an animation.
         [Test]
         public void SetAnimationCurve_GivesTheClipRealLengthAndABinding()

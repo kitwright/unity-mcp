@@ -31,7 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_PARAM", new { param = "name", provided = name });
 
             if (float.IsNaN(weight) || float.IsInfinity(weight) || weight < 0f || weight > 1f)
-                return Response.Error("INVALID_PARAM", new { param = "weight", provided = weight.ToString() },
+                return Response.Error("INVALID_PARAM", new { param = "weight", provided = weight.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                     "weight must be a finite number from 0 to 1.");
 
             if (!ValueConverter.TryParseEnum<AnimatorLayerBlendingMode>(blending_mode, out var mode))

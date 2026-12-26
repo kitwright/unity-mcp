@@ -73,8 +73,8 @@ namespace KitWright.Editor.Tools.Builtins
                 var percent = pixelsA.Length == 0 ? 0f : (float)differing * 100f / pixelsA.Length;
                 return ServerJson.Serialize(Response.Success(
                     differing == 0
-                        ? $"Identical within tolerance {tolerance} (largest channel move was {maxDelta}/255)."
-                        : $"{percent:0.###}% of pixels differ ({differing} of {pixelsA.Length}), largest channel move {maxDelta}/255.",
+                        ? FormattableString.Invariant($"Identical within tolerance {tolerance} (largest channel move was {maxDelta}/255).")
+                        : FormattableString.Invariant($"{percent:0.###}% of pixels differ ({differing} of {pixelsA.Length}), largest channel move {maxDelta}/255."),
                     new
                     {
                         width = a.width,

@@ -80,6 +80,13 @@ namespace KitWright.Editor.Tests
             Ok("adjust_terrain_height", "target", Subject, "delta", "-100");
             Assert.AreEqual(0f, Data().GetHeights(0, 0, 1, 1)[0, 0], 0.001f);
 
+            using (new CommaCulture())
+            {
+                StringAssert.Contains("to 5.5 units", (string)Ok("flatten_terrain", "target", Subject, "height", "5.5")["message"]);
+                StringAssert.Contains("requested 100.5", (string)Ok("flatten_terrain", "target", Subject, "height", "100.5")["message"]);
+                StringAssert.Contains("by -0.5 units", (string)Ok("adjust_terrain_height", "target", Subject, "delta", "-0.5")["message"]);
+            }
+
             var plain = new GameObject("KwTerrainlessObject");
             try
             {

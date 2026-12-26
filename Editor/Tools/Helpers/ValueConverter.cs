@@ -13,9 +13,9 @@ namespace KitWright.Editor.Tools.Helpers
     {
         public static string FormatBytes(long bytes)
         {
-            if (bytes >= 1L << 30) return $"{bytes / (double)(1L << 30):F2} GB";
-            if (bytes >= 1L << 20) return $"{bytes / (double)(1L << 20):F2} MB";
-            if (bytes >= 1L << 10) return $"{bytes / (double)(1L << 10):F2} KB";
+            if (bytes >= 1L << 30) return FormattableString.Invariant($"{bytes / (double)(1L << 30):F2} GB");
+            if (bytes >= 1L << 20) return FormattableString.Invariant($"{bytes / (double)(1L << 20):F2} MB");
+            if (bytes >= 1L << 10) return FormattableString.Invariant($"{bytes / (double)(1L << 10):F2} KB");
             return $"{bytes} B";
         }
 

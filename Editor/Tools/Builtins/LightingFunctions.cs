@@ -68,7 +68,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (float.IsNaN(fog_density) || float.IsInfinity(fog_density) || (fog_density < 0f && fog_density != -1f))
                 return Response.Error("INVALID_PARAM",
-                    new { param = "fog_density", provided = fog_density.ToString(), expected = "a finite number >= 0, or -1 to leave unchanged" });
+                    new { param = "fog_density", provided = fog_density.ToString(System.Globalization.CultureInfo.InvariantCulture), expected = "a finite number >= 0, or -1 to leave unchanged" });
 
             if (!parsedAmbientMode.HasValue && !parsedAmbientLight.HasValue && !fog.HasValue &&
                 !parsedFogColor.HasValue && fog_density < 0f)
@@ -101,7 +101,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (fog_density >= 0f)
             {
                 RenderSettings.fogDensity = fog_density;
-                applied.Add($"fogDensity={fog_density}");
+                applied.Add(FormattableString.Invariant($"fogDensity={fog_density}"));
             }
 
             var notes = EffectNotes(parsedAmbientLight.HasValue, RenderSettings.ambientMode, fog_density >= 0f, RenderSettings.fogMode,

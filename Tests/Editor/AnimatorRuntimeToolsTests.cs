@@ -155,6 +155,8 @@ namespace KitWright.Editor.Tests
 
             Ok("set_animator_parameter", "target", Subject, "parameter", "Speed", "value", "1.25");
             Assert.AreEqual(1.25f, animator.GetFloat("Speed"), 0.001f);
+            using (new CommaCulture())
+                StringAssert.Contains("= 1.25.", (string)Ok("set_animator_parameter", "target", Subject, "parameter", "Speed", "value", "1.25")["message"]);
 
             Ok("set_animator_parameter", "target", Subject, "parameter", "Grounded", "value", "true");
             Assert.IsTrue(animator.GetBool("Grounded"));

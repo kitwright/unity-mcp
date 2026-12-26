@@ -130,8 +130,8 @@ namespace KitWright.Editor.Tools.Builtins
             SaveTerrainData(d);
 
             var message = clamped
-                ? $"Flattened '{terrain.name}' to {applied} units (requested {height}, clamped to the terrain's height range)."
-                : $"Flattened '{terrain.name}' to {applied} units.";
+                ? System.FormattableString.Invariant($"Flattened '{terrain.name}' to {applied} units (requested {height}, clamped to the terrain's height range).")
+                : System.FormattableString.Invariant($"Flattened '{terrain.name}' to {applied} units.");
             return Response.Success(message, new { target = terrain.name, height = applied, requestedHeight = height, normalized, clamped });
         }
 
@@ -155,7 +155,7 @@ namespace KitWright.Editor.Tools.Builtins
             d.SetHeights(0, 0, heights);
             SaveTerrainData(d);
 
-            return Response.Success($"Adjusted '{terrain.name}' by {delta} units.", new { target = terrain.name, delta });
+            return Response.Success(System.FormattableString.Invariant($"Adjusted '{terrain.name}' by {delta} units."), new { target = terrain.name, delta });
         }
 
         [Description("Add a TerrainLayer (texture) to a terrain. Provide the asset path of a TerrainLayer asset, or a Texture2D to wrap in a new layer.")]

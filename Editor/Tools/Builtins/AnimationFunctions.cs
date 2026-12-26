@@ -153,7 +153,7 @@ namespace KitWright.Editor.Tools.Builtins
                     if (!ValueConverter.TryFiniteFloat(value, out var f))
                         return Response.Error("INVALID_FLOAT", new { value });
                     animator.SetFloat(match.nameHash, f);
-                    return Response.Success($"Set float '{parameter}' = {f}.");
+                    return Response.Success(FormattableString.Invariant($"Set float '{parameter}' = {f}."));
                 case AnimatorControllerParameterType.Int:
                     if (!int.TryParse(value, out var i))
                         return Response.Error("INVALID_INT", new { value });
@@ -398,7 +398,7 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Blend duration in seconds. Default 0.25.", Required = false)] float duration = 0.25f)
         {
             if (float.IsNaN(duration) || float.IsInfinity(duration) || duration < 0f)
-                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "duration", provided = duration.ToString() },
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "duration", provided = duration.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                     "duration must be a finite number of seconds, 0 or more.");
 
             var stateMachine = ResolveStateMachine(controller_path, layer, out var controller, out var error);
@@ -465,7 +465,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             SaveController(controller);
             return $"Added transition {from_state} -> {to_state} on layer {layer} of '{controller_path}' " +
-                   $"({conditionCount} condition(s), exitTime={has_exit_time}, duration={duration}).";
+                   FormattableString.Invariant($"({conditionCount} condition(s), exitTime={has_exit_time}, duration={duration}).");
         }
 
         // -------- Helpers --------

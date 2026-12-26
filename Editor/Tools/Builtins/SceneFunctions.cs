@@ -525,7 +525,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             float previousScale = UnityEngine.Time.timeScale;
             UnityEngine.Time.timeScale = scale;
-            return $"Time.timeScale changed from {previousScale:F2} to {scale:F2}";
+            return FormattableString.Invariant($"Time.timeScale changed from {previousScale:F2} to {scale:F2}");
         }
 
         // Children only: a root that ran out of budget would vanish from the overview.

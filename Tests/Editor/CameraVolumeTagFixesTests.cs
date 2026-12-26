@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
@@ -17,6 +18,14 @@ using UnityEngine.Rendering.Universal;
 
 namespace KitWright.Editor.Tests
 {
+    // Changing tools run under the user's culture, so their answers are checked under a comma-decimal one.
+    internal sealed class CommaCulture : System.IDisposable
+    {
+        private readonly CultureInfo _before = CultureInfo.CurrentCulture;
+        public CommaCulture() => CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        public void Dispose() => CultureInfo.CurrentCulture = _before;
+    }
+
     public sealed class CameraVolumeTagFixesTests
     {
         private readonly List<GameObject> _made = new List<GameObject>();
@@ -182,6 +191,23 @@ namespace KitWright.Editor.Tests
 
             camera.orthographic = true;
             Ok("set_camera_settings", "game_object_name", name, "near", "-5");
+        }
+
+        [Test]
+        public void CameraAnswers_UseADotUnderACommaCulture()
+        {
+            var name = MakeCamera().gameObject.name;
+            using (new CommaCulture())
+            {
+                var settings = (string)Ok("set_camera_settings", "game_object_name", name, "near", "0.5", "far", "50.5", "depth", "1.5")["message"];
+                StringAssert.Contains("near=0.5 far=50.5", settings);
+                StringAssert.Contains("depth=1.5", settings);
+                StringAssert.Contains("fov=45.5",
+                    (string)Ok("set_camera_projection", "projection", "perspective", "size", "45.5", "game_object_name", name)["message"]);
+                StringAssert.Contains("orthographicSize=4.5",
+                    (string)Ok("set_camera_projection", "projection", "orthographic", "size", "4.5", "game_object_name", name)["message"]);
+                Assert.AreEqual("1.50 MB", ValueConverter.FormatBytes(3L << 19));
+            }
         }
 
         [Test]

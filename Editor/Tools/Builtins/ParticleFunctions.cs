@@ -93,7 +93,7 @@ namespace KitWright.Editor.Tools.Builtins
                 : $"{systems.Count} ParticleSystems under '{go.name}'";
             var particleCount = systems.Sum(s => s.particleCount);
             var message = normalized == "simulate"
-                ? $"Simulated {subject} to {time}s (particleCount={particleCount})."
+                ? System.FormattableString.Invariant($"Simulated {subject} to {time}s (particleCount={particleCount}).")
                 : $"{subject} action '{normalized}' applied.";
             if (inactiveSkipped.Count > 0)
                 message += $" Skipped {inactiveSkipped.Count} inactive system(s).";

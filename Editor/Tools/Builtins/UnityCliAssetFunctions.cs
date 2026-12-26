@@ -235,7 +235,7 @@ namespace KitWright.Editor.Tools.Builtins
             AnimationUtility.SetEditorCurve(animation, binding, curve);
             EditorUtility.SetDirty(animation);
             AssetDatabase.SaveAssetIfDirty(animation);
-            return Response.Success($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s." +
+            return Response.Success(FormattableString.Invariant($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s.") +
                                     (warning == null ? "" : " Warning: " + warning),
                 new { clip = clipPath, property, keys = curve.length, length = animation.length, warning });
         }
