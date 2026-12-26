@@ -248,6 +248,7 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("INVALID_PATH", FileFunctions.WriteFile(name + ".txt", "x"));
             StringAssert.Contains("INVALID_PATH", AssemblyDefinitionFunctions.CreateAssemblyDef(name + ".asmdef").ToString());
+            StringAssert.Contains("250", ShaderFunctions.CreateShader(new string('a', 260), _folder).ToString());
         }
 
         [Test]

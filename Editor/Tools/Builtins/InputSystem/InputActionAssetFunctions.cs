@@ -221,7 +221,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            return true;
+            error = AssetFunctions.LongNameError(path);
+            return error == null;
         }
 
         private static object WithAsset(string path, Func<InputActionAsset, object> action, bool readOnly = false)

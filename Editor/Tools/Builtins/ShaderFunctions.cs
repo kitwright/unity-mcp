@@ -26,6 +26,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_NAME", new { name, hint = "letters, digits, underscore; cannot start with a digit" });
 
             var (fullPath, relativePath) = ResolvePaths(name, path);
+            var tooLong = AssetFunctions.LongNameError(relativePath);
+            if (tooLong != null)
+                return tooLong;
 
             if (File.Exists(fullPath))
                 return Response.Error("SHADER_EXISTS", new { path = relativePath, hint = "use write_file (with expected_sha256 from read_file) to modify" });
