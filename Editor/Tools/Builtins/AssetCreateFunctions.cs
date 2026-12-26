@@ -24,7 +24,7 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Create an asset of any UnityEngine.Object type that can be built without arguments: a ScriptableObject, a " +
                      "Material (shader optional), an AnimationClip, a PhysicsMaterial... Components and GameObjects are not assets and " +
                      "are refused. Refuses to replace an existing asset unless overwrite=true. Missing folders are created. " +
-                     "Fill a ScriptableObject's fields afterwards with set_scriptable_object_properties.")]
+                     "Set its fields afterwards with set_scriptable_object_properties.")]
         public static object CreateAsset(
             [ToolParam("Asset path under Assets/, with the extension that suits the type (e.g. Assets/Data/Config.asset, Assets/Art/Wall.mat)")] string path,
             [ToolParam("Type name, short or fully qualified (e.g. 'Material', 'MyGame.GameConfig')")] string type,

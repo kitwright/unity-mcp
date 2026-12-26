@@ -17,7 +17,7 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Asset")]
     internal static class ScriptableObjectFunctions
     {
-        [Description("Get a ScriptableObject asset's serialized properties, private [SerializeField] ones included.")]
+        [Description("Get a ScriptableObject or other native asset's serialized properties, private ones included.")]
         [ReadOnlyTool]
         public static object GetScriptableObject(
             [ToolParam("e.g. 'Assets/Configs/GameConfig.asset'")] string asset_path,
@@ -39,7 +39,7 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        [Description("Set properties on a ScriptableObject asset and save it (Undo-able). Returns per-field success.")]
+        [Description("Set properties on a ScriptableObject or native asset (.anim, .physicMaterial) and save it (Undo-able).")]
         public static object SetScriptableObjectProperties(
             [ToolParam("e.g. 'Assets/Configs/GameConfig.asset'")] string asset_path,
             [ToolParam("JSON object, e.g. {\"maxHealth\": 100, \"icon\": {\"assetPath\": \"Assets/...\"}}. A struct takes an object " +
@@ -82,7 +82,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private struct ResolvedScriptableObject
         {
-            public ScriptableObject Asset;
+            public UnityEngine.Object Asset;
             public object Error;
         }
 
@@ -99,14 +99,15 @@ namespace KitWright.Editor.Tools.Builtins
             if (obj == null)
                 return new ResolvedScriptableObject { Error = Response.Error("ASSET_NOT_FOUND", new { asset_path = assetPath }) };
 
-            if (!(obj is ScriptableObject so))
+            // An imported asset is rebuilt from its file, so a write here would not last.
+            if (!(obj is ScriptableObject) && !AssetDatabase.IsNativeAsset(obj))
                 return new ResolvedScriptableObject
                 {
                     Error = Response.Error("NOT_A_SCRIPTABLE_OBJECT",
                         new { asset_path = assetPath, actualType = obj.GetType().FullName })
                 };
 
-            return new ResolvedScriptableObject { Asset = so };
+            return new ResolvedScriptableObject { Asset = obj };
         }
     }
 }

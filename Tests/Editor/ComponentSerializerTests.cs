@@ -484,6 +484,40 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // create_asset makes these too, and no other tool reaches their fields.
+        [Test]
+        public void ScriptableObjectTools_ReadAndWriteAnyNativeAssetButNotAnImportedOne()
+        {
+            const string folder = "Assets/__kwNativeAsset";
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", "__kwNativeAsset");
+                var path = folder + "/Clip.anim";
+                AssetDatabase.CreateAsset(new AnimationClip(), path);
+
+                var write = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(
+                    path, @"{""m_SampleRate"": 30, ""m_AnimationClipSettings"": {""m_LoopTime"": true}}"));
+                Assert.IsTrue(write.Value<bool>("success"), write.ToString());
+                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+                Assert.AreEqual(30f, clip.frameRate);
+                Assert.IsTrue(AnimationUtility.GetAnimationClipSettings(clip).loopTime);
+
+                var read = JObject.FromObject(ScriptableObjectFunctions.GetScriptableObject(path, "SampleRate"));
+                Assert.IsTrue(read.Value<bool>("success"), read.ToString());
+                Assert.AreEqual(typeof(AnimationClip).FullName, read["data"].Value<string>("type"));
+
+                var text = folder + "/Note.txt";
+                System.IO.File.WriteAllText(text, "a");
+                AssetDatabase.ImportAsset(text);
+                var refused = JObject.FromObject(ScriptableObjectFunctions.SetScriptableObjectProperties(text, @"{""m_Name"": ""b""}"));
+                Assert.AreEqual("NOT_A_SCRIPTABLE_OBJECT", refused.Value<string>("code"), refused.ToString());
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         [Test]
         public void SetScriptableObjectProperties_NothingApplied_NeitherDirtiesNorSaves()
         {
