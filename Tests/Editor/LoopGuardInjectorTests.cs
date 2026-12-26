@@ -155,6 +155,9 @@ namespace KitWright.Editor.Tests
         [TestCase("Walk<T>(T x) { }", "Walk<T>(T x) {" + Body + " }")]
         [TestCase("f = x => { f(x); };", "f = x => {" + Body + " f(x); };")]
         [TestCase("int P { get { return P; } }", "int P { get {" + Body + " return P; } }")]
+        [TestCase("int P { [X] get => P; }", "int P { [X] get { " + Body + " return  P; } }")]
+        [TestCase("int P { [A(new[] { 1 })][B] get { return P; } }", "int P { [A(new[] { 1 })][B] get {" + Body + " return P; } }")]
+        [TestCase("int P { [X] readonly get => P; }", "int P { [X] readonly get { " + Body + " return  P; } }")]
         [TestCase("static int R(int x) => R(x);", "static int R(int x) { " + Body + " return  R(x); }")]
         [TestCase("void R() => R();", "void R() { " + Body + "  R(); }")]
         [TestCase("public N(int v) => V = v;", "public N(int v) { " + Body + "  V = v; }")]
@@ -174,6 +177,7 @@ namespace KitWright.Editor.Tests
 
         [TestCase("if (a) { } foreach (var x in y) { } switch (z) { } lock (o) { }")]
         [TestCase("var a = new Foo(1) { B = 2 }; var l = new List<int>() { 1 }; var n = new A.B() { };")]
+        [TestCase("var w = new Outer<int>.Inner() { X = 1 }; var v = new A.B<C<D>>.E<F>() { };")]
         [TestCase("var s = x switch { int n => n, Circle c when c.Ok() => 1, _ => 0 };")]
         [TestCase("list.Select(x => x.name); Func<int> one = () => 1;")]
         [TestCase("class C<T> : B where T : class { } record P(int X) { } class D(int y) : B<int> { }")]

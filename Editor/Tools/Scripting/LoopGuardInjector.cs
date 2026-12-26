@@ -103,31 +103,29 @@ namespace KitWright.Editor.Tools.Scripting
             bool IsType(string t) => IsName(t) || t == ">" || t == "]" || t == "?" || t == "*" || t == ")";
             bool StartsMember(int i) => At(i) is var t && (t == "{" || t == "}" || t == ";" || t == "private" ||
                                                            t == "protected" || t == "internal");
-            bool IsAccessor(int i) => (At(i) == "get" || At(i) == "set" || At(i) == "init") && StartsMember(i - 1);
+            bool IsAccessor(int i)
+            {
+                if (!(At(i) is "get" or "set" or "init")) return false;
+                var before = At(i - 1) == "readonly" ? i - 2 : i - 1;
+                while (At(before) == "]") before = Open(before) - 1;
+                return StartsMember(before);
+            }
 
-            // The '(' that the ')' at i closes, or -1.
+            // The '(', '[' or '<' that the token at i closes, or -1.
             int Open(int i)
             {
+                var closer = At(i);
+                var opener = closer == ")" ? "(" : closer == "]" ? "[" : "<";
                 for (var depth = 0; i >= 0; i--)
                 {
-                    if (At(i) == ")") depth++;
-                    else if (At(i) == "(" && --depth == 0) return i;
+                    if (At(i) == closer) depth++;
+                    else if (At(i) == opener && --depth == 0) return i;
                 }
                 return -1;
             }
 
             // The name in front of a parameter list, over its type arguments.
-            int NameBefore(int open)
-            {
-                var i = open - 1;
-                if (At(i) != ">") return i;
-                for (var depth = 0; i >= 0; i--)
-                {
-                    if (At(i) == ">") depth++;
-                    else if (At(i) == "<" && --depth == 0) return i - 1;
-                }
-                return -1;
-            }
+            int NameBefore(int open) => At(open - 1) == ">" ? Open(open - 1) - 1 : open - 1;
 
             // The token that ends the expression starting at i.
             int EndOf(int i)
@@ -164,7 +162,7 @@ namespace KitWright.Editor.Tools.Scripting
                     {
                         var name = NameBefore(Open(last));
                         var qualified = name;
-                        while (At(qualified - 1) == ".") qualified -= 2;
+                        while (At(qualified - 1) == ".") qualified = At(qualified - 2) == ">" ? Open(qualified - 2) - 1 : qualified - 2;
                         if (IsName(At(name)) && !(At(qualified - 1) is "new" or "record" or "class" or "struct")) Enter(k);
                     }
                     continue;
