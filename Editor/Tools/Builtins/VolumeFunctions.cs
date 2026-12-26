@@ -82,7 +82,7 @@ namespace KitWright.Editor.Tools.Builtins
                 profilePath = path,
                 global,
                 priority,
-                warning = warning ?? PostProcessingWarning(Camera.allCameras)
+                warning = warning ?? PostProcessingWarning(Camera.allCameras, go.layer)
             });
 #else
             return UrpRequired();
@@ -144,7 +144,7 @@ namespace KitWright.Editor.Tools.Builtins
             EditorUtility.SetDirty(profile);
 
             return Response.Success($"Added '{type.Name}' to '{target}'.",
-                new { override_type = type.Name, allParametersOverridden = override_all_parameters, warning = PostProcessingWarning(Camera.allCameras) });
+                new { override_type = type.Name, allParametersOverridden = override_all_parameters, warning = PostProcessingWarning(Camera.allCameras, ObjectsHelper.FindTarget(target).layer) });
 #else
             return UrpRequired();
 #endif
@@ -252,13 +252,16 @@ namespace KitWright.Editor.Tools.Builtins
         private static IEnumerable<VolumeComponent> Present(VolumeProfile profile) =>
             profile.components.Where(c => c != null);
 
-        // A name shared by a URP type and an HDRP or project type resolves to the URP one, since this
-        // tool is for URP; any other tie is refused rather than settled by assembly load order.
         // TryGetComponent: URP's GetUniversalAdditionalCameraData would add the missing component to the scene.
-        internal static string PostProcessingWarning(Camera[] cameras)
+        internal static string PostProcessingWarning(Camera[] cameras, int volumeLayer)
         {
-            if (cameras.Length == 0 || cameras.Any(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing))
+            var rendering = cameras.Where(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing).ToArray();
+            if (cameras.Length == 0 || rendering.Any(c => (c.GetComponent<UniversalAdditionalCameraData>().volumeLayerMask & 1 << volumeLayer) != 0))
                 return null;
+            if (rendering.Length > 0)
+                return $"No camera that renders post-processing takes volumes of layer {volumeLayer} '{LayerMask.LayerToName(volumeLayer)}', so this does not show: " +
+                       $"add that layer to m_VolumeLayerMask on the UniversalAdditionalCameraData of '{rendering[0].name}' (set_component_properties), " +
+                       "or move the volume to a layer in it.";
             var first = cameras[0].TryGetComponent<UniversalAdditionalCameraData>(out _)
                 ? ""
                 : "add_component UniversalAdditionalCameraData to it, then ";
@@ -266,6 +269,8 @@ namespace KitWright.Editor.Tools.Builtins
                    "set m_RenderPostProcessing to true on its UniversalAdditionalCameraData (set_component_properties).";
         }
 
+        // A name shared by a URP type and an HDRP or project type resolves to the URP one, since this
+        // tool is for URP; any other tie is refused rather than settled by assembly load order.
         internal static Type ResolveOverrideType(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;

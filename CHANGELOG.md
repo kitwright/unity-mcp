@@ -165,7 +165,7 @@ Objects, prefabs and assets
 - `find_references` and `find_broken_references` no longer call a partial scan clean, and check sub-assets and assets with a missing script.
 - The sprite atlas tools write Atlas V2 files (`.spriteatlasv2`), and warn while the project's Sprite Packer is off: Unity then packs no atlas at all.
 - `create_lod_group` keeps meshes already split across levels. `add_animator_transition` with an exit time waits for the whole clip. `get_mesh_info` finds the meshes on the children of a model.
-- `create_shader` and `get_shader_info` report the shader's compile errors, also before anything has drawn it. The volume tools warn when no camera renders post-processing.
+- `create_shader` and `get_shader_info` report the shader's compile errors, also before anything has drawn it. The volume tools warn when no camera renders post-processing, or when the Volume Mask of the ones that do leaves out the volume's layer.
 - A property write in which every field fails no longer marks the object as changed or saves the ScriptableObject.
 - Reading a component resource calls no property getter, so reading a TextMeshPro component no longer replaces its material with an instance.
 - In Prefab Mode the UI tools no longer put an element on a Canvas of the scene behind the prefab, and `find_game_objects` hides inactive objects unless `include_inactive` is true.
