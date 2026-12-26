@@ -101,6 +101,7 @@ namespace KitWright.Editor.Tests
                 StringAssert.DoesNotContain("No element had keyboard focus",
                     EditorWindowInteractionFunctions.SimulateEditorWindowKey(ProbeTitle, text: "a"), "the click focused the button");
                 Assert.AreEqual(1, window.Clicks, clicked);
+                StringAssert.Contains($"click x1 on '{EditorWindowInteractionFunctions.NameOf(picked)}'", clicked);
 
                 // The same button read off a capture half as wide as the window.
                 var halfWidth = Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint / 2f);

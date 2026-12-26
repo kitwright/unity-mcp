@@ -67,7 +67,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("IMGUI_CLICK_UNSUPPORTED", new
                     {
                         window = target.titleContent.text,
-                        element = string.IsNullOrEmpty(imgui.name) ? nameof(IMGUIContainer) : imgui.name,
+                        element = NameOf(imgui),
                         hint = "That point lands on legacy IMGUI, which reads the real OS cursor rather than the " +
                                "position of a synthesized event, so the control would not react. Drive this window " +
                                "through its UI Toolkit controls, or through a menu item."
@@ -79,7 +79,7 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("ELEMENT_DISABLED", new
                     {
                         window = target.titleContent.text,
-                        element = string.IsNullOrEmpty(picked.name) ? picked.GetType().Name : picked.name,
+                        element = NameOf(picked),
                         hint = "That point is on a disabled element, so no click was sent."
                     });
                 }
@@ -95,6 +95,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // so a click followed by simulate_editor_window_key would type into nothing.
                 FocusPicked(picked);
 
+                var clicked = NameOf(picked);
                 for (var i = 0; i < click_count; i++)
                 {
                     using (var down = PointerDownEvent.GetPooled(MakeMouseEvent(EventType.MouseDown, world, mouseButton, i + 1)))
@@ -104,7 +105,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 target.Repaint();
 
-                return FormattableString.Invariant($"{ButtonNames[mouseButton]} click x{click_count} at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'");
+                return FormattableString.Invariant($"{ButtonNames[mouseButton]} click x{click_count} on '{clicked}' at pixel ({x}, {y}) -> panel point ({world.x:F1}, {world.y:F1}) in '{target.titleContent.text}'");
             }
             catch (Exception ex)
             {
@@ -238,6 +239,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
             return null;
         }
+
+        internal static string NameOf(VisualElement element) => string.IsNullOrEmpty(element.name) ? element.GetType().Name : element.name;
 
         // A disabled child of a button does not stop the press from reaching the button.
         private static bool HasEnabledClickableAbove(VisualElement element)
