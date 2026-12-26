@@ -964,6 +964,9 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(1800000, Target("Rider (Junie)").DefaultFields["timeout"]);
             Assert.AreEqual(1800000, Target("Kimi Code").DefaultFields["toolTimeoutMs"]);
             Assert.AreEqual(1800000, Target("Kiro").DefaultFields["requestTimeout"]);
+            Assert.AreEqual(1800, Target("Antigravity").DefaultFields["timeoutSeconds"]);
+            Assert.AreEqual(1800000, Target("Qwen Code").DefaultFields["timeout"]);
+            Assert.AreEqual(1800, Target("Roo Code").DefaultFields["timeout"]);
 
             const string url = "http://127.0.0.1:8975/";
             var fresh = ClientConfigPanel.MergeTomlConfig(string.Empty, url, "config.toml");

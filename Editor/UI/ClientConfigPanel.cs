@@ -682,7 +682,9 @@ namespace KitWright.Editor.MCP.Server
                     GlobalConfigPath = Path.Combine(homePath, ".qwen", "settings.json"),
                     IncludeTypeField = true,
                     // "url" is legacy SSE to Qwen Code.
-                    HttpUrlProperty = "httpUrl"
+                    HttpUrlProperty = "httpUrl",
+                    // Qwen Code drops a call after 10 minutes by default.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
@@ -696,7 +698,8 @@ namespace KitWright.Editor.MCP.Server
                     GlobalConfigPath = Path.Combine(homePath, ".gemini", "config", "mcp_config.json"),
                     IncludeTypeField = true,
                     HttpUrlProperty = "serverUrl",
-                    DefaultFields = new Dictionary<string, object> { ["disabled"] = false },
+                    // timeoutSeconds: Antigravity drops a call after 180 seconds by default.
+                    DefaultFields = new Dictionary<string, object> { ["disabled"] = false, ["timeoutSeconds"] = 1800 },
                     // Probed: with the project file naming the live port and the global file a dead
                     // one, Antigravity dials the global URL -- the global entry wins the name.
                     GlobalShadowsProject = true
@@ -743,7 +746,9 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Roo Code",
                     ProjectConfigPath = Path.Combine(project, ".roo", "mcp.json"),
                     IncludeTypeField = true,
-                    HttpTypeValue = "streamable-http"
+                    HttpTypeValue = "streamable-http",
+                    // Seconds; Roo Code drops a call after 60 by default.
+                    DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
             };
 
