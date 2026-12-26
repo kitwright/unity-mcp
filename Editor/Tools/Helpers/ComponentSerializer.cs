@@ -453,8 +453,8 @@ namespace KitWright.Editor.Tools.Helpers
                         if (value.Type == JTokenType.Integer)
                         {
                             // A number is the enum's underlying value (a [Flags] mask included), not a
-                            // position in the display list, so it must go through intValue.
-                            p.intValue = value.ToObject<int>();
+                            // position in the display list.
+                            WriteInteger(p, value);
                             return true;
                         }
                         if (value.Type == JTokenType.String)
@@ -466,7 +466,11 @@ namespace KitWright.Editor.Tools.Helpers
                                     string.Equals(p.enumNames[i], name, StringComparison.OrdinalIgnoreCase))
                                 {
                                     p.enumValueIndex = i;
-                                    return true;
+                                    // Unity stores 0 for a uint enum's high-bit member and says nothing.
+                                    if (p.numericType != SerializedPropertyNumericType.UInt32 || p.enumValueIndex == i || p.uintValue != 0)
+                                        return true;
+                                    error = $"Unity cannot set '{name}' by name on this enum: pass its number.";
+                                    return false;
                                 }
                             }
                             error = $"Enum value '{name}' not found in {string.Join(", ", p.enumDisplayNames)}";

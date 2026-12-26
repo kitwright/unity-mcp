@@ -1142,6 +1142,64 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class EnumWidthFixture : ScriptableObject
+        {
+            public SmallEnum Small;
+            public MaskEnum Mask;
+        }
+
+        // Unity's intValue and enumValueIndex both store 0 for a uint enum's high-bit value.
+        [Test]
+        public void WriteProperties_AnEnumKeepsAHighBitValueOrIsRefused()
+        {
+            var asset = ScriptableObject.CreateInstance<EnumWidthFixture>();
+            try
+            {
+                ComponentSerializer.FieldResult Write(string field, JToken value) =>
+                    ComponentSerializer.WriteProperties(asset, new JObject { [field] = value })[0];
+
+                foreach (var (value, expected) in new (JToken, MaskEnum)[]
+                {
+                    (2147483648L, MaskEnum.Top), (-1, MaskEnum.All), (4294967295L, MaskEnum.All),
+                    (int.MinValue, MaskEnum.Top), ("None", MaskEnum.None)
+                })
+                {
+                    var result = Write("Mask", value);
+                    Assert.IsTrue(result.Success, $"{value}: {result.Error}");
+                    Assert.AreEqual(expected, asset.Mask, value.ToString());
+
+                    var read = ComponentSerializer.ReadProperties(asset, out _).Single(p => p.Name == "Mask").Value;
+                    asset.Mask = (MaskEnum)7;
+                    Assert.IsTrue(Write("Mask", JToken.FromObject(read)).Success);
+                    Assert.AreEqual(expected, asset.Mask, "what was read, written back");
+                }
+
+                asset.Mask = MaskEnum.Top;
+                foreach (var name in new[] { "Top", "All" })
+                {
+                    // Refused while Unity cannot select it by name; should it learn to, the value has to be right.
+                    var result = Write("Mask", name);
+                    if (result.Success)
+                        Assert.AreEqual(Enum.Parse(typeof(MaskEnum), name), asset.Mask);
+                    else
+                    {
+                        StringAssert.Contains("number", result.Error);
+                        Assert.AreEqual(MaskEnum.Top, asset.Mask);
+                    }
+                }
+
+                Assert.IsFalse(Write("Mask", 4294967296L).Success);
+                Assert.IsTrue(Write("Small", 255).Success);
+                Assert.IsFalse(Write("Small", 300).Success);
+                Assert.IsFalse(Write("Small", -1).Success);
+                Assert.AreEqual(SmallEnum.High, asset.Small);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         // "color" goes through the property, "m_Color" through the serialized field.
         [TestCase("color")]
         [TestCase("m_Color")]
