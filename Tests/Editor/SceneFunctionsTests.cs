@@ -106,6 +106,39 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void Sync_CleanSceneChangedOnDisk_WaitsForTheUnsavedEditsOfPrefabMode()
+        {
+            var path = DiskFolder + "/Clean.unity";
+            OpenFromDisk(path);
+            var source = new GameObject("Staged");
+            PrefabUtility.SaveAsPrefabAsset(source, DiskFolder + "/Staged.prefab");
+            Object.DestroyImmediate(source);
+            var stage = PrefabStageUtility.OpenPrefab(DiskFolder + "/Staged.prefab");
+            try
+            {
+                EditorSceneManager.MarkSceneDirty(stage.scene);
+                WriteScene(path, "AfterOutsideEdit");
+
+                var refusal = OpenFileSync.Sync(out var reloaded);
+
+                StringAssert.Contains("PREFAB_STAGE_DIRTY", refusal);
+                Assert.IsNull(reloaded);
+                Assert.AreEqual(stage, PrefabStageUtility.GetCurrentPrefabStage());
+
+                stage.ClearDirtiness();
+                StageUtility.GoToMainStage();
+                Assert.IsNull(OpenFileSync.Sync(out reloaded));
+                CollectionAssert.AreEqual(new[] { path }, reloaded);
+            }
+            finally
+            {
+                if (stage != null) stage.ClearDirtiness();
+                StageUtility.GoToMainStage();
+                CloseAndDelete(path);
+            }
+        }
+
+        [Test]
         public void AssetsRefreshMenuItem_IsRefusedWhileAModifiedSceneChangedOnDisk()
         {
             var path = DiskFolder + "/Dirty.unity";

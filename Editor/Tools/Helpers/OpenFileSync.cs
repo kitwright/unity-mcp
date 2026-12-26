@@ -107,6 +107,11 @@ namespace KitWright.Editor.Tools.Helpers
             if (changed.Count == 0)
                 return null;
 
+            // Opening a scene leaves Prefab Mode, which asks about unsaved edits in a dialog of its own.
+            refusal = PrefabFunctions.DirtyStageRefusal();
+            if (refusal != null)
+                return refusal;
+
             var paths = changed.ConvertAll(s => s.path);
             // Imported first: a scene reopened before the refresh sees its file change is still asked about.
             paths.ForEach(p => AssetDatabase.ImportAsset(p));
