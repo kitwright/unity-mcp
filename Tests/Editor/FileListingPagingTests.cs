@@ -179,7 +179,11 @@ namespace KitWright.Editor.Tests
             {
                 if (package.source != UnityEditor.PackageManager.PackageSource.Embedded)
                 {
-                    Assert.Throws<PathOutsideProjectException>(() => FileFunctions.WriteFile(path, "x"));
+                    // A Git, registry or tarball install lies in Library/PackageCache, inside the project.
+                    if (PathSafety.IsInsideDirectory(package.resolvedPath, PackageCache))
+                        StringAssert.Contains("READ_ONLY_PACKAGE", Json(FileFunctions.WriteFile(path, "x")));
+                    else
+                        Assert.Throws<PathOutsideProjectException>(() => FileFunctions.WriteFile(path, "x"));
                     Assert.IsFalse(File.Exists(file));
                     return;
                 }
