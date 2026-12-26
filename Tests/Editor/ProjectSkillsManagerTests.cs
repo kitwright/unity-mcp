@@ -517,6 +517,42 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void Kiro_SkillsGoToTheFolderItsIdeReads()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                var platform = ClientConfigPanel.MapTargetNameToSkillsPlatformId("Kiro");
+                var skill = Path.Combine(projectRoot, ".kiro", "skills", "unity-mcp-workflow", "SKILL.md");
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { platform });
+
+                Assert.IsTrue(File.Exists(skill));
+                Assert.IsFalse(Directory.Exists(ProjectSkillsManager.GetAgentsSkillsRoot(projectRoot)));
+                var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
+                CollectionAssert.Contains(
+                    ProjectSkillsManager.GetGeneratedPathsForPlatform(projectRoot, manifest, platform),
+                    Path.Combine(projectRoot, ".kiro", "skills"));
+                var status = ProjectSkillsManager.GetUpgradeStatus(projectRoot, manifest, platform);
+                Assert.IsNotEmpty(status.Files);
+                Assert.IsFalse(status.HasUpdates);
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+                Assert.IsFalse(File.Exists(skill), "turning the platform off removes what it wrote");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(skill));
+                File.WriteAllText(skill, "# Hand-written\n");
+                CollectionAssert.Contains(
+                    ProjectSkillsManager.GetPlatformConflictPaths(projectRoot, new[] { platform }), skill);
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
         private const string BeginMarker = ProjectSkillsManager.ManagedMarker;
         private const string EndMarker = ProjectSkillsManager.ManagedEndMarker;
 

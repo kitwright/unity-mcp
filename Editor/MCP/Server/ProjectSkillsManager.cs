@@ -37,7 +37,7 @@ namespace KitWright.Editor.MCP.Server
         private const string CodexManagedNotice = "This section is managed by KitWright MCP for Unity. Everything between the begin and end markers is regenerated on each sync; edit outside this block.";
         private const string ClaudeManagedNotice = "This section is managed by KitWright MCP for Unity for Claude Code. Everything between the begin and end markers is regenerated on each sync; edit outside this block.";
 
-        private static readonly string[] SupportedPlatforms = { "codex", "claude", "cursor", "agents" };
+        private static readonly string[] SupportedPlatforms = { "codex", "claude", "cursor", "agents", "kiro" };
 
         // The URL is not written out: it carries this editor's access token, and a skill file gets committed.
         private const string NoNativeToolsRule =
@@ -167,6 +167,11 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(projectRoot, ".agents", "skills");
         }
 
+        internal static string GetKiroSkillsRoot(string projectRoot)
+        {
+            return Path.Combine(projectRoot, ".kiro", "skills");
+        }
+
         // False only when non-managed instruction files exist and the user declines to overwrite.
         internal static bool ConfirmOverwriteConflicts(string projectRoot, IEnumerable<string> platforms)
         {
@@ -213,7 +218,8 @@ namespace KitWright.Editor.MCP.Server
                 SyncCodex(projectRoot, normalized);
                 SyncClaude(projectRoot, normalized);
                 SyncCursor(projectRoot, normalized);
-                SyncAgents(projectRoot, normalized);
+                SyncOpenStandard(projectRoot, normalized, "agents", GetAgentsSkillsRoot(projectRoot));
+                SyncOpenStandard(projectRoot, normalized, "kiro", GetKiroSkillsRoot(projectRoot));
             }
             finally
             {
@@ -325,7 +331,8 @@ namespace KitWright.Editor.MCP.Server
             {
                 ("codex", GetCodexSkillsRoot(projectRoot)),
                 ("claude", GetClaudeSkillsRoot(projectRoot)),
-                ("agents", GetAgentsSkillsRoot(projectRoot))
+                ("agents", GetAgentsSkillsRoot(projectRoot)),
+                ("kiro", GetKiroSkillsRoot(projectRoot))
             })
             {
                 if (!platforms.Contains(platform))
@@ -377,6 +384,9 @@ namespace KitWright.Editor.MCP.Server
                 case "agents":
                     paths.Add(GetAgentsSkillsRoot(projectRoot));
                     break;
+                case "kiro":
+                    paths.Add(GetKiroSkillsRoot(projectRoot));
+                    break;
             }
 
             return paths;
@@ -399,6 +409,9 @@ namespace KitWright.Editor.MCP.Server
                     break;
                 case "agents":
                     DeleteManagedSkillDirectories(projectRoot, GetAgentsSkillsRoot(projectRoot), manifest);
+                    break;
+                case "kiro":
+                    DeleteManagedSkillDirectories(projectRoot, GetKiroSkillsRoot(projectRoot), manifest);
                     break;
             }
         }
@@ -451,12 +464,12 @@ namespace KitWright.Editor.MCP.Server
             WriteManagedCursorRules(rulesRoot, manifest);
         }
 
-        private static void SyncAgents(string projectRoot, ProjectSkillsManifest manifest)
+        private static void SyncOpenStandard(
+            string projectRoot, ProjectSkillsManifest manifest, string platform, string skillsRoot)
         {
-            if (!manifest.platforms.Contains("agents", StringComparer.OrdinalIgnoreCase))
+            if (!manifest.platforms.Contains(platform, StringComparer.OrdinalIgnoreCase))
                 return;
 
-            var skillsRoot = GetAgentsSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
             WriteManagedSkillDirectories(projectRoot, skillsRoot, manifest, SkillPlatform.Agents, GetInstalledSkills());
         }
@@ -953,10 +966,14 @@ namespace KitWright.Editor.MCP.Server
                     }
                     break;
                 case "agents":
+                case "kiro":
+                    var root = platformId.Trim().ToLowerInvariant() == "kiro"
+                        ? GetKiroSkillsRoot(projectRoot)
+                        : GetAgentsSkillsRoot(projectRoot);
                     foreach (var skill in skills)
                     {
                         result.Add(new ExpectedSkillVersionFile(
-                            Path.Combine(GetAgentsSkillsRoot(projectRoot), skill.Id, "SKILL.md"),
+                            Path.Combine(root, skill.Id, "SKILL.md"),
                             skill.Id,
                             skill.Version,
                             BuildSkillVersionMarker(skill)));

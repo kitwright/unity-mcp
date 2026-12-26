@@ -1532,7 +1532,7 @@ namespace KitWright.Editor.MCP.Server
             return ApplicationPaths.ProjectRoot;
         }
 
-        private static string MapTargetNameToSkillsPlatformId(string targetName)
+        internal static string MapTargetNameToSkillsPlatformId(string targetName)
         {
             switch (targetName?.Trim())
             {
@@ -1542,6 +1542,9 @@ namespace KitWright.Editor.MCP.Server
                     return "claude";
                 case "Cursor":
                     return "cursor";
+                case "Kiro":
+                    // The Kiro IDE loads .kiro/skills only.
+                    return "kiro";
                 default:
                     // Every other IDE/agent reads the open .agents/skills/ standard (Antigravity, Windsurf, Gemini CLI...)
                     return "agents";
