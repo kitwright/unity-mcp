@@ -148,6 +148,8 @@ namespace KitWright.Editor.Tests
             var texture = new Texture2D(2, 2);
             AssetDatabase.CreateAsset(texture, target);
             AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")) { mainTexture = texture }, user);
+            // A project with nothing else in it would be scanned whole within the limit of one asset below.
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")), Folder + "/other.mat");
             AssetDatabase.SaveAssets();
 
             var index = ReferenceFunctions.SearchIndex;
