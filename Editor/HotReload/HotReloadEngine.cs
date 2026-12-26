@@ -655,7 +655,8 @@ namespace KitWright.HotReload.Editor
             try
             {
                 using (var process = Process.GetProcessById(pid))
-                    return !process.HasExited && process.ProcessName.StartsWith(name, StringComparison.OrdinalIgnoreCase);
+                    // On Linux, Mono can answer with the whole path (it does for this very process).
+                    return !process.HasExited && Path.GetFileName(process.ProcessName).StartsWith(name, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) { return false; }
         }
