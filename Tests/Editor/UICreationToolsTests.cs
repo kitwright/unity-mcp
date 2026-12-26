@@ -2,6 +2,8 @@
 
 using System.Linq;
 using KitWright.Editor.Tools;
+using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using NUnit.Framework;
@@ -180,6 +182,21 @@ namespace KitWright.Editor.Tests
             ComponentNamed(canvas, "Canvas");
             ComponentNamed(canvas, "CanvasScaler");
             ComponentNamed(canvas, "GraphicRaycaster");
+        }
+
+        // The Import TMP Essentials menu item opens a window no tool can press.
+        [Test]
+        public void LegacyTextNote_NamesTheCallThatImportsTheTmpEssentials()
+        {
+            var note = UIFunctions.LegacyTextNote();
+            if (TypeResolver.Resolve("TMPro.TextMeshProUGUI") == null)
+            {
+                StringAssert.Contains("TextMeshPro is not installed", note);
+                return;
+            }
+
+            var path = System.Text.RegularExpressions.Regex.Match(note, "AssetDatabase\\.ImportPackage\\(\"([^\"]+)\", false\\)").Groups[1].Value;
+            Assert.IsTrue(System.IO.File.Exists(FileUtil.GetPhysicalPath(path)), note);
         }
 
         // TextMeshPro once the project has its Essential Resources, legacy Text before.

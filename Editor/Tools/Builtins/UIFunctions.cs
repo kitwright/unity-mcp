@@ -224,11 +224,11 @@ namespace KitWright.Editor.Tools.Builtins
                 case "toggle": go = DefaultControls.CreateToggle(resources); break;
                 case "dropdown":
                     go = CreateTmpControl("CreateDropdown", resources);
-                    if (go == null) { go = DefaultControls.CreateDropdown(resources); labelNote = LegacyTextNote; }
+                    if (go == null) { go = DefaultControls.CreateDropdown(resources); labelNote = LegacyTextNote(); }
                     break;
                 case "inputfield":
                     go = CreateTmpControl("CreateInputField", resources);
-                    if (go == null) { go = DefaultControls.CreateInputField(resources); labelNote = LegacyTextNote; }
+                    if (go == null) { go = DefaultControls.CreateInputField(resources); labelNote = LegacyTextNote(); }
                     break;
                 case "scrollview": go = DefaultControls.CreateScrollView(resources); break;
                 case "scrollbar": go = DefaultControls.CreateScrollbar(resources); break;
@@ -265,7 +265,16 @@ namespace KitWright.Editor.Tools.Builtins
             return Created(go, $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{labelNote}{eventSystemNote}");
         }
 
-        private const string LegacyTextNote = " Legacy UI.Text: TextMeshPro or its Essential Resources are not available.";
+        internal static string LegacyTextNote()
+        {
+            var tmp = TypeResolver.Resolve("TMPro.TextMeshProUGUI");
+            if (tmp == null)
+                return " Legacy UI.Text: TextMeshPro is not installed.";
+
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(tmp.Assembly)?.assetPath;
+            return " Legacy UI.Text: TMP Essential Resources are missing. Import with execute_code: " +
+                   $"AssetDatabase.ImportPackage(\"{package}/Package Resources/TMP Essential Resources.unitypackage\", false)";
+        }
 
         // Null without TMP Essential Resources: adding a TMP text then opens the TMP Importer window.
         private static Type TmpTextType() =>
@@ -283,7 +292,7 @@ namespace KitWright.Editor.Tools.Builtins
                 legacy.color = Color.white;
                 legacy.fontSize = fontSize;
                 legacy.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                return LegacyTextNote;
+                return LegacyTextNote();
             }
 
             // TMP swaps a sizeDelta of exactly (100, 100) for the TMP Settings default as it is added.
