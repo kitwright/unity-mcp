@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
@@ -264,9 +265,9 @@ namespace KitWright.Editor.Tools.Builtins
             AssemblyReloadEvents.beforeAssemblyReload += StopRecorders;
         }
 
-        [Description("Get the runtime memory footprint of a specific asset (by project path) or scene GameObject " +
+        [Description("Get the runtime memory footprint of an asset (by project path, with sub-assets) or scene GameObject " +
                      "(by name, hierarchy path e.g. 'Canvas/Panel/Icon', or instance ID -- inactive objects included). " +
-                     "Useful for diagnosing texture/atlas memory leaks.")]
+                     "An atlas's packed pages are not counted.")]
         [ReadOnlyTool]
         public static string GetObjectMemory(
             [ToolParam("Asset path (e.g. 'Assets/Art/atlas.png'), or scene GameObject name/hierarchy path/instance ID")] string target)
@@ -278,7 +279,8 @@ namespace KitWright.Editor.Tools.Builtins
 
                 UnityEngine.Object obj = null;
 
-                if (target.StartsWith("Assets/"))
+                var isAsset = target.StartsWith("Assets/") || target.StartsWith("Packages/");
+                if (isAsset)
                 {
                     obj = AssetDatabase.LoadMainAssetAtPath(target);
                     if (obj == null)
@@ -299,7 +301,15 @@ namespace KitWright.Editor.Tools.Builtins
                 sb.AppendLine($"Type: {obj.GetType().Name}");
                 sb.AppendLine($"Runtime Memory: {ValueConverter.FormatBytes(size)}");
 
-                if (obj is GameObject rootGo)
+                // A model's meshes live beside its root object. A scene's objects cannot be loaded this way.
+                if (isAsset && !(obj is SceneAsset))
+                {
+                    var parts = AssetDatabase.LoadAllAssetsAtPath(target).Where(o => o != null).ToArray();
+                    if (parts.Length > 1)
+                        sb.AppendLine($"Total (incl. {parts.Length - 1} sub-asset(s)): " +
+                                      ValueConverter.FormatBytes(parts.Sum(Profiler.GetRuntimeMemorySizeLong)));
+                }
+                else if (obj is GameObject rootGo)
                 {
                     long total = size;
                     foreach (var component in rootGo.GetComponentsInChildren<Component>(true))
@@ -309,6 +319,9 @@ namespace KitWright.Editor.Tools.Builtins
                     }
                     sb.AppendLine($"Total (incl. all child components): {ValueConverter.FormatBytes(total)}");
                 }
+
+                if (obj is UnityEngine.U2D.SpriteAtlas)
+                    sb.AppendLine("Packed pages are not included: get_top_memory_objects type_name=Texture2D lists them.");
 
                 return sb.ToString();
             }
