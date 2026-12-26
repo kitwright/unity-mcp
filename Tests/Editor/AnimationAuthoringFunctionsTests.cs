@@ -284,6 +284,49 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetAnimationCurve_TakesBackSteppedAndWeightedKeysAsGetAnimationClipShowsThem()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            var curves = new[]
+            {
+                new AnimationCurve(new Keyframe(0, 0, 0, float.PositiveInfinity), new Keyframe(1, 10, float.PositiveInfinity, 0)),
+                new AnimationCurve(new Keyframe(0, 0, 0, float.NegativeInfinity), new Keyframe(1, 10, float.NegativeInfinity, 0)),
+                new AnimationCurve(
+                    new Keyframe(0, 0, 0, 0, 0, 0.9f) { weightedMode = WeightedMode.Out },
+                    new Keyframe(1, 10, 0, 0, 0.8f, 0) { weightedMode = WeightedMode.In })
+            };
+            var bindings = new[] { "x", "y", "z" }
+                .Select(axis => EditorCurveBinding.FloatCurve(string.Empty, typeof(Transform), "m_LocalPosition." + axis)).ToArray();
+            for (var i = 0; i < 3; i++) AnimationUtility.SetEditorCurve(clip, bindings[i], curves[i]);
+
+            float[] Samples(int i)
+            {
+                var curve = AnimationUtility.GetEditorCurve(clip, bindings[i]);
+                return new[] { 0.1f, 0.25f, 0.5f, 0.75f, 0.9f }.Select(curve.Evaluate).ToArray();
+            }
+
+            var before = Enumerable.Range(0, 3).Select(Samples).ToArray();
+            var read = JObject.FromObject(AnimationInspectFunctions.GetAnimationClip(ClipPath, true))["data"]["bindings"];
+
+            for (var i = 0; i < 3; i++)
+            {
+                var binding = read.Single(b => (string)b["property"] == bindings[i].propertyName);
+                AnimationUtility.SetEditorCurve(clip, bindings[i], null);
+
+                UnityCliAssetFunctions.SetAnimationCurve(ClipPath, "Transform", bindings[i].propertyName, binding["keys"].ToString());
+
+                Assert.That(Samples(i), Is.EqualTo(before[i]).Within(0.001f), bindings[i].propertyName);
+            }
+
+            // weightedMode alone gets the weights the curve editor gives a key, not 0.
+            UnityCliAssetFunctions.SetAnimationCurve(ClipPath, "Transform", "m_LocalPosition.x",
+                "[{\"time\":0,\"value\":0,\"outTangent\":0,\"weightedMode\":\"Out\"},{\"time\":1,\"value\":10,\"inTangent\":0,\"weightedMode\":\"In\"}]");
+            var weighted = AnimationUtility.GetEditorCurve(clip, bindings[0]);
+            Assert.AreEqual(1f / 3f, weighted.keys[0].outWeight, 0.0001f);
+            Assert.AreEqual(1f / 3f, weighted.keys[1].inWeight, 0.0001f);
+        }
+
+        [Test]
         public void GetAnimationClip_ListsTheSpritesOfAFlipbook()
         {
             var texture = new Texture2D(4, 4);

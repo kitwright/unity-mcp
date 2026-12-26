@@ -150,9 +150,9 @@ namespace KitWright.Editor.Tools.Builtins
                 : null;
 
         [Description("Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, " +
-                     "weightedMode?: None|In|Out|Both}. tangents shapes the keys that give none: 'linear' (default, straight lines between " +
+                     "weightedMode?: None|In|Out|Both, inWeight?, outWeight?}; an 'Infinity' tangent steps. tangents shapes the keys that give none: 'linear' (default, straight lines between " +
                      "keys) or 'flat' (0). property is the serialized field, for a Transform a single axis: 'm_LocalPosition.x'. Re-running for " +
-                     "the same binding replaces it. dry_run validates only.")]
+                     "the same binding replaces it.")]
         [ToolProvider("Animation")]
         public static object SetAnimationCurve(
             [ToolParam("Animation Clip path or GUID")] string clip,
@@ -192,11 +192,9 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("INVALID_KEYFRAME", new { index = i },
                         "Each key is an object with a finite numeric time and value, e.g. [{\"time\":0,\"value\":1}].");
 
-                explicitIn[i] = IsFinite(key["inTangent"]);
-                explicitOut[i] = IsFinite(key["outTangent"]);
-                var frame = new Keyframe(key.Value<float>("time"), key.Value<float>("value"),
-                    explicitIn[i] ? key.Value<float>("inTangent") : 0f,
-                    explicitOut[i] ? key.Value<float>("outTangent") : 0f);
+                explicitIn[i] = TryTangent(key["inTangent"], out var inTangent);
+                explicitOut[i] = TryTangent(key["outTangent"], out var outTangent);
+                var frame = new Keyframe(key.Value<float>("time"), key.Value<float>("value"), inTangent, outTangent);
 
                 var mode = key.Value<string>("weightedMode");
                 if (mode != null)
@@ -204,6 +202,8 @@ namespace KitWright.Editor.Tools.Builtins
                     if (!Enum.TryParse(mode, true, out WeightedMode weighted))
                         return Response.Error("INVALID_KEYFRAME", new { index = i, weightedMode = mode }, "weightedMode is None, In, Out or Both.");
                     frame.weightedMode = weighted;
+                    frame.inWeight = IsFinite(key["inWeight"]) ? key.Value<float>("inWeight") : 1f / 3f;
+                    frame.outWeight = IsFinite(key["outWeight"]) ? key.Value<float>("outWeight") : 1f / 3f;
                 }
 
                 frames[i] = frame;
@@ -265,6 +265,22 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 UnityEngine.Object.DestroyImmediate(probe);
             }
+        }
+
+        // An infinite tangent steps; get_animation_clip shows it as a string.
+        private static bool TryTangent(JToken token, out float tangent)
+        {
+            tangent = 0f;
+            if (IsFinite(token))
+            {
+                tangent = token.Value<float>();
+                return true;
+            }
+
+            var text = token?.ToString();
+            if (text != "Infinity" && text != "-Infinity") return false;
+            tangent = text[0] == '-' ? float.NegativeInfinity : float.PositiveInfinity;
+            return true;
         }
 
         private static string Comparable(string propertyName) => propertyName.Replace("m_", "").ToLowerInvariant();

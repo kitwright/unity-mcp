@@ -134,13 +134,7 @@ namespace KitWright.Editor.Tools.Builtins
                     property = binding.propertyName,
                     keyCount = curve?.length ?? 0,
                     keys = include_keys && curve != null
-                        ? curve.keys.Take(Allow(curve.length)).Select(k => new
-                        {
-                            time = k.time,
-                            value = k.value,
-                            inTangent = Finite(k.inTangent),
-                            outTangent = Finite(k.outTangent)
-                        }).ToArray()
+                        ? curve.keys.Take(Allow(curve.length)).Select(KeyRow).ToArray()
                         : null
                 };
             }).ToArray();
@@ -296,8 +290,22 @@ namespace KitWright.Editor.Tools.Builtins
             };
         }
 
-        private static float? Finite(float value) =>
-            float.IsNaN(value) || float.IsInfinity(value) ? (float?)null : value;
+        // A stepped key has an infinite tangent, shown as the string set_animation_curve takes back.
+        private static object Tangent(float value) =>
+            float.IsInfinity(value) ? (value > 0 ? "Infinity" : "-Infinity") : (object)value;
+
+        private static object KeyRow(Keyframe k) => k.weightedMode == WeightedMode.None
+            ? (object)new { time = k.time, value = k.value, inTangent = Tangent(k.inTangent), outTangent = Tangent(k.outTangent) }
+            : new
+            {
+                time = k.time,
+                value = k.value,
+                inTangent = Tangent(k.inTangent),
+                outTangent = Tangent(k.outTangent),
+                weightedMode = k.weightedMode.ToString(),
+                inWeight = k.inWeight,
+                outWeight = k.outWeight
+            };
     }
 }
 #endif
