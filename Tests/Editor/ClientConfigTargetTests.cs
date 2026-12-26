@@ -915,6 +915,13 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [TestCase(RuntimePlatform.OSXEditor)]
+        [TestCase(RuntimePlatform.LinuxEditor)]
+        public void Rider_IsWrittenUnderDotConfigWhereCopilotReadsIt(RuntimePlatform platform)
+            => Assert.AreEqual(
+                Path.Combine("home", ".config", "github-copilot", "intellij", "mcp.json"),
+                ClientConfigPanel.GetRiderConfigPath("home", platform));
+
         [Test]
         public void TrustNote_IsSaidForACodexProjectFileOnly()
         {

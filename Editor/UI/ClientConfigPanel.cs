@@ -654,7 +654,7 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "Rider",
-                    GlobalConfigPath = GetRiderConfigPath(homePath),
+                    GlobalConfigPath = GetRiderConfigPath(homePath, Application.platform),
                     IncludeTypeField = true,
                     RootKey = "servers"
                 },
@@ -1585,9 +1585,13 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(homePath, ".config");
         }
 
-        private static string GetRiderConfigPath(string homePath)
+        internal static string GetRiderConfigPath(string homePath, RuntimePlatform platform)
         {
-            return Path.Combine(AppConfigRoot(homePath, localAppData: true), "github-copilot", "intellij", "mcp.json");
+            // Copilot for JetBrains keeps to ~/.config on macOS too, not Application Support.
+            var root = platform == RuntimePlatform.WindowsEditor
+                ? AppConfigRoot(homePath, localAppData: true)
+                : Path.Combine(homePath, ".config");
+            return Path.Combine(root, "github-copilot", "intellij", "mcp.json");
         }
 
         // One file shared by Cline's extensions and CLI, resolved with Cline's own overrides; it has no
