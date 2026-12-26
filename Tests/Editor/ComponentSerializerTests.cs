@@ -1260,6 +1260,47 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class InfiniteFixture : ScriptableObject
+        {
+            public float m_BreakForce = 1f;
+            public float Reach = float.PositiveInfinity;
+            public double Floor = double.NegativeInfinity;
+            public float Plain = 1f;
+        }
+
+        // A joint's default break force is Infinity: it was shown but could not be written back or restored.
+        [Test]
+        public void WriteProperties_TakesInfinityForABreakForceAndForAFieldThatHoldsIt()
+        {
+            var asset = ScriptableObject.CreateInstance<InfiniteFixture>();
+            try
+            {
+                var back = new JObject();
+                foreach (var property in ComponentSerializer.ReadProperties(asset, out _))
+                    if (property.Name == "Reach" || property.Name == "Floor")
+                        back[property.Name] = JToken.FromObject(property.Value.ToString());
+                back["m_BreakForce"] = "Infinity";
+
+                var results = ComponentSerializer.WriteProperties(asset, back);
+
+                Assert.IsTrue(results.All(r => r.Success), string.Join("; ", results.Select(r => r.Error)));
+                Assert.IsTrue(float.IsPositiveInfinity(asset.m_BreakForce));
+                Assert.IsTrue(float.IsPositiveInfinity(asset.Reach));
+                Assert.IsTrue(double.IsNegativeInfinity(asset.Floor));
+
+                results = ComponentSerializer.WriteProperties(asset, JObject.Parse(
+                    @"{""Plain"": ""Infinity"", ""Reach"": ""-Infinity"", ""m_BreakForce"": ""-Infinity"", ""Floor"": ""NaN""}"));
+
+                Assert.IsTrue(results.All(r => !r.Success), "no field may be poisoned by a value it never held");
+                Assert.AreEqual(1f, asset.Plain);
+                Assert.IsTrue(float.IsPositiveInfinity(asset.Reach));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         // "color" goes through the property, "m_Color" through the serialized field.
         [TestCase("color")]
         [TestCase("m_Color")]

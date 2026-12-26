@@ -373,10 +373,11 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.Float:
                         // A double field is also SerializedPropertyType.Float, and floatValue rounds
                         // it on the way in: 16777217 was stored as 16777216 and reported as written.
+                        var infinity = AllowedInfinity(p, value);
                         if (p.numericType == SerializedPropertyNumericType.Double)
-                            p.doubleValue = ToFiniteDouble(value);
+                            p.doubleValue = infinity ?? ToFiniteDouble(value);
                         else
-                            p.floatValue = ToFiniteFloat(value);
+                            p.floatValue = (float?)infinity ?? ToFiniteFloat(value);
                         return true;
                     case SerializedPropertyType.String:
                         p.stringValue = value.ToObject<string>() ?? string.Empty; return true;
@@ -841,6 +842,17 @@ namespace KitWright.Editor.Tools.Helpers
 
         private static Rect ToRect(JObject o) =>
             new Rect(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "width"), FiniteMember(o, "height"));
+
+        // Joints start with an infinite break force; any other field only takes back the infinity it holds.
+        private static double? AllowedInfinity(SerializedProperty p, JToken value)
+        {
+            var text = value.ToString();
+            if (text != "Infinity" && text != "-Infinity") return null;
+            var infinity = text == "Infinity" ? double.PositiveInfinity : double.NegativeInfinity;
+            return p.doubleValue == infinity || infinity > 0 && (p.name == "m_BreakForce" || p.name == "m_BreakTorque")
+                ? infinity
+                : (double?)null;
+        }
 
         private static ArgumentException NonFinite(JToken token) =>
             new ArgumentException($"'{token}' is not a finite number: NaN, Infinity and values beyond the field's range are refused.");
