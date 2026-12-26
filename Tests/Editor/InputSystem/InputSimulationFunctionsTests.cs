@@ -669,6 +669,26 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
+        // With Active Input Handling = Both, Input.GetKey reads the OS and never a queued event.
+        [UnityTest]
+        public IEnumerator SimulatedInput_SaysThatUnityEngineInputDoesNotSeeItWhereThatIsOn()
+        {
+            RequireInputSystemActive();
+            yield return new EnterPlayMode();
+
+            var answers = new[] { InputSimulationFunctions.SimulateKeyPress("Space"), InputSimulationFunctions.SimulateTouch(10, 10) };
+            foreach (var answer in answers)
+            {
+#if ENABLE_LEGACY_INPUT_MANAGER
+                StringAssert.Contains("UnityEngine.Input does not see simulated input", answer);
+#else
+                StringAssert.DoesNotContain("UnityEngine.Input does not see", answer);
+#endif
+            }
+
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator SimulateMouseDrag_TwoAtOnceRunOneAfterTheOther()
         {
