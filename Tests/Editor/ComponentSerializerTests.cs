@@ -1094,6 +1094,54 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private enum SmallEnum : byte { Low = 0, High = 255 }
+        private enum MaskEnum : uint { None = 0, Top = 0x80000000, All = 0xFFFFFFFF }
+
+        private sealed class NarrowFixture : ScriptableObject
+        {
+            public byte U8;
+            public sbyte I8;
+            public short I16;
+            public ushort U16;
+            public uint U32;
+            public SmallEnum Small;
+        }
+
+        [TestCase("U8", 0L, 255L)]
+        [TestCase("I8", -128L, 127L)]
+        [TestCase("I16", -32768L, 32767L)]
+        [TestCase("U16", 0L, 65535L)]
+        [TestCase("U32", -2147483648L, 4294967295L)]
+        public void WriteProperties_AnIntegerPastTheFieldsRangeIsRefusedNotClamped(string field, long min, long max)
+        {
+            var asset = ScriptableObject.CreateInstance<NarrowFixture>();
+            try
+            {
+                ComponentSerializer.FieldResult Write(long value) =>
+                    ComponentSerializer.WriteProperties(asset, new JObject { [field] = value })[0];
+                long Held() => new SerializedObject(asset).FindProperty(field).longValue;
+
+                foreach (var edge in new[] { min, max })
+                {
+                    var result = Write(edge);
+                    Assert.IsTrue(result.Success, $"{edge}: {result.Error}");
+                }
+
+                var held = Held();
+                foreach (var outside in new[] { min - 1, max + 1 })
+                {
+                    var result = Write(outside);
+                    Assert.IsFalse(result.Success, $"{outside} was taken");
+                    StringAssert.Contains($"{min}..{max}", result.Error);
+                    Assert.AreEqual(held, Held(), $"{outside} changed the field");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         // "color" goes through the property, "m_Color" through the serialized field.
         [TestCase("color")]
         [TestCase("m_Color")]

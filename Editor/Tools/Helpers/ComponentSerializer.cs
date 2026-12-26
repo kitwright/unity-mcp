@@ -308,8 +308,21 @@ namespace KitWright.Editor.Tools.Helpers
         {
             switch (p.numericType)
             {
+                // intValue clamps a narrow field and reports nothing. UInt32 also takes a negative, the mask form.
+                case SerializedPropertyNumericType.Int8:
+                    p.intValue = (int)InRange(value, sbyte.MinValue, sbyte.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.UInt8:
+                    p.intValue = (int)InRange(value, byte.MinValue, byte.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.Int16:
+                    p.intValue = (int)InRange(value, short.MinValue, short.MaxValue);
+                    break;
+                case SerializedPropertyNumericType.UInt16:
+                    p.intValue = (int)InRange(value, ushort.MinValue, ushort.MaxValue);
+                    break;
                 case SerializedPropertyNumericType.UInt32:
-                    p.uintValue = unchecked((uint)Whole(value).ToObject<long>());
+                    p.uintValue = unchecked((uint)InRange(value, int.MinValue, uint.MaxValue));
                     break;
                 case SerializedPropertyNumericType.UInt64:
                     p.ulongValue = ToUnsigned64(Whole(value));
@@ -321,6 +334,14 @@ namespace KitWright.Editor.Tools.Helpers
                     p.intValue = Whole(value).ToObject<int>();
                     break;
             }
+        }
+
+        private static long InRange(JToken value, long min, long max)
+        {
+            var number = Whole(value).ToObject<long>();
+            return number >= min && number <= max
+                ? number
+                : throw new ArgumentException($"{number} does not fit this field ({min}..{max}).");
         }
 
         // Anything above long.MaxValue only exists as a ulong, and going through long threw on it -
