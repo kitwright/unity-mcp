@@ -165,11 +165,13 @@ namespace KitWright.Editor.Tools.Builtins
             // A press may disable or destroy its own button, so the refusal is asked now too.
             string refused = null, refusal = null;
             var pressedBesides = false;
+            var handlesItself = false;
             if (pressHandler != null && pressHandler.TryGetComponent<Selectable>(out var selectable))
             {
                 refused = pressHandler.name;
                 refusal = RefusalReason(selectable, inputButton);
-                pressedBesides = ExecuteEvents.GetEventHandler<IPointerDownHandler>(target) != pressHandler ||
+                handlesItself = HandlesPressItself(selectable);
+                pressedBesides = handlesItself || ExecuteEvents.GetEventHandler<IPointerDownHandler>(target) != pressHandler ||
                                  pressHandler.GetComponents<MonoBehaviour>().Any(c => c != selectable && c.isActiveAndEnabled &&
                                      (c is IPointerClickHandler || c is IPointerDownHandler));
             }
@@ -201,7 +203,8 @@ namespace KitWright.Editor.Tools.Builtins
             results.AppendLine($"  EventSystem: clicked on '{(target != null ? target.name : refused)}'");
             // The click above is what presses a Button; invoking onClick too would fire it twice.
             if (refusal != null)
-                results.AppendLine($"  '{refused}' {refusal}, so the click did not press it");
+                results.AppendLine($"  '{refused}' {refusal}, " +
+                                   (handlesItself ? "but its class overrides the click handler" : "so the click did not press it"));
 
             return true;
         }
@@ -253,13 +256,25 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // What Selectable.IsInteractable (CanvasGroups included) and Button.OnPointerClick check.
-        private static string RefusalReason(Selectable selectable, PointerEventData.InputButton inputButton)
+        // What Selectable.IsInteractable (CanvasGroups included) and Button.OnPointerClick check. A Dropdown opens on any button.
+        internal static string RefusalReason(Selectable selectable, PointerEventData.InputButton inputButton)
         {
             if (!selectable.IsInteractable())
                 return "is not interactable";
-            return inputButton == PointerEventData.InputButton.Left ? null : "reacts to the left button only";
+            return inputButton == PointerEventData.InputButton.Left || HandlesPressItself(selectable) ||
+                   DeclaringType(selectable, nameof(IPointerClickHandler.OnPointerClick))?.Name.EndsWith("Dropdown") == true
+                ? null
+                : "reacts to the left button only";
         }
+
+        // A class outside uGUI and TextMesh Pro that overrides a handler decides for itself what a click does.
+        internal static bool HandlesPressItself(Selectable selectable) =>
+            new[] { nameof(IPointerClickHandler.OnPointerClick), nameof(IPointerDownHandler.OnPointerDown) }
+                .Select(handler => DeclaringType(selectable, handler))
+                .Any(type => type != null && type.Namespace != "UnityEngine.UI" && type.Namespace != "TMPro");
+
+        private static Type DeclaringType(Selectable selectable, string handler) =>
+            selectable.GetType().GetMethod(handler, new[] { typeof(PointerEventData) })?.DeclaringType;
 
         // Reached when no raycast answered, so this stands in for one: the button drawn on top at the
         // point, measured with its own canvas's camera, and only if nothing that takes raycasts is
@@ -292,6 +307,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var refusal = RefusalReason(button, inputButton);
+            if (refusal == null && inputButton != PointerEventData.InputButton.Left)
+                refusal = "was found without a raycast, which can only stand in for a left click";
             if (refusal != null)
             {
                 results.AppendLine($"  Direct button hit: '{button.name}' {refusal}, not invoked");

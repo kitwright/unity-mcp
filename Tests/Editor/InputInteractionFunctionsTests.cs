@@ -118,6 +118,45 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private sealed class OwnClickButton : Button
+        {
+            public override void OnPointerClick(PointerEventData eventData) => CountClick();
+        }
+
+        private sealed class PlainSubclassButton : Button
+        {
+        }
+
+        [TestCase(typeof(Button), true)]
+        [TestCase(typeof(PlainSubclassButton), true)]
+        [TestCase(typeof(Toggle), true)]
+        [TestCase(typeof(Slider), true)]
+        [TestCase(typeof(Scrollbar), true)]
+        [TestCase(typeof(InputField), true)]
+        [TestCase(typeof(Dropdown), false)]
+        [TestCase(typeof(OwnClickButton), false)]
+        public void RefusalReason_SaysLeftButtonOnlyOfWhatIsKnownToIgnoreTheOthers(System.Type type, bool leftOnly)
+        {
+            var go = new GameObject("KwSelectable", typeof(RectTransform));
+            try
+            {
+                var selectable = (Selectable)go.AddComponent(type);
+
+                Assert.IsNull(InputInteractionFunctions.RefusalReason(selectable, PointerEventData.InputButton.Left));
+                foreach (var other in new[] { PointerEventData.InputButton.Right, PointerEventData.InputButton.Middle })
+                    Assert.AreEqual(leftOnly ? "reacts to the left button only" : null,
+                        InputInteractionFunctions.RefusalReason(selectable, other));
+                Assert.AreEqual(type == typeof(OwnClickButton), InputInteractionFunctions.HandlesPressItself(selectable));
+
+                selectable.interactable = false;
+                Assert.AreEqual("is not interactable", InputInteractionFunctions.RefusalReason(selectable, PointerEventData.InputButton.Right));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
 #if KITWRIGHT_PHYSICS || KITWRIGHT_PHYSICS2D
         [ExecuteAlways]
         private sealed class MouseMessages : MonoBehaviour
@@ -399,6 +438,21 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("Nothing clickable lies under that point", answer);
             button.gameObject.SetActive(true);
             Object.DestroyImmediate(cover);
+
+            var own = new GameObject("KwOwnClickButton", typeof(RectTransform), typeof(Image), typeof(OwnClickButton));
+            Stretch(own, canvasGo.transform);
+            yield return null;
+
+            answer = InputInteractionFunctions.SimulateMouseClick(x, y, "right");
+            Assert.AreEqual(4, s_clicks, answer);
+            StringAssert.Contains("clicked on 'KwOwnClickButton'", answer);
+            StringAssert.DoesNotContain("left button only", answer);
+            own.GetComponent<Button>().interactable = false;
+            answer = InputInteractionFunctions.SimulateMouseClick(x, y);
+            Assert.AreEqual(5, s_clicks, answer);
+            StringAssert.Contains("is not interactable, but its class overrides the click handler", answer);
+            Object.DestroyImmediate(own);
+            s_clicks = 3;
 
             group.interactable = false;
             yield return null;
