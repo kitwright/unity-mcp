@@ -188,7 +188,8 @@ namespace KitWright.Editor.Tools.Helpers
                         name = p.enumValueIndex >= 0 && p.enumValueIndex < enumNames.Length
                             ? enumNames[p.enumValueIndex]
                             : null,
-                        value = p.intValue
+                        // A uint enum's high-bit member cannot be written by name, so its number has to show.
+                        value = p.numericType == SerializedPropertyNumericType.UInt32 ? (long)p.uintValue : p.intValue
                     };
                 case SerializedPropertyType.ObjectReference:
                     var o = p.objectReferenceValue;

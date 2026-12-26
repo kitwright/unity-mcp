@@ -86,8 +86,9 @@ namespace KitWright.Editor.Tools.Builtins
             var value = property.Value;
             if (property.Type == "Enum" && value != null)
             {
-                var name = ServerJson.ObjectFrom(value)["name"];
-                if (name != null && name.Type == JTokenType.String)
+                var read = ServerJson.ObjectFrom(value);
+                var name = read["name"];
+                if (name != null && name.Type == JTokenType.String && read.Value<long>("value") <= int.MaxValue)
                     value = name.ToString();
             }
 

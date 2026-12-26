@@ -1168,9 +1168,11 @@ namespace KitWright.Editor.Tests
                     Assert.IsTrue(result.Success, $"{value}: {result.Error}");
                     Assert.AreEqual(expected, asset.Mask, value.ToString());
 
-                    var read = ComponentSerializer.ReadProperties(asset, out _).Single(p => p.Name == "Mask").Value;
+                    // As get_component_properties shows it, which shortens most enums to their name.
+                    var read = JObject.FromObject(ComponentPropertyFunctions.Lean(
+                        ComponentSerializer.ReadProperties(asset, out _).Single(p => p.Name == "Mask")))["Value"];
                     asset.Mask = (MaskEnum)7;
-                    Assert.IsTrue(Write("Mask", JToken.FromObject(read)).Success);
+                    Assert.IsTrue(Write("Mask", read).Success, read.ToString());
                     Assert.AreEqual(expected, asset.Mask, "what was read, written back");
                 }
 
