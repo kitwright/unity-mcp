@@ -59,6 +59,7 @@
 - `set_component_properties` refuses a Color, Quaternion or Rect with a missing or misspelt member. It wrote 0 for it, so `{"a":0.5}` turned a white color black. A color without `a` is still opaque.
 - `create_game_object`, `instantiate_prefab`, `create_terrain` and `create_volume` put the object into the prefab that is open in Prefab Mode; it went into the scene behind it.
 - The patch server builds a patch from fewer files when an edited type is used through types in other files, where it compiled the whole assembly before, and stops checking a build that a newer save has replaced. It gives back the memory the baselines took: on a project with 113 assemblies it holds about 590 MB, it was 870 to 1,040 MB.
+- `execute_code` after a material or another non-script asset was saved no longer lists the project's scripts again (169 ms before, now 54 to 90 ms).
 
 ### Fixed
 - Hot reload patches an async method whose edit changes the type of an existing await (say `await Num()` to `await Flag()`) instead of refusing it with "Adding instance field <>u__2 to struct ... is not supported" and waiting for a compile.
