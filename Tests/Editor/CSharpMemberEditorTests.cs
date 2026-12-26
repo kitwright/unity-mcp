@@ -489,6 +489,13 @@ public class Trap
             StringAssert.Contains("Unterminated char literal", problem);
         }
 
+        [TestCase("s = \"Transpose vectors.;", "string literal")]
+        [TestCase("s = $\"abc;", "string literal")]
+        [TestCase("c = 'x;", "char literal")]
+        public void ALiteralLeftOpenOnItsLineIsReported(string statement, string what) =>
+            StringAssert.Contains("Line 3: Unterminated " + what,
+                CSharpSyntaxCheck.FindProblem("class A {\n void M() {\n  " + statement + "\n }\n}"));
+
         [TestCase("s = $\"{n.ToString().Replace(\"}\", \"\")}\";")]
         [TestCase("s = $\"x{(f ? \" (\" : \"\")}\";")]
         [TestCase("s = $\"{string.Join(\")\", a)}\";")]

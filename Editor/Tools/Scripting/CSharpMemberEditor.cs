@@ -330,7 +330,11 @@ namespace KitWright.Editor.Tools.Scripting
                 var next = i + 1 < source.Length ? source[i + 1] : '\0';
 
                 // Only a verbatim string spans lines: one stray apostrophe must not blank the rest of the file.
-                if (c == '\n' && !verbatim) return i;
+                if (c == '\n' && !verbatim)
+                {
+                    problem ??= LineOf(source, i) + $"Unterminated {Kind(quote)}.";
+                    return i;
+                }
 
                 if (c == '\\' && !verbatim) i += next == '\n' ? 1 : 2;
                 else if (c == quote)
@@ -352,9 +356,11 @@ namespace KitWright.Editor.Tools.Scripting
             }
 
             if (verbatim) problem ??= Unterminated("verbatim string");
-            else if (quote == '\'') problem ??= Unterminated("char literal");
+            else problem ??= Unterminated(Kind(quote));
             return source.Length;
         }
+
+        private static string Kind(char quote) => quote == '\'' ? "char literal" : "string literal";
 
         // A hole is code, so a string inside it may hold quotes and brackets of its own.
         private static int SkipHole(string source, int i, ref string problem)
