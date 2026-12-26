@@ -148,6 +148,24 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(pose, Pose());
         }
 
+        [Test]
+        public void UndoTakesBackASourceAddedToAnExistingConstraint([Values] bool activate)
+        {
+            subject.AddComponent<PositionConstraint>();
+            Undo.IncrementCurrentGroup();
+
+            Ok("add_constraint", "target", Subject, "type", "position", "source", Source, "activate", activate ? "true" : "false");
+            Undo.IncrementCurrentGroup();
+            Undo.PerformUndo();
+
+            var constraint = subject.GetComponent<PositionConstraint>();
+            Assert.AreEqual(0, constraint.sourceCount);
+            Assert.IsFalse(constraint.constraintActive);
+            Undo.PerformRedo();
+            Assert.AreEqual(1, constraint.sourceCount);
+            Assert.AreEqual(activate, constraint.constraintActive);
+        }
+
         private string Pose() =>
             $"{subject.transform.position:F2} {subject.transform.eulerAngles:F1} {subject.transform.localScale:F2}";
 

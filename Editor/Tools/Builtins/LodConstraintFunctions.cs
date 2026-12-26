@@ -136,16 +136,14 @@ namespace KitWright.Editor.Tools.Builtins
             var existing = go.GetComponent(componentType);
             var component = existing != null ? existing : Undo.AddComponent(go, componentType);
             var constraint = (IConstraint)component;
+            // One snapshot, before the first change: a second one taken after AddSource keeps the source through undo.
+            Undo.RegisterCompleteObjectUndo(component, "Add constraint");
 
             if (sourceTransform != null)
-            {
-                Undo.RecordObject(component, "Add constraint source");
                 constraint.AddSource(new ConstraintSource { sourceTransform = sourceTransform, weight = 1f });
-            }
 
             if (activate)
             {
-                Undo.RegisterCompleteObjectUndo(component, "Activate constraint");
                 preserveOffset.Invoke(component, null);
                 constraint.locked = true;
                 constraint.constraintActive = true;
