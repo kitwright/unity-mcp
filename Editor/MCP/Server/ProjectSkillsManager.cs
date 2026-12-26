@@ -552,7 +552,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // Skill.md and the rest of a package skill's folder, as paths relative to it. A `.meta` file is the
-        // AssetDatabase's, not the skill's. A path that would leave the destination is refused, not copied.
+        // AssetDatabase's and `.DS_Store` / `._*` are macOS's. A path that would leave the destination is refused.
         internal static List<string> PlanSiblingFiles(
             IEnumerable<string> sourceRelativePaths,
             string destinationDirectory,
@@ -564,7 +564,9 @@ namespace KitWright.Editor.MCP.Server
             foreach (var raw in sourceRelativePaths ?? Enumerable.Empty<string>())
             {
                 var relative = (raw ?? string.Empty).Replace('\\', '/').Trim();
+                var name = relative.Substring(relative.LastIndexOf('/') + 1);
                 if (relative.Length == 0 ||
+                    name == ".DS_Store" || name.StartsWith("._", StringComparison.Ordinal) ||
                     relative.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(relative, "SKILL.md", StringComparison.OrdinalIgnoreCase))
                 {

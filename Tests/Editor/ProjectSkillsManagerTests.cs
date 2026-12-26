@@ -1182,7 +1182,8 @@ namespace KitWright.Editor.Tests
                     new[]
                     {
                         "SKILL.md", "scripts\\run.py", "references/a.md", "scripts/run.py.meta",
-                        "../evil.txt", "a/../../b.txt", "/abs.txt", "nested/SKILL.md"
+                        "../evil.txt", "a/../../b.txt", "/abs.txt", "nested/SKILL.md",
+                        ".DS_Store", "references/.DS_Store", "references/._a.md"
                     },
                     destination,
                     out var refused);
