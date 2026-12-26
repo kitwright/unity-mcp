@@ -184,6 +184,25 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(flip, material.GetVector("_Flip"));
         }
 
+        [Test]
+        public void SetMaterialProperties_WritingBackTheShownRenderQueueDoesNotPinIt()
+        {
+            var path = NewMaterial("Queue");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            int Stored() => new SerializedObject(material).FindProperty("m_CustomRenderQueue").intValue;
+            void Write(int queue) => Ok("set_material_properties", "material", path, "renderQueue", queue.ToString());
+            var shown = (int)Ok("get_material_properties", "path", path)["data"]["renderQueue"];
+
+            Write(shown);
+            Assert.AreEqual(-1, Stored(), "an inherited queue stays inherited");
+            Write(shown + 1);
+            Assert.AreEqual(shown + 1, Stored());
+            Write(shown + 1);
+            Assert.AreEqual(shown + 1, Stored());
+            Write(-1);
+            Assert.AreEqual(-1, Stored());
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void SetMaterialProperties_TakesBackATextureThatIsNotTheMainAsset(bool builtIn)

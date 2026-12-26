@@ -121,7 +121,8 @@ namespace KitWright.Editor.Tools.Builtins
             foreach (var write in writes) write();
             foreach (var keyword in enable) target.EnableKeyword(keyword);
             foreach (var keyword in disable) target.DisableKeyword(keyword);
-            if (renderQueue != null) target.renderQueue = renderQueue.Value;
+            // The read shows the effective queue: writing that back must not pin it on an inheriting material.
+            if (renderQueue != null && renderQueue.Value != target.renderQueue) target.renderQueue = renderQueue.Value;
 
             EditorUtility.SetDirty(target);
             var message = $"Applied {applied.Count} propert{(applied.Count == 1 ? "y" : "ies")} to material '{target.name}'.";
