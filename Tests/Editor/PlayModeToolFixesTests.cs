@@ -55,10 +55,11 @@ namespace KitWright.Editor.Tests
             var broken = CompilationFunctions.DescribeStaleCode(Newtonsoft.Json.Linq.JArray.Parse(
                 "[{\"verdict\":\"compile_error\",\"details\":[\"Bad.cs(1,1): error CS1525\"]}]"));
 
-            StringAssert.Contains("COMPILATION_FAILED", SceneFunctions.EngineRefusal(broken));
-            StringAssert.Contains("CS1525", SceneFunctions.EngineRefusal(broken));
-            Assert.IsNull(SceneFunctions.EngineRefusal(null));
-            Assert.IsNull(SceneFunctions.EngineRefusal("The last script edits are not all in the running code"));
+            StringAssert.Contains("COMPILATION_FAILED", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            StringAssert.Contains("CS1525", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            StringAssert.Contains("then call run_tests again", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            Assert.IsNull(SceneFunctions.EngineRefusal(null, "run_tests"));
+            Assert.IsNull(SceneFunctions.EngineRefusal("The last script edits are not all in the running code", "run_tests"));
         }
 
         [Test]

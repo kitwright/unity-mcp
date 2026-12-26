@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
@@ -293,10 +294,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (compilationService == null)
                 return ToolResultFormatter.Error("COMPILATION_SERVICE_UNAVAILABLE");
 
+            wait_seconds = Mathf.Clamp(wait_seconds, 0, 30);
             if (compilationService.IsCompiling)
             {
                 var startedAt = DateTime.UtcNow;
-                wait_seconds = Mathf.Clamp(wait_seconds, 0, 30);
                 // No ConfigureAwait(false): CaptureScriptChangeState below needs the editor thread back.
                 if (wait_seconds == 0 ||
                     !await compilationService.WaitForCompilationAsync(forceRefresh: false, timeoutSeconds: wait_seconds))
@@ -306,9 +307,38 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            return EditorRefreshPipeline.AnnotatePendingScriptChanges(
-                EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false),
-                compilationService.GetCompilationErrors(max_entries, include_warnings, cursor));
+            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false);
+            var report = compilationService.GetCompilationErrors(max_entries, include_warnings, cursor);
+            if (state.NewestChangeUtc != null && Interop.KitWrightEngine.IsEnabled)
+            {
+                var (outcomes, _) = await SettledVerdictsAsync(state, TimeSpan.FromSeconds(wait_seconds));
+                var current = outcomes == null ? null : ReportOfPatches(outcomes, EditedLately(state), report, state.NewestChangeUtc.Value);
+                if (current != null)
+                    return current;
+            }
+
+            return EditorRefreshPipeline.AnnotatePendingScriptChanges(state, report);
+        }
+
+        /// <summary>
+        /// The compile errors when the patch engine took the edits Unity has not compiled: its own, or
+        /// <paramref name="report"/> when all of them run. Null when it did not take them all, which leaves the report out of date.
+        /// </summary>
+        internal static string ReportOfPatches(JArray outcomes, IEnumerable<string> edited, string report, DateTime editedUtc)
+        {
+            switch (Interop.KitWrightEngine.Classify(outcomes, edited))
+            {
+                case Interop.KitWrightEngine.PatchResult.Patched:
+                    // An error in there is older than the edits, which may have mended it.
+                    return report.Contains("- [Error] ") ? null : report;
+                case Interop.KitWrightEngine.PatchResult.CompileError:
+                    var errors = Interop.KitWrightEngine.Summarize(
+                        new JArray(outcomes.Where(outcome => (string)outcome["verdict"] == "compile_error"))).Details;
+                    return $"Compilation issues ({errors.Count} total):\n" +
+                           CompileErrorHelp.WithSource(errors.Select(error => "- [Error] " + error), editedUtc);
+                default:
+                    return null;
+            }
         }
 
         [Description("Get the latest domain reload recovery event, if any. Useful after Unity recompiles scripts and an MCP request gets interrupted.")]
@@ -418,8 +448,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             var (verdicts, details) = Interop.KitWrightEngine.Summarize(outcomes);
-            // A file rewritten with the same text stays pending with no verdict for good, so only edits made near the newest count.
-            switch (Interop.KitWrightEngine.Classify(outcomes, state.AssembliesEditedSince(since.Value.AddMinutes(-10))))
+            switch (Interop.KitWrightEngine.Classify(outcomes, EditedLately(state)))
             {
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
@@ -440,6 +469,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        // A file rewritten with the same text stays pending with no verdict for good, so only edits made near the newest count.
+        private static IEnumerable<string> EditedLately(ScriptChangeState state) =>
+            state.AssembliesEditedSince(state.NewestChangeUtc.Value.AddMinutes(-10));
+
         private static readonly TimeSpan SnippetPatchWait = TimeSpan.FromSeconds(15);
 
         /// <summary>
@@ -449,13 +482,23 @@ namespace KitWright.Editor.Tools.Builtins
         internal static async Task<string> WaitForPatchBeforeSnippetAsync(bool scanForNewScripts = false)
         {
             var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForNewScripts);
+            var (outcomes, missing) = await SettledVerdictsAsync(state, SnippetPatchWait);
+            return missing ?? (outcomes == null ? null : DescribeStaleCode(outcomes, EditedLately(state)));
+        }
+
+        /// <summary>
+        /// The patch engine's verdicts on the pending edits once the one on the newest is in, or what keeps it from coming.
+        /// Neither when nothing is pending or Unity compiles.
+        /// </summary>
+        private static async Task<(JArray Outcomes, string Missing)> SettledVerdictsAsync(ScriptChangeState state, TimeSpan wait)
+        {
             if (state.NewestChangeUtc == null)
-                return null;
+                return (null, null);
 
             // An edit stays newer than its dll until Unity compiles, so a patch made minutes ago must cost nothing here.
             var since = state.NewestChangeUtc.Value;
             bool Recent() => since != _settledEdit && DateTime.UtcNow - since < EngineIdleGrace;
-            var deadline = DateTime.UtcNow + SnippetPatchWait;
+            var deadline = DateTime.UtcNow + wait;
             var outcomes = Interop.KitWrightEngine.OutcomesSince(since);
             do
             {
@@ -463,9 +506,9 @@ namespace KitWright.Editor.Tools.Builtins
                 while ((outcomes == null && Recent()) || !Interop.KitWrightEngine.ServerIdle())
                 {
                     if (CompilationService.IsActuallyCompiling)
-                        return null;
+                        return (null, null);
                     if (DateTime.UtcNow >= deadline)
-                        return "The patch of the script saved last was not ready after 15 s, so this ran without that edit.";
+                        return (null, "The patch of the script saved last was not ready after 15 s, so this ran without that edit.");
                     await Task.Delay(100);
                     outcomes = Interop.KitWrightEngine.OutcomesSince(since);
                 }
@@ -478,12 +521,12 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (Interop.KitWrightEngine.OutcomesSince(since) == null &&
                 LacksVerdict(DateTime.UtcNow - since, Interop.KitWrightEngine.ServerRuns()))
-                return "The patch engine gave no verdict on the script saved last, so this may have run without that edit; " +
-                       "call request_recompile first to run it on the new one.";
+                return (null, "The patch engine gave no verdict on the script saved last, so this may have run without that edit; " +
+                              "call request_recompile first to run it on the new one.");
 
             var oldest = state.StaleAssemblies.Values.Append(since).Min();
-            return DescribeStaleCode(Interop.KitWrightEngine.Current(
-                Interop.KitWrightEngine.OutcomesSince(oldest) ?? new JArray(), since, state.StaleAssemblies));
+            return (Interop.KitWrightEngine.Current(
+                Interop.KitWrightEngine.OutcomesSince(oldest) ?? new JArray(), since, state.StaleAssemblies), null);
         }
 
         // A file whose text did not change (a branch switched and back) stays newer than its dll with no verdict for
@@ -493,10 +536,10 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal const string DoesNotCompile = "A script on disk does not compile";
 
-        internal static string DescribeStaleCode(JArray outcomes)
+        internal static string DescribeStaleCode(JArray outcomes, IEnumerable<string> edited = null)
         {
             var details = string.Join(" | ", Interop.KitWrightEngine.Summarize(outcomes).Details.Take(3));
-            switch (Interop.KitWrightEngine.Classify(outcomes))
+            switch (Interop.KitWrightEngine.Classify(outcomes, edited))
             {
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return null;

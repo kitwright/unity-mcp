@@ -378,7 +378,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (reply != null)
                 return reply;
 
-            var refusal = EngineRefusal(stale);
+            var refusal = EngineRefusal(stale, "enter_play_mode");
             if (refusal != null)
                 return refusal;
 
@@ -413,11 +413,11 @@ namespace KitWright.Editor.Tools.Builtins
             return scriptCompilationFailed ? CompileErrorsBlockPlayMode() : null;
         }
 
-        internal static string EngineRefusal(string stale) =>
+        internal static string EngineRefusal(string stale, string tool) =>
             stale == null || !stale.StartsWith(CompilationFunctions.DoesNotCompile, StringComparison.Ordinal)
                 ? null
                 : ToolResultFormatter.Error("COMPILATION_FAILED", new { issues = stale.Substring(stale.IndexOf(": ", StringComparison.Ordinal) + 2) },
-                    "Fix them, then call enter_play_mode again.");
+                    $"Fix them, then call {tool} again.");
 
         internal static string ExitPlayModeReply(bool isPlaying, bool isPlayingOrWillChange)
         {

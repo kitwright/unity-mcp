@@ -69,6 +69,7 @@ namespace KitWright.Editor.Tools.Builtins
                 CompilationService.IsActuallyCompiling,
                 EditorUtility.scriptCompilationFailed,
                 patching ? null : EditorRefreshPipeline.CaptureScriptChangeState(true, IsUnimported));
+            refused = refused ?? SceneFunctions.EngineRefusal(staleCode, "run_tests");
             if (refused != null)
                 return refused;
 

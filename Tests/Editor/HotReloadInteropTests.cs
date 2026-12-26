@@ -314,6 +314,36 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1))));
             StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "not_applied", 1))));
             StringAssert.Contains("error CS1002", CompilationFunctions.DescribeStaleCode(error));
+
+            Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A" }));
+            StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A", "FilePackage" }),
+                "the server does not see a file: package, so an edit there is not in the running code");
+        }
+
+        [Test]
+        public void CompileReport_IsOutOfDateOnlyForEditsTheEngineDidNotTake()
+        {
+            const string clean = "No compilation errors detected.";
+            string Report(JArray outcomes, string report, params string[] edited) =>
+                CompilationFunctions.ReportOfPatches(outcomes, edited, report, DateTime.UtcNow);
+
+            Assert.AreEqual(clean, Report(Outcomes(("A", "applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), clean, "A", "FilePackage"));
+            Assert.IsNull(Report(Outcomes(("A", "not_applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), "Compilation issues (1 total):\n- [Error] A.cs(1,1): error CS1002: ; expected", "A"),
+                "the edit may have mended that error");
+        }
+
+        [Test]
+        public void CompileReport_ListsTheErrorsTheEngineFound()
+        {
+            var outcomes = JArray.Parse(
+                "[{\"verdict\":\"partial\",\"assembly\":\"B\",\"details\":[\"AddMethodWithAttributes: B::Run()\"]}," +
+                "{\"verdict\":\"compile_error\",\"assembly\":\"A\",\"details\":[\"Assets/A.cs(3,1): error CS1002: ; expected\",\"Assets/A.cs(4,1): error CS1513: } expected\"]}]");
+
+            Assert.AreEqual(
+                "Compilation issues (2 total):\n- [Error] Assets/A.cs(3,1): error CS1002: ; expected\n- [Error] Assets/A.cs(4,1): error CS1513: } expected",
+                CompilationFunctions.ReportOfPatches(outcomes, new[] { "A", "B" }, "No compilation errors detected.", DateTime.UtcNow));
         }
 
         [TestCase("C:/P/Assets/A.cs", null)]
