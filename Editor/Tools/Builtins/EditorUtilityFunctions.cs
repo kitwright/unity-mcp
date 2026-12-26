@@ -115,6 +115,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath));
             File.Copy(source, absolutePath, true);
+            // The copy takes the source's read-only flag; a destination that was read-only already refused the copy.
+            File.SetAttributes(absolutePath, File.GetAttributes(absolutePath) & ~FileAttributes.ReadOnly);
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
 
             var imported = AssetDatabase.LoadMainAssetAtPath(assetPath);

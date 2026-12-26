@@ -535,5 +535,40 @@ namespace KitWright.Editor.Tests
                 File.Delete(source);
             }
         }
+
+        [Test]
+        public void ImportAsset_OfAReadOnlySource_LeavesAnAssetThatCanBeReplaced_ButNeverReplacesAReadOnlyOne()
+        {
+            var source = Path.Combine(Path.GetTempPath(), "kw_import_readonly_source.txt");
+            var destination = Folder + "/from_readonly.txt";
+            if (File.Exists(source)) File.SetAttributes(source, FileAttributes.Normal);
+            File.WriteAllText(source, "first");
+            File.SetAttributes(source, FileAttributes.ReadOnly);
+            try
+            {
+                AssertSuccess(EditorUtilityFunctions.ImportAsset(source, destination));
+                Assert.AreEqual((FileAttributes)0, File.GetAttributes(destination) & FileAttributes.ReadOnly);
+
+                File.SetAttributes(source, FileAttributes.Normal);
+                File.WriteAllText(source, "second");
+                File.SetAttributes(source, FileAttributes.ReadOnly);
+                AssertSuccess(EditorUtilityFunctions.ImportAsset(source, destination, confirm: true));
+                Assert.AreEqual("second", File.ReadAllText(destination));
+
+                // Only Windows is sure to refuse the copy: root on Linux writes a read-only file.
+                if (Application.platform != RuntimePlatform.WindowsEditor) return;
+
+                File.SetAttributes(destination, FileAttributes.ReadOnly);
+                Assert.Throws<System.UnauthorizedAccessException>(
+                    () => EditorUtilityFunctions.ImportAsset(source, destination, confirm: true));
+                Assert.AreNotEqual((FileAttributes)0, File.GetAttributes(destination) & FileAttributes.ReadOnly);
+            }
+            finally
+            {
+                if (File.Exists(destination)) File.SetAttributes(destination, FileAttributes.Normal);
+                File.SetAttributes(source, FileAttributes.Normal);
+                File.Delete(source);
+            }
+        }
     }
 }
