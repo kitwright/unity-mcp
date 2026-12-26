@@ -112,11 +112,9 @@
 - `set_active_scene` and `close_scene` refuse a name that several open scenes share (`AMBIGUOUS_SCENE`, with their paths); they took the first.
 - `set_component_properties`, `set_scriptable_object_properties` and `set_project_settings` warn about a field Unity does not serialize, whose value is lost on reload.
 - `set_animation_curve` and `remove_animation_curve` refuse a clip imported from a model or otherwise read-only (`CLIP_READ_ONLY`); the edit was lost on reimport.
-- On macOS and Linux, a file the tools rewrite keeps its permissions.
 - A recompile or a stop while an answer is being sent no longer logs "Broker push failed" as a Console error.
 - The Editor starts a new broker when its broker process is gone; the MCP server stayed unreachable until a restart.
 - The broker program is rebuilt when its source differs, not when its date is older, so a package downgrade no longer runs the newer broker.
-- The Console warning about a config left alone no longer prints the access token.
 - `patch_script`, `edit_script_members` and `write_file` refuse to rewrite a file that is not UTF-8 (`NOT_UTF8`). Its accented characters were replaced for good.
 - `duplicate_game_object` keeps prefab connections, as Ctrl+D does.
 - `remove_component` answers `REMOVE_COMPONENT_FAILED` when Unity keeps the component because another one requires it.
@@ -124,7 +122,6 @@
 - `execute_code` no longer blocks a string that starts with an escaped backslash, such as `Replace("\\", "/")`, as a network path.
 - When a modal dialog blocks the Editor, the error tells the agent to ask the user to close it instead of retrying.
 - Configure for Codex no longer adds a `[features]` table to a config that sets `features.x` or `features = {...}`; Codex refused the whole file.
-- The broker gets its token in an environment variable. It was a command line argument, which other users of the machine can list.
 
 Connection and recovery
 - A broker that is slow or stuck no longer makes the server move to another port and cut off every connected agent: it is waited for, and replaced on the same port if it stays silent. If the broker dies while the Editor is blocked, the server starts it again once the Editor is free.
@@ -140,7 +137,6 @@ Connection and recovery
 - Calls held while Unity reloads run in the order they arrived; they ran last to first. A read-only call that a reload cuts off is run again instead of answered "call it again".
 - A call the broker gives up on says whether it ran and what to check, instead of a bare 504. After the Editor closes, `initialize` and `tools/list` say it is not running, not that it is reloading.
 - A client that was idle for 30 minutes no longer gets "Session not found" after another one connects.
-- On macOS and Linux only its owner can read the broker's token file.
 - A request with a wrong project pin cannot write its own text into the Console, and each such pin is logged once.
 - An error answer over 10,000 characters is saved in full to a file, like other large results. Claude Code cut out its middle.
 - `request_recompile` lists a repeated Play Mode error once with its count, and stack traces leave out `Debug.Log`'s own frames.
@@ -277,6 +273,12 @@ Tests, build, settings
 - A large result written to a file is no longer deleted by its own cleanup under a Hijri or Buddhist calendar, or after the clock was set back.
 - The input simulation tools say that `UnityEngine.Input` does not see simulated input when Active Input Handling is Both, `wait_for` names the `Component.member` form, and `add_timeline_track` says how to bind a track to a scene object. The UI creation tools name the call that imports missing TMP Essential Resources.
 - Tool texts that promised too much are corrected: what `set_authoring_root` confines, that `build` ignores the flags of `set_build_settings`, how `set_graphics_settings` selects the built-in pipeline, and when `particle_control`'s `simulate` repeats itself. Hints that name a tool outside the core profile say so.
+
+### Security
+- The broker gets its token in an environment variable. It was a command line argument, which other users of the machine can list.
+- On macOS and Linux only its owner can read the broker's token file.
+- The Console warning about a config left alone no longer prints the access token.
+- On macOS and Linux, a file the tools rewrite keeps its permissions.
 
 ## [1.1.0] - 2026-12-08
 
