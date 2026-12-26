@@ -344,7 +344,8 @@ namespace KitWright.Editor.Tools.Builtins
 
         [Description("Set EditorUserBuildSettings fields: {developmentBuild, allowDebugging, connectWithProfiler, buildScriptsOnly, " +
                      "symlinkSources, il2CppCodeGeneration: OptimizeSpeed|OptimizeSize} as a JSON object. Scenes are modify_build_scenes, " +
-                     "the target is switch_build_target. Needs confirm=true; dry_run previews.")]
+                     "the target is switch_build_target. Needs confirm=true; dry_run previews. build ignores the first " +
+                     "four: pass it options=Development,AllowDebugging,ConnectWithProfiler,BuildScriptsOnly.")]
         [ToolProvider("Build")]
         public static object SetBuildSettings(
             [ToolParam("JSON object of the fields to change")] string settings,
