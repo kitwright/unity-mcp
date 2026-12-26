@@ -297,7 +297,12 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             so.ApplyModifiedProperties();
-            if (results.Exists(r => r.Success)) EditorUtility.SetDirty(component);
+            if (results.Exists(r => r.Success))
+            {
+                // The reflection write bypasses the SerializedObject: unrecorded, redo drops an instance's new reference.
+                PrefabUtility.RecordPrefabInstancePropertyModifications(component);
+                EditorUtility.SetDirty(component);
+            }
             return results;
         }
 

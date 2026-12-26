@@ -627,6 +627,14 @@ namespace KitWright.Editor.Tests
                 instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
 
                 var renderer = instance.GetComponent<MeshRenderer>();
+                // sharedMaterial has no serialized property of that name, so it goes through the reflection write.
+                var other = new Material(material);
+                AssetDatabase.CreateAsset(other, folder + "/KwOther.mat");
+                UndoRedoKeeps(() => renderer.sharedMaterial == other,
+                    "set_component_properties", "target", name, "component", "MeshRenderer",
+                    "properties", "{\"sharedMaterial\":{\"assetPath\":\"" + folder + "/KwOther.mat\"}}");
+                // Back to no override, or the next call on the same field passes on this one's.
+                Undo.PerformUndo();
                 UndoRedoKeeps(() => renderer.sharedMaterial == material,
                     "assign_material", "game_object_name", name, "material_path", folder + "/KwMaterial.mat");
 
@@ -645,6 +653,7 @@ namespace KitWright.Editor.Tests
 #if KITWRIGHT_AUDIO
                 var audio = instance.GetComponent<AudioSource>();
                 UndoRedoKeeps(() => audio.clip == clip, "add_audio_source", "target", name, "clip", folder + "/KwClip.asset");
+                Undo.PerformUndo();
 
                 donor.AddComponent<AudioSource>().clip = otherClip;
                 ToolCall.Ok("copy_component", "source_target", donor.name, "component_type", "AudioSource");
