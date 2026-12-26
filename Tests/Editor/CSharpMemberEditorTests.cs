@@ -386,6 +386,29 @@ public class Trap
             StringAssert.Contains("int b;", mask);
         }
 
+        [TestCase("class A<T> { void C() { } }\nclass A { void B() { } }\n")]
+        [TestCase("partial class A { void C() { } }\npartial class A { void B() { } }\n")]
+        [TestCase("namespace X { class A { void C() { } } }\nnamespace Y { class A { void B() { } } }\n")]
+        public void AMemberIsFoundInEveryTypeOfTheName(string source)
+        {
+            var replaced = ApplyTo(source, CSharpMemberEditor.OpReplace, "B", "void B() { X(); }");
+            Assert.AreEqual(source.Replace("void B() { }", "void B() { X(); }"), replaced.Source, replaced.Message);
+
+            var inserted = ApplyTo(source, CSharpMemberEditor.OpInsert, null, "void D() { }", "after", "B");
+            Assert.IsTrue(inserted.Success, inserted.Message);
+            Assert.Greater(inserted.Source.IndexOf("void D()"), inserted.Source.IndexOf("void B()"));
+
+            CollectionAssert.AreEqual(new[] { "C", "B" }, ApplyTo(source, CSharpMemberEditor.OpDelete, "Z").Candidates);
+        }
+
+        [Test]
+        public void AMemberDeclaredInTwoTypesOfTheNameIsAmbiguous()
+        {
+            var result = ApplyTo("class A<T> { void B() { } }\nclass A { void B() { } }\n", CSharpMemberEditor.OpDelete, "B");
+
+            Assert.AreEqual("AMBIGUOUS_METHOD", result.ErrorCode);
+        }
+
         [Test]
         public void DeleteMethod_TakesAllOfAMethodWithAStringInsideAHole()
         {

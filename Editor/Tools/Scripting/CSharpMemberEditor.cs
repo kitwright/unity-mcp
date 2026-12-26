@@ -84,40 +84,41 @@ namespace KitWright.Editor.Tools.Scripting
                 return Fail("INVALID_EDIT", "class_name is required.");
 
             var mask = Mask(source);
-            if (!TryFindTypeBody(mask, edit.ClassName, out var bodyOpen, out var bodyClose))
+            var bodies = FindTypeBodies(mask, edit.ClassName);
+            if (bodies.Count == 0)
                 return Fail("TYPE_NOT_FOUND",
                     $"No class, struct, interface or record named '{edit.ClassName}' in this file.",
                     DeclaredTypeNames(mask));
 
             switch (edit.Op)
             {
-                case OpReplace: return Replace(source, mask, bodyOpen, bodyClose, edit);
-                case OpDelete: return Delete(source, mask, bodyOpen, bodyClose, edit);
-                case OpInsert: return Insert(source, mask, bodyOpen, bodyClose, edit);
+                case OpReplace: return Replace(source, mask, bodies, edit);
+                case OpDelete: return Delete(source, mask, bodies, edit);
+                case OpInsert: return Insert(source, mask, bodies, edit);
                 default:
                     return Fail("UNKNOWN_OP",
                         $"Unknown op '{edit.Op}'. Expected {OpReplace}, {OpInsert} or {OpDelete}.");
             }
         }
 
-        private static EditOutcome Replace(string source, string mask, int bodyOpen, int bodyClose, MemberEdit edit)
+        private static EditOutcome Replace(string source, string mask, List<(int Open, int Close)> bodies, MemberEdit edit)
         {
             if (edit.Replacement == null)
                 return Fail("INVALID_EDIT", "replacement is required for " + OpReplace + ".");
 
-            var found = ResolveSingleMethod(source, mask, bodyOpen, bodyClose, edit.MethodName, out var failure);
+            var found = ResolveSingleMethod(source, mask, bodies, edit.MethodName, out var failure);
             if (found == null) return failure;
 
-            var text = Reindent(edit.Replacement, IndentFor(source, bodyOpen, bodyClose, found.Start));
+            var text = Reindent(edit.Replacement, IndentFor(source, found.BodyOpen, found.BodyClose, found.Start));
             // What precedes the member on its line stays, the indent included.
             if (found.Start > LineStart(source, found.Start)) text = text.TrimStart(' ', '\t');
 
             return Replaced(source, found.Start, found.End, text);
         }
 
-        private static EditOutcome Delete(string source, string mask, int bodyOpen, int bodyClose, MemberEdit edit)
+        private static EditOutcome Delete(string source, string mask, List<(int Open, int Close)> bodies, MemberEdit edit)
         {
-            var found = ResolveSingleMethod(source, mask, bodyOpen, bodyClose, edit.MethodName, out var failure);
+            var found = ResolveSingleMethod(source, mask, bodies, edit.MethodName, out var failure);
             if (found == null) return failure;
 
             var start = found.Start;
@@ -144,7 +145,7 @@ namespace KitWright.Editor.Tools.Scripting
             return Replaced(source, start, end, string.Empty);
         }
 
-        private static EditOutcome Insert(string source, string mask, int bodyOpen, int bodyClose, MemberEdit edit)
+        private static EditOutcome Insert(string source, string mask, List<(int Open, int Close)> bodies, MemberEdit edit)
         {
             if (string.IsNullOrWhiteSpace(edit.Replacement))
                 return Fail("INVALID_EDIT", "replacement is required for " + OpInsert + ".");
@@ -157,12 +158,14 @@ namespace KitWright.Editor.Tools.Scripting
                 if (string.IsNullOrWhiteSpace(edit.AnchorMethod))
                     return Fail("INVALID_EDIT", $"anchor_method is required when position is '{position}'.");
 
-                anchor = ResolveSingleMethod(source, mask, bodyOpen, bodyClose, edit.AnchorMethod, out var failure);
+                anchor = ResolveSingleMethod(source, mask, bodies, edit.AnchorMethod, out var failure);
                 if (anchor == null) return failure;
             }
 
+            // Start and end go to the first type of the name.
+            var (bodyOpen, bodyClose) = bodies[0];
             var body = Reindent(edit.Replacement, anchor != null
-                ? IndentFor(source, bodyOpen, bodyClose, anchor.Start)
+                ? IndentFor(source, anchor.BodyOpen, anchor.BodyClose, anchor.Start)
                 : MemberIndent(source, bodyOpen, bodyClose));
 
             // Each position lands on a different side of an existing line break, so the padding that
@@ -193,10 +196,12 @@ namespace KitWright.Editor.Tools.Scripting
             public int Start;
             public int End;
             public string Signature;
+            public int BodyOpen;
+            public int BodyClose;
         }
 
         private static MethodSpan ResolveSingleMethod(
-            string source, string mask, int bodyOpen, int bodyClose, string methodName, out EditOutcome failure)
+            string source, string mask, List<(int Open, int Close)> bodies, string methodName, out EditOutcome failure)
         {
             failure = null;
 
@@ -206,20 +211,20 @@ namespace KitWright.Editor.Tools.Scripting
                 return null;
             }
 
-            var matches = FindMethods(source, mask, bodyOpen, bodyClose, methodName);
+            var matches = bodies.SelectMany(b => FindMethods(source, mask, b.Open, b.Close, methodName)).ToList();
             if (matches.Count == 0)
             {
                 failure = Fail("METHOD_NOT_FOUND",
                     $"No method named '{methodName}' directly inside that type.",
-                    MethodNames(mask, bodyOpen, bodyClose));
+                    bodies.SelectMany(b => MethodNames(mask, b.Open, b.Close)).Distinct().ToArray());
                 return null;
             }
 
             if (matches.Count > 1)
             {
                 failure = Fail("AMBIGUOUS_METHOD",
-                    $"'{methodName}' is overloaded {matches.Count} times here; this tool addresses a member by name, " +
-                    "so it cannot tell them apart. Use patch_script for one overload.",
+                    $"'{methodName}' names {matches.Count} members here; this tool addresses a member by name, " +
+                    "so it cannot tell them apart. Use patch_script for one of them.",
                     matches.Select(m => m.Signature).ToArray());
                 return null;
             }
@@ -410,10 +415,10 @@ namespace KitWright.Editor.Tools.Scripting
             return run;
         }
 
-        private static bool TryFindTypeBody(string mask, string typeName, out int bodyOpen, out int bodyClose)
+        // Every type of the name: partial parts, 'C' beside 'C<T>', the same name in two namespaces.
+        private static List<(int Open, int Close)> FindTypeBodies(string mask, string typeName)
         {
-            bodyOpen = bodyClose = -1;
-
+            var bodies = new List<(int, int)>();
             var declaration = new Regex($@"\b(class|struct|interface|record)\s+{Regex.Escape(typeName)}\b");
             foreach (Match match in declaration.Matches(mask))
             {
@@ -424,14 +429,10 @@ namespace KitWright.Editor.Tools.Scripting
                 if (mask.IndexOf(';', match.Index + match.Length, open - match.Index - match.Length) >= 0)
                     continue;
 
-                if (!TryMatchPair(mask, open, '{', '}', out var close)) continue;
-
-                bodyOpen = open;
-                bodyClose = close;
-                return true;
+                if (TryMatchPair(mask, open, '{', '}', out var close)) bodies.Add((open, close));
             }
 
-            return false;
+            return bodies;
         }
 
         private static List<MethodSpan> FindMethods(string source, string mask, int bodyOpen, int bodyClose, string methodName)
@@ -460,6 +461,8 @@ namespace KitWright.Editor.Tools.Scripting
 
                 results.Add(new MethodSpan
                 {
+                    BodyOpen = bodyOpen,
+                    BodyClose = bodyClose,
                     Start = DeclarationStart(source, mask, bodyOpen, match.Index),
                     End = end,
                     Signature = Collapse(source.Substring(match.Index, closeParen + 1 - match.Index))
