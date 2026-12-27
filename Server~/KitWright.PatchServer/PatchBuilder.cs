@@ -30,6 +30,8 @@ namespace KitWright.PatchServer
     {
         public byte[] Pe;
         public byte[] Pdb;
+        // The dll the Editor loaded, when an IL post-processor (Burst's jobs, Netcode, Mirror) wrote it again after the compile.
+        public byte[] Loaded;
     }
 
     // The baseline image read once: every edit of an assembly is a diff against the same one.
@@ -41,6 +43,8 @@ namespace KitWright.PatchServer
         private Dictionary<int, List<int>> callers;
         private HashSet<int> genericCallers;
         private HashSet<int> burst;
+        private Dictionary<int, int> loadedTokens;
+        private readonly HashSet<string> rewritten = new HashSet<string>();
 
         public BaselineModule(Image image, IAssemblyResolver resolver)
         {
@@ -94,6 +98,53 @@ namespace KitWright.PatchServer
             return genericCallers.Contains(methodToken);
         }
 
+        // The same method may have another token in the dll that was written again.
+        public int LoadedToken(MethodDefinition method)
+        {
+            ReadLoaded();
+            var token = method.MetadataToken.ToInt32();
+            return loadedTokens.TryGetValue(token, out var loaded) ? loaded : image.Loaded == null ? token : 0;
+        }
+
+        // Whether edited code sits in a type the post-processor changed, or uses a member it replaced: a patch does not go through it.
+        // shortcut: the first use of such a member by a type that had none goes unnoticed, until the post-processors run on a patch.
+        public bool IsPostProcessed(MethodDefinition edited)
+        {
+            ReadLoaded();
+            return rewritten.Count > 0 && (rewritten.Contains(edited.DeclaringType.FullName) || Uses(edited).Any(rewritten.Contains));
+        }
+
+        private void ReadLoaded()
+        {
+            if (loadedTokens != null) return;
+            loadedTokens = new Dictionary<int, int>();
+            if (image.Loaded == null) return;
+            static string Key(MethodDefinition m) => m.FullName + "`" + m.GenericParameters.Count;
+            static IEnumerable<string> Code(MethodDefinition m) =>
+                m.HasBody ? m.Body.Instructions.Select(i => i.OpCode.Name + " " + (i.Operand is Instruction || i.Operand is Instruction[] ? "" : i.Operand is MemberReference r ? r.FullName : i.Operand)) : Array.Empty<string>();
+            using var compiled = PatchBuilder.ReadModule(new Image { Pe = image.Pe }, null);
+            using var loaded = PatchBuilder.ReadModule(new Image { Pe = image.Loaded }, null);
+            var now = PatchBuilder.AllTypes(loaded.Types).ToDictionary(t => t.FullName);
+            foreach (var type in PatchBuilder.AllTypes(compiled.Types))
+            {
+                if (!now.TryGetValue(type.FullName, out var written)) { rewritten.Add(type.FullName); continue; }
+                var methods = written.Methods.ToLookup(Key);
+                var same = written.Methods.Count == type.Methods.Count;
+                foreach (var method in type.Methods)
+                {
+                    var match = methods[Key(method)].FirstOrDefault();
+                    if (match != null) loadedTokens[method.MetadataToken.ToInt32()] = match.MetadataToken.ToInt32();
+                    same = same && match != null && Code(method).SequenceEqual(Code(match));
+                }
+                if (same) continue;
+                rewritten.Add(type.FullName);
+                rewritten.UnionWith(type.Methods.SelectMany(Uses).Except(written.Methods.SelectMany(Uses)));
+            }
+        }
+
+        private static IEnumerable<string> Uses(MethodDefinition m) =>
+            m.HasBody ? m.Body.Instructions.Select(i => i.Operand).OfType<MemberReference>().Where(r => r.DeclaringType != null && !(r is TypeReference)).Select(PatchBuilder.UseKey) : Array.Empty<string>();
+
         private void IndexCallers()
         {
             var index = new Dictionary<int, List<int>>();
@@ -118,7 +169,7 @@ namespace KitWright.PatchServer
                         if (ins.OpCode == OpCodes.Ldsfld && ins.Operand is FieldDefinition { IsInitOnly: true } read && !(method.IsConstructor && method.IsStatic)) Add(read.MetadataToken);
                         if (ins.OpCode != OpCodes.Newobj && ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) continue;
                         if (!(ins.Operand is MethodReference reference) || !(OwnMethod(reference) is MethodDefinition target)) continue;
-                        if (PatchBuilder.IsInlineCandidate(target) || (genericCaller ? PatchBuilder.IsSmallConstructor(target)
+                        if ((PatchBuilder.IsInlineCandidate(target) && !(target.IsVirtual && !target.IsFinal && ins.OpCode == OpCodes.Callvirt)) || (genericCaller ? PatchBuilder.IsSmallConstructor(target)
                                 : (target.IsConstructor && !target.IsStatic) || target.HasGenericParameters || target.DeclaringType.HasGenericParameters))
                             Add(target.MetadataToken);
                     }
@@ -167,6 +218,8 @@ namespace KitWright.PatchServer
         public readonly ISet<string> RanInits;
         // The new types they declared, by full name: one this patch leaves as it was is not declared again.
         public readonly IReadOnlyDictionary<string, EarlierType> Types;
+        // The versions of a generic type, or of a generic method (a UseKey), that other assemblies run (ClosedGenerics, without the name).
+        public Func<string, IEnumerable<string>> ClosedElsewhere;
 
         public Carried(IEnumerable<string> ranInits = null, IReadOnlyDictionary<string, EarlierType> types = null)
         {
@@ -255,6 +308,7 @@ namespace KitWright.PatchServer
         // Whether another assembly of the project uses a member (by UseKey) or, for a constant, names it (by its bare name): the
         // patch cannot reach that code.
         private Func<string, bool> usedByOthers;
+        private Func<string, IEnumerable<string>> closedElsewhere;
         // The patches of the assemblies this one is compiled against, by assembly name: methods they added exist only there.
         private IReadOnlyDictionary<string, PatchResult> dependencies;
         // Static initializers (`Type::field`) earlier patches sent: one that is back at the baseline has to run again.
@@ -288,7 +342,6 @@ namespace KitWright.PatchServer
         private readonly Dictionary<MethodDefinition, List<string>> sharedConflicts = new Dictionary<MethodDefinition, List<string>>();
         // The edited ones of those whose every call is rewritten to call its holder, closed over the same arguments.
         private readonly HashSet<MethodDefinition> callSiteRetargeted = new HashSet<MethodDefinition>();
-        private readonly HashSet<MethodDefinition> instantiating = new HashSet<MethodDefinition>();
         // Methods the edit removed that the loaded code still calls (a Unity message, an override): a stand-in takes their place.
         private readonly List<(MethodDefinition removed, TypeDefinition type, MethodDefinition overridden)> removedStubs =
             new List<(MethodDefinition, TypeDefinition, MethodDefinition)>();
@@ -300,8 +353,11 @@ namespace KitWright.PatchServer
         // A loaded type gains no override either: its virtual table still names the base class's method, which is detoured to a
         // dispatcher that runs the new body for the instances of the type (overrideBase: new override -> that method).
         private readonly Dictionary<MethodDefinition, MethodDefinition> overrideBase = new Dictionary<MethodDefinition, MethodDefinition>();
-        private readonly Dictionary<MethodDefinition, List<MethodDefinition>> overridesOf = new Dictionary<MethodDefinition, List<MethodDefinition>>();
+        private readonly Dictionary<MethodDefinition, List<(TypeDefinition type, MethodDefinition body)>> overridesOf = new Dictionary<MethodDefinition, List<(TypeDefinition, MethodDefinition)>>();
         private readonly Dictionary<MethodDefinition, MethodDefinition> dispatchers = new Dictionary<MethodDefinition, MethodDefinition>();
+        // Virtual methods, also an interface's, that the loaded type has no slot for. Only edited code can name one, so its calls go
+        // straight to a dispatcher.
+        private readonly HashSet<MethodDefinition> newSlots = new HashSet<MethodDefinition>();
         private readonly Dictionary<MethodDefinition, MethodDefinition> methodMap = new Dictionary<MethodDefinition, MethodDefinition>();
         private readonly Dictionary<FieldDefinition, FieldDefinition> fieldMap = new Dictionary<FieldDefinition, FieldDefinition>();
         private AssemblyNameReference originalRef;
@@ -346,7 +402,7 @@ namespace KitWright.PatchServer
             new PatchBuilder(baseline, updated, assemblyName, seq, resolver)
             {
                 usedByOthers = usedByOthers, dependencies = dependencies,
-                ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
+                closedElsewhere = carried?.ClosedElsewhere, ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
             }.Run();
 
         // `updated` holds only the edited types and what they need; everything else is reached through the baseline.
@@ -356,7 +412,7 @@ namespace KitWright.PatchServer
             {
                 covered = covered ?? new HashSet<string>(),
                 usedByOthers = usedByOthers,
-                ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
+                closedElsewhere = carried?.ClosedElsewhere, ranInits = carried?.RanInits ?? new HashSet<string>(), earlierTypes = carried?.Types ?? new Dictionary<string, EarlierType>(),
             }.Run();
 
         // Unity's MonoScript table (generated per assembly) only matters to Unity's own import, never to running code.
@@ -402,7 +458,7 @@ namespace KitWright.PatchServer
         private static readonly Regex LambdaNumber = new Regex(@"(>b__|>g__[^|]*\|)[\d_]+", RegexOptions.Compiled);
 
         private readonly Dictionary<TypeDefinition, Dictionary<MethodDefinition, MethodDefinition>> matchedMethods = new Dictionary<TypeDefinition, Dictionary<MethodDefinition, MethodDefinition>>();
-        private readonly HashSet<string> guessedLambdas = new HashSet<string>();
+        private readonly HashSet<string> guessedLambdas = new HashSet<string>(), rehomedLambdas = new HashSet<string>();
 
         private Dictionary<MethodDefinition, MethodDefinition> MatchMethods(TypeDefinition tp, TypeDefinition ta)
         {
@@ -459,7 +515,9 @@ namespace KitWright.PatchServer
                 CompareType(ta, tp, changed);
             }
             foreach (var lambda in guessedLambdas) result.Partial.Add("EditLambda: " + lambda);
+            foreach (var lambda in rehomedLambdas) result.Partial.Add("EditLambdaCapture: " + lambda);
             ResolveAddedOverrides(changed);
+            ResolveMessagesOfBaseClasses();
             RecompileConstructorCallers(changed);
             ResolveSharedConflicts(changed);
             if (result.NeedsFull) return result;
@@ -475,6 +533,13 @@ namespace KitWright.PatchServer
             }
 
             FlagUnreachableDependencies(newTypes);
+            foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun).Concat(newTypes.SelectMany(t => t.Methods)).Distinct().Where(m => m.HasBody))
+            {
+                if (Index.IsPostProcessed(m)) result.Unsupported.Add($"{Normalize(m.FullName)} needs an IL post-processor (Netcode, Mirror), which a patch does not go through");
+                // An expression tree takes the method itself, and the loaded type has none.
+                if (m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldtoken && i.Operand is MethodReference named && DefinitionOf(named) is { } md && newMethods.Contains(md)))
+                    result.Unsupported.Add($"An expression tree in {Normalize(m.FullName)} uses a new method, which is not supported");
+            }
 
             if (result.Unsupported.Count > 0)
             {
@@ -535,22 +600,26 @@ namespace KitWright.PatchServer
                     if (m.HasBody) result.Digests["type " + Normalize(m.FullName)] = Digest(m);
             foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun)) holders[m] = CreateHolderSignature(m);
             foreach (var c in newConstructors.Where(c => !c.DeclaringType.IsAbstract)) factories[c] = CreateFactory(c);
-            foreach (var pair in overridesOf) dispatchers[pair.Key] = CreateDispatcher(pair.Key, pair.Value);
+            // An interface's dispatcher may call a class's.
+            foreach (var pair in overridesOf.OrderBy(pair => pair.Key.DeclaringType.IsInterface)) dispatchers[pair.Key] = CreateDispatcher(pair.Key, pair.Value);
             foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun)) CopyBody(m, holders[m]);
-            foreach (var m in newMethods.Where(m => !m.IsConstructor || !m.IsStatic)) result.NewMethodHolders[m.FullName] = holders[m].Name;
+            foreach (var m in newMethods.Where(m => !m.IsConstructor || !m.IsStatic)) result.NewMethodHolders[m.FullName] = CodeOf(m).Name;
+            // A type an earlier patch declared calls that patch's copy of the body as its base.
+            foreach (var m in newSlots.Where(holders.ContainsKey)) result.NewMethodHolders["base:" + m.FullName] = holders[m].Name;
             foreach (var pair in factories) result.NewMethodHolders["new:" + pair.Key.FullName] = pair.Value.Name;
             foreach (var m in staticCtorsToRun) AddStaticInits(m);
             foreach (var (f, init) in initializers) result.FieldInitializers.Add(FieldKey(f) + "\t" + holders[init].Name);
-            foreach (var m in bridged) result.UnityMessages.Add($"{m.DeclaringType.FullName}\t{m.Name}\t{holders[m].Name}");
+            foreach (var m in bridged) result.UnityMessages.Add($"{m.DeclaringType.FullName}\t{m.Name}\t{CodeOf(m).Name}");
 
+            if (changed.Concat(rejit).Any(m => m.HasGenericParameters || m.DeclaringType.HasGenericParameters)) IndexGenericUses();
             foreach (var t in newTypes.Where(t => !IsReused(t))) RetargetNewType(t);
 
             foreach (var m in newMethods.Where(m => m.IsConstructor && m.IsStatic).ToList()) AddStaticInits(m);
             foreach (var m in changed)
                 result.Detours.Add(new Detour
                 {
-                    Token = methodMap[m].MetadataToken.ToInt32(), Original = methodMap[m].FullName,
-                    HolderMethod = (dispatchers.TryGetValue(m, out var dispatcher) ? dispatcher : holders[m]).Name,
+                    Token = Index.LoadedToken(methodMap[m]), Original = methodMap[m].FullName,
+                    HolderMethod = CodeOf(m).Name,
                     Instantiations = m.HasGenericParameters || m.DeclaringType.HasGenericParameters ? Instantiations(methodMap[m], m) : new List<string>(),
                     Callers = inlineCovered.Contains(m),
                 });
@@ -563,7 +632,7 @@ namespace KitWright.PatchServer
             foreach (var caller in rejit)
                 result.Detours.Add(new Detour
                 {
-                    Token = caller.MetadataToken.ToInt32(), Original = caller.FullName, HolderMethod = "", Callers = caller.IsConstructor || inlineWalked.Contains(caller),
+                    Token = Index.LoadedToken(caller), Original = caller.FullName, HolderMethod = "", Callers = caller.IsConstructor || inlineWalked.Contains(caller),
                     Reads = readonlyReaders.Contains(caller),
                     Instantiations = caller.HasGenericParameters || caller.DeclaringType.HasGenericParameters ? Instantiations(caller, null) : new List<string>(),
                 });
@@ -577,13 +646,13 @@ namespace KitWright.PatchServer
                 if (overridden != null)
                 {
                     foreach (var parameter in stub.Parameters) il.Emit(OpCodes.Ldarg, parameter);
-                    il.Emit(OpCodes.Call, p.ImportReference(overridden));
+                    il.Emit(OpCodes.Call, holders.TryGetValue(overridden, out var added) ? added : p.ImportReference(overridden));
                 }
                 else if (!returnsVoid) il.Emit(OpCodes.Ldnull);
                 il.Emit(OpCodes.Ret);
                 holder.Methods.Add(stub);
                 result.Members.Add(removed.FullName);
-                result.Detours.Add(new Detour { Token = removed.MetadataToken.ToInt32(), Original = removed.FullName, HolderMethod = stub.Name, Instantiations = new List<string>() });
+                result.Detours.Add(new Detour { Token = Index.LoadedToken(removed), Original = removed.FullName, HolderMethod = stub.Name, Instantiations = new List<string>() });
             }
             foreach (var field in removedInitializers)
             {
@@ -642,7 +711,7 @@ namespace KitWright.PatchServer
                         for (var i = 0; i < pUsed.Count; i++)
                         {
                             if (typeMap.ContainsKey(pUsed[i]) || matchedA.Contains(aUsed[i])) continue;
-                            if (Normalize(pUsed[i].Name) != Normalize(aUsed[i].Name)) continue;
+                            if (Normalize(TypeKey(pUsed[i])) != Normalize(TypeKey(aUsed[i]))) continue;
                             typeMap[pUsed[i]] = aUsed[i];
                             matchedA.Add(aUsed[i]);
                             progress = true;
@@ -655,28 +724,38 @@ namespace KitWright.PatchServer
         // An async or iterator state machine that gained a field (a new await or local) or retyped one (<>u__2 now holds another
         // awaiter) has no slot for it in the loaded type, and one whose resume points changed would resume in the wrong place, so
         // the edited one is a new type: calls made after the patch run it, those already in flight finish on the old code.
-        // Likewise a closure that gained a captured variable.
+        // Likewise a closure that gained a captured variable, and what keeps such a closure in a field.
         private void UnpairGrownStateMachines()
         {
+            bool HasNoSlot(TypeDefinition tp, TypeDefinition ta) => tp.Fields.Any(f => !f.IsStatic
+                && (HoldsGrown(f.FieldType) || ta.Fields.All(x => x.Name != f.Name || Normalize(x.FieldType.FullName) != Normalize(f.FieldType.FullName))));
+
+            var closures = typeMap.Where(pair => pair.Key.Name.Contains("<>c__DisplayClass")).ToList();
+            while (closures.RemoveAll(pair =>
+            {
+                // A local function that is never made a delegate has a struct, which lives only as long as the call.
+                var (tp, ta) = (pair.Key, pair.Value);
+                if (tp.IsValueType == ta.IsValueType && !(tp.IsValueType ? HasNoSlot(tp, ta)
+                        : tp.Fields.Count(f => !f.IsStatic) > ta.Fields.Count(f => !f.IsStatic) || tp.Fields.Any(f => HoldsGrown(f.FieldType)))) return false;
+                typeMap.Remove(tp);
+                grownStateMachines.Add(tp);
+                if (!ta.IsValueType) result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
+                return true;
+            }) > 0) { }
+
             foreach (var pair in typeMap.ToList())
             {
                 var (tp, ta) = (pair.Key, pair.Value);
-                if (tp.Name.Contains("<>c__DisplayClass") && !tp.IsValueType && tp.Fields.Count(f => !f.IsStatic) > ta.Fields.Count(f => !f.IsStatic))
-                {
-                    typeMap.Remove(tp);
-                    grownStateMachines.Add(tp);
-                    result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
-                    continue;
-                }
                 var iterator = IsIterator(tp) && IsIterator(ta);
                 if (!iterator && !tp.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")) continue;
-                if (StateAssignments(tp) == StateAssignments(ta)
-                    && !tp.Fields.Any(f => !f.IsStatic && ta.Fields.All(x => x.Name != f.Name || Normalize(x.FieldType.FullName) != Normalize(f.FieldType.FullName)))) continue;
+                if (StateAssignments(tp) == StateAssignments(ta) && !HasNoSlot(tp, ta)) continue;
                 typeMap.Remove(tp);
                 grownStateMachines.Add(tp);
                 result.Partial.Add($"{(iterator ? "EditCoroutine" : "EditAsyncMethod")}: {tp.DeclaringType?.FullName ?? tp.FullName}");
             }
         }
+
+        private bool HoldsGrown(TypeReference type) => type.GetElementType() is TypeDefinition t && grownStateMachines.Contains(t);
 
         private static bool IsIterator(TypeDefinition t) =>
             t.Fields.Any(f => f.Name == "<>1__state") && t.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator");
@@ -715,7 +794,7 @@ namespace KitWright.PatchServer
                     list.Add(td);
             }
             foreach (var v in m.Body.Variables)
-                if (v.VariableType is TypeDefinition td && td.Name.StartsWith("<", StringComparison.Ordinal) && !list.Contains(td)) list.Add(td);
+                if (v.VariableType.GetElementType() is TypeDefinition td && td.Name.StartsWith("<", StringComparison.Ordinal) && !list.Contains(td)) list.Add(td);
             return list;
         }
 
@@ -814,7 +893,7 @@ namespace KitWright.PatchServer
             }
 
             // The loaded method keeps its calling convention, so the edited one is a new method; every caller changed with it.
-            foreach (var pair in methods.Where(x => x.Value.IsStatic != x.Key.IsStatic && !x.Key.IsVirtual && !x.Value.IsVirtual && !x.Key.IsConstructor).ToList())
+            foreach (var pair in methods.Where(x => (x.Value.IsStatic != x.Key.IsStatic && !x.Key.IsVirtual && !x.Value.IsVirtual && !x.Key.IsConstructor) || x.Key.Parameters.Any(q => HoldsGrown(q.ParameterType))).ToList())
                 methods.Remove(pair.Key);
             foreach (var pair in methods) methodMap[pair.Key] = pair.Value;
             FlagValuesCopiedIntoOtherCode(fields, methods);
@@ -822,10 +901,14 @@ namespace KitWright.PatchServer
             {
                 if (!methods.TryGetValue(m, out var ma))
                 {
-                    if ((m.IsVirtual || m.IsAbstract) && !AddOverride(m, tp))
+                    if ((m.IsVirtual || m.IsAbstract) && !AddOverride(m, tp) && !AddSlot(m, tp))
                     {
-                        result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
-                        continue;
+                        if (!OverridesLoadedMethod(m))
+                        {
+                            result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
+                            continue;
+                        }
+                        result.Partial.Add($"AddOverride: {m.FullName}");
                     }
                     if (m.IsConstructor && !m.IsStatic)
                     {
@@ -852,9 +935,10 @@ namespace KitWright.PatchServer
                     // Editor calls a new Update, LateUpdate or OnValidate itself, for the others a compile is the only way.
                     if (IsUnityMessage(m.Name) && IsUnityObject(tp) && !overrideBase.ContainsKey(m))
                     {
-                        if (!m.IsStatic && m.Parameters.Count == 0 && (m.Name == "Update" || m.Name == "LateUpdate" || m.Name == "OnValidate")) bridged.Add(m);
+                        if (!m.IsStatic && m.Parameters.Count == 0 && !tp.HasGenericParameters && (m.Name == "Update" || m.Name == "LateUpdate" || m.Name == "OnValidate")) bridged.Add(m);
                         else result.Partial.Add($"AddUnityMessage: {m.FullName}");
                     }
+                    else if (IsUnityObject(tp) && CalledNames.Contains(m.Name)) result.Partial.Add($"AddMethodCalledByName: {m.FullName}");
                     if (m.CustomAttributes.Any(ca => !ca.AttributeType.Namespace.StartsWith("System.Runtime.CompilerServices", StringComparison.Ordinal)
                                                      && ca.AttributeType.FullName != "System.Diagnostics.DebuggerHiddenAttribute"))
                         result.Partial.Add($"AddMethodWithAttributes: {m.FullName}");
@@ -873,7 +957,7 @@ namespace KitWright.PatchServer
                 }
                 if (!m.HasBody) continue;
                 // A static constructor the edit left alone still has to set back an initializer an earlier patch changed.
-                if (BodyEquals(ma, m) && !UsesGrownStateMachine(m) && !(m.IsConstructor && m.IsStatic && !tp.HasGenericParameters && RunsEarlierInitializer(m))) continue;
+                if (!IsEdited(ma, m) && !(m.IsConstructor && m.IsStatic && !tp.HasGenericParameters && RunsEarlierInitializer(m))) continue;
                 if (m.IsConstructor && m.IsStatic)
                 {
                     // The type is initialized already: run the new static constructor once so edited initializers take.
@@ -938,11 +1022,11 @@ namespace KitWright.PatchServer
         {
             if (m.IsNewSlot || m.IsAbstract || !m.HasThis || m.HasGenericParameters || tp.HasGenericParameters || tp.IsValueType) return false;
             var bm = OverriddenMethod(m);
-            if (bm == null || bm == m || bm.IsAbstract || !bm.HasBody || bm.DeclaringType.HasGenericParameters) return false;
+            if (bm == null || bm == m || bm.DeclaringType.HasGenericParameters) return false;
             if (bm.Module != p)
             {
                 // A slim image holds only the edited files; the base class may be in one it left out.
-                if (!slim || bm.Module != a) return false;
+                if (!slim || bm.Module != a || !bm.HasBody) return false;
                 // With a class between them left out, the base would still be the baseline's.
                 for (var t = tp.BaseType.Resolve(); t != null; t = t.BaseType?.Resolve())
                 {
@@ -955,13 +1039,98 @@ namespace KitWright.PatchServer
             return true;
         }
 
+        // Calls go on to the method it overrides until a compile, and the rest of the edit holds without it. With an abstract one a new class below would not load.
+        private bool OverridesLoadedMethod(MethodDefinition m)
+        {
+            if (m.IsNewSlot || m.IsAbstract || !(OverriddenMethod(m) is { } bm) || bm == m || bm.IsAbstract) return false;
+            return bm.Module != p || a.GetType(bm.DeclaringType.FullName)?.Methods.Any(x => x.FullName == bm.FullName) == true;
+        }
+
+        private bool AddSlot(MethodDefinition m, TypeDefinition tp)
+        {
+            if (!m.IsNewSlot || !m.HasThis || m.HasGenericParameters || tp.HasGenericParameters || tp.IsValueType) return false;
+            // A class in another assembly that has its own body for it is not in the dispatcher.
+            if ((m.IsAbstract || tp.IsInterface) && usedByOthers?.Invoke(tp.Name) == true) return false;
+            newSlots.Add(m);
+            if (!m.IsAbstract) return true;
+            // Every class that compiles has a body for it.
+            m.IsAbstract = false;
+            m.Body = new MethodBody(m);
+            m.Body.Instructions.Add(Instruction.Create(OpCodes.Ldnull));
+            m.Body.Instructions.Add(Instruction.Create(OpCodes.Throw));
+            return true;
+        }
+
+        private void ListOverride(MethodDefinition slot, TypeDefinition type, MethodDefinition body)
+        {
+            if (!overridesOf.TryGetValue(slot, out var list)) overridesOf[slot] = list = new List<(TypeDefinition, MethodDefinition)>();
+            list.Add((type, body));
+        }
+
+        // Finds the methods a new slot stands for, and refuses what a dispatcher cannot do.
+        private void ResolveNewSlots()
+        {
+            if (newSlots.Count == 0) return;
+            if (slim)
+            {
+                // The classes that inherit from the type or implement it may be in files a slim image left out.
+                var inImage = AllTypes(p.Types).Select(t => t.FullName).ToHashSet();
+                foreach (var top in newSlots.Select(m => m.DeclaringType).Distinct())
+                    foreach (var t in AllTypes(a.Types).Where(t => !inImage.Contains(t.FullName) && Inherits(t, top.FullName))) Reach($"new virtual method of {top.FullName} in {t.FullName}", type: SourceName(t));
+                if (result.NeedsFull) return;
+            }
+            void Refuse(MethodDefinition m) => result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
+            // As the compiler chooses it: an explicit one, or the public one with the name.
+            static MethodDefinition Declared(TypeDefinition t, MethodDefinition slot) =>
+                t.Methods.FirstOrDefault(m => m.Overrides.Any(o => o.Resolve() == slot)) ?? t.Methods.FirstOrDefault(m => m.IsPublic && m.IsVirtual && Key(m) == Key(slot));
+
+            var types = AllTypes(p.Types).Where(t => !IsSpecial(t)).ToList();
+            foreach (var slot in newSlots.Where(m => m.DeclaringType.IsInterface))
+                foreach (var type in types.Where(t => !t.IsInterface && t.Interfaces.Any(i => i.InterfaceType == slot.DeclaringType)))
+                {
+                    MethodDefinition body = null;
+                    for (var t = type; t != null && body == null; t = BaseOf(t)) body = Declared(t, slot);
+                    if (body != null && overrideBase.TryGetValue(body, out var top)) body = top;
+                    if (type.IsValueType || type.HasGenericParameters || (body != null && (body.Module != p || body.DeclaringType.HasGenericParameters))) Refuse(slot);
+                    else if (body != null) ListOverride(slot, type, body);
+                }
+            foreach (var m in newSlots.Where(m => !m.DeclaringType.IsInterface))
+            {
+                // The loaded class goes on using the interface's own body, or the base class's, for a slot that was there.
+                List<MethodDefinition> implemented;
+                try { implemented = m.DeclaringType.Interfaces.SelectMany(i => i.InterfaceType.Resolve().Methods).Where(slot => slot.IsVirtual && Declared(m.DeclaringType, slot) == m).ToList(); }
+                catch (AssemblyResolutionException) { implemented = null; }
+                if (implemented == null || implemented.Any(slot => !newSlots.Contains(slot)) || (m.IsFinal && implemented.Count == 0)) Refuse(m);
+            }
+            foreach (var m in types.Where(t => !typeMap.ContainsKey(t) && !t.IsInterface).SelectMany(t => t.Methods).Where(m => m.IsVirtual && !m.IsNewSlot))
+            {
+                var slot = OverriddenMethod(m);
+                while (slot != null && overrideBase.TryGetValue(slot, out var above)) slot = above;
+                if (slot == null || !newSlots.Contains(slot)) continue;
+                if (m.DeclaringType.HasGenericParameters) Refuse(slot);
+                else ListOverride(slot, m.DeclaringType, m);
+            }
+            // A struct called through its type parameter, or a delegate made from the slot, would need the slot itself.
+            foreach (var ins in types.SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions))
+                if (ins.Operand is MethodReference called && (ins.OpCode == OpCodes.Ldvirtftn || (ins.OpCode == OpCodes.Callvirt && ins.Previous?.OpCode == OpCodes.Constrained))
+                    && DefinitionOf(called) is { } md && (newSlots.Contains(md) || (overrideBase.TryGetValue(md, out var of) && newSlots.Contains(of)))) Refuse(md);
+        }
+
         // The base method of each added override is detoured too, so it needs a counterpart in the baseline.
         private void ResolveAddedOverrides(List<MethodDefinition> changed)
         {
+            // An override of an added override: the topmost one decides.
+            foreach (var m in overrideBase.Keys.ToList())
+                while (overrideBase.TryGetValue(overrideBase[m], out var above)) overrideBase[m] = above;
             foreach (var pair in overrideBase.ToList())
             {
                 var (m, bm) = (pair.Key, pair.Value);
-                if (!methodMap.ContainsKey(bm))
+                if (newSlots.Contains(bm))
+                {
+                    ListOverride(bm, m.DeclaringType, m);
+                    continue;
+                }
+                if (!methodMap.ContainsKey(bm) || !bm.HasBody)
                 {
                     result.Unsupported.Add($"Adding virtual method {m.FullName} is not supported");
                     continue;
@@ -971,10 +1140,65 @@ namespace KitWright.PatchServer
                     changed.Add(bm);
                     result.Members.Add(bm.FullName);
                 }
-                if (!overridesOf.TryGetValue(bm, out var list)) overridesOf[bm] = list = new List<MethodDefinition>();
-                list.Add(m);
+                ListOverride(bm, m.DeclaringType, m);
+            }
+            ResolveNewSlots();
+        }
+
+        private bool Inherits(TypeDefinition type, string from)
+        {
+            if (type.Interfaces.Any(i => i.InterfaceType.FullName == from)) return true;
+            for (var t = type.BaseType; t != null && t.Module == type.Module; t = (t as TypeDefinition)?.BaseType)
+                if (t.FullName == from) return true;
+            return false;
+        }
+
+        // Of the methods with a message's name that a component and its base classes declare, Unity calls the most derived one.
+        private void ResolveMessagesOfBaseClasses()
+        {
+            // Unity found the base class's method when it loaded the script, and goes on calling that one.
+            foreach (var m in bridged.Where(m => InheritedMessage(m.DeclaringType, m.Name) is { } found && !newMethods.Contains(found)).ToList())
+            {
+                bridged.Remove(m);
+                result.Partial.Add($"AddUnityMessage: {m.FullName}");
+            }
+            foreach (var stub in removedStubs.Where(x => x.overridden == null).ToList())
+            {
+                var (removed, type, _) = stub;
+                if (!(InheritedMessage(type, removed.Name) is { } inherited)) continue;
+                removedStubs.Remove(stub);
+                if (inherited.HasGenericParameters || inherited.DeclaringType.HasGenericParameters || inherited.IsAbstract || inherited.ReturnType.FullName != removed.ReturnType.FullName
+                    || !inherited.Parameters.Select(x => x.ParameterType.FullName).SequenceEqual(removed.Parameters.Select(x => x.ParameterType.FullName)))
+                    result.Partial.Add($"RemoveUnityMessage: {removed.DeclaringType.FullName}::{removed.Name}");
+                else removedStubs.Add((removed, type, methodMap.TryGetValue(inherited, out var loaded) ? loaded : inherited));
             }
         }
+
+        private MethodDefinition InheritedMessage(TypeDefinition type, string name)
+        {
+            for (var t = BaseOf(type); t != null; t = BaseOf(t))
+                if (t.Methods.FirstOrDefault(m => m.Name == name && !m.IsStatic) is { } found) return found;
+            return null;
+        }
+
+        // Null when the base class cannot be read.
+        private TypeDefinition BaseOf(TypeDefinition type)
+        {
+            // Foo : Singleton<Foo> names the base as an instance; its FullName never matches.
+            var b = type.BaseType is GenericInstanceType generic ? generic.ElementType : type.BaseType;
+            if (b == null || b is TypeDefinition) return (TypeDefinition)b;
+            // A slim image names the types of the files it left out only by reference; the baseline has them.
+            if (slim && aTypes.TryGetValue(b.FullName, out var known)) return known;
+            try { return b.Resolve(); }
+            catch (AssemblyResolutionException) { return null; }
+        }
+
+        private HashSet<string> calledNames;
+        // Every string next to a call that takes a method's name as one (a delegate's Invoke does not).
+        private HashSet<string> CalledNames => calledNames ??= new HashSet<string>(AllTypes(p.Types).SelectMany(t => t.Methods)
+            .Where(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "Invoke" or "InvokeRepeating" or "SendMessage" or "SendMessageUpwards" or "BroadcastMessage" or "StartCoroutine", HasParameters: true } called
+                && called.Parameters[0].ParameterType.MetadataType == MetadataType.String))
+            .SelectMany(m => m.Body.Instructions).Where(i => i.OpCode == OpCodes.Ldstr).Select(i => (string)i.Operand));
 
         // Null for what is called without its name: an operator, an indexer, a collection initializer's Add.
         private static string NameInCalls(MethodDefinition m) =>
@@ -1199,13 +1423,15 @@ namespace KitWright.PatchServer
         }
 
         // Mono inlines a method whose body is under 20 bytes of IL (more with AggressiveInlining), without exception handlers,
-        // that no virtual call reaches; the limit here is looser, since a method wrongly taken for one only costs a recompile.
+        // unless the call is a virtual one (`base.M()` and a call of a sealed method are not); the limit here is looser, since a
+        // method wrongly taken for one only costs a recompile. A struct's virtual method is also called through the interface or
+        // the base method (`constrained.`), where the index does not see it.
         private const int InlineLimit = 32;
         // Each caller is a Harmony patch (tens of milliseconds for a large method); past this a compile is quicker.
         private const int MaxInlineCallers = 30;
 
         internal static bool IsInlineCandidate(MethodDefinition m) =>
-            IsSmall(m) && !m.IsConstructor && !m.IsVirtual && !m.HasGenericParameters && !m.DeclaringType.HasGenericParameters;
+            IsSmall(m) && !m.IsConstructor && !(m.IsVirtual && m.DeclaringType.IsValueType) && !m.HasGenericParameters && !m.DeclaringType.HasGenericParameters;
 
         internal static bool IsSmallConstructor(MethodDefinition m) => m.IsConstructor && IsSmall(m) && !m.DeclaringType.HasGenericParameters;
 
@@ -1223,8 +1449,8 @@ namespace KitWright.PatchServer
             var candidates = new List<(MethodDefinition edited, MethodDefinition original)>();
             foreach (var m in changed.ToList())
             {
-                // A constructor's caller re-sent unchanged is not an edit.
-                var edited = methodMap.TryGetValue(m, out var original) && !BodyEquals(original, m);
+                // A constructor's caller re-sent unchanged is not an edit; the method that starts an edited coroutine is, though it reads the same.
+                var edited = methodMap.TryGetValue(m, out var original) && IsEdited(original, m);
                 // Every direct caller of a constructor is in the patch already, so only an edited one that may be inlined further is in doubt.
                 if (m.IsConstructor && !(edited && IsSmallConstructor(original))) covered.Add(m);
                 if (!edited || !(IsInlineCandidate(original) || IsSmallConstructor(original)) || UsedElsewhere(original)) continue;
@@ -1286,7 +1512,7 @@ namespace KitWright.PatchServer
                     if (Index.IsGenericCaller(token) && Instantiations(caller, null).Count == 0) return null;
                     found.Add(caller);
                     if (!IsSmall(caller)) continue;
-                    // The index does not list every caller of a generic or a virtual method.
+                    // The index does not list every caller of a generic method.
                     if (!(IsInlineCandidate(caller) || IsSmallConstructor(caller)) || UsedElsewhere(caller)) return null;
                     queue.Enqueue(token);
                 }
@@ -1483,17 +1709,13 @@ namespace KitWright.PatchServer
 
         private bool IsUnityObject(TypeDefinition t)
         {
-            for (var b = t.BaseType; b != null;)
+            while (t?.BaseType != null && t.BaseType.FullName != "System.Object")
             {
-                // Foo : Singleton<Foo> names the base as an instance; its FullName never matches or resolves.
-                if (b is GenericInstanceType generic) b = generic.ElementType;
-                if (b.FullName == "UnityEngine.MonoBehaviour" || b.FullName == "UnityEngine.ScriptableObject") return true;
-                var d = b as TypeDefinition;
-                // A slim image names the types of the files it left out only by reference; the baseline has them.
-                if (d == null && slim && aTypes.TryGetValue(b.FullName, out var known)) d = known;
-                // A base in another assembly cannot be followed up; UnityEngine.UI.Selectable and the like are components.
-                if (d == null) return b.FullName.StartsWith("UnityEngine.", StringComparison.Ordinal) || b.FullName.StartsWith("TMPro.", StringComparison.Ordinal);
-                b = d.BaseType;
+                var name = t.BaseType.FullName;
+                if (name == "UnityEngine.MonoBehaviour" || name == "UnityEngine.ScriptableObject") return true;
+                t = BaseOf(t);
+                // UnityEngine.UI.Selectable and the like are components.
+                if (t == null) return name.StartsWith("UnityEngine.", StringComparison.Ordinal) || name.StartsWith("TMPro.", StringComparison.Ordinal);
             }
             return false;
         }
@@ -1711,6 +1933,8 @@ namespace KitWright.PatchServer
             {
                 Instruction target => "@" + code.IndexOf(target),
                 FieldDefinition f when fieldMap.TryGetValue(f, out var was) => OperandKey(was),
+                // A lambda with no loaded counterpart is a method of the patch, which the delegate keeps.
+                MethodReference r when r.Module == p && LambdaNumber.IsMatch(r.Name) => LoadedLambda(r) is { } was ? OperandKey(was) : "new " + Digest(DefinitionOf(r)),
                 _ => OperandKey(operand),
             };
             foreach (var ins in m.Body.Instructions)
@@ -1802,6 +2026,27 @@ namespace KitWright.PatchServer
             return true;
         }
 
+        private bool IsEdited(MethodDefinition ma, MethodDefinition m) => NamesOtherLambdas(ma, m) || !BodyEquals(ma, m) || UsesGrownStateMachine(m);
+
+        private MethodDefinition LoadedLambda(MethodReference r) =>
+            DefinitionOf(r) is { } m && typeMap.TryGetValue(m.DeclaringType, out var ta) && MatchMethods(m.DeclaringType, ta).TryGetValue(m, out var was) ? was : null;
+
+        // Lambdas are paired by their code, so two that changed places leave the method that makes them alike.
+        private bool NamesOtherLambdas(MethodDefinition ma, MethodDefinition m)
+        {
+            static List<(MethodReference Lambda, bool Delegate)> Lambdas(MethodDefinition x) =>
+                x.Body.Instructions.Where(i => i.Operand is MethodReference r && LambdaNumber.IsMatch(r.Name)).Select(i => ((MethodReference)i.Operand, i.OpCode == OpCodes.Ldftn)).ToList();
+            var was = Lambdas(ma);
+            var makes = Lambdas(m);
+            var now = makes.Select(x => LoadedLambda(x.Lambda)).ToList();
+            if (was.Select(x => DefinitionOf(x.Lambda)).SequenceEqual(now)) return false;
+            // A lambda that uses other variables than before is a method of another class: the loaded one stays as it is.
+            if (makes.Any(x => LoadedLambda(x.Lambda) == null && !HoldsGrown(x.Lambda.DeclaringType)) && was.Any(x => x.Delegate && !now.Contains(DefinitionOf(x.Lambda))))
+                rehomedLambdas.Add(Normalize(m.FullName));
+            else if (was.Count == now.Count && !now.Contains(null)) guessedLambdas.Add(Normalize(m.FullName));
+            return true;
+        }
+
         private static string OperandKey(object o) => o switch
         {
             null => "",
@@ -1830,6 +2075,9 @@ namespace KitWright.PatchServer
                 case RequiredModifierType rm: return TypeKey(rm.ElementType) + " modreq(" + TypeKey(rm.ModifierType) + ")";
                 case OptionalModifierType om: return TypeKey(om.ElementType) + " modopt(" + TypeKey(om.ModifierType) + ")";
                 case GenericInstanceType git: return TypeKey(git.ElementType) + "<" + string.Join(",", git.GenericArguments.Select(TypeKey)) + ">";
+                // `new { Id = 1 }` and `new { Name = 1 }` differ only in what the type's own parameters are called.
+                case TypeDefinition d when d.HasGenericParameters && d.Name.StartsWith("<>f__AnonymousType", StringComparison.Ordinal):
+                    return d.FullName + "(" + string.Join(",", d.GenericParameters.Select(g => g.Name)) + ")";
                 default: return t.FullName;
             }
         }
@@ -1932,26 +2180,30 @@ namespace KitWright.PatchServer
             return factory;
         }
 
+        private MethodDefinition CodeOf(MethodDefinition m) => dispatchers.TryGetValue(m, out var dispatcher) ? dispatcher : holders[m];
+
         // The detour of an override's base method: the instances of a type with an added override run its body, the rest the base's own.
-        private MethodDefinition CreateDispatcher(MethodDefinition baseMethod, List<MethodDefinition> overrides)
+        private MethodDefinition CreateDispatcher(MethodDefinition baseMethod, List<(TypeDefinition type, MethodDefinition body)> overrides)
         {
             var original = holders[baseMethod];
             var dispatcher = new MethodDefinition(original.Name + "_dispatch", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, original.ReturnType);
             holder.Methods.Add(dispatcher);
-            foreach (var param in original.Parameters) dispatcher.Parameters.Add(new ParameterDefinition(param.Name, param.Attributes, param.ParameterType));
+            foreach (var param in original.Parameters) dispatcher.Parameters.Add(CopyParameter(param, param.ParameterType));
             var il = dispatcher.Body.GetILProcessor();
             // The most derived type first: an instance of it is also an instance of every type above.
-            foreach (var m in overrides.OrderByDescending(m => InheritanceDepth(m.DeclaringType)))
+            foreach (var (declaring, m) in overrides.OrderByDescending(x => InheritanceDepth(x.type)))
             {
                 var next = Instruction.Create(OpCodes.Nop);
-                var type = External(m.DeclaringType);
+                var type = Retarget(declaring);
                 il.Emit(OpCodes.Ldarg, dispatcher.Parameters[0]);
                 il.Emit(OpCodes.Isinst, type);
                 il.Emit(OpCodes.Brfalse, next);
                 il.Emit(OpCodes.Ldarg, dispatcher.Parameters[0]);
                 il.Emit(OpCodes.Castclass, type);
                 for (var i = 1; i < dispatcher.Parameters.Count; i++) il.Emit(OpCodes.Ldarg, dispatcher.Parameters[i]);
-                il.Emit(OpCodes.Call, holders[m]);
+                // What implements a new interface method may be a loaded method, or one of a new type.
+                if (newMethods.Contains(m)) il.Emit(OpCodes.Call, baseMethod.DeclaringType.IsInterface ? CodeOf(m) : holders[m]);
+                else il.Emit(OpCodes.Callvirt, RetargetMethod(m));
                 il.Emit(OpCodes.Ret);
                 il.Append(next);
             }
@@ -1982,8 +2234,13 @@ namespace KitWright.PatchServer
                 return factory;
             }
             // Through the virtual table, so a type below that overrides it again is still reached.
-            if ((ins.OpCode == OpCodes.Callvirt || ins.OpCode == OpCodes.Ldvirtftn) && overrideBase.TryGetValue(md, out var baseMethod))
+            if ((ins.OpCode == OpCodes.Callvirt || ins.OpCode == OpCodes.Ldvirtftn) && overrideBase.TryGetValue(md, out var baseMethod) && !newSlots.Contains(baseMethod))
                 return RetargetMethod(baseMethod);
+            if (ins.OpCode == OpCodes.Callvirt && dispatchers.TryGetValue(overrideBase.TryGetValue(md, out var slot) ? slot : md, out var dispatcher) && newSlots.Contains(slot ?? md))
+            {
+                ins.OpCode = OpCodes.Call;
+                return dispatcher;
+            }
             // `base.M()` names the base's own code: the dispatcher would hand it back to the override that called it.
             if (ins.OpCode == OpCodes.Call && overridesOf.ContainsKey(md)) return CloseLike(call, holders[md]);
             return null;
@@ -1994,150 +2251,167 @@ namespace KitWright.PatchServer
         private List<string> Instantiations(MethodDefinition ma, MethodDefinition updated)
         {
             // Asked again once the edited code points at the patch and no longer names what it closes the method over.
-            if (!versionsOf.TryGetValue(ma, out var versions)) versionsOf[ma] = versions = InstantiationsAndCode(ma, updated).Item1;
+            if (!versionsOf.TryGetValue(ma, out var versions)) versionsOf[ma] = versions = OneVersionPerBody(ma, updated, VersionsOf(ma));
             return versions;
         }
 
         private readonly Dictionary<MethodDefinition, List<string>> versionsOf = new Dictionary<MethodDefinition, List<string>>();
 
-        private (List<string>, Dictionary<string, string>) InstantiationsAndCode(MethodDefinition ma, MethodDefinition updated)
-        {
-            var ta = ma.DeclaringType;
-            var found = new List<string>();
-            var codeOf = new Dictionary<string, string>();
-            void Add(IEnumerable<TypeReference> args)
-            {
-                var list = args.ToList();
-                var names = list.Select(ReflectionName).ToList();
-                if (names.Any(n => n == null)) return;
-                var key = string.Join(";", names);
-                if (found.Contains(key)) return;
-                found.Add(key);
-                codeOf[key] = string.Join(";", list.Select(SharedName));
-            }
+        // Stands for the reference types nothing names; the detour is made for System.Object.
+        private const string AnyReference = "*";
 
-            // An override is reached through its base class, so no call site names it: the closed types the assembly
-            // mentions anywhere (new, a local, a field, a base type) are the ones whose method has code of its own.
+        private const int MaxVersions = 20000, MaxVersionName = 4000;
+
+        // What the assembly and the edited code name of generic types and methods, by the type's name or the method's UseKey: read once.
+        private ILookup<string, GenericInstanceType> closedTypes;
+        private ILookup<string, (MethodDefinition by, GenericInstanceType type)> madeTypes;
+        private ILookup<string, (MethodDefinition by, MethodReference method)> genericCalls;
+
+        private void IndexGenericUses()
+        {
+            if (closedTypes != null) return;
+            var closed = new List<GenericInstanceType>();
+            var made = new List<(MethodDefinition by, GenericInstanceType type)>();
+            var calls = new List<(MethodDefinition by, MethodReference method)>();
             void Mentioned(TypeReference t)
             {
-                if (t == null) return;
                 if (t is GenericInstanceType git)
                 {
                     foreach (var arg in git.GenericArguments) Mentioned(arg);
-                    if (ma.GenericParameters.Count == 0 && git.GenericArguments.Count == ta.GenericParameters.Count && git.ElementType.FullName == ta.FullName)
-                        Add(git.GenericArguments);
+                    if (!git.ContainsGenericParameter) closed.Add(git);
                 }
                 else if (t is TypeSpecification spec) Mentioned(spec.ElementType);
             }
 
-            var types = AllTypes(a.Types).Concat(AllTypes(p.Types)).ToList();
-            foreach (var type in types)
+            foreach (var type in AllTypes(a.Types).Concat(AllTypes(p.Types)))
             {
                 Mentioned(type.BaseType);
                 foreach (var i in type.Interfaces) Mentioned(i.InterfaceType);
                 foreach (var f in type.Fields) Mentioned(f.FieldType);
-            }
-
-            foreach (var method in types.SelectMany(t => t.Methods).Where(x => x.HasBody))
-            {
-                foreach (var v in method.Body.Variables) Mentioned(v.VariableType);
-                foreach (var ins in method.Body.Instructions)
-                    switch (ins.Operand)
-                    {
-                        case TypeReference t: Mentioned(t); break;
-                        case FieldReference f: Mentioned(f.DeclaringType); Mentioned(f.FieldType); break;
-                        case MethodReference m: Mentioned(m.DeclaringType); break;
-                    }
-            }
-
-            foreach (var method in types.SelectMany(t => t.Methods).Where(x => x.HasBody))
-            foreach (var ins in method.Body.Instructions)
-            {
-                if (!(ins.Operand is MethodReference mr)) continue;
-                var element = mr is GenericInstanceMethod gim ? gim.ElementMethod : mr;
-                if (element.DeclaringType.GetElementType().FullName != ta.FullName) continue;
-                MethodDefinition resolved;
-                try { resolved = element.Resolve(); }
-                catch (Exception) { continue; }
-                if (resolved == null || (resolved != ma && !(methodMap.TryGetValue(resolved, out var loaded) && loaded == ma))) continue;
-                var typeArgs = element.DeclaringType is GenericInstanceType git ? git.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
-                var methodArgs = mr is GenericInstanceMethod g ? g.GenericArguments : (IEnumerable<TypeReference>)Array.Empty<TypeReference>();
-                if (typeArgs.Count() != ta.GenericParameters.Count || methodArgs.Count() != ma.GenericParameters.Count) continue;
-                var args = typeArgs.Concat(methodArgs).ToList();
-                if (args.Any(x => x is GenericParameter)) Forwarded(method, args);
-                else Add(args);
-            }
-
-            // A call from inside another generic method hands on that method's own type parameters: the versions it
-            // is closed over (a caller's, or the ones its own callers name) are the ones this method runs as.
-            void Forwarded(MethodDefinition caller, List<TypeReference> args)
-            {
-                var outer = caller.DeclaringType.GenericParameters.Count + caller.GenericParameters.Count;
-                if (outer == 0 || !instantiating.Add(caller)) return;
-                try
+                foreach (var method in type.Methods.Where(x => x.HasBody))
                 {
-                    var (entries, outerCode) = InstantiationsAndCode(caller, null);
-                    foreach (var entry in entries)
-                    {
-                        var parts = entry.Split(';');
-                        var codes = outerCode[entry].Split(';');
-                        if (parts.Length != outer) continue;
-                        var names = new List<string>();
-                        var shared = new List<string>();
-                        foreach (var arg in args)
+                    // Edited code and the loaded method it replaces run as the same versions.
+                    var by = methodMap.TryGetValue(method, out var loaded) ? loaded : method;
+                    void Made(TypeReference t) { if (t is GenericInstanceType { ContainsGenericParameter: true } git) made.Add((by, git)); }
+                    // An object of `Sub<int>` is one of `Base<int>`, which nothing else names.
+                    if (method.IsConstructor && !method.IsStatic) Made(type.BaseType);
+                    foreach (var v in method.Body.Variables) { Mentioned(v.VariableType); Made(v.VariableType); }
+                    foreach (var ins in method.Body.Instructions)
+                        switch (ins.Operand)
                         {
-                            if (arg is GenericParameter gp)
-                            {
-                                var at = gp.Type == GenericParameterType.Type ? gp.Position : caller.DeclaringType.GenericParameters.Count + gp.Position;
-                                if (at >= parts.Length) { names = null; break; }
-                                names.Add(parts[at]);
-                                shared.Add(codes[at]);
-                            }
-                            else
-                            {
-                                var name = ReflectionName(arg);
-                                if (name == null) { names = null; break; }
-                                names.Add(name);
-                                shared.Add(SharedName(arg));
-                            }
+                            case TypeReference t: Mentioned(t); break;
+                            case FieldReference f: Mentioned(f.DeclaringType); Mentioned(f.FieldType); break;
+                            case MethodReference m:
+                                Mentioned(m.DeclaringType);
+                                if (ins.OpCode == OpCodes.Newobj) Made(m.DeclaringType);
+                                if (m is GenericInstanceMethod || m.DeclaringType is GenericInstanceType) calls.Add((by, m));
+                                break;
                         }
-                        if (names == null) continue;
-                        var key = string.Join(";", names);
-                        if (found.Contains(key)) continue;
-                        found.Add(key);
-                        codeOf[key] = string.Join(";", shared);
-                    }
                 }
-                finally { instantiating.Remove(caller); }
+            }
+            closedTypes = closed.ToLookup(t => t.ElementType.FullName);
+            madeTypes = made.ToLookup(x => x.type.ElementType.FullName);
+            genericCalls = calls.ToLookup(x => UseKey(x.method));
+        }
+
+        // The arguments a generic method runs with, and which of them share code. Code inside another generic method hands on that
+        // method's own type parameters, so the versions of everything that leads here are worked out together.
+        private IEnumerable<(string[] names, string[] codes)> VersionsOf(MethodDefinition method)
+        {
+            IndexGenericUses();
+            var versions = new Dictionary<MethodDefinition, Dictionary<string, (string[] names, string[] codes)>>();
+            var handedOn = new List<(MethodDefinition by, MethodDefinition to, List<TypeReference> args)>();
+            var open = new Queue<MethodDefinition>(new[] { method });
+            while (open.Count > 0)
+            {
+                var m = open.Dequeue();
+                if (versions.ContainsKey(m)) continue;
+                versions[m] = NamedVersions(m, out var handed);
+                foreach (var (by, args) in handed)
+                {
+                    handedOn.Add((by, m, args));
+                    open.Enqueue(by);
+                }
+            }
+            for (var more = true; more;)
+            {
+                more = false;
+                foreach (var (by, to, args) in handedOn)
+                    foreach (var (names, codes) in versions[by].Values.ToList())
+                    {
+                        int At(GenericParameter gp) => gp.Type == GenericParameterType.Type ? gp.Position : by.DeclaringType.GenericParameters.Count + gp.Position;
+                        var named = args.Select(arg => ReflectionName(arg, gp => names[At(gp)])).ToArray();
+                        if (named.Contains(null) || !versions[to].TryAdd(string.Join(";", named), (named, args.Select(arg => SharedName(arg, gp => codes[At(gp)])).ToArray()))) continue;
+                        more = true;
+                        if (versions[to].Count > MaxVersions || named.Any(n => n.Length > MaxVersionName))
+                            throw new NotSupportedException($"{to.FullName} is called with type arguments that never end (`M<T>` calls `M<List<T>>`)");
+                    }
+            }
+            return versions[method].Values;
+        }
+
+        private Dictionary<string, (string[] names, string[] codes)> NamedVersions(MethodDefinition m, out List<(MethodDefinition by, List<TypeReference> args)> handed)
+        {
+            var found = new Dictionary<string, (string[] names, string[] codes)>();
+            var others = handed = new List<(MethodDefinition by, List<TypeReference> args)>();
+            var seen = new HashSet<(MethodDefinition, string)>();
+            void Add(IEnumerable<TypeReference> args)
+            {
+                var names = args.Select(x => ReflectionName(x)).ToArray();
+                if (!names.Contains(null)) found.TryAdd(string.Join(";", names), (names, args.Select(x => SharedName(x)).ToArray()));
+            }
+            void Used(MethodDefinition by, List<TypeReference> args)
+            {
+                if (!args.Any(x => x.ContainsGenericParameter)) Add(args);
+                else if (seen.Add((by, string.Join(";", args.Select(x => ReflectionName(x, gp => gp.Type + "" + gp.Position)))))) others.Add((by, args));
             }
 
-            var all = ta.GenericParameters.Concat(ma.GenericParameters).ToList();
-            string fallback = null;
+            var type = m.DeclaringType;
+            if (m.GenericParameters.Count == 0)
+            {
+                // An override is reached through its base class, so no call names it: the closed types the assembly mentions
+                // anywhere are the ones whose method has code of its own.
+                foreach (var t in closedTypes[type.FullName]) Add(t.GenericArguments);
+                // Nor does one name the MoveNext of a coroutine: it runs as the method that makes its object does.
+                if (m.IsVirtual || m.IsConstructor) foreach (var (by, t) in madeTypes[type.FullName]) Used(by, t.GenericArguments.ToList());
+            }
+            foreach (var (by, called) in genericCalls[UseKey(m)])
+            {
+                MethodDefinition resolved;
+                try { resolved = called.Resolve(); }
+                catch (Exception) { continue; }
+                if (resolved == null || (resolved != m && !(methodMap.TryGetValue(resolved, out var loaded) && loaded == m))) continue;
+                Used(by, ((called.DeclaringType as GenericInstanceType)?.GenericArguments ?? Enumerable.Empty<TypeReference>()).Concat((called as GenericInstanceMethod)?.GenericArguments ?? Enumerable.Empty<TypeReference>()).ToList());
+            }
+
+            var all = type.GenericParameters.Concat(m.GenericParameters).ToList();
+            foreach (var version in closedElsewhere?.Invoke(m.HasGenericParameters ? UseKey(m) : type.FullName) ?? Array.Empty<string>())
+            {
+                var parts = version.Split('\t');
+                var names = parts[0].Split(';');
+                if (names.Length == all.Count) found.TryAdd(parts[0], (names, parts[1].Split(';')));
+            }
             if (all.All(gp => !gp.HasNotNullableValueTypeConstraint && !gp.HasConstraints))
             {
-                Add(all.Select(_ => p.TypeSystem.Object));
-                fallback = string.Join(";", all.Select(_ => "System.Object"));
+                var any = all.Select(_ => AnyReference).ToArray();
+                found.TryAdd(string.Join(";", any), (any, any));
             }
-            return (OneVersionPerBody(ma, updated, found, codeOf, fallback), codeOf);
+            return found;
         }
 
         // Mono compiles one body for all the reference-type versions of a generic method, so detours to holders closed
         // over different arguments overwrite each other and the last one runs for every caller. A specific version
-        // replaces the System.Object stand-in; two specific ones can only share the body when the code never looks at
-        // the type argument.
-        private List<string> OneVersionPerBody(MethodDefinition ma, MethodDefinition updated, List<string> found, Dictionary<string, string> codeOf, string fallback)
+        // replaces the stand-in; two specific ones can only share the body when the code never looks at the type argument.
+        private List<string> OneVersionPerBody(MethodDefinition ma, MethodDefinition updated, IEnumerable<(string[] names, string[] codes)> versions)
         {
             var kept = new List<string>();
-            foreach (var body in found.GroupBy(k => codeOf[k]))
+            foreach (var body in versions.GroupBy(v => string.Join(";", v.codes), v => v.names))
             {
-                var specific = body.Where(k => k != fallback).ToList();
-                if (specific.Count == 0) kept.AddRange(body);
-                else if (specific.Count == 1) kept.Add(specific[0]);
-                else
-                {
-                    if (UsesTypeArguments(updated)) sharedConflicts[ma] = specific;
-                    kept.Add(specific[0]);
-                }
+                static bool Covers(string mine, string other) => mine == other || mine == AnyReference || (mine.Contains(AnyReference) && !other.Contains(AnyReference));
+                var specific = body.Where(n => !body.Any(o => o != n && n.Zip(o, Covers).All(x => x)))
+                    .Select(n => string.Join(";", n).Replace(AnyReference, "System.Object")).ToList();
+                if (specific.Count > 1 && UsesTypeArguments(updated)) sharedConflicts[ma] = specific;
+                kept.Add(specific[0]);
             }
             return kept;
         }
@@ -2152,7 +2426,8 @@ namespace KitWright.PatchServer
                 var op = ins.OpCode;
                 switch (ins.Operand)
                 {
-                    case GenericInstanceMethod g when g.GenericArguments.Any(a => a.ContainsGenericParameter):
+                    // The builder of an async method takes its state machine as it is.
+                    case GenericInstanceMethod g when g.GenericArguments.Any(a => a.ContainsGenericParameter && !a.GetElementType().Name.StartsWith("<", StringComparison.Ordinal)):
                         return true;
                     case MethodReference mr when mr.ContainsGenericParameter || mr.DeclaringType.ContainsGenericParameter:
                         if (op == OpCodes.Newobj || op == OpCodes.Ldftn || op == OpCodes.Ldvirtftn || !mr.HasThis) return true;
@@ -2161,7 +2436,8 @@ namespace KitWright.PatchServer
                         if (op == OpCodes.Ldsfld || op == OpCodes.Stsfld || op == OpCodes.Ldsflda) return true;
                         break;
                     case TypeReference t when t.ContainsGenericParameter:
-                        if (op != OpCodes.Box && op != OpCodes.Initobj && op != OpCodes.Constrained) return true;
+                        if (op != OpCodes.Box && op != OpCodes.Initobj && op != OpCodes.Constrained
+                            && op != OpCodes.Ldelem_Any && op != OpCodes.Stelem_Any && op != OpCodes.Ldobj && op != OpCodes.Stobj) return true;
                         break;
                 }
             }
@@ -2178,18 +2454,32 @@ namespace KitWright.PatchServer
             return gp;
         }
 
-        private static string ReflectionName(TypeReference t)
+        // The versions of generic types and methods a dll names: the type or the method's UseKey, the arguments, and which of them share code.
+        internal static IEnumerable<string> ClosedGenerics(ModuleDefinition module)
         {
-            if (t.ContainsGenericParameter || t is ByReferenceType || t is PointerType) return null;
-            if (t is ArrayType array) return ReflectionName(array.ElementType) is { } element ? element + "[" + new string(',', array.Rank - 1) + "]" : null;
+            static string Version(string of, IEnumerable<TypeReference> args) =>
+                args.Any(x => ReflectionName(x) == null) ? null : of + "\t" + string.Join(";", args.Select(x => ReflectionName(x))) + "\t" + string.Join(";", args.Select(x => SharedName(x)));
+            for (var row = 1u; module.LookupToken(new MetadataToken(TokenType.TypeSpec, row)) is TypeReference t; row++)
+                if (t is GenericInstanceType git && Version(git.ElementType.FullName, git.GenericArguments) is { } version) yield return version;
+            for (var row = 1u; module.LookupToken(new MetadataToken(TokenType.MethodSpec, row)) is MethodReference m; row++)
+                if (m is GenericInstanceMethod gim && Version(UseKey(m), ((m.DeclaringType as GenericInstanceType)?.GenericArguments ?? Enumerable.Empty<TypeReference>()).Concat(gim.GenericArguments)) is { } version) yield return version;
+        }
+
+        // `bound` gives what a type parameter stands for; without it a type that has one has no name.
+        private static string ReflectionName(TypeReference t, Func<GenericParameter, string> bound = null)
+        {
+            if (t is GenericParameter parameter) return bound?.Invoke(parameter);
+            if (t is ByReferenceType || t is PointerType) return null;
+            if (t is ArrayType array) return ReflectionName(array.ElementType, bound) is { } element ? element + "[" + new string(',', array.Rank - 1) + "]" : null;
             if (!(t is GenericInstanceType git)) return t.FullName.Replace('/', '+');
-            var arguments = git.GenericArguments.Select(ReflectionName).ToList();
+            var arguments = git.GenericArguments.Select(x => ReflectionName(x, bound)).ToList();
             return arguments.Contains(null) ? null : git.ElementType.FullName.Replace('/', '+') + "[" + string.Join(",", arguments) + "]";
         }
 
         // Types with the same name here share one compiled body: every reference type does, also as the argument of a struct.
-        private static string SharedName(TypeReference t) =>
-            !t.IsValueType ? "*" : t is GenericInstanceType git ? git.ElementType.FullName + "[" + string.Join(",", git.GenericArguments.Select(SharedName)) + "]" : t.FullName;
+        private static string SharedName(TypeReference t, Func<GenericParameter, string> bound = null) =>
+            t is GenericParameter parameter && bound != null ? bound(parameter)
+            : !t.IsValueType ? "*" : t is GenericInstanceType git ? git.ElementType.FullName + "[" + string.Join(",", git.GenericArguments.Select(x => SharedName(x, bound))) + "]" : t.FullName;
 
         private void CopyBody(MethodDefinition m, MethodDefinition h)
         {
@@ -2386,7 +2676,8 @@ namespace KitWright.PatchServer
                 foreach (var o in m.Overrides.ToList())
                 {
                     m.Overrides.Remove(o);
-                    m.Overrides.Add(RetargetMethod(o));
+                    // The loaded interface has no such method; the dispatcher knows this one.
+                    if (!newSlots.Contains(o.Resolve())) m.Overrides.Add(RetargetMethod(o));
                 }
                 if (!m.HasBody) continue;
                 foreach (var v in m.Body.Variables) v.VariableType = Retarget(v.VariableType);
@@ -2545,9 +2836,9 @@ namespace KitWright.PatchServer
         {
             var declaring = Retarget(f.DeclaringType);
             if (ReferenceEquals(declaring, f.DeclaringType) && !(f is FieldDefinition fd && existing.Contains(fd.DeclaringType))) return f;
-            var def = f as FieldDefinition;
+            var def = f as FieldDefinition ?? (f.DeclaringType is GenericInstanceType { ElementType: TypeDefinition _ } ? f.Resolve() : null);
             var name = def != null && fieldMap.TryGetValue(def, out var fa) ? fa.Name : f.Name;
-            return new FieldReference(name, RetargetSignature(def != null ? def.FieldType : f.FieldType), declaring);
+            return new FieldReference(name, RetargetSignature(f.FieldType), declaring);
         }
 
         private MethodReference RetargetMethod(MethodReference m)
@@ -2559,7 +2850,7 @@ namespace KitWright.PatchServer
                 return r;
             }
             var declaring = Retarget(m.DeclaringType);
-            var def = m as MethodDefinition;
+            var def = DefinitionOf(m);
             if (ReferenceEquals(declaring, m.DeclaringType) && !(def != null && existing.Contains(def.DeclaringType))) return m;
 
             var name = def != null && methodMap.TryGetValue(def, out var ma) ? ma.Name : m.Name;

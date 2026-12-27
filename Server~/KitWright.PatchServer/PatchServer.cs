@@ -231,6 +231,7 @@ namespace KitWright.PatchServer
                 PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, 0, w.Build.CecilResolver(false), UsedByOthers(w.Name));
                 w.BaselineModule.CallersOf(0);
                 w.BaselineModule.InBurstCode(0);
+                w.BaselineModule.LoadedToken(w.BaselineModule.Types.Values.First(t => t.HasMethods).Methods[0]);
                 Log($"warmed up {w.Name} in {sw.ElapsedMilliseconds} ms");
             }
             catch (Exception e) { Log($"warm up of {w.Name} failed: {e.Message}"); }
@@ -371,7 +372,19 @@ namespace KitWright.PatchServer
         // A bare name is a constant's, which leaves no reference in the code that copied it: only the sources name it.
         internal Func<string, bool> UsedByOthers(string name)
         {
-            var used = new Lazy<List<HashSet<string>>>(() =>
+            var used = UsesOf(name);
+            return member => !member.Contains("::") ? NamedByOthers(name, member) : used.Value == null || used.Value.Any(members => members.Contains(member));
+        }
+
+        // Carried.ClosedElsewhere.
+        internal Func<string, IEnumerable<string>> ClosedByOthers(string name)
+        {
+            var used = UsesOf(name);
+            return of => (used.Value ?? new List<HashSet<string>>()).SelectMany(members => members.Where(m => m.StartsWith(of + "\t", StringComparison.Ordinal))).Select(m => m.Substring(of.Length + 1)).Distinct();
+        }
+
+        private Lazy<List<HashSet<string>>> UsesOf(string name) =>
+            new Lazy<List<HashSet<string>>>(() =>
             {
                 try
                 {
@@ -386,8 +399,6 @@ namespace KitWright.PatchServer
                     return null;
                 }
             });
-            return member => !member.Contains("::") ? NamedByOthers(name, member) : used.Value == null || used.Value.Any(members => members.Contains(member));
-        }
 
         private bool NamedByOthers(string name, string word)
         {
@@ -404,7 +415,7 @@ namespace KitWright.PatchServer
             }
         }
 
-        // The names of the members of other assemblies a dll refers to. Bee keeps the response file of an assembly that is
+        // The names of the members of other assemblies a dll refers to, and the versions of generic code it runs. Bee keeps the response file of an assembly that is
         // gone: no dll, nothing loaded. What an earlier copy used still counts: a compile that failed elsewhere leaves that copy loaded.
         private HashSet<string> MembersUsedBy(string dll)
         {
@@ -413,7 +424,7 @@ namespace KitWright.PatchServer
             var written = File.GetLastWriteTimeUtc(dll);
             if (known.members != null && known.written == written) return known.members;
             using var module = PatchBuilder.ReadModule(new Image { Pe = File.ReadAllBytes(dll) }, null);
-            var members = module.GetMemberReferences().Select(PatchBuilder.UseKey).ToHashSet();
+            var members = module.GetMemberReferences().Select(PatchBuilder.UseKey).Concat(PatchBuilder.ClosedGenerics(module)).ToHashSet();
             if (known.members != null) members.UnionWith(known.members);
             membersUsed[dll] = (written, members);
             return members;
@@ -490,8 +501,8 @@ namespace KitWright.PatchServer
                 Name = name, Build = build, Baseline = image,
                 BaselineStamp = File.Exists(dll) ? File.GetLastWriteTimeUtc(dll).Ticks.ToString() : "",
                 Sources = new HashSet<string>(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase),
-                // A source saved after Unity wrote the dll is not in the loaded code; a patch against it would be wrong.
-                Stale = File.Exists(dll) ? rsp.Sources.Select(rsp.Resolve).Where(f => File.Exists(f) && File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(dll)).ToList() : new List<string>(),
+                // A source edited after Unity wrote the dll is not in the loaded code; a patch against it would be wrong.
+                Stale = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>(),
             };
             // The first baseline of a server may be a restart inside an Editor session that still holds those patches.
             if (previous != null) foreach (var f in Directory.GetFiles(outDir, "patch-*").Where(f => IsPatchOf(name, f))) TryDelete(f);
@@ -597,7 +608,7 @@ namespace KitWright.PatchServer
                 var mode = "full";
                 string note = null;
                 List<string> errors = null;
-                var carried = new Carried(w.InitFields, w.EarlierTypes);
+                var carried = new Carried(w.InitFields, w.EarlierTypes) { ClosedElsewhere = ClosedByOthers(w.Name) };
                 var result = SlimDisabled ? null : TrySlim(w, next, carried, out note);
                 if (result != null && VerifySlim)
                 {

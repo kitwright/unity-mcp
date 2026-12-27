@@ -36,6 +36,7 @@ namespace KitWright.Editor.Tests
         [TestCase("partial", "", true, "EditAsyncMethod: Foo", "AddFieldInitializer: Foo::list")]
         [TestCase("partial", "", true, "EditAsyncMethod: Foo", "Inlined into its callers, which keep the old code: Foo::Small")]
         [TestCase("partial", "", true, "AddLambdaCapture: Foo")]
+        [TestCase("partial", "", false, "EditLambdaCapture: Foo")]
         [TestCase("applied", "", false)]
         [TestCase("no_change", "", false)]
         [TestCase("inlined", "", true)]
