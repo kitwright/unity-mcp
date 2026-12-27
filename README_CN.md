@@ -276,6 +276,7 @@ url = "<URL from the MCP Window>"
 - **Resources 与 Prompts** — 暴露实时项目上下文、场景/选择/错误资源、资源模板，以及常见 Unity 工作流的可复用 MCP Prompt
 - **输入模拟 + 截图验证** — 在 Play Mode 中模拟键盘/鼠标，再用 Game View / Scene View 截图验证结果
 - **内置更新** — MCP Window 会提示新版本，并根据安装方式自动重新拉取 Git 包或导入最新 `unitypackage`
+- **SpriteLens Web Link** — 默认关闭，在 Settings 页签中开启。开启后会打开 [spritelens.com](https://spritelens.com)，在页面上点击 Connect 后，仅允许该浏览器中的这一个网页查看当前打开的项目及其运行/编译状态，并把在网页上制作的 Prefab 保存到 `Assets/SpriteLens`。它使用独立于 MCP 的环回端口，不能执行代码；详见 [SECURITY.md](SECURITY.md)
 - **Integrations 页签** — 自动检测 Hot Reload、Memory Profiler、Addressables、Input System、Timeline、URP 和 Test Framework，并显示各自解锁了哪些工具
 - **一键客户端配置** — 直接在 Unity 窗口里为 19 个目标写入 MCP 配置：Claude Code、Cursor、VS Code（含 Insiders）、Codex、Windsurf、Cline、Kiro、Trae、Rider（含 Junie）、Kimi Code、Qwen Code、Antigravity、Kilo Code、OpenCode、GitHub Copilot CLI、CodeBuddy CLI、Roo Code
 - **工具暴露控制** — 编辑 `core` 和 `full` 各自暴露的具体工具

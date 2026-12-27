@@ -106,6 +106,39 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Claude Code reads projects/<path>/mcpServers before the entry Configure writes, so a stale port there won.
+        [Test]
+        public void RewriteJson_RepairsThisProjectsLocalEntriesUnderEverySpelling()
+        {
+            InTempDir(dir =>
+            {
+                var path = Path.Combine(dir, ".claude.json");
+                string Servers(string url) => "{\"mcpServers\":{\"kitwright\":{\"type\":\"http\",\"url\":\"" + url + "\"}}}";
+                const string sibling = "http://127.0.0.1:9375/p/deadbeef/";
+                const string live = "http://127.0.0.1:9376/";
+                File.WriteAllText(path,
+                    "{\"mcpServers\":{\"kitwright\":{\"url\":\"" + sibling + "\"}},\"projects\":{" +
+                    "\"C:/Games/Fish\":" + Servers("http://127.0.0.1:9375/") + "," +
+                    "\"c:/Games/Fish\":" + Servers("http://127.0.0.1:9375/") + "," +
+                    "\"C:\\\\Games\\\\Fish\":" + Servers("http://127.0.0.1:9374/") + "," +
+                    "\"C:/Games/Other\":" + Servers(sibling) + "}}");
+
+                Assert.IsTrue(MCPClientConfigAutoRewrite.RewriteJson(
+                    path, "mcpServers", "kitwright", live, true, "C:/Games/Fish"));
+
+                var root = JObject.Parse(File.ReadAllText(path));
+                string Url(string key) => (string)root["projects"][key]["mcpServers"]["kitwright"]["url"];
+                Assert.AreEqual(live, Url("C:/Games/Fish"));
+                Assert.AreEqual(live, Url("c:/Games/Fish"));
+                Assert.AreEqual(live, Url("C:\\Games\\Fish"));
+                Assert.AreEqual(sibling, Url("C:/Games/Other"), "another project's entry is not ours");
+                Assert.AreEqual(sibling, (string)root["mcpServers"]["kitwright"]["url"]);
+
+                Assert.IsFalse(MCPClientConfigAutoRewrite.RewriteJson(
+                    path, "mcpServers", "kitwright", live, true, "C:/Games/Fish"), "nothing is stale any more");
+            });
+        }
+
         // The codec reads no comments, so writing back the tree it parsed dropped every key after one.
         [Test]
         public void RewriteJson_ChangesOnlyTheUrlAndKeepsCommentsAndLaterKeys()
