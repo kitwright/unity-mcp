@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- SpriteLens web link (`Editor/WebLink`), the SpriteLens toggle at the top of the MCP window's Settings tab, off by default and kept per project. Turning it on opens spritelens.com, which asks whether to connect; the code in that address works once, for ten minutes. A browser that has not been connected learns nothing, and turning the link off disconnects every browser. Until then the line under the toggle says in a few words what SpriteLens does (the rest is its tooltip); after that it says whether the page has been in touch, and Open SpriteLens opens it again, for another browser too. Once connected, the page sees the open project (name, folder name, Unity version, active scene, playing, paused, compiling) and saves a prefab with its pictures into `Assets/SpriteLens`, where Unity imports it at once. It listens on 127.0.0.1, on the first free port of 47630 to 47634, answers only `Origin: https://spritelens.com` with the key of a connected browser, accepts only a prefab, PNG pictures and their `.meta` files, and never replaces a prefab unless asked to. It is separate from the MCP port, which still refuses every web page. What it can and cannot do: `SECURITY.md`.
+
 ### Fixed
 - Configure and the automatic URL repair now also update Claude Code's per-project `kitwright` entry (`projects/<path>/mcpServers` in `~/.claude.json`). Claude Code reads it before the entry Configure writes, so an old port there kept the client disconnected under a "Configured" result.
 
