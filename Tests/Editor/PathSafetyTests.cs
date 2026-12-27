@@ -18,10 +18,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ResolveProjectPath_ABackslashSeparatesFoldersOnEverySystem()
+        {
+            Assert.AreEqual(PathSafety.ResolveProjectPath("Assets/Sub/a.txt"), PathSafety.ResolveProjectPath("Assets\\Sub\\a.txt"));
+            Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveProjectPath("..\\escape.txt"));
+        }
+
+        [Test]
         public void ResolveProjectPath_AbsoluteOutsideProject_Throws()
         {
             var outside = Path.Combine(Path.GetTempPath(), "kitwright-escape.txt");
             Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveProjectPath(outside));
+        }
+
+        [Test]
+        public void IsInsideDirectory_TellsCaseApartOnlyWhereTheFileSystemDoes()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "Project");
+            var sibling = Path.Combine(Path.GetTempPath(), "project", "x.cs");
+
+            Assert.AreEqual(UnityEngine.Application.platform != UnityEngine.RuntimePlatform.LinuxEditor,
+                PathSafety.IsInsideDirectory(sibling, directory));
         }
 
         [TestCase("Assets/Foo/Bar.cs", "Assets/Foo/Bar.cs")]
@@ -95,7 +112,7 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        private static bool TryCreateJunction(string link, string target)
+        internal static bool TryCreateJunction(string link, string target)
         {
             var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {

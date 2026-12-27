@@ -48,7 +48,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void RecoveredCompile_WithScriptsStillNewerThanTheLastCompile_IsNotASuccess()
         {
-            var outcome = CompilationFunctions.DescribeRecoveredCompile("No compilation errors or warnings detected.", 3);
+            var outcome = CompilationFunctions.DescribeRecoveredCompile("No compilation errors detected.", 3);
 
             Assert.AreEqual(MCPToolCallStatus.Error, outcome.Status);
             StringAssert.Contains("SCRIPT_CHANGES_NOT_COMPILED", outcome.Summary);
@@ -59,8 +59,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void RecoveredCompile_WithNothingPendingAndNoIssues_IsASuccess()
         {
-            foreach (var clean in new[] { "No compilation errors or warnings detected.", "No compilation errors detected." })
-                Assert.AreEqual(MCPToolCallStatus.Success, CompilationFunctions.DescribeRecoveredCompile(clean, 0).Status);
+            Assert.AreEqual(MCPToolCallStatus.Success,
+                CompilationFunctions.DescribeRecoveredCompile("No compilation errors detected.", 0).Status);
         }
 
         [Test]
@@ -253,8 +253,37 @@ namespace KitWright.Editor.Tests
         public void OnlyAMutatingCallMarksItselfPending()
         {
             Assert.IsFalse(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("get_editor_state")));
+            Assert.IsFalse(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("wait_for")));
             Assert.IsTrue(MCPExecutionBridge.MarksPendingFunction(ToolRegistry.GetMethod("set_transform")));
             Assert.IsTrue(MCPExecutionBridge.MarksPendingFunction(null), "a manual tool has no attributes and is treated as mutating");
+        }
+
+        [Test]
+        public async Task EachMutatingCall_IsItsOwnUndoStep()
+        {
+            var settings = new SettingsController(_tempRoot);
+            settings.MCPToolExportProfile = "full";
+            using (var threadHelper = new EditorThreadHelper())
+            {
+                var bridge = new MCPExecutionBridge(
+                    threadHelper, settings, new StateController(), new FunctionInvoker(), null);
+                try
+                {
+                    foreach (var name in new[] { "KwUndoFirst", "KwUndoSecond" })
+                        await bridge.ExecuteToolAsync("create_game_object",
+                            new Dictionary<string, object> { ["name"] = name }, CancellationToken.None);
+
+                    UnityEditor.Undo.PerformUndo();
+
+                    Assert.IsNull(UnityEngine.GameObject.Find("KwUndoSecond"));
+                    Assert.IsNotNull(UnityEngine.GameObject.Find("KwUndoFirst"), "one undo reverts one call");
+                }
+                finally
+                {
+                    foreach (var name in new[] { "KwUndoFirst", "KwUndoSecond" })
+                        UnityEngine.Object.DestroyImmediate(UnityEngine.GameObject.Find(name));
+                }
+            }
         }
 
         [Test]
@@ -281,6 +310,43 @@ namespace KitWright.Editor.Tests
                 {
                     DomainReloadHandler.ClearPendingFunction();
                 }
+            }
+        }
+
+        // Skipping the refresh leaves no await, so the marker ends up saying the snippet was reached.
+        [Test]
+        public async Task ExecuteCode_TellsReloadRecoveryWhetherTheSnippetWasReached()
+        {
+            try
+            {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "execute_code" });
+                await ScriptExecutionFunctions.ExecuteCode("return 1;", safety_checks: false, skip_refresh: true);
+
+                StringAssert.Contains("had been started",
+                    DomainReloadHandler.ConsumeInterruptedState().GetDescription());
+            }
+            finally
+            {
+                DomainReloadHandler.ClearPendingFunction();
+            }
+        }
+
+        [Test]
+        public void PendingProgress_IsOnlyWrittenByTheCallThatOwnsTheMarker()
+        {
+            try
+            {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
+                DomainReloadHandler.SetPendingProgress("from a sub-command", "execute_code");
+
+                StringAssert.DoesNotContain("from a sub-command",
+                    DomainReloadHandler.ConsumeInterruptedState().GetDescription());
+            }
+            finally
+            {
+                DomainReloadHandler.ClearPendingFunction();
             }
         }
 
@@ -392,18 +458,48 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void BrokerRedelivery_OfAReadOnlyToolThatIsNotReplaySafeAnswersTheReadOnlyStub()
+        public void BrokerRedelivery_RunsABuiltInReadOnlyToolAgain()
         {
             Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("get_lighting_settings")), "tool is no longer read-only");
-            Assume.That(ToolRegistry.IsReplaySafe("get_lighting_settings"), Is.False, "tool became replay-safe");
+
+            Assert.IsNull(MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("get_lighting_settings")));
+        }
+
+        [Test]
+        public void BrokerRedelivery_OfAProjectsReadOnlyToolAnswersTheReadOnlyStub()
+        {
+            try
+            {
+                ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(CustomToolExposureProbeProvider).Assembly });
+                Assume.That(ToolRegistry.IsReadOnly(ToolRegistry.GetMethod("custom_tool_exposure_probe")), "tool is no longer read-only");
+                DomainReloadHandler.GetLastRecoveryInfo(consume: true);
+
+                var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("custom_tool_exposure_probe"));
+
+                Assert.NotNull(response);
+                var text = JsonConvert.SerializeObject(response.Result);
+                StringAssert.Contains("just call it again", text);
+                StringAssert.DoesNotContain("Call get_reload_recovery_status", text);
+            }
+            finally
+            {
+                ToolRegistry.ScanAssemblies();
+            }
+        }
+
+        [Test]
+        public void SimulatedInput_RunsBesideChangesAndIsNotCalledReadOnlyWhenInterrupted()
+        {
+            var method = ToolRegistry.GetMethod("simulate_mouse_click");
+            Assert.IsFalse(ToolRegistry.IsReadOnly(method), "it presses the game's buttons");
+            Assert.IsTrue(MCPExecutionBridge.RunsBesideChanges(method));
             DomainReloadHandler.GetLastRecoveryInfo(consume: true);
 
-            var response = MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("get_lighting_settings"));
+            var text = JsonConvert.SerializeObject(
+                MCPServerService.TryCreateBrokerRedeliveryResponse(Redelivery("simulate_mouse_click")).Result);
 
-            Assert.NotNull(response);
-            var text = JsonConvert.SerializeObject(response.Result);
-            StringAssert.Contains("just call it again", text);
-            StringAssert.DoesNotContain("Call get_reload_recovery_status", text);
+            StringAssert.Contains("may have reached the game", text);
+            StringAssert.DoesNotContain("changed nothing", text);
         }
 
         [Test]

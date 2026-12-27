@@ -22,5 +22,6 @@ namespace KitWright.Editor.Api.Models
         public string type;
         public string description;
         public List<string> @enum;
+        public ToolPropertyDef items;
     }
 }

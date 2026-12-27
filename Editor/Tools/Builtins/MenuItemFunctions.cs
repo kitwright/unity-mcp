@@ -9,6 +9,8 @@ using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -32,6 +34,7 @@ namespace KitWright.Editor.Tools.Builtins
             "File/Open Project",
             "Edit/Clear All PlayerPrefs",
             "Window/Layouts/Revert Factory Settings",
+            "Window/Layouts/Reset All Layouts",
         };
 
         // Menu items that open a modal or a file picker. A modal runs its own message loop,
@@ -50,11 +53,14 @@ namespace KitWright.Editor.Tools.Builtins
             ("File/Build Profiles", "build"),
             ("File/Build Settings", "build"),
             ("Assets/Import New Asset", null),
-            ("Assets/Import Package", "install_package"),
+            ("Assets/Import Package", null),
             ("Assets/Export Package", null),
             ("Assets/Reimport All", null),
             ("Assets/Delete", "delete_asset"),
             ("Help/About Unity", null),
+            ("Window/Layouts/Delete Layout/", null),
+            ("Window/Layouts/Save Layout to File", null),
+            ("Window/Layouts/Load Layout from File", null),
         };
 
         // A menu item that opens a modal does not return until a human clicks it, so a long
@@ -155,8 +161,15 @@ namespace KitWright.Editor.Tools.Builtins
             return default;
         }
 
+        // Saving a scene that has no file yet asks for one in a native picker. Prefab Mode saves the prefab instead.
+        private static bool SaveWouldAskForAFile() =>
+            PrefabStageUtility.GetCurrentPrefabStage() == null &&
+            Enumerable.Range(0, SceneManager.sceneCount)
+                .Select(SceneManager.GetSceneAt)
+                .Any(scene => scene.isLoaded && scene.isDirty && string.IsNullOrEmpty(scene.path));
+
         // The caller's profile may hide the tool that replaces a modal item, so it is only named when exposed.
-        internal static object Refusal(string menuPath, bool allowModal, Func<string, bool> isExposed)
+        internal static object Refusal(string menuPath, bool allowModal, Func<string, bool> isExposed, Func<bool> saveWouldAsk = null)
         {
             var never = MatchNeverRun(menuPath);
             if (never != null)
@@ -167,7 +180,20 @@ namespace KitWright.Editor.Tools.Builtins
                     "This tool will not run it, even with allow_modal=true; do it by hand in the editor.");
             }
 
-            var blocking = allowModal ? default : MatchBlocking(menuPath);
+            if (allowModal)
+                return null;
+
+            saveWouldAsk = saveWouldAsk ?? SaveWouldAskForAFile;
+            var blocking = MatchBlocking(menuPath);
+            // save_scene refuses a new path for a scene that has a file, so it stands in for Save As only before that.
+            if (blocking.Tool == "save_scene" && !saveWouldAsk())
+                blocking.Tool = null;
+            // The whole path, not a prefix: 'File/Save Project' asks nothing.
+            if (blocking.Path == null &&
+                string.Equals(NormalizeMenuPath(menuPath), "File/Save", StringComparison.OrdinalIgnoreCase) &&
+                saveWouldAsk())
+                blocking = ("File/Save", "save_scene");
+
             if (blocking.Path == null)
                 return null;
 
@@ -241,21 +267,15 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Error("MENU_ITEM_NOT_FOUND", new { menu_path = menuPath, hint });
         }
 
-        [Description("Execute an editor menu item by its full path, or list the menu items (at most 2000) when menu_path is empty. " +
-                     "Examples: 'GameObject/2D Object/Sprites/Square', 'Window/Layouts/Default', 'Edit/Undo'. " +
-                     "Returns success/failure based on whether the menu item exists and was triggered; " +
-                     "MENU_ITEM_DISABLED means an item that is disabled right now, MENU_ITEM_IS_SUBMENU means the path only groups other items, " +
-                     "and MENU_ITEM_NOT_FOUND means no such item, or a path that may be a submenu or a disabled item (the editor does not say which). " +
-                     "Paths known to open a modal dialog or file picker are refused, because a modal stops the " +
-                     "editor loop this call returns on and only a human clicking the dialog can unstick it; " +
-                     "pass allow_modal=true to run one anyway when someone is watching the editor. " +
-                     "Items that quit the editor, open or switch the project, or irreversibly clear PlayerPrefs or the saved window layout are always refused.")]
+        [Description("Run an Editor menu item by full path, or list items (max 2000) when menu_path is empty. Items known to open " +
+                     "a modal dialog are refused; quitting, switching project and clearing PlayerPrefs or layouts are always refused.")]
         public static object ExecuteMenuItem(
-            [ToolParam("Full menu path, e.g. 'GameObject/2D Object/Sprite'. Omit to list the menu items.", Required = false)] string menu_path = "",
-            [ToolParam("Run a menu item that is known to open a modal dialog or file picker. Only with a human at the editor.", Required = false)] bool allow_modal = false)
+            [ToolParam("E.g. 'GameObject/2D Object/Sprites/Square'.", Required = false)] string menu_path = "",
+            [ToolParam("Run a modal-opening item; only with a human at the Editor. Default false.", Required = false)] bool allow_modal = false,
+            [ToolParam("Listing only: keep paths containing this text, any case.", Required = false)] string filter = null)
         {
             if (string.IsNullOrWhiteSpace(menu_path))
-                return ListMenuItems();
+                return ListMenuItems(filter);
 
             if (menu_path.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0)
                 return Response.Error("INVALID_PARAM", new { param = "menu_path", expected = "a menu path on one line, without tabs" });
@@ -263,6 +283,11 @@ namespace KitWright.Editor.Tools.Builtins
             var refusal = Refusal(menu_path, allow_modal, MCPToolExportPolicy.IsToolExposed);
             if (refusal != null)
                 return refusal;
+
+            // This refresh raises the dialog about a changed open scene as well.
+            if (string.Equals(NormalizeMenuPath(menu_path), "Assets/Refresh", StringComparison.OrdinalIgnoreCase) &&
+                OpenFileSync.Sync(out _) is string changedOnDisk)
+                return changedOnDisk;
 
             try
             {
@@ -296,7 +321,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static readonly string[] BuiltInMenuRoots = { "File", "Edit", "Assets", "GameObject", "Component", "Window", "Help" };
 
-        private static object ListMenuItems()
+        private static object ListMenuItems(string filter)
         {
             var method = typeof(Menu).GetMethod("GetMenuItems", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null,
                 new[] { typeof(string), typeof(bool), typeof(bool) }, null);
@@ -331,8 +356,12 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            var listed = items.Distinct().Take(2000).ToArray();
-            return Response.Success($"{listed.Length} menu item(s) listed (at most 2000).", new { items = listed, total = items.Count });
+            var matching = items.Distinct()
+                .Where(path => string.IsNullOrEmpty(filter) || path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToArray();
+            var listed = matching.Take(2000).ToArray();
+            var narrow = string.IsNullOrEmpty(filter) ? " Pass filter to list only the paths you need." : string.Empty;
+            return Response.Success($"{listed.Length} menu item(s) listed (at most 2000).{narrow}", new { items = listed, total = matching.Length });
         }
     }
 }

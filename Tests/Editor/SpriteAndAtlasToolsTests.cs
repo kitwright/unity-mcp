@@ -134,6 +134,53 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AV2AtlasIsWrittenToItsSourceFile()
+        {
+            var path = Folder + "/KwAtlasV2.spriteatlasv2";
+            SpriteAtlas V2() => AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+
+            Ok("apply_pattern", "path", Sheet, "pattern", "dots", "width", "32", "height", "32");
+            Ok("create_sprite_atlas", "path", path);
+            Assert.IsTrue(File.Exists(path));
+            Assert.IsFalse(File.Exists(path + ".spriteatlas"));
+
+            Ok("add_to_sprite_atlas", "path", path, "asset_paths", Sheet);
+            Ok("set_sprite_atlas_settings", "path", path, "padding", "8", "include_in_build", "false");
+
+            // Rebuilt from disk: whatever only reached the imported object is gone here.
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            Assert.AreEqual(1, V2().GetPackables().Length);
+            Assert.AreEqual(8, V2().GetPackingSettings().padding);
+            Assert.IsFalse(V2().IsIncludeInBuild());
+
+            Ok("remove_from_sprite_atlas", "path", path, "asset_paths", Sheet);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            Assert.AreEqual(0, V2().GetPackables().Length);
+        }
+
+        [TestCase(".spriteatlas")]
+        [TestCase(".spriteatlasv2")]
+        public void AnAtlasSaysThatTheSpritePackerIsOff(string extension)
+        {
+            var path = Folder + "/KwPackerOff" + extension;
+            var mode = EditorSettings.spritePackerMode;
+            try
+            {
+                EditorSettings.spritePackerMode = SpritePackerMode.Disabled;
+                StringAssert.Contains("m_SpritePackerMode", (string)Ok("create_sprite_atlas", "path", path)["data"]["warning"]);
+                StringAssert.Contains("m_SpritePackerMode", (string)Ok("get_sprite_atlas_info", "path", path)["data"]["warning"]);
+
+                Ok("set_project_settings", "singleton", "EditorSettings", "properties", "{\"m_SpritePackerMode\": 5}");
+                Assert.AreEqual(SpritePackerMode.SpriteAtlasV2, EditorSettings.spritePackerMode, "The call the warning names has to turn the packer on.");
+                Assert.IsNull((string)Ok("get_sprite_atlas_info", "path", path)["data"]["warning"]);
+            }
+            finally
+            {
+                EditorSettings.spritePackerMode = mode;
+            }
+        }
+
+        [Test]
         public void AtlasPackablesGoInAndComeOutAndTheSettingsSurviveTheReimport()
         {
             Ok("apply_pattern", "path", Sheet, "pattern", "dots", "width", "32", "height", "32");

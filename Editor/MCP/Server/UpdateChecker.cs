@@ -119,7 +119,7 @@ namespace KitWright.Editor.MCP.Server
                 }
                 else
                 {
-                    ClearCachedUpdate(false);
+                    ClearCachedUpdate();
                     _statusMessage = string.Empty;
                 }
 
@@ -183,7 +183,7 @@ namespace KitWright.Editor.MCP.Server
 
             if (ParseComparableVersion(latestVersion).CompareTo(ParseComparableVersion(PackageVersion.Current)) <= 0)
             {
-                ClearCachedUpdate(false);
+                ClearCachedUpdate();
                 _statusMessage = "You are up to date.";
                 _progress = 0f;
                 NotifyStateChanged();
@@ -230,7 +230,7 @@ namespace KitWright.Editor.MCP.Server
             switch (installContext.Mode)
             {
                 case InstallMode.GitPackage:
-                    StartGitPackageUpdate(latestVersion);
+                    await StartGitPackageUpdateAsync(latestVersion);
                     return;
                 case InstallMode.UnsupportedPackage:
                     throw new InvalidOperationException(
@@ -252,18 +252,30 @@ namespace KitWright.Editor.MCP.Server
                 EditorApplication.ExecuteMenuItem("Window/Package Manager");
         }
 
-        private static void StartGitPackageUpdate(string latestVersion)
+        private static async Task StartGitPackageUpdateAsync(string latestVersion)
         {
-            var gitReference = $"{GitRepositoryUrl}#v{NormalizeVersion(latestVersion)}";
+            var gitReference = BuildGitReference(UnityPackageInfo.FindForAssetPath(PackageRoot)?.packageId, latestVersion);
             SetUpdateProgress("Starting Unity Package Manager update...", 0.8f);
-            UnityEditor.PackageManager.Client.Add(gitReference);
+            var request = UnityEditor.PackageManager.Client.Add(gitReference);
+            while (!request.IsCompleted)
+                await Task.Delay(50);
+
+            if (request.Status == StatusCode.Failure)
+                throw new InvalidOperationException($"Unity Package Manager could not add {gitReference}: {request.Error?.message}");
 
             EditorUtility.ClearProgressBar();
-            SetUpdateProgress("Unity Package Manager update started. Unity may recompile and reload.", 1f);
             EditorUtility.DisplayDialog(
                 "KitWright MCP",
-                $"Git update started.\n\nSource: {gitReference}\n\nUnity Package Manager will re-fetch the package. The editor may recompile and reload during the update.",
+                $"Git package updated.\n\nSource: {gitReference}\n\nThe editor may recompile and reload.",
                 "OK");
+        }
+
+        // packageId is "name@url[#revision]". Reusing the url keeps a fork or an SSH remote.
+        internal static string BuildGitReference(string packageId, string version)
+        {
+            var at = packageId?.IndexOf('@') ?? -1;
+            var url = at < 0 ? GitRepositoryUrl : packageId.Substring(at + 1).Split('#')[0];
+            return $"{url}#v{NormalizeVersion(version)}";
         }
 
         private static async Task DownloadAndImportUnityPackageAsync(
@@ -277,7 +289,7 @@ namespace KitWright.Editor.MCP.Server
                 throw new InvalidOperationException("The latest release does not contain a downloadable .unitypackage asset.");
             }
 
-            var tempDirectory = Path.Combine(Path.GetTempPath(), "KitWrightMCP");
+            var tempDirectory = Path.Combine(Services.ApplicationPaths.ProjectRoot, "Temp", "KitWrightMCP");
             Directory.CreateDirectory(tempDirectory);
 
             var safeFileName = SanitizeFileName(string.IsNullOrEmpty(primaryAsset.name)
@@ -321,7 +333,7 @@ namespace KitWright.Editor.MCP.Server
 #endif
         }
 
-        private static string CreateFilteredUnityPackage(string sourcePath, string destinationPath, string installRootPath)
+        internal static string CreateFilteredUnityPackage(string sourcePath, string destinationPath, string installRootPath)
         {
             var importRoot = NormalizePackagePath(string.IsNullOrWhiteSpace(installRootPath)
                 ? DefaultAssetRoot
@@ -343,7 +355,7 @@ namespace KitWright.Editor.MCP.Server
             var skippedCount = 0;
             foreach (var kvp in packagePathnames)
             {
-                if (IsSafeUnityPackagePath(kvp.Value, importRoot))
+                if (IsSafeUnityPackagePath(kvp.Value, DefaultAssetRoot))
                 {
                     allowedFolders.Add(kvp.Key);
                     importedCount++;
@@ -355,7 +367,7 @@ namespace KitWright.Editor.MCP.Server
             }
 
             if (importedCount == 0)
-                throw new InvalidOperationException($"The downloaded package does not contain any assets under '{importRoot}'.");
+                throw new InvalidOperationException($"The downloaded package does not contain any assets under '{DefaultAssetRoot}'.");
 
             using (var fileStream = File.Create(destinationPath))
             using (var gzipStream = new GZipStream(fileStream, System.IO.Compression.CompressionLevel.Optimal))
@@ -363,8 +375,13 @@ namespace KitWright.Editor.MCP.Server
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var entry = entries[i];
-                    if (!entry.IsRoot && !allowedFolders.Contains(entry.PackageFolder))
+                    // The dependency manifest has no pathname; without it Unity never offers to install them.
+                    if (!entry.IsRoot && entry.PackageFolder != "packagemanagermanifest" &&
+                        !allowedFolders.Contains(entry.PackageFolder))
                         continue;
+
+                    if (entry.IsPathname && !string.Equals(importRoot, DefaultAssetRoot, StringComparison.OrdinalIgnoreCase))
+                        entry = MovePathname(entry, importRoot);
 
                     gzipStream.Write(entry.Header, 0, entry.Header.Length);
                     if (entry.PayloadWithPadding.Length > 0)
@@ -375,6 +392,27 @@ namespace KitWright.Editor.MCP.Server
             }
 
             return $"Prepared safe unitypackage import for '{importRoot}': {importedCount} plugin entries included, {skippedCount} non-plugin entries skipped.";
+        }
+
+        // For an install moved out of Assets/unity-mcp. Unity updates a known GUID where it is, but a new
+        // file follows its pathname, so that has to name the moved folder.
+        private static UnityPackageEntry MovePathname(UnityPackageEntry entry, string importRoot)
+        {
+            var payload = Encoding.UTF8.GetBytes(importRoot + ReadPathname(entry).Substring(DefaultAssetRoot.Length));
+            var padded = new byte[(payload.Length + 511) / 512 * 512];
+            payload.CopyTo(padded, 0);
+
+            var header = (byte[])entry.Header.Clone();
+            Encoding.ASCII.GetBytes(Convert.ToString(payload.Length, 8).PadLeft(11, '0')).CopyTo(header, 124);
+            // The tar checksum is summed with its own field read as spaces.
+            for (var i = 148; i < 156; i++)
+                header[i] = (byte)' ';
+            var checksum = 0;
+            foreach (var b in header)
+                checksum += b;
+            Encoding.ASCII.GetBytes(Convert.ToString(checksum, 8).PadLeft(6, '0') + "\0").CopyTo(header, 148);
+
+            return new UnityPackageEntry(header, padded, payload.Length, entry.Name);
         }
 
         private static List<UnityPackageEntry> ReadUnityPackageEntries(string packagePath)
@@ -548,7 +586,23 @@ namespace KitWright.Editor.MCP.Server
                     return null;
                 }
 
-                return JsonUtility.FromJson<GitHubReleaseResponse>(request.downloadHandler.text);
+                var release = ParseRelease(request.downloadHandler.text);
+                if (release == null && logFailures)
+                    Debug.LogWarning("[KitWright MCP] Update check failed: the answer is not a release. A proxy or a network sign-in page may have sent it.");
+                return release;
+            }
+        }
+
+        internal static GitHubReleaseResponse ParseRelease(string body)
+        {
+            try
+            {
+                var release = JsonUtility.FromJson<GitHubReleaseResponse>(body);
+                return string.IsNullOrEmpty(release?.tag_name) ? null : release;
+            }
+            catch (ArgumentException)
+            {
+                return null;
             }
         }
 
@@ -571,7 +625,7 @@ namespace KitWright.Editor.MCP.Server
             _installDescription = EditorPrefs.GetString(BuildPrefsKey("InstallDescription"), string.Empty);
 
             if (!HasNewerCachedVersion(PackageVersion.Current))
-                ClearCachedUpdate(false);
+                ClearCachedUpdate();
         }
 
         private static bool IsAutoCheckDue()
@@ -607,7 +661,7 @@ namespace KitWright.Editor.MCP.Server
             EditorPrefs.SetString(BuildPrefsKey("InstallDescription"), _installDescription);
         }
 
-        private static void ClearCachedUpdate(bool notify = true)
+        private static void ClearCachedUpdate()
         {
             _latestVersion = string.Empty;
             _latestReleaseUrl = string.Empty;
@@ -619,9 +673,6 @@ namespace KitWright.Editor.MCP.Server
             EditorPrefs.DeleteKey(BuildPrefsKey("LatestVersion"));
             EditorPrefs.DeleteKey(BuildPrefsKey("LatestReleaseUrl"));
             EditorPrefs.DeleteKey(BuildPrefsKey("InstallDescription"));
-
-            if (notify)
-                NotifyStateChanged();
         }
 
         private static bool HasNewerCachedVersion(string currentVersion)
@@ -721,17 +772,6 @@ namespace KitWright.Editor.MCP.Server
                 return "0.0.0";
 
             return version.Trim().TrimStart('v', 'V');
-        }
-
-        private static string BuildUpdateActionMessage(InstallContext installContext)
-        {
-            switch (installContext.Mode)
-            {
-                case InstallMode.GitPackage:
-                    return "A newer version is available.\nChoosing Update Now will re-pull the package from Git through Unity Package Manager.";
-                default:
-                    return "A newer version is available.\nChoosing Update Now will download the latest unitypackage and open Unity's import window.";
-            }
         }
 
         internal static Version ParseComparableVersion(string version)
@@ -839,7 +879,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         [Serializable]
-        private sealed class GitHubReleaseResponse
+        internal sealed class GitHubReleaseResponse
         {
             public string tag_name;
             public string html_url;
@@ -870,7 +910,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         [Serializable]
-        private sealed class GitHubReleaseAsset
+        internal sealed class GitHubReleaseAsset
         {
             public string name;
             public string browser_download_url;

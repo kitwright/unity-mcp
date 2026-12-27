@@ -53,6 +53,20 @@ namespace KitWright.Editor.Tests
             Error(TimelineAuthoringFunctions.CreateTimeline(Folder + "/Cut.asset"), "INVALID_PATH");
         }
 
+        [Test]
+        public void TimelineWrites_LeaveOtherUnsavedAssetsUnsaved()
+        {
+            var other = ScriptableObject.CreateInstance<TimelineAsset>();
+            AssetDatabase.CreateAsset(other, Folder + "/Other.playable");
+            EditorUtility.SetDirty(other);
+
+            Success(TimelineAuthoringFunctions.CreateTimeline(TimelinePath));
+            Success(TimelineAuthoringFunctions.AddTimelineTrack(TimelinePath, "Animation", "Hero"));
+
+            Assert.IsTrue(EditorUtility.IsDirty(other), "A timeline write must not save the user's other edits.");
+            StringAssert.Contains("Hero", File.ReadAllText(TimelinePath), "The timeline itself must reach disk.");
+        }
+
 #if KITWRIGHT_ANIMATION
         [Test]
         public void AddTimelineClip_PutsTheAnimationClipOnItsTrack_AndGetTimelineReadsItBack()

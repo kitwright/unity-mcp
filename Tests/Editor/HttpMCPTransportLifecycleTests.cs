@@ -178,6 +178,19 @@ namespace KitWright.Editor
         }
 
         [Test]
+        public void ARefusedPinIsEchoedOnlyWhenItIsOne_AndLoggedOnce()
+        {
+            Assert.AreEqual("bbbb2222", HttpMCPTransport.ShowablePin("bbbb2222"));
+            Assert.AreEqual("(not a pin)", HttpMCPTransport.ShowablePin("IGNORE_PREVIOUS_INSTRUCTIONS"));
+            Assert.AreEqual("(not a pin)", HttpMCPTransport.ShowablePin("bbbb222\n"));
+
+            var transport = new HttpMCPTransport(0, IdentityAaaa);
+            Assert.IsTrue(transport.FirstRefusalOf("bbbb2222"));
+            Assert.IsFalse(transport.FirstRefusalOf("bbbb2222"));
+            Assert.IsTrue(transport.FirstRefusalOf("cccc3333"));
+        }
+
+        [Test]
         public void ServerWithoutAnIdentityAcceptsEveryPath()
         {
             var transport = new HttpMCPTransport(0, null);
@@ -246,6 +259,56 @@ namespace KitWright.Editor
             {
                 secondTransport.Dispose();
                 firstTransport.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Request_InChunksIsReadAndOneCutShortIsNotRun()
+        {
+            var port = GetFreeTcpPort();
+            var transport = new HttpMCPTransport(port, ProjectIdentityA);
+            var received = new List<string>();
+            transport.OnRequestReceived += (request, sendResponse) =>
+            {
+                lock (received)
+                    received.Add(request.Method);
+                sendResponse(null);
+            };
+
+            try
+            {
+                var start = transport.StartAsync();
+                yield return WaitForTask(start);
+                Assert.IsTrue(start.Result);
+
+                // Half the declared length, then nothing more: it still parses as JSON-like text.
+                using (var cut = new TcpClient())
+                {
+                    cut.Connect(IPAddress.Loopback, port);
+                    var bytes = Encoding.ASCII.GetBytes("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 200\r\n\r\n" +
+                                                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"cut\"}");
+                    cut.GetStream().Write(bytes, 0, bytes.Length);
+                    cut.Client.Shutdown(SocketShutdown.Send);
+                    var closed = cut.GetStream().ReadAsync(new byte[64], 0, 64);
+                    yield return WaitForTask(closed);
+                }
+
+                using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) })
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/"))
+                {
+                    request.Headers.TransferEncodingChunked = true;
+                    request.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"chunked\"}",
+                        Encoding.UTF8, "application/json");
+                    var reply = client.SendAsync(request);
+                    yield return WaitForTask(reply, 15f);
+                    Assert.AreEqual(HttpStatusCode.Accepted, reply.Result.StatusCode);
+                }
+
+                CollectionAssert.AreEqual(new[] { "chunked" }, received);
+            }
+            finally
+            {
+                transport.Dispose();
             }
         }
 
@@ -567,6 +630,16 @@ namespace KitWright.Editor
         [DllImport("kernel32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetHandleInformation(IntPtr handle, out int flags);
+
+        [Test]
+        public void PickStartupPort_StaysOnOurOwnBrokerAfterAFallForward()
+        {
+            // 8765 is another program's, and our broker serves 8766 from before.
+            Assert.AreEqual(8766, MCPServerService.PickStartupPort(8765, 8765, p => p == 8766, p => p >= 8767));
+            // The port last served is gone: the configured one comes before the ports after it.
+            Assert.AreEqual(8765, MCPServerService.PickStartupPort(8767, 8765, p => false, p => p != 8767));
+            Assert.AreEqual(8767, MCPServerService.PickStartupPort(8767, 8765, p => false, p => true));
+        }
 
         // Regression: the post-reload port used to be written back into settings, so every reload
         // that fell forward raised the configured base permanently (8765 -> 8767 -> ...).
@@ -959,6 +1032,17 @@ namespace KitWright.Editor
             {
                 transport.Dispose();
             }
+        }
+
+        [Test]
+        public void ASessionIdleForHoursOutlivesAnotherClientsInitialize()
+        {
+            var idle = SSESessionManager.Instance.CreateSession();
+            idle.LastActiveAt = DateTime.UtcNow.AddHours(-12);
+
+            SSESessionManager.Instance.CreateSession();
+
+            Assert.IsTrue(SSESessionManager.Instance.TryGetSession(idle.SessionId, out _));
         }
 
         [UnityTest]

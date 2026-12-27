@@ -56,7 +56,11 @@ namespace KitWright.Editor.Tools.Builtins
                         case ShaderPropertyType.Texture:
                         {
                             var tex = mat.GetTexture(pName);
-                            value = tex != null ? AssetDatabase.GetAssetPath(tex) : null;
+                            var texturePath = tex != null ? AssetDatabase.GetAssetPath(tex) : null;
+                            // The path alone names the main asset, which is another texture.
+                            value = string.IsNullOrEmpty(texturePath) || AssetDatabase.IsMainAsset(tex)
+                                ? (object)texturePath
+                                : new { assetPath = texturePath, subAsset = tex.name };
                             break;
                         }
                         default:

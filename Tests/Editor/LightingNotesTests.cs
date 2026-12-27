@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using KitWright.Editor.Tools.Builtins;
+using UnityEditor;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -36,6 +37,27 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(LightingFunctions.EffectNotes(false, AmbientMode.Flat, true, FogMode.Exponential, true, true));
             Assert.IsEmpty(LightingFunctions.EffectNotes(false, AmbientMode.Flat, false, FogMode.Exponential, false, false),
                 "no fog value was set, so there is nothing to say");
+        }
+
+        [Test]
+        public void SetLightingSettings_IsUndoneByTheNextUndo()
+        {
+            var fog = RenderSettings.fog;
+            var density = RenderSettings.fogDensity;
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                LightingFunctions.SetLightingSettings(fog: !fog, fog_density: density + 0.25f);
+                Undo.PerformUndo();
+
+                Assert.AreEqual(fog, RenderSettings.fog);
+                Assert.AreEqual(density, RenderSettings.fogDensity);
+            }
+            finally
+            {
+                RenderSettings.fog = fog;
+                RenderSettings.fogDensity = density;
+            }
         }
     }
 }

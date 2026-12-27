@@ -4,9 +4,12 @@ using System;
 using System.IO;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Profiling;
+using UnityEngine.U2D;
 
 namespace KitWright.Editor.Tests
 {
@@ -19,6 +22,45 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("\"success\":false", result);
             StringAssert.Contains("\"code\":\"TARGET_REQUIRED\"", result);
+        }
+
+        [Test]
+        public void GetObjectMemory_OfAnAssetCountsItsSubAssets_AndSaysWhatAnAtlasLeavesOut()
+        {
+            var folder = "Assets/__KwObjectMemory_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            try
+            {
+                var main = new Mesh();
+                AssetDatabase.CreateAsset(main, folder + "/m.asset");
+                var alone = ProfilerFunctions.GetObjectMemory(folder + "/m.asset");
+                StringAssert.DoesNotContain("sub-asset", alone);
+
+                var page = new Texture2D(256, 256) { name = "page" };
+                AssetDatabase.AddObjectToAsset(page, main);
+                AssetDatabase.SaveAssets();
+                var total = Profiler.GetRuntimeMemorySizeLong(main) + Profiler.GetRuntimeMemorySizeLong(page);
+                StringAssert.Contains("Total (incl. 1 sub-asset(s)): " + ValueConverter.FormatBytes(total),
+                    ProfilerFunctions.GetObjectMemory(folder + "/m.asset"));
+
+                AssetDatabase.CreateAsset(new SpriteAtlas(), folder + "/a.spriteatlas");
+                StringAssert.Contains("pages are not included", ProfilerFunctions.GetObjectMemory(folder + "/a.spriteatlas"));
+
+                File.WriteAllText(folder + "/s.unity", "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+                AssetDatabase.ImportAsset(folder + "/s.unity");
+                StringAssert.Contains("Type: SceneAsset", ProfilerFunctions.GetObjectMemory(folder + "/s.unity"));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void GetObjectMemory_ReadsAPackagePathAsAnAsset()
+        {
+            StringAssert.Contains("Type: ", ProfilerFunctions.GetObjectMemory("Packages/com.kitwright.unity.mcp/package.json"));
+            StringAssert.Contains("ASSET_NOT_FOUND", ProfilerFunctions.GetObjectMemory("Packages/com.kitwright.unity.mcp/none.png"));
         }
 
         [Test]
@@ -36,7 +78,8 @@ namespace KitWright.Editor.Tests
 
                 var frameTiming = PerformanceFunctions.GetPerformanceSnapshot(include_scene_counts: false, sample_frames: 5);
                 Assert.That(frameTiming, Does.Contain("Frame Timing:"));
-                Assert.That(frameTiming, Does.Contain("Frame"));
+                Assert.That(frameTiming, Does.Contain("not measured in Edit Mode"));
+                Assert.That(frameTiming, Does.Not.Contain("Approx FPS"));
 
                 var counters = ProfilerFunctions.GetCounters();
                 Assert.That(counters, Is.Not.Null);
@@ -53,6 +96,9 @@ namespace KitWright.Editor.Tests
 
                 var badType = ProfilerFunctions.GetTopMemoryObjects(type_name: "DefinitelyNotAUnityObjectType", top_n: 1);
                 Assert.That(badType, Does.Contain("Type not found"));
+                Assert.That(badType, Does.Contain("\"success\":false").And.Contain("TYPE_NOT_FOUND"));
+                Assert.That(ProfilerFunctions.GetObjectMemory("Assets/" + objectName), Does.Contain("ASSET_NOT_FOUND"));
+                Assert.That(ProfilerFunctions.GetObjectMemory(objectName + "_missing"), Does.Contain("\"success\":false"));
 
                 // Neither is in the known list, so both resolve through the type search.
                 Assert.That(ProfilerFunctions.GetTopMemoryObjects(type_name: "gameobject", top_n: 1),
@@ -101,6 +147,7 @@ namespace KitWright.Editor.Tests
 
                 var missing = ProfilerFunctions.MemoryCompareSnapshots(prefix + "_missing", files[1]);
                 Assert.That(missing, Does.Contain("Snapshot not found"));
+                Assert.That(missing, Does.Contain("\"success\":false").And.Contain("SNAPSHOT_NOT_FOUND"));
             }
             finally
             {

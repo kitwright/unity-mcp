@@ -94,6 +94,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void CreateInputActionsRefusesANameTooLongForTheFileSystem()
+        {
+            var answer = InputActionAssetFunctions.CreateInputActions(Folder + "/" + new string('a', 240) + ".inputactions").ToString();
+
+            StringAssert.Contains("INVALID_PATH", answer);
+            StringAssert.Contains("250", answer);
+        }
+
+        [Test]
         public void AWriteKeepsTheByteOrderMarkTheFileAlreadyHad()
         {
             var path = Folder + "/KwBom.inputactions";

@@ -21,6 +21,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SplitCsv_ReadsAJsonArrayAsItsNames()
+        {
+            CollectionAssert.AreEqual(new[] { "Editor", "Android" },
+                AssemblyDefinitionFunctions.SplitCsv("[\"Editor\", \"Android\"]"));
+            Assert.Catch(() => AssemblyDefinitionFunctions.SplitCsv("[\"Editor\","),
+                "A broken array must not be written into the .asmdef as names.");
+        }
+
+        [Test]
         public void SplitCsv_TrimsAndDropsBlanks()
         {
             var parts = AssemblyDefinitionFunctions.SplitCsv(" A , B ,, C ");
@@ -133,6 +142,90 @@ namespace KitWright.Editor.Tests
             finally
             {
                 Directory.Delete(absolute, true);
+            }
+        }
+
+        // It wrote Sub.asmdef beside the folder, which made the parent folder the assembly.
+        [TestCase("")]
+        [TestCase("/")]
+        public void CreateAssemblyDef_RefusesAFolderAndNamesTheFileInIt(string end)
+        {
+            const string parent = "Assets/__KitWrightAsmdefParent";
+            UnityEditor.AssetDatabase.CreateFolder("Assets", "__KitWrightAsmdefParent");
+            UnityEditor.AssetDatabase.CreateFolder(parent, "Sub");
+            try
+            {
+                var answer = Call("create_assembly_def", "path", parent + "/Sub" + end);
+                Assert.AreEqual("INVALID_PATH", (string)answer["code"], answer.ToString());
+                StringAssert.Contains(parent + "/Sub/Sub.asmdef", (string)answer["hint"]);
+                Assert.IsEmpty(Directory.GetFiles(parent, "*.asmdef", SearchOption.AllDirectories));
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(parent);
+            }
+        }
+
+        [Test]
+        public void CreateAssemblyDef_RefusesASecondAssemblyInTheFolder()
+        {
+            const string folder = "Assets/__KitWrightAsmdefFolderTests";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/First.asmref", "{ \"reference\": \"Kw.NoSuchAssembly\" }");
+
+            try
+            {
+                var answer = Code("create_assembly_def", "path", folder + "/Second");
+                Assert.AreEqual("FOLDER_HAS_ASSEMBLY", answer);
+                Assert.IsFalse(File.Exists(folder + "/Second.asmdef"));
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [TestCase(" ")]
+        [TestCase("a/b")]
+        [TestCase("a\\b")]
+        public void AssemblyDefTools_RefuseANameNoFileCanHave(string name)
+        {
+            const string folder = "Temp/__KitWrightAsmdefNameTests";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/Named.asmdef", "{ \"name\": \"Named\" }");
+
+            try
+            {
+                Assert.AreEqual("INVALID_PARAM", Code("update_assembly_def_settings", "path", folder + "/Named.asmdef", "name", name));
+                Assert.AreEqual("INVALID_PARAM", Code("create_assembly_def", "path", "Assets/__KitWrightNeverMade/X", "name", name));
+                Assert.IsFalse(Directory.Exists("Assets/__KitWrightNeverMade"));
+                StringAssert.Contains("\"Named\"", File.ReadAllText(folder + "/Named.asmdef"));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        [Test]
+        public void PlatformLists_RefuseANameUnityDoesNotKnow()
+        {
+            const string folder = "Temp/__KitWrightAsmdefPlatformTests";
+            const string original = "{ \"name\": \"Plat\" }";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(folder + "/Plat.asmdef", original);
+
+            try
+            {
+                Assert.AreEqual("INVALID_PARAM", Code("set_assembly_platforms", "path", folder + "/Plat.asmdef", "include_platforms", "Windows"));
+                Assert.AreEqual("INVALID_PARAM", Code("set_assembly_platforms", "path", folder + "/Plat.asmdef", "exclude_platforms", "Editor,123"));
+                Assert.AreEqual("INVALID_PARAM", Code("create_assembly_def", "path", "Assets/__KitWrightNeverMade/X", "include_platforms", "Windows"));
+                Assert.AreEqual(original, File.ReadAllText(folder + "/Plat.asmdef"));
+                Assert.IsFalse(Directory.Exists("Assets/__KitWrightNeverMade"));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
             }
         }
     }

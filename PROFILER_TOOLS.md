@@ -30,7 +30,7 @@ These 13 tools close that gap. They're intentionally built as small, focused, fl
 
 | Tool | Params | Returns | Notes |
 |---|---|---|---|
-| `get_performance_snapshot` | `sample_frames` (int, optional, default 1, clamped 1–30) | Avg CPU/GPU frame time (ms) + approx FPS | Uses `UnityEngine.FrameTimingManager`. Does **not** require `profiler_start`. Falls back to `Time.unscaledDeltaTime` if no timing samples are available yet. |
+| `get_performance_snapshot` | `sample_frames` (int, optional, default 30, clamped 1–30) | Avg CPU/GPU frame time (ms) + approx FPS, Play Mode only | Uses `UnityEngine.FrameTimingManager`. Does **not** require `profiler_start`. Falls back to `Time.unscaledDeltaTime` if no timing samples are available yet. |
 | `get_counters` | `names` (string, optional, comma-separated) | One line per counter: `last`, `current`, `unit` | Reads the persistent recorders started by `profiler_start`. Without a session it reads only the Memory counters, once, from recorders disposed afterwards, and says so; a Render counter asked for by name then answers `UNKNOWN_COUNTERS`, because it needs `profiler_start` and a few frames. |
 
 #### Default counters
@@ -75,6 +75,7 @@ Two non-obvious things worth flagging for reviewers, both found by testing again
 
 ## Known limitations
 
+- **Real `.snap` captures are separate tools not covered here**: `memory_take_full_snapshot`, `memory_query_top_objects`, `memory_query_references` and the others in [TOOLS.md](TOOLS.md).
 - **Render-category counters used to read `0` in the Unity Editor**; that was not an Editor limitation. The recorders were created without `StartImmediately`, so they never started. They now start with the session and read real values (for example `Draw Calls Count` and `Triangles Count` non-zero in a scene that renders). The test report below was taken before this fix and still shows `0`.
 - **`memory_take_snapshot` is not a real Unity Memory Profiler snapshot.** `com.unity.memoryprofiler`'s public scripting API is effectively empty (only 3 unrelated public types found via reflection across its assemblies), the legacy `UnityEngine.Profiling.Memory.Experimental.MemoryProfiler.TakeSnapshot` has been fully removed as of Unity 6, and `ProfilerDriver.RequestMemorySnapshot()` didn't reliably produce a file in testing — plus real snapshots in a mid-sized project can run into the multi-GB range, which isn't something an AI-agent-callable tool should trigger routinely. So this tool captures a small set of aggregate numbers as its own JSON format instead, stored separately from any real `.snap` files.
 - **`frame_debugger_disable` closes every open Frame Debugger window**, not just the one this tool opened — a caveat worth surfacing to an end user if they had one open manually.

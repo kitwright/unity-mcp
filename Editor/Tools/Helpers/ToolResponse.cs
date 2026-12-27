@@ -17,6 +17,8 @@ namespace KitWright.Editor.Tools.Helpers
     {
         public static object Success(string message, object data = null, string hint = null)
         {
+            // AppendLine writes CRLF on Windows: a token per line. Only the prose; data goes out as it is.
+            message = message?.Replace("\r\n", "\n");
             if (data != null && !string.IsNullOrEmpty(hint))
                 return new { success = true, message, data, hint };
             if (data != null)
@@ -47,12 +49,12 @@ namespace KitWright.Editor.Tools.Helpers
         {
             try
             {
-                return JsonConvert.SerializeObject(Response.Success(message, data, hint));
+                return ServerJson.Serialize(Response.Success(message, data, hint));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool success response: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Success(message, new { serialization_error = ex.Message }));
+                return ServerJson.Serialize(Response.Success(message, new { serialization_error = ex.Message }));
             }
         }
 
@@ -60,12 +62,12 @@ namespace KitWright.Editor.Tools.Helpers
         {
             try
             {
-                return JsonConvert.SerializeObject(Response.Error(code, data, hint));
+                return ServerJson.Serialize(Response.Error(code, data, hint));
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool error response: {ex.Message}");
-                return JsonConvert.SerializeObject(Response.Error(code, new { serialization_error = ex.Message }));
+                return ServerJson.Serialize(Response.Error(code, new { serialization_error = ex.Message }));
             }
         }
 
@@ -84,17 +86,8 @@ namespace KitWright.Editor.Tools.Helpers
             if (string.IsNullOrEmpty(result))
                 return false;
 
-            try
-            {
-                var obj = JObject.Parse(result);
-                return obj.TryGetValue("success", out var successToken) &&
-                    successToken.Type == JTokenType.Boolean &&
-                    !successToken.Value<bool>();
-            }
-            catch
-            {
-                return false;
-            }
+            var success = JsonParse.Member(result, "success");
+            return success?.Type == JTokenType.Boolean && !success.Value<bool>();
         }
     }
 }

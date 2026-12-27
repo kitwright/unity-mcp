@@ -121,6 +121,15 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ToolTimeoutMessage_OfACallThatNeverStartedSaysItDidNotRun()
+        {
+            var message = MCPServerService.ToolTimeoutMessage("execute_code", 170_000, started: false);
+
+            StringAssert.Contains("did not run", message);
+            StringAssert.DoesNotContain("may still finish", message);
+        }
+
+        [Test]
         public void ToolTimeoutMessage_OnlyNamesTheHistoryToolWhenTheProfileExposesIt()
         {
             var hidden = MCPServerService.ToolTimeoutMessage("execute_code", 170_000, historyExposed: false);
@@ -144,7 +153,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void EveryToolThatBlocksTheMainThreadForMinutes_DeclaresABudget()
         {
-            foreach (var tool in new[] { "switch_build_target", "bake_nav_mesh" })
+            foreach (var tool in new[] { "switch_build_target", "bake_nav_mesh", "memory_take_full_snapshot" })
             {
                 var budget = ToolRegistry.TimeoutSecondsForRequest(
                     "tools/call", new Dictionary<string, object> { { "name", tool } });

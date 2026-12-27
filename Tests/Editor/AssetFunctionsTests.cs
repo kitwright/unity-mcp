@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using NUnit.Framework;
@@ -69,6 +70,22 @@ namespace KitWright.Editor.Tests
             AssetFunctions.CreateMaterial(name, "0,1,0,1", "Sprites/Default", _folder + "/", overwrite: true);
             Assert.AreNotEqual(3123, AssetDatabase.LoadAssetAtPath<Material>(path).renderQueue,
                 "overwrite=true still has to replace it.");
+        }
+
+        // A file pulled from version control before the Editor refreshes, or one left in conflict, loads as no
+        // Material and is still the user's.
+        [Test]
+        public void CreateMaterial_RefusesToReplaceAFileUnityHasNotLoaded()
+        {
+            var name = "KwUnimported_" + Guid.NewGuid().ToString("N");
+            var path = _folder + "/" + name + ".mat";
+            const string theirs = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n";
+            File.WriteAllText(path, theirs);
+
+            var refused = AssetFunctions.CreateMaterial(name, "0,1,0,1", "Sprites/Default", _folder);
+
+            StringAssert.Contains("MATERIAL_EXISTS", refused);
+            Assert.AreEqual(theirs, File.ReadAllText(path));
         }
 
         [Test]
@@ -215,5 +232,121 @@ namespace KitWright.Editor.Tests
                 .Where(line => line.TrimStart().StartsWith("- "))
                 .Select(line => line.Trim().Substring(2))
                 .ToList();
+
+        [Test]
+        public void CreateFolder_OnDiskButNotImported_IsTakenIn_NotDoubled()
+        {
+            var outer = _folder + "/MadeOutside";
+            System.IO.Directory.CreateDirectory(outer + "/Inner");
+
+            var result = AssetFunctions.CreateFolder(outer + "/Inner");
+
+            StringAssert.Contains("already exists", result);
+            Assert.IsTrue(AssetDatabase.IsValidFolder(outer + "/Inner"));
+            CollectionAssert.AreEqual(new[] { outer }, AssetDatabase.GetSubFolders(_folder));
+            CollectionAssert.AreEqual(new[] { outer + "/Inner" }, AssetDatabase.GetSubFolders(outer));
+        }
+
+        [Test]
+        public void NameLimit_CountsBytesWhereTheFileSystemDoes()
+        {
+            var accented = new string('\u1EC7', 100);
+
+            Assert.IsFalse(AssetFunctions.IsNameTooLong(accented, countsBytes: false));
+            Assert.IsTrue(AssetFunctions.IsNameTooLong(accented, countsBytes: true));
+            Assert.IsFalse(AssetFunctions.IsNameTooLong(new string('a', 250), countsBytes: true));
+            Assert.IsTrue(AssetFunctions.IsNameTooLong(new string('a', 251), countsBytes: false));
+        }
+
+        [Test]
+        public void TextWritingTools_RefuseANameTooLongForTheFileSystem()
+        {
+            var name = _folder + "/" + new string('a', 260);
+
+            StringAssert.Contains("INVALID_PATH", FileFunctions.WriteFile(name + ".txt", "x"));
+            StringAssert.Contains("INVALID_PATH", AssemblyDefinitionFunctions.CreateAssemblyDef(name + ".asmdef").ToString());
+            StringAssert.Contains("250", ShaderFunctions.CreateShader(new string('a', 260), _folder).ToString());
+        }
+
+        [Test]
+        public void DeleteAsset_OfThePrefabOpenInPrefabMode_ClosesTheStage()
+        {
+            var path = _folder + "/Staged.prefab";
+            var source = new GameObject("Staged");
+            PrefabUtility.SaveAsPrefabAsset(source, path);
+            UnityEngine.Object.DestroyImmediate(source);
+            UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(path);
+            try
+            {
+                // Unity on Linux moves the prefab to the trash, but not the folder around it.
+                var result = AssetFunctions.DeleteAsset(Application.platform == RuntimePlatform.LinuxEditor ? path : _folder);
+
+                StringAssert.Contains("closed its Prefab Mode", result);
+                Assert.IsNull(UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage());
+            }
+            finally { UnityEditor.SceneManagement.StageUtility.GoToMainStage(); }
+        }
+
+        [Test]
+        public void FolderTools_StopAtAFileInTheWay_WithoutLeavingAJunkFolder()
+        {
+            var file = _folder + "/notes.txt";
+            System.IO.File.WriteAllText(file, "x");
+            System.IO.File.WriteAllText(_folder + "/other.txt", "x");
+            AssetDatabase.ImportAsset(file);
+            AssetDatabase.ImportAsset(_folder + "/other.txt");
+
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.CreateFolder(file));
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.CreateFolder(file + "/Sub"));
+            StringAssert.Contains("FILE_IN_THE_WAY", AssetFunctions.MoveAsset(_folder + "/other.txt", file + "/other.txt"));
+            StringAssert.Contains("FILE_IN_THE_WAY", SceneFunctions.CreateNewScene("S", file + "/", additive: true));
+            Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
+        }
+
+        [Test]
+        public void ANameOver250Characters_IsRefusedBeforeUnitySeesIt()
+        {
+            var longName = new string('d', 251);
+            Assert.IsFalse(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{longName}", out _));
+            Assert.IsFalse(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{longName}/a.txt", out _));
+            Assert.IsTrue(AssetFunctions.TryNormalizeAssetPath($"{_folder}/{new string('d', 250)}", out _));
+        }
+
+        [Test]
+        public void ALongNewName_IsRefused_ByTheToolsThatDoNotNormalizeTheirPath()
+        {
+            var longPath = $"{_folder}/{new string('d', 260)}.prefab";
+            var go = new GameObject("KwLongName");
+            try
+            {
+                var source = _folder + "/Source.prefab";
+                PrefabUtility.SaveAsPrefabAsset(go, source);
+
+                StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefab(go.name, longPath)));
+                StringAssert.Contains("250", Newtonsoft.Json.JsonConvert.SerializeObject(PrefabFunctions.CreatePrefabVariant(source, longPath)));
+                StringAssert.Contains("250", SceneFunctions.CreateNewScene(new string('d', 260), _folder + "/", additive: true));
+                StringAssert.Contains("250", SceneFunctions.SaveScene($"{_folder}/{new string('d', 260)}.unity"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void AFolderSavePathThatNamesTheAsset_IsRefused()
+        {
+            var material = AssetFunctions.CreateMaterial("Floor", "1,1,1,1", "Sprites/Default", _folder + "/Floor.mat");
+            StringAssert.Contains("INVALID_PATH", material);
+            StringAssert.Contains("name='Floor'", material);
+#if KITWRIGHT_ANIMATION
+            StringAssert.Contains("INVALID_PATH", AnimationFunctions.CreateAnimatorController("C", _folder + "/C.controller/"));
+#endif
+            StringAssert.Contains("INVALID_PATH", SceneFunctions.CreateNewScene("S", _folder + "/S.unity", additive: true));
+            Assert.IsEmpty(AssetDatabase.GetSubFolders(_folder));
+
+            AssetDatabase.CreateFolder(_folder, "Kw.Unity");
+            Assert.IsNull(AssetFunctions.FileAsFolderError(_folder + "/Kw.Unity/", ".unity"));
+        }
     }
 }

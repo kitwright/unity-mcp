@@ -79,6 +79,21 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetProjectSettings_NameFilterAndCursorReachPastTheFirstPage()
+        {
+            string[] Names(string singleton, string filter, int cursor) =>
+                JObject.Parse(JsonConvert.SerializeObject(ProjectSettingsFunctions.GetProjectSettings(singleton, filter, cursor)))
+                    ["data"]["properties"].Select(p => p["Name"].Value<string>()).ToArray();
+
+            CollectionAssert.AreEqual(new[] { "m_TimeScale" }, Names(Singleton, "timescale", 0));
+
+            var first = Names("PlayerSettings", null, 0);
+            var second = Names("PlayerSettings", null, first.Length);
+            Assert.IsNotEmpty(second);
+            CollectionAssert.IsEmpty(first.Intersect(second));
+        }
+
+        [Test]
         public void SetProjectSettings_UnknownSingletonIsReportedNotSilentlySkipped()
         {
             StringAssert.Contains("SETTINGS_SINGLETON_NOT_FOUND",

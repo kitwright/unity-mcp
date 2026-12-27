@@ -11,6 +11,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools;
+using KitWright.Editor.Tools.Helpers;
 
 namespace KitWright.Editor.MCP.Server
 {
@@ -36,50 +37,31 @@ namespace KitWright.Editor.MCP.Server
         private const string CodexManagedNotice = "This section is managed by KitWright MCP for Unity. Everything between the begin and end markers is regenerated on each sync; edit outside this block.";
         private const string ClaudeManagedNotice = "This section is managed by KitWright MCP for Unity for Claude Code. Everything between the begin and end markers is regenerated on each sync; edit outside this block.";
 
-        private static readonly string[] SupportedPlatforms = { "codex", "claude", "cursor", "agents" };
+        private static readonly string[] SupportedPlatforms = { "codex", "claude", "cursor", "agents", "kiro" };
+
+        // The URL is not written out: it carries this editor's access token, and a skill file gets committed.
+        private const string NoNativeToolsRule =
+            "Without native MCP tools, POST JSON-RPC to `<url>mcp`, `<url>` being the `kitwright` entry of this project's MCP client config (`.mcp.json`, `.codex/config.toml`, ...). It holds the access token: never copy it into a committed file.";
 
         private static readonly List<SkillDefinition> SkillCatalog = new List<SkillDefinition>
         {
             new SkillDefinition(
                 "unity-mcp-workflow",
-                "1.0.2",
+                "1.0.3",
                 "Unity MCP Workflow",
                 "Efficient workflow for using Unity MCP to edit, import, compile, inspect, and test Unity projects.",
                 true,
-                "Use this skill when Codex or another AI agent is working in a Unity project and needs to verify code, prefabs, UI, Play Mode behavior, screenshots, scene hierarchy, console logs, domain reloads, or MCP connection issues.",
                 new[]
                 {
-                    "Use Unity MCP as the source of truth for Editor state, scene hierarchy, prefab references, runtime objects, compilation status, and Play Mode behavior.",
-                    "Locate the real Unity project root and active scene before editing.",
-                    "Inspect hierarchy, prefab paths, selected objects, and relevant component references through MCP before changing user-named objects. Treat user-provided object names as hints, not paths.",
-                    "Tool returns are structured JSON: `{success, message, data}` for success and `{success: false, code, error, data}` for errors. Parse `data` and check `code` (UPPERCASE_SNAKE_CASE) for branching — do not pattern-match free-form text.",
-                    "Prefer `instanceId` returned by tools for follow-up calls. Pass it back via the `find_method=by_id` (or auto-detect when the value parses as an integer). This is more reliable than re-resolving by `name` when scenes contain duplicates.",
-                    "Use the `find_method` parameter on GameObject/Component tools to choose how a target is resolved: `by_id`, `by_name`, `by_path`, `by_tag`, `by_layer`, `by_component`, or `by_id_or_name_or_path`. Default auto-detect picks `by_id` for integers, `by_path` for slashed strings, otherwise `by_name`.",
-                    "When a GameObject has multiple components of the same type, target a specific one with `component_instance_id` instead of the type name to avoid hitting the wrong component.",
-                    "Set component fields with `set_component_properties`: it now writes through SerializedObject, so `[SerializeField] private` fields are reachable. Pass Object references as JSON `{\"fileID\": <instanceId>}` (preferred) or `{\"assetPath\": \"Assets/...\"}`. The response reports per-field success/failure.",
-                    "Inspect editor-level state through dedicated tools: `get_selection`, `set_selection`, `get_prefab_stage`, `get_active_tool`, `get_windows`, `get_tags_layers`, `get_build_settings`. Do not write `execute_code` snippets just to read this.",
-                    "When no specialized MCP tool covers an editor action, try `execute_menu_item` (e.g. 'GameObject/2D Object/Sprite', 'Window/Layouts/Default', 'Edit/Undo') before falling back to `execute_code`. A path ending in '...' is refused because that is the editor's convention for an item that opens a modal dialog and freezes the editor; pass `allow_modal=true` only for a path you know opens an ordinary dockable window.",
-                    "When Tool Exposure uses the default `core` profile, rely on the focused workflow tools: `execute_code`, recompilation, Play Mode control, hierarchy, console logs, screenshots, input simulation, and performance inspection.",
-                    "When Tool Exposure uses the default `full` profile, all registered MCP tools are available. Prefer specific tools for simple scene, asset, GameObject, component, prefab, camera, UI, package, animation, file, or visual-feedback operations.",
-                    "If Tool Exposure has been customized and a named tool is unavailable, adapt to the exposed tool list and report which expected tool is missing.",
-                    "Never edit Unity serialized files (`.unity`, `.prefab`, `.asset`) with shell text tools or patches. Use Unity MCP or Editor APIs for scenes, prefabs, and ScriptableObject assets; shell tools may only inspect or locate these files.",
-                    "Choose the correct edit surface: source files with normal repo tools, scene objects through Unity APIs and saved scenes, prefab assets through `PrefabUtility.LoadPrefabContents` and `SaveAsPrefabAsset`.",
-                    "For `execute_code`, prefer the IKitWrightCommand template over the legacy `static string Run()`: include `using KitWright.Editor.Tools.Scripting;`, implement `IKitWrightCommand`, and use `ctx.RegisterObjectCreation`, `ctx.RegisterObjectModification`, `ctx.DestroyObject` so created/modified objects participate in editor Undo automatically. Use `ctx.Log` / `ctx.LogWarning` / `ctx.LogError` for traceable output that comes back in the response (without polluting the Unity console).",
-                    "Batch related Unity-side changes in one guarded `execute_code` snippet. Null-guard every lookup, return explicit missing path/object/component messages, and include concise before/after values.",
-                    "`execute_code` now refreshes the asset database and waits for compilation to finish before compiling the snippet, so external file edits are picked up automatically. For other tools that depend on the latest assemblies (e.g. `get_compilation_errors`), still call `request_recompile` after external file edits.",
-                    "After code or resource edits, exit Play Mode if needed and call `request_recompile` first: it is the call that imports the edits, and unless it reports that Unity started importing or recompiling, its answer already carries the compile errors. Only when it reports that, call `wait_for_compilation(force_refresh=false)`, whose answer carries them too. Do not follow either call with `get_compilation_errors`. Never call `wait_for_compilation(force_refresh=false)` without a `request_recompile` before it: on its own it reads the state from before the edits.",
-                    "When editing several `.cs` files, write them all with your own file tools, then call `request_recompile` once. `patch_script`, `edit_script_members` and `write_file` each refresh the asset database, so writing N files through them starts up to N imports and compiles.",
-                    "Group independent reads into one `batch_execute` call (`commands`: a JSON array of `{\"name\", \"params\"}` objects) instead of one round-trip per read.",
-                    "Call `wait_for_compilation` before Play Mode, screenshots, or conclusions when a previous edit has not yet been confirmed.",
-                    "`enter_play_mode` and a recompile both reload the domain. In broker mode (the default) the broker holds requests across the reload and delivers them once Unity is back, so make the next call directly — no poll loop; a call answered with \"Unity is recompiling scripts, so this tool did not run\" is simply repeated. If the connection is refused instead (direct mode), poll the JSON-RPC `ping` method over HTTP (with native tools only, `get_reload_recovery_status`) until it answers. Never probe with `tools/list`: it returns the whole tool catalog, tens of KB per probe.",
-                    "`request_recompile` is rejected while Unity is in Play Mode — Unity does not process script compilation or domain reloads while playing. Call `exit_play_mode` first, then retry `request_recompile`.",
-                    "If a request is interrupted by script recompilation or domain reload, treat the result as unknown until `get_reload_recovery_status`, compilation checks, and MCP readback confirm the final state.",
-                    "Read back exact values from Unity after changes, not only success messages.",
-                    "Test actual behavior in Unity through hierarchy, console logs, Play Mode, UI interactions, screenshots, or targeted `execute_code` checks.",
-                    "When Unity readback and text files disagree for serialized scene or prefab state, trust Unity readback and investigate the asset path.",
-                    "Do not run self-healing fallback loops. If a reference, path, tool, or package is missing, report one clear error and stop or skip that item instead of guessing new paths or silently creating replacements.",
-                    "For `UnityEngine.Object` references, never use `??=` for lazy rebinding. Use explicit `if (field == null) field = Resolve();` checks so Unity fake-null references are handled correctly.",
-                    "If Play Mode is entered, exit Play Mode before finishing unless the user explicitly wants it left running."
+                    "Change Unity state with the KitWright tools or Editor APIs. Never edit `.unity`, `.prefab` or `.asset` files as text, or anything under `Library/`, `Temp/`, `Logs/` or `obj/`.",
+                    "Edit `.cs` files with your own file tools, then call `request_recompile` once with `wait=true`: it answers with the compile result, so do not follow it with `get_compilation_errors`. Without a broker pass `wait=false`, then `wait_for_compilation(force_refresh=false)` if the answer says Unity started compiling.",
+                    "In Play Mode, pass `exit_play_mode=true` only when `request_recompile` answers that Play Mode must be left.",
+                    "A recompile or entering Play Mode can reload the domain. In broker mode (the default) calls are held across it, so just make the next one. If the connection is refused (direct mode), poll `ping` (native tools only: `get_reload_recovery_status`) for a minute, never `tools/list`; still refused, Unity is closed or in Safe Mode: ask the user.",
+                    "A write cut off by a reload has an unknown result: read the state back before repeating it.",
+                    "Object names from the user are hints: find the real object or asset first and pass its `instanceId` to later calls. If something is missing, report it; do not create a stand-in.",
+                    "Save only what you changed, then read the values back.",
+                    "Do not run a menu path ending in '...' unless you know it opens an ordinary window: only known ones are refused (MENU_ITEM_OPENS_MODAL), and any other modal dialog freezes the Editor.",
+                    "Never use `??=` on a `UnityEngine.Object`: a destroyed or unassigned reference can be non-null to C#."
                 }),
         };
 
@@ -147,7 +129,7 @@ namespace KitWright.Editor.MCP.Server
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            File.WriteAllText(manifestPath, JsonUtility.ToJson(normalized, true));
+            AtomicFile.WriteAllText(manifestPath, JsonUtility.ToJson(normalized, true));
         }
 
         internal static string GetManifestPath(string projectRoot)
@@ -185,6 +167,11 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(projectRoot, ".agents", "skills");
         }
 
+        internal static string GetKiroSkillsRoot(string projectRoot)
+        {
+            return Path.Combine(projectRoot, ".kiro", "skills");
+        }
+
         // False only when non-managed instruction files exist and the user declines to overwrite.
         internal static bool ConfirmOverwriteConflicts(string projectRoot, IEnumerable<string> platforms)
         {
@@ -204,26 +191,40 @@ namespace KitWright.Editor.MCP.Server
         internal static void ApplyConfiguration(string projectRoot, IEnumerable<string> selectedPlatforms)
         {
             var retired = ReadRetiredSkillIds(projectRoot);
-            var manifest = new ProjectSkillsManifest
+            var previous = LoadManifest(projectRoot);
+            var manifest = NormalizeManifest(new ProjectSkillsManifest
             {
                 platforms = selectedPlatforms?.Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new List<string>(),
-                managedFiles = LoadManifest(projectRoot).managedFiles
-            };
+                managedFiles = previous.managedFiles
+            });
 
-            ValidateInstructionFiles(projectRoot, NormalizeManifest(manifest));
+            // Only what was recorded here as on: the files of any other platform may be a teammate's.
+            var turnedOff = previous.platforms.Except(manifest.platforms, StringComparer.OrdinalIgnoreCase).ToList();
+
+            ValidateInstructionFiles(projectRoot, manifest, turnedOff);
             SaveManifest(projectRoot, manifest);
 
             var normalized = LoadManifest(projectRoot);
             normalized.retiredSkillIds = retired;
             try
             {
+                // Removals first: CLAUDE.md may be a link to AGENTS.md, and a later removal would strip the block just written.
+                foreach (var platform in turnedOff.ToList())
+                {
+                    RemovePlatform(projectRoot, normalized, platform);
+                    turnedOff.Remove(platform);
+                }
+
                 SyncCodex(projectRoot, normalized);
                 SyncClaude(projectRoot, normalized);
                 SyncCursor(projectRoot, normalized);
-                SyncAgents(projectRoot, normalized);
+                SyncOpenStandard(projectRoot, normalized, "agents", GetAgentsSkillsRoot(projectRoot));
+                SyncOpenStandard(projectRoot, normalized, "kiro", GetKiroSkillsRoot(projectRoot));
             }
             finally
             {
+                // A platform whose removal failed stays recorded as on, so turning it off again retries.
+                normalized.platforms.AddRange(turnedOff);
                 SaveManifest(projectRoot, normalized);
             }
         }
@@ -254,7 +255,7 @@ namespace KitWright.Editor.MCP.Server
 
         // Every refusal an instructions file can raise happens here, before the manifest or any file is
         // written, so a refused configuration leaves the project as it was.
-        private static void ValidateInstructionFiles(string projectRoot, ProjectSkillsManifest manifest)
+        private static void ValidateInstructionFiles(string projectRoot, ProjectSkillsManifest manifest, ICollection<string> turnedOff)
         {
             var codexPath = GetCodexAgentsPath(projectRoot);
             var claudePath = GetClaudeInstructionsPath(projectRoot);
@@ -263,12 +264,12 @@ namespace KitWright.Editor.MCP.Server
 
             if (manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase))
                 WriteManagedBlock(codexPath, "# AGENTS.md", BuildCodexManagedBlock(projectRoot, manifest), codexLegacy, true);
-            else
+            else if (turnedOff.Contains("codex"))
                 RemoveManagedBlock(codexPath, "# AGENTS.md", codexLegacy, true);
 
             if (manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase))
                 WriteManagedBlock(claudePath, "# CLAUDE.md", BuildClaudeManagedBlock(projectRoot, manifest), claudeLegacy, true);
-            else
+            else if (turnedOff.Contains("claude"))
                 RemoveManagedBlock(claudePath, "# CLAUDE.md", claudeLegacy, true);
         }
 
@@ -330,7 +331,8 @@ namespace KitWright.Editor.MCP.Server
             {
                 ("codex", GetCodexSkillsRoot(projectRoot)),
                 ("claude", GetClaudeSkillsRoot(projectRoot)),
-                ("agents", GetAgentsSkillsRoot(projectRoot))
+                ("agents", GetAgentsSkillsRoot(projectRoot)),
+                ("kiro", GetKiroSkillsRoot(projectRoot))
             })
             {
                 if (!platforms.Contains(platform))
@@ -382,30 +384,50 @@ namespace KitWright.Editor.MCP.Server
                 case "agents":
                     paths.Add(GetAgentsSkillsRoot(projectRoot));
                     break;
+                case "kiro":
+                    paths.Add(GetKiroSkillsRoot(projectRoot));
+                    break;
             }
 
             return paths;
         }
 
+        private static void RemovePlatform(string projectRoot, ProjectSkillsManifest manifest, string platform)
+        {
+            switch (platform)
+            {
+                case "codex":
+                    RemoveManagedBlock(GetCodexAgentsPath(projectRoot), "# AGENTS.md", BuildLegacyCodexAgentsContent(projectRoot, manifest));
+                    DeleteManagedSkillDirectories(projectRoot, GetCodexSkillsRoot(projectRoot), manifest);
+                    break;
+                case "claude":
+                    RemoveManagedBlock(GetClaudeInstructionsPath(projectRoot), "# CLAUDE.md", BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
+                    DeleteManagedSkillDirectories(projectRoot, GetClaudeSkillsRoot(projectRoot), manifest);
+                    break;
+                case "cursor":
+                    DeleteManagedCursorRules(GetCursorRulesPath(projectRoot));
+                    break;
+                case "agents":
+                    DeleteManagedSkillDirectories(projectRoot, GetAgentsSkillsRoot(projectRoot), manifest);
+                    break;
+                case "kiro":
+                    DeleteManagedSkillDirectories(projectRoot, GetKiroSkillsRoot(projectRoot), manifest);
+                    break;
+            }
+        }
+
         private static void SyncCodex(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase);
-            var agentsPath = GetCodexAgentsPath(projectRoot);
-            var skillsRoot = GetCodexSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                RemoveManagedBlock(agentsPath, "# AGENTS.md", BuildLegacyCodexAgentsContent(projectRoot, manifest));
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains("codex", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var skillsRoot = GetCodexSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
             // Manage only the delimited begin..end block; hand-authored content elsewhere in
             // AGENTS.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
-                agentsPath,
+                GetCodexAgentsPath(projectRoot),
                 "# AGENTS.md",
                 BuildCodexManagedBlock(projectRoot, manifest),
                 BuildLegacyCodexAgentsContent(projectRoot, manifest));
@@ -415,23 +437,16 @@ namespace KitWright.Editor.MCP.Server
 
         private static void SyncClaude(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase);
-            var claudePath = GetClaudeInstructionsPath(projectRoot);
-            var skillsRoot = GetClaudeSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                RemoveManagedBlock(claudePath, "# CLAUDE.md", BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains("claude", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var skillsRoot = GetClaudeSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
             // Manage only the delimited begin..end block; hand-authored content elsewhere in
             // CLAUDE.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
-                claudePath,
+                GetClaudeInstructionsPath(projectRoot),
                 "# CLAUDE.md",
                 BuildClaudeManagedBlock(projectRoot, manifest),
                 BuildLegacyClaudeInstructionsContent(projectRoot, manifest));
@@ -441,29 +456,19 @@ namespace KitWright.Editor.MCP.Server
 
         private static void SyncCursor(string projectRoot, ProjectSkillsManifest manifest)
         {
-            var enabled = manifest.platforms.Contains("cursor", StringComparer.OrdinalIgnoreCase);
-            var rulesRoot = GetCursorRulesPath(projectRoot);
-
-            if (!enabled)
-            {
-                DeleteManagedCursorRules(rulesRoot);
+            if (!manifest.platforms.Contains("cursor", StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
+            var rulesRoot = GetCursorRulesPath(projectRoot);
             Directory.CreateDirectory(rulesRoot);
             WriteManagedCursorRules(rulesRoot, manifest);
         }
 
-        private static void SyncAgents(string projectRoot, ProjectSkillsManifest manifest)
+        private static void SyncOpenStandard(
+            string projectRoot, ProjectSkillsManifest manifest, string platform, string skillsRoot)
         {
-            var enabled = manifest.platforms.Contains("agents", StringComparer.OrdinalIgnoreCase);
-            var skillsRoot = GetAgentsSkillsRoot(projectRoot);
-
-            if (!enabled)
-            {
-                DeleteManagedSkillDirectories(projectRoot, skillsRoot, manifest);
+            if (!manifest.platforms.Contains(platform, StringComparer.OrdinalIgnoreCase))
                 return;
-            }
 
             Directory.CreateDirectory(skillsRoot);
             WriteManagedSkillDirectories(projectRoot, skillsRoot, manifest, SkillPlatform.Agents, GetInstalledSkills());
@@ -539,7 +544,7 @@ namespace KitWright.Editor.MCP.Server
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
-                File.WriteAllBytes(target, bytes);
+                AtomicFile.WriteAllBytes(target, bytes);
                 copied.Add(recorded);
             }
 
@@ -547,7 +552,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // Skill.md and the rest of a package skill's folder, as paths relative to it. A `.meta` file is the
-        // AssetDatabase's, not the skill's. A path that would leave the destination is refused, not copied.
+        // AssetDatabase's and `.DS_Store` / `._*` are macOS's. A path that would leave the destination is refused.
         internal static List<string> PlanSiblingFiles(
             IEnumerable<string> sourceRelativePaths,
             string destinationDirectory,
@@ -559,7 +564,9 @@ namespace KitWright.Editor.MCP.Server
             foreach (var raw in sourceRelativePaths ?? Enumerable.Empty<string>())
             {
                 var relative = (raw ?? string.Empty).Replace('\\', '/').Trim();
+                var name = relative.Substring(relative.LastIndexOf('/') + 1);
                 if (relative.Length == 0 ||
+                    name == ".DS_Store" || name.StartsWith("._", StringComparison.Ordinal) ||
                     relative.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(relative, "SKILL.md", StringComparison.OrdinalIgnoreCase))
                 {
@@ -652,10 +659,10 @@ namespace KitWright.Editor.MCP.Server
                     if (keep != null && keep.Contains(relative))
                         continue;
 
-                    manifest.managedFiles.Remove(relative);
                     var full = userTookOver ? null : ResolveInside(skillsRoot, relative.Substring(prefix.Length));
                     if (full != null && File.Exists(full))
                         File.Delete(full);
+                    manifest.managedFiles.Remove(relative);
                 }
 
                 PruneEmptyDirectories(folderPath);
@@ -961,10 +968,14 @@ namespace KitWright.Editor.MCP.Server
                     }
                     break;
                 case "agents":
+                case "kiro":
+                    var root = platformId.Trim().ToLowerInvariant() == "kiro"
+                        ? GetKiroSkillsRoot(projectRoot)
+                        : GetAgentsSkillsRoot(projectRoot);
                     foreach (var skill in skills)
                     {
                         result.Add(new ExpectedSkillVersionFile(
-                            Path.Combine(GetAgentsSkillsRoot(projectRoot), skill.Id, "SKILL.md"),
+                            Path.Combine(root, skill.Id, "SKILL.md"),
                             skill.Id,
                             skill.Version,
                             BuildSkillVersionMarker(skill)));
@@ -1106,6 +1117,11 @@ namespace KitWright.Editor.MCP.Server
             return content.Substring(start, end - start).Trim();
         }
 
+        private static string WorkflowRules => BulletList(SkillCatalog[0].Rules);
+
+        private static string BulletList(IEnumerable<string> rules) =>
+            string.Join("\n", rules.Select(rule => $"- {rule}"));
+
         private static string BuildCodexManagedBlock(string projectRoot, ProjectSkillsManifest manifest)
         {
             var installed = GetInstalledSkills();
@@ -1117,41 +1133,20 @@ $@"{ManagedMarker}
 
 {CodexManagedNotice}
 
-## Installed project skills
+## Project skills
+
+Read `.codex/skills/<id>/SKILL.md` when a task fits:
 
 {string.Join("\n", installed.Select(skill => $"- `{skill.Id}` v{skill.Version} - {skill.Description}"))}
 
-## Codex workflow rules
+## Workflow
 
-- Prefer project-local KitWright skills under `.codex/skills/`.
-- Use `execute_code` as the primary Unity automation tool. For new snippets, include `using KitWright.Editor.Tools.Scripting;`, implement `IKitWrightCommand`, and use `ctx.RegisterObjectCreation` / `RegisterObjectModification` / `DestroyObject` so changes participate in Undo automatically.
-- Confirm the Unity project root, active scene, and real object/prefab/asset path before edits. Treat user-provided object names as hints, not paths.
-- Inspect Unity objects through MCP before changing user-named scene or prefab targets. Carry the returned `instanceId` into follow-up calls (`find_method=by_id`) instead of re-resolving by name.
-- Tool returns are structured JSON (`{{success, message, data}}` / `{{success: false, code, error, data}}`). Branch on `code`, not free-form text.
-- Set component fields with `set_component_properties` — it picks up `[SerializeField] private` fields and accepts Object references as `{{""fileID"": <instanceId>}}` or `{{""assetPath"": ""Assets/...""}}`.
-- Read editor state through dedicated tools (`get_selection`, `get_prefab_stage`, `get_tags_layers`, `get_build_settings`); use `execute_menu_item` before falling back to ad-hoc `execute_code`.
-- Never edit `.unity`, `.prefab`, or `.asset` files with shell text tools or patches; use Unity MCP / Editor APIs for scenes, prefabs, and ScriptableObject assets.
-- Save only the scene or prefab assets intentionally modified, then read back exact values.
-- With default `core` exposure, use the focused workflow tools. With default `full` exposure, prefer specific MCP tools for simple editor operations.
-- `execute_code` refreshes the asset database and waits for compilation before running. For other tools that depend on freshly compiled code, still call `request_recompile` after external script edits.
-- In `execute_code`, null-guard every lookup and return explicit missing path/object/component messages; do not run self-healing fallback loops.
-- For Unity object references, do not use `??=` for lazy rebinding; use explicit `if (field == null) field = Resolve();`.
-- After code or resource edits, exit Play Mode if needed and call `request_recompile` first; it returns the compile errors unless it reports that Unity started importing or recompiling. Only then call `wait_for_compilation(force_refresh=false)`, which returns them too. Do not follow either with `get_compilation_errors`, and never use `force_refresh=false` without a `request_recompile` before it: on its own it reads the state from before the edits.
-- Editing several `.cs` files: write them with your own file tools, then call `request_recompile` once. `patch_script`, `edit_script_members` and `write_file` each refresh the asset database.
-- Group independent reads into one `batch_execute` call instead of one round-trip each.
-- `request_recompile` is rejected while Unity is in Play Mode. Call `exit_play_mode` first, then retry.
-- `enter_play_mode` and a recompile reload the domain. In broker mode (the default) requests are held across the reload, so make the next call directly, with no poll loop. If the connection is refused instead (direct mode), poll the JSON-RPC `ping` method over HTTP (with native tools only, `get_reload_recovery_status`) until it answers. Never probe with `tools/list`: it returns the whole tool catalog.
-- If recompilation triggers a domain reload or interrupts a request, treat the result as unknown until `get_reload_recovery_status`, compilation checks, and MCP readback confirm it.
-- Avoid changing `Library/`, `Temp/`, `Logs/`, or `obj/`.
+{WorkflowRules}
 
 ## Project
 
 {ProjectRootLine}
 - Product name: `{Application.productName}`
-
-## Notes
-
-- Re-run `KitWright > Project Skills` after changing selected skills or platforms.
 {ManagedEndMarker}";
         }
 
@@ -1166,32 +1161,9 @@ $@"{ManagedMarker}
 
 {ClaudeManagedNotice}
 
-## Installed skills
+## Workflow
 
-{string.Join("\n", installed.Select(skill => $"- `{skill.Id}` v{skill.Version} - {skill.Description}"))}
-
-## Preferred workflow
-
-- Use KitWright Unity tools for Unity editor state and automation.
-- Use `execute_code` for non-trivial Unity orchestration. For new snippets, include `using KitWright.Editor.Tools.Scripting;`, implement `IKitWrightCommand`, and use `ctx.RegisterObjectCreation` / `RegisterObjectModification` / `DestroyObject` so changes participate in Undo and `ctx.Log` for traceable output.
-- Confirm the Unity project root, active scene, and real object/prefab/asset path before edits. Treat user-provided object names as hints, not paths.
-- Inspect Unity objects through MCP before changing user-named scene or prefab targets. Carry the returned `instanceId` into follow-up calls (`find_method=by_id`) instead of re-resolving by name.
-- Tool returns are structured JSON (`{{success, message, data}}` / `{{success: false, code, error, data}}`). Branch on `code`, not free-form text.
-- Set component fields with `set_component_properties` — it picks up `[SerializeField] private` fields and accepts Object references as `{{""fileID"": <instanceId>}}` or `{{""assetPath"": ""Assets/...""}}`.
-- Read editor state through `get_selection`, `get_prefab_stage`, `get_tags_layers`, `get_build_settings`; try `execute_menu_item` before writing ad-hoc `execute_code`.
-- Never edit `.unity`, `.prefab`, or `.asset` files with shell text tools or patches; use Unity MCP / Editor APIs for scenes, prefabs, and ScriptableObject assets.
-- Save only the scene or prefab assets intentionally modified, then read back exact values.
-- With default `core` exposure, use the focused workflow tools. With default `full` exposure, prefer specific MCP tools for simple editor operations.
-- `execute_code` refreshes assets and waits for compilation before running. For other tools that depend on freshly compiled code, still call `request_recompile` after external script edits.
-- In `execute_code`, null-guard every lookup and return explicit missing path/object/component messages; do not run self-healing fallback loops.
-- For Unity object references, do not use `??=` for lazy rebinding; use explicit `if (field == null) field = Resolve();`.
-- After code or resource edits, exit Play Mode if needed and call `request_recompile` first; it returns the compile errors unless it reports that Unity started importing or recompiling. Only then call `wait_for_compilation(force_refresh=false)`, which returns them too. Do not follow either with `get_compilation_errors`, and never use `force_refresh=false` without a `request_recompile` before it: on its own it reads the state from before the edits.
-- Editing several `.cs` files: write them with your own file tools, then call `request_recompile` once. `patch_script`, `edit_script_members` and `write_file` each refresh the asset database.
-- Group independent reads into one `batch_execute` call instead of one round-trip each.
-- `request_recompile` is rejected while Unity is in Play Mode. Call `exit_play_mode` first, then retry.
-- `enter_play_mode` and a recompile reload the domain. In broker mode (the default) requests are held across the reload, so make the next call directly, with no poll loop. If the connection is refused instead (direct mode), poll the JSON-RPC `ping` method over HTTP (with native tools only, `get_reload_recovery_status`) until it answers. Never probe with `tools/list`: it returns the whole tool catalog.
-- If domain reload interrupts a request, treat the result as unknown until `get_reload_recovery_status`, compilation checks, and MCP readback confirm it.
-- Additional installed skills are available under `.claude/skills/`.
+{WorkflowRules}
 
 ## Project
 
@@ -1226,13 +1198,11 @@ $@"{ManagedMarker}
 
         internal static string BuildCursorRuleContent(SkillDefinition skill)
         {
-            var alwaysApply = skill.IsBuiltIn ? "true" : "false";
-
             if (!string.IsNullOrEmpty(skill.Body))
                 return
 $@"---
 description: {PackageSkillCatalog.YamlScalar(skill.Description)}
-alwaysApply: {alwaysApply}
+alwaysApply: false
 version: {skill.Version}
 ---
 {ManagedMarker}
@@ -1244,7 +1214,7 @@ version: {skill.Version}
             return
 $@"---
 description: {skill.Description}
-alwaysApply: {alwaysApply}
+alwaysApply: false
 version: {skill.Version}
 ---
 {ManagedMarker}
@@ -1252,18 +1222,9 @@ version: {skill.Version}
 
 # {skill.Title}
 
-{skill.WhenToUse}
-
 ## Rules
 
-{string.Join("\n", skill.Rules.Select(rule => $"- {rule}"))}
-
-## Metadata
-
-- Skill id: `{skill.Id}`
-- Skill version: `{skill.Version}`
-- Built-in: `{skill.IsBuiltIn}`
-- Source: `https://github.com/kitwright/unity-mcp`
+{BulletList(skill.Rules)}
 ";
         }
 
@@ -1274,9 +1235,6 @@ version: {skill.Version}
 
         internal static string BuildSkillDocument(SkillDefinition skill, SkillPlatform platform)
         {
-            if (string.Equals(skill.Id, "unity-mcp-workflow", StringComparison.OrdinalIgnoreCase))
-                return BuildUnityMcpWorkflowSkillDocument(skill, platform);
-
             if (!string.IsNullOrEmpty(skill.Body))
                 return
 $@"---
@@ -1303,297 +1261,10 @@ platform: {platform.ToString().ToLowerInvariant()}
 
 # {skill.Title}
 
-{skill.WhenToUse}
-
 ## Rules
 
-{string.Join("\n", skill.Rules.Select(rule => $"- {rule}"))}
-
-## Metadata
-
-- Original skill id: `{skill.Id}`
-- Skill version: `{skill.Version}`
-- Source repository: `https://github.com/kitwright/unity-mcp`
+{BulletList(skill.Rules.Concat(new[] { NoNativeToolsRule }))}
 ";
-        }
-
-        private static string BuildUnityMcpWorkflowSkillDocument(SkillDefinition skill, SkillPlatform platform)
-        {
-            var header =
-$@"---
-name: {skill.Id}
-description: {skill.Description}
-version: {skill.Version}
-platform: {platform.ToString().ToLowerInvariant()}
----
-{ManagedMarker}
-{BuildSkillVersionMarker(skill)}
-
-# {skill.Title}
-
-{skill.WhenToUse}
-";
-
-            var body =
-@"
-## Operating Loop
-
-1. Establish context.
-   - Confirm the Unity project root and active scene.
-   - Check that Unity MCP is reachable before assuming Editor state.
-   - Inspect hierarchy, prefab paths, selected objects, and relevant component references through MCP.
-   - If the user names an object, treat the name as a hint and verify the real Unity object path before editing.
-   - Group independent reads into one `batch_execute` call instead of one round-trip each.
-2. Choose the edit surface.
-   - Edit source files with normal repo tools, then trigger Unity recompilation.
-   - Edit scene objects through Unity APIs, mark the scene dirty, and save the scene.
-   - Edit prefab assets with `PrefabUtility.LoadPrefabContents`, `PrefabUtility.SaveAsPrefabAsset`, and `PrefabUtility.UnloadPrefabContents`.
-   - Edit ScriptableObject assets through `SerializedObject`, `EditorUtility.SetDirty`, and `AssetDatabase.SaveAssetIfDirty` / `SaveAssets`.
-   - Never patch `.unity`, `.prefab`, or `.asset` YAML with shell text tools.
-   - If the user is looking at an open scene instance, update the visible scene instance as well as the prefab asset when appropriate.
-3. Execute changes.
-   - Prefer one well-guarded `execute_code` batch over many fragile UI clicks.
-   - Use null guards for every object, component, asset, and path lookup.
-   - Return explicit missing-path/object/component messages that include the expected path and the scene or prefab searched.
-   - Return concise before/after values from snippets.
-   - Save only the assets or scenes intentionally modified.
-   - Do not run self-healing fallback loops; if a reference, path, package, or tool is missing, report it once and stop or skip that item.
-4. Validate.
-   - Read back the changed objects through MCP.
-   - For code or resource edits, exit Play Mode if needed and follow Recompile And Reload below: `request_recompile`, then `wait_for_compilation(force_refresh=false)` only if it reports a started import or compile. Both return the compile errors, so do not follow them with `get_compilation_errors`; inspect console errors.
-   - For runtime behavior, enter Play Mode or inspect live objects when needed.
-   - If MCP is unreachable, do not claim scene, prefab, asset, or runtime verification.
-   - Report exactly what was verified and what still requires device, store, network, or manual validation.
-
-## Unity Serialized Asset Safety
-
-- Do not use shell text tools, scripts, or patches to modify `.unity`, `.prefab`, or `.asset` files. These are Unity-owned serialized assets; changing them outside Unity can corrupt file IDs, prefab overrides, references, import state, or scene dirtiness.
-- Shell tools may inspect or locate serialized Unity assets, but scene, prefab, and ScriptableObject modifications must go through Unity MCP tools or Editor APIs.
-- For scenes, modify live objects through Unity APIs, mark only the touched scene dirty, and save that scene.
-- For prefabs, use Prefab Mode tools or `PrefabUtility.LoadPrefabContents` / `SaveAsPrefabAsset` / `UnloadPrefabContents`.
-- For ScriptableObjects or other `.asset` files, load the asset with `AssetDatabase`, modify serialized properties through `SerializedObject` when possible, mark that asset dirty, and save only that asset.
-- If Unity readback and raw file text disagree, trust Unity readback and investigate the asset path instead of hand-editing YAML.
-
-## Tool Exposure
-
-- With the default `core` profile, rely on the focused workflow tools: `execute_code`, recompilation, Play Mode control, hierarchy, console logs, screenshots, input simulation, and performance inspection.
-- With the default `full` profile, prefer specific MCP tools for simple scene, asset, GameObject, component, prefab, camera, UI, package, animation, file, or visual-feedback operations.
-- If Tool Exposure is customized and a named tool is unavailable, adapt to the exposed tool list and report which expected tool is missing.
-
-## MCP Call Pattern
-
-If native MCP tools are not directly available, probe the local HTTP endpoint. Take its URL from the `kitwright` entry in this project's MCP client config (`.mcp.json`, `.codex/config.toml`, `.gemini/settings.json`, ...). It is not written here because it carries this editor's access token: a skill file gets committed, and the token must not be.
-
-```bash
-URL='<url of the kitwright entry>'
-curl -sS -m 1 -X POST ""${URL}mcp"" \
-  -H 'Content-Type: application/json' \
-  -d '{""jsonrpc"":""2.0"",""id"":1,""method"":""ping""}'
-```
-
-Probe with `ping`, never with `tools/list`: that returns the whole tool catalog, tens of KB per probe. Call `tools/list` once, only when you need the tool schemas.
-
-That URL carries this project's pin and access token, and the editor rewrites it to the live
-port on every start. A URL without the token is refused with 401. A pinless or stale-port URL
-is answered by whichever editor happens to hold the port, which may be a different Unity project.
-
-For multi-line `execute_code` calls over curl, generate JSON with a real encoder instead of hand-escaping C#:
-
-```bash
-node - <<'NODE'
-const code = String.raw`
-using UnityEngine;
-
-public class InspectSomething
-{
-    public static string Run()
-    {
-        var obj = GameObject.Find(""PracticeInGameUiRoot"");
-        return obj != null ? obj.name : ""not found"";
-    }
-}
-`;
-const payload = {
-  jsonrpc: ""2.0"",
-  id: 1,
-  method: ""tools/call"",
-  params: { name: ""execute_code"", arguments: { code } }
-};
-process.stdout.write(JSON.stringify(payload));
-NODE
-```
-
-## Recommended `execute_code` Template
-
-For non-trivial snippets, prefer `IKitWrightCommand` over the legacy `public static string Run()` template. `execute_code` auto-adds `using KitWright.Editor.Tools.Scripting;` when `IKitWrightCommand` is used, but include it explicitly in generated snippets for readability:
-
-```csharp
-using KitWright.Editor.Tools.Scripting;
-using UnityEngine;
-
-public class CommandScript : IKitWrightCommand
-{
-    public void Execute(ExecutionContext ctx)
-    {
-        var root = GameObject.Find(""PracticeInGameUiRoot"");
-        if (root == null)
-        {
-            ctx.LogWarning(""PracticeInGameUiRoot not found"");
-            ctx.ReturnValue = ""missing root"";
-            return;
-        }
-
-        ctx.RegisterObjectModification(root);
-        ctx.Log(""Found {0}, active={1}"", root.name, root.activeInHierarchy);
-        ctx.ReturnValue = new
-        {
-            name = root.name,
-            active = root.activeInHierarchy
-        };
-    }
-}
-```
-
-Use `ctx.RegisterObjectCreation(obj)`, `ctx.RegisterObjectModification(obj)`, and `ctx.DestroyObject(obj)` instead of direct Undo calls when possible. Use `ctx.Log`, `ctx.LogWarning`, and `ctx.LogError` for output returned in the MCP response without polluting the Unity Console.
-
-## Unity C# Patterns
-
-Add explicit `using` directives or use fully qualified types for project code. `execute_code` does not auto-inject project namespaces by default:
-
-```csharp
-var root = UnityEngine.GameObject.Find(""PracticeInGameUiRoot"");
-var rect = root.GetComponent<UnityEngine.RectTransform>();
-```
-
-Use Unity null semantics for `UnityEngine.Object` references:
-
-```csharp
-if (image == null)
-{
-    return ""Image missing"";
-}
-```
-
-Do not use `??=` to lazily resolve or rebind `UnityEngine.Object` references. Unity's destroyed or unbound serialized references can be fake-null: `field == null` returns true through Unity's overloaded operator, while C# `??=` can still treat the managed wrapper as non-null and skip the fallback assignment. Use an explicit Unity-null check instead:
-
-```csharp
-if (_hud == null)
-{
-    _hud = GetComponentInChildren<MyHud>(true);
-}
-```
-
-For prefab edits:
-
-```csharp
-var path = ""Assets/MyGame/UI/Prefabs/PF_PracticeInGameUiRoot.prefab"";
-var prefab = UnityEditor.PrefabUtility.LoadPrefabContents(path);
-try
-{
-    var target = prefab.transform.Find(""SafeArea/SwingCancelZone"");
-    if (target == null)
-    {
-        return ""SwingCancelZone not found in prefab"";
-    }
-
-    var rect = target.GetComponent<UnityEngine.RectTransform>();
-    var before = rect.anchoredPosition;
-    rect.anchoredPosition = new UnityEngine.Vector2(-76f, 448f);
-
-    UnityEditor.EditorUtility.SetDirty(rect);
-    UnityEditor.PrefabUtility.SaveAsPrefabAsset(prefab, path);
-    UnityEditor.AssetDatabase.SaveAssets();
-    return ""Prefab saved: pos "" + before + "" -> "" + rect.anchoredPosition;
-}
-finally
-{
-    UnityEditor.PrefabUtility.UnloadPrefabContents(prefab);
-}
-```
-
-For scene edits:
-
-```csharp
-var obj = UnityEngine.GameObject.Find(""PracticeInGameUiRoot/SafeArea/SwingCancelZone"");
-if (obj == null)
-{
-    return ""Scene object not found"";
-}
-
-var rect = obj.GetComponent<UnityEngine.RectTransform>();
-var before = rect.sizeDelta;
-UnityEditor.Undo.RecordObject(rect, ""Update cancel zone"");
-rect.sizeDelta = new UnityEngine.Vector2(220f, 116f);
-UnityEditor.EditorUtility.SetDirty(rect);
-UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(obj.scene);
-return ""Scene dirtied: size "" + before + "" -> "" + rect.sizeDelta + "" (call save_scene to write it)"";
-```
-
-## Recompile And Reload
-
-After external C# or asset file edits:
-
-1. If Unity is in Play Mode, call `exit_play_mode` first — `request_recompile` is rejected during play because Unity does not run script compilation or domain reloads while playing.
-2. Call `request_recompile`, always first: it is the call that imports the edits. Unless it reports that Unity started importing or recompiling, its answer already carries the compile result (`COMPILATION_FAILED` with the issues, or no errors).
-3. Only if it reported that Unity started importing or recompiling, call `wait_for_compilation` with `force_refresh=false`: the refresh already ran, and its answer carries the compile errors too. Never use `force_refresh=false` without step 2 before it — on its own it reads the state from before the edits.
-4. Do not follow step 2 or 3 with `get_compilation_errors`. Read `get_console_logs` errors before continuing.
-5. If a domain reload drops or interrupts the request, call `get_reload_recovery_status` when available, re-scan the MCP endpoint if needed, then continue from step 3.
-
-Editing several `.cs` files: write all of them with your own file tools, then run this sequence once. `patch_script`, `edit_script_members` and `write_file` each refresh the asset database, so writing N files through them starts up to N imports and compiles.
-
-Do not treat a disconnected, interrupted, or domain-reload-recovered request as a successful compile or edit. It only means the state is unknown until compilation checks and MCP readback confirm the final values.
-
-`enter_play_mode` and a recompile both reload the domain. In broker mode (the default) the broker holds requests across the reload and delivers them once Unity is back, so make the next call directly — no poll loop is needed (over curl, give that call a timeout of a minute rather than `-m 1`). A call answered with ""Unity is recompiling scripts, so this tool did not run"" is simply repeated. If the connection is refused instead (direct mode), poll `ping` as in MCP Call Pattern (with native tools only, `get_reload_recovery_status`) until it answers.
-
-## Verification Checklist
-
-Use readback snippets that print exact values, not only `success`:
-
-```csharp
-var all = UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Transform>();
-UnityEngine.Transform target = null;
-for (int i = 0; i < all.Length; i++)
-{
-    if (all[i].name == ""SwingCancelZone"")
-    {
-        target = all[i];
-        break;
-    }
-}
-
-if (target == null)
-{
-    return ""SwingCancelZone not found"";
-}
-
-var rect = target.GetComponent<UnityEngine.RectTransform>();
-return ""path="" + target.name + ""; pos="" + rect.anchoredPosition + ""; size="" + rect.sizeDelta;
-```
-
-For UI work, verify prefab or scene hierarchy, sprite references, anchors, sorting order, active state, text fit, and button listeners. A populated `Content` hierarchy does not prove the user can see the UI.
-
-For gameplay or network work, verify object identity, ownership, live instance existence, transform values, animation state, visibility, and whether client-side filters are discarding valid data.
-
-## Failure Handling
-
-- If MCP is unreachable, say so and fall back only to safe filesystem inspection or code edits. Do not claim scene, prefab, or runtime verification without Unity readback.
-- If an object lookup fails, inspect hierarchy and prefab contents instead of inventing a path.
-- If multiple matching objects exist, print their paths and choose the one matching the user-visible UI or current scene.
-- If a reference, package, tool, or path is missing, return one clear error and stop or skip that item. Do not loop through guessed fallback paths, create replacement objects silently, or report success after a best-effort fallback.
-- If compile errors appear after a change, fix them before Play Mode validation.
-- When Unity and text files disagree for serialized scene or prefab state, trust Unity readback and inspect the asset path.
-";
-
-            var footer =
-$@"
-## Metadata
-
-- Original skill id: `{skill.Id}`
-- Skill version: `{skill.Version}`
-- Source repository: `https://github.com/kitwright/unity-mcp`
-";
-
-            return header + body + footer;
         }
 
         private static ProjectSkillsManifest CreateDefaultManifest()
@@ -1679,14 +1350,13 @@ $@"
 
         internal sealed class SkillDefinition
         {
-            public SkillDefinition(string id, string version, string title, string description, bool isBuiltIn, string whenToUse, IReadOnlyList<string> rules, string body = null, string extraFrontMatter = null, string sourceDirectory = null)
+            public SkillDefinition(string id, string version, string title, string description, bool isBuiltIn, IReadOnlyList<string> rules, string body = null, string extraFrontMatter = null, string sourceDirectory = null)
             {
                 Id = id;
                 Version = version;
                 Title = title;
                 Description = description;
                 IsBuiltIn = isBuiltIn;
-                WhenToUse = whenToUse;
                 Rules = rules ?? Array.Empty<string>();
                 Body = body;
                 ExtraFrontMatter = extraFrontMatter;
@@ -1698,11 +1368,10 @@ $@"
             public string Title { get; }
             public string Description { get; }
             public bool IsBuiltIn { get; }
-            public string WhenToUse { get; }
             public IReadOnlyList<string> Rules { get; }
 
             /// <summary>Ready-made skill text. When set, it is written verbatim instead of
-            /// generating a document from WhenToUse and Rules.</summary>
+            /// generating a document from Rules.</summary>
             public string Body { get; }
 
             /// <summary>Front matter lines the skill's author wrote beyond name, description, version and
@@ -2073,7 +1742,7 @@ $@"
 
         internal static void Write(string path, string text, bool bom)
         {
-            File.WriteAllBytes(path, Encode(text, bom));
+            AtomicFile.WriteAllBytes(path, Encode(text, bom));
         }
 
         // A generated file takes the BOM and line ending of the file it replaces; a new one is LF without BOM.

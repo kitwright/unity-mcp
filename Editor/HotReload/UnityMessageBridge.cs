@@ -7,7 +7,7 @@ using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
-#if UNITY_6000_6_OR_NEWER
+#if UNITY_6000_5_OR_NEWER
 using ObjectId = UnityEngine.EntityId;
 #else
 using ObjectId = System.Int32;
@@ -143,7 +143,7 @@ namespace KitWright.HotReload.Editor
                 {
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var component);
-#if UNITY_6000_6_OR_NEWER
+#if UNITY_6000_5_OR_NEWER
                         id = component.entityId;
 #else
                         id = component.instanceId;
@@ -151,7 +151,7 @@ namespace KitWright.HotReload.Editor
                         break;
                     case ObjectChangeKind.ChangeAssetObjectProperties:
                         stream.GetChangeAssetObjectPropertiesEvent(i, out var asset);
-#if UNITY_6000_6_OR_NEWER
+#if UNITY_6000_5_OR_NEWER
                         id = asset.entityId;
 #else
                         id = asset.instanceId;
@@ -159,7 +159,7 @@ namespace KitWright.HotReload.Editor
                         break;
                     default: continue;
                 }
-#if UNITY_6000_6_OR_NEWER
+#if UNITY_6000_5_OR_NEWER
                 var target = EditorUtility.EntityIdToObject(id);
 #else
                 var target = EditorUtility.InstanceIDToObject(id);

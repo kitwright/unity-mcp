@@ -275,7 +275,7 @@ namespace KitWright.Editor.MCP.Server
                 return null;
 
             var idx = Mathf.Clamp(_selectedTargetIndex, 0, _platformTargets.Length - 1);
-            return MapTargetNameToSkillsPlatformId(_platformTargets[idx]);
+            return ClientConfigPanel.MapTargetNameToSkillsPlatformId(_platformTargets[idx]);
         }
 
         private string GetCurrentSkillsPlatformDisplayName()
@@ -285,21 +285,6 @@ namespace KitWright.Editor.MCP.Server
 
             var idx = Mathf.Clamp(_selectedTargetIndex, 0, _platformTargets.Length - 1);
             return _platformTargets[idx];
-        }
-
-        private static string MapTargetNameToSkillsPlatformId(string targetName)
-        {
-            switch (targetName?.Trim())
-            {
-                case "Codex":
-                    return "codex";
-                case "Claude Code":
-                    return "claude";
-                case "Cursor":
-                    return "cursor";
-                default:
-                    return "agents";
-            }
         }
 
         private void RefreshGeneratedFiles(

@@ -17,7 +17,6 @@ namespace KitWright.Editor.MCP.Server
         private static readonly List<string> ProfileChoices = new List<string>(MCPToolExportPolicy.AllProfiles);
 
         private readonly SettingsController _settingsController;
-        private readonly MCPServerService _mcpServer;
         private readonly Dictionary<string, Button> _segmentButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         private VisualElement _root;
         private Label _statusLabel;
@@ -49,10 +48,9 @@ namespace KitWright.Editor.MCP.Server
         private static readonly Color RowDescriptionText = new Color(0.55f, 0.55f, 0.58f);
         private static readonly Color SwitchLockedTrack = new Color(0.28f, 0.28f, 0.30f);
 
-        public ToolExposureEditorPanel(SettingsController settingsController, MCPServerService mcpServer)
+        public ToolExposureEditorPanel(SettingsController settingsController)
         {
             _settingsController = settingsController;
-            _mcpServer = mcpServer;
         }
 
         public void Build(VisualElement container)
@@ -88,7 +86,7 @@ namespace KitWright.Editor.MCP.Server
             _root.Clear();
 
             _root.Add(MCPSection.PanelTitle("Tool Exposure"));
-            _root.Add(MCPSection.PanelHint("Edit exactly which tools each MCP profile exposes. Choose the active profile from the Server tab. Saving changes takes effect immediately and tells connected clients to refresh their tool list."));
+            _root.Add(MCPSection.PanelHint("Edit exactly which tools each MCP profile exposes. Clicking a profile makes it the active one. Saving changes takes effect immediately and tells connected clients to refresh their tool list."));
 
             LoadAllTools();
 
@@ -423,10 +421,22 @@ namespace KitWright.Editor.MCP.Server
 
         private void SelectProfile(string profile)
         {
+            var switching = !string.Equals(profile, _editingProfile, StringComparison.OrdinalIgnoreCase);
+            if (switching && HasUnsavedChanges())
+            {
+                var choice = EditorUtility.DisplayDialogComplex("Unsaved tool selection",
+                    $"The '{_editingProfile}' selection has unsaved changes.", "Save", "Cancel", "Discard");
+                if (choice == 1)
+                    return;
+                if (choice == 0)
+                    SaveEditingTools();
+            }
+
             _editingProfile = profile;
             _settingsController.MCPToolExportProfile = profile;
             UpdateSegmentStyles(profile);
-            LoadEditingTools();
+            if (switching)
+                LoadEditingTools();
             RefreshRows();
         }
 
@@ -873,6 +883,12 @@ namespace KitWright.Editor.MCP.Server
 
         private void UseDefaultTools()
         {
+            // A hand-picked list is written over at once and nothing can bring it back.
+            if (IsEditingProfileConfigured() && !EditorUtility.DisplayDialog("Reset tool selection",
+                    $"Discard the custom tool list of the '{_editingProfile}' profile and use its defaults?",
+                    "Reset", "Cancel"))
+                return;
+
             _settingsController.SetProfileTools(_editingProfile, null);
 
             LoadEditingTools();

@@ -4,6 +4,8 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Threading.Tasks;
+using KitWright.Editor.Api.Models;
+using KitWright.Editor.State;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json;
@@ -439,6 +441,35 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator BatchExecute_RefusesArgumentsOutsideParams()
+        {
+            const string create = "{\"name\":\"create_game_object\",\"params\":{\"name\":\"kw-batch-misplaced\"}},";
+            var misplaced = new[]
+            {
+                "\"arguments\":{\"name\":\"kw-batch-misplaced\"}",
+                "\"Params\":{\"name\":\"kw-batch-misplaced\"}",
+                "\"params\":\"{\\\"name\\\":\\\"kw-batch-misplaced\\\"}\"",
+            };
+            foreach (var wrong in misplaced)
+            {
+                var batch = BatchFunctions.BatchExecute("[" + create + "{\"name\":\"create_game_object\"," + wrong + "}]");
+                yield return WaitForTask(batch);
+
+                Assert.AreEqual("INVALID_COMMAND", JObject.Parse(JsonConvert.SerializeObject(batch.Result))["code"].Value<string>(), wrong);
+                Assert.IsNull(GameObject.Find("kw-batch-misplaced"), "nothing ran, not even the well-formed command before it");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BatchExecute_DryRunRefusesWhatTheRunRefuses()
+        {
+            var nested = BatchFunctions.BatchExecute("[{\"name\":\"batch_execute\",\"params\":{\"commands\":\"[]\"}}]", dry_run: true);
+            yield return WaitForTask(nested);
+
+            Assert.AreEqual("BATCH_NESTED", JObject.Parse(JsonConvert.SerializeObject(nested.Result))["code"].Value<string>());
+        }
+
+        [UnityTest]
         public IEnumerator BatchExecute_PassesDollarTextThroughUntouched()
         {
             var batch = BatchFunctions.BatchExecute(
@@ -451,6 +482,39 @@ namespace KitWright.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(GameObject.Find("$0.instanceId"));
+            }
+        }
+
+        // A reload drops the batch's results with the domain, so the marker is all recovery has to go on.
+        [UnityTest]
+        public IEnumerator Batch_LeavesHowFarItGotForReloadRecovery()
+        {
+            const string probe = "kw_batch_progress_probe";
+            string description = null;
+            ToolRegistry.Register(probe,
+                new ToolDefinition { name = probe, description = "Test-only probe." },
+                _ =>
+                {
+                    description = DomainReloadHandler.ConsumeInterruptedState()?.GetDescription();
+                    return "ok";
+                });
+
+            try
+            {
+                DomainReloadHandler.SaveState(KitWrightState.ExecutingFunction);
+                DomainReloadHandler.SavePendingFunction(new FunctionCall { FunctionName = "batch_execute" });
+                var batch = BatchFunctions.BatchExecute(
+                    "[{\"name\":\"get_editor_state\",\"params\":{}},{\"name\":\"" + probe + "\",\"params\":{}}]");
+                yield return WaitForTask(batch);
+
+                StringAssert.Contains("The first 1 of 2 command(s) had run", description);
+                StringAssert.Contains("command index 1 ('" + probe + "') was running", description);
+                StringAssert.Contains("not the whole batch", description);
+            }
+            finally
+            {
+                ToolRegistry.Unregister(probe);
+                DomainReloadHandler.ClearPendingFunction();
             }
         }
 
@@ -484,6 +548,10 @@ namespace KitWright.Editor.Tests
             var error = JObject.Parse(FunctionInvoker.SerializeResult(KitWright.Editor.Tools.Helpers.Response.Error("NOPE")));
             Assert.IsFalse(error["success"].Value<bool>(), "an envelope is passed through, not wrapped");
             Assert.AreEqual("NOPE", error["code"].Value<string>());
+
+            // The shape Documentation~/index.md gives custom tools, whose assembly cannot see Response.
+            var custom = FunctionInvoker.SerializeResult(new { success = false, code = "MY_CODE", error = "no" });
+            Assert.IsTrue(KitWright.Editor.Tools.Helpers.ToolResultFormatter.IsError(custom));
 
             var voidTask = FunctionInvoker.NormalizeResultAsync(FinishesWithNothing(), typeof(Task));
             Assert.IsTrue(voidTask.IsCompleted);

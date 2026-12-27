@@ -87,6 +87,16 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(template.gameObject.activeSelf, "Unity ships the Dropdown template disabled.");
         }
 
+        [TestCase("dropdown", "TMP_Dropdown")]
+        [TestCase("input_field", "TMP_InputField")]
+        public void CreateUiElement_IsTextMeshProOnceItsResourcesAreImported(string kind, string component)
+        {
+            if (Resources.Load("TMP Settings") == null)
+                Assert.Ignore("TMP Essential Resources are not imported.");
+
+            Assert.IsNotNull(Create(kind).GetComponent(component));
+        }
+
         [Test]
         public void CreateUiElement_UnknownKindIsAnErrorNotAnEmptyObject()
         {

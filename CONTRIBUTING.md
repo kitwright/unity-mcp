@@ -8,7 +8,7 @@ Thanks for your interest in contributing! Here's how to get started.
 2. Add this repository to the project as a local package or Git package
 3. Open the project in Unity Editor and wait for compilation to finish
 4. Open **Window → KitWright → MCP Window**
-5. Start the server and confirm it is reachable at `http://127.0.0.1:8765/`
+5. Start the server and connect your client with the **Server** tab's **Configure** button (the URL it writes carries the access token)
 
 ## Code Style
 

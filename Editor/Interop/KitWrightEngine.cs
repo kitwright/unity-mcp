@@ -62,11 +62,15 @@ namespace KitWright.Editor.Interop
         }
 
         // Anything the engine could not put into the running code means the code and the file differ until Unity compiles.
-        internal static PatchResult Classify(JArray outcomes)
+        internal static PatchResult Classify(JArray outcomes, IEnumerable<string> staleAssemblies = null)
         {
             if (outcomes.Any(o => (string)o["verdict"] == "compile_error"))
                 return PatchResult.CompileError;
-            return outcomes.Any(NeedsRecompile) ? PatchResult.NeedsRecompile : PatchResult.Patched;
+            // The server does not see every folder (a file: package, a linked one): an assembly with a pending script
+            // and no verdict is not patched, whatever the verdicts of the others say.
+            var unseen = staleAssemblies != null && staleAssemblies.Any(assembly =>
+                !outcomes.Any(o => string.Equals((string)o["assembly"], assembly, StringComparison.OrdinalIgnoreCase)));
+            return unseen || outcomes.Any(NeedsRecompile) ? PatchResult.NeedsRecompile : PatchResult.Patched;
         }
 
         // The engine knows which partial patches only miss async calls and coroutines already running.
@@ -104,6 +108,28 @@ namespace KitWright.Editor.Interop
         /// <summary>Every verdict the engine recorded at or after <paramref name="sinceUtc"/>, oldest first; null while none.</summary>
         internal static JArray OutcomesSince(DateTime sinceUtc) =>
             ParseOutcomes(HotReloadEngine.OutcomesSince(sinceUtc.ToString("O")));
+
+        // Undoing a patched edit gives the script the text Unity compiled, but the patch runs on until the verdict on the undo.
+        internal static bool IsPatched(string source, DateTime builtUtc) =>
+            IsEnabled && IsPatched(OutcomesSince(builtUtc), source);
+
+        internal static bool IsPatched(JArray outcomes, string source)
+        {
+            if (outcomes == null)
+                return false;
+
+            foreach (var outcome in outcomes.Reverse())
+            {
+                var verdict = (string)outcome["verdict"];
+                if (verdict != "no_change" && verdict != "applied" && verdict != "partial" && verdict != "inlined")
+                    continue;
+                if (outcome["files"] is JArray files &&
+                    files.Any(file => source.EndsWith("/" + (string)file, StringComparison.OrdinalIgnoreCase)))
+                    return verdict != "no_change";
+            }
+
+            return false;
+        }
 
         // The engine writes {"items":[{verdict, details[], created_at, ...}]}.
         internal static JArray ParseOutcomes(string json) => json == null ? null : JObject.Parse(json)["items"] as JArray;

@@ -57,6 +57,41 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SaveFailedHint_OffersDiscardOnlyForASceneWithoutAPath()
+        {
+            StringAssert.DoesNotContain("discard_unsaved", SceneFunctions.SaveFailedHint(hasPath: true));
+            StringAssert.Contains("discard_unsaved", SceneFunctions.SaveFailedHint(hasPath: false));
+        }
+
+        [Test]
+        public void GetSceneInfo_CutsChildrenButStillListsEveryRoot()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var suffix = Guid.NewGuid().ToString("N");
+            var crowded = new GameObject("KwCrowded_" + suffix);
+            var last = new GameObject("KwLastRoot_" + suffix);
+
+            try
+            {
+                for (var i = 0; i < 501; i++)
+                    new GameObject("KwCrowd").transform.SetParent(crowded.transform);
+
+                var info = SceneFunctions.GetSceneInfo();
+
+                StringAssert.Contains(last.name, info);
+                StringAssert.Contains("more objects not listed; use get_hierarchy", info);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(crowded);
+                UnityEngine.Object.DestroyImmediate(last);
+                if (!wasDirty && scene.IsValid())
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
         public void HierarchyAndSceneInfo_IncludeLoadedAdditiveScenes()
         {
             var originalSetup = EditorSceneManager.GetSceneManagerSetup();
@@ -264,11 +299,19 @@ namespace KitWright.Editor.Tests
             return kept;
         }
 
+        // An empty open scene has no hierarchy to report, so these tests bring their own object.
+        private static string HierarchyOfAProbe(int depth)
+        {
+            var probe = new GameObject("KwDepthProbe");
+            try { return HierarchyFunctions.GetHierarchy(depth: depth); }
+            finally { UnityEngine.Object.DestroyImmediate(probe); }
+        }
+
         [Test]
         public void GetHierarchy_DepthZero_ClampedToOneStillReturnsHierarchy()
         {
             // depth=0 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: 0);
+            var result = HierarchyOfAProbe(0);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
@@ -280,7 +323,7 @@ namespace KitWright.Editor.Tests
         public void GetHierarchy_NegativeDepth_ClampedToOneStillReturnsHierarchy()
         {
             // depth=-1 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: -1);
+            var result = HierarchyOfAProbe(-1);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
@@ -291,7 +334,7 @@ namespace KitWright.Editor.Tests
         public void GetHierarchy_DepthExceedsMax_ClampedToTen()
         {
             // depth=100 gets clamped to 10 by Mathf.Clamp(depth, 1, 10)
-            var result = HierarchyFunctions.GetHierarchy(depth: 100);
+            var result = HierarchyOfAProbe(100);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
@@ -737,10 +780,32 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FindGameObjects_AnInactiveSceneRoot_IsHiddenAlsoAsInParent()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var root = new GameObject("__KitWrightInactiveRoot_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                root.SetActive(false);
+                foreach (var parent in new[] { null, root.name })
+                {
+                    var result = JObject.FromObject(GameObjectFunctions.FindGameObjects(root.name, in_parent: parent));
+                    StringAssert.Contains("Found 0 object(s). 1 inactive match(es) hidden", result.Value<string>("message"));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                if (!wasDirty)
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
         public void FindGameObjects_OnlyInactiveMatches_SaysHowManyItHid()
         {
             var wasDirty = SceneManager.GetActiveScene().isDirty;
-            // A child: an inactive scene root is still found without include_inactive.
             var parent = new GameObject("__KitWrightInactiveOnlyParent_" + Guid.NewGuid().ToString("N"));
             var hidden = new GameObject("__KitWrightInactiveOnly_" + Guid.NewGuid().ToString("N"));
             hidden.transform.SetParent(parent.transform);
@@ -751,12 +816,46 @@ namespace KitWright.Editor.Tests
 
                 StringAssert.Contains("Found 0 object(s).", result.Value<string>("message"));
                 StringAssert.Contains("1 inactive match(es) hidden", result.Value<string>("message"));
-                Assert.IsNull(JObject.FromObject(GameObjectFunctions.FindGameObjects(hidden.name, include_inactive: "true"))["data"][0]["components"],
+                Assert.IsNull(JObject.FromObject(GameObjectFunctions.FindGameObjects(hidden.name, include_inactive: true))["data"][0]["components"],
                     "a listed match carries no null components key");
             }
             finally
             {
                 var scene = parent.scene;
+                UnityEngine.Object.DestroyImmediate(parent);
+                if (!wasDirty && scene.IsValid())
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
+        public void SetActive_ByName_ReachesAnInactiveChild_AndAnActiveMatchStillWins()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var suffix = Guid.NewGuid().ToString("N");
+            var parent = new GameObject("__KitWrightHiddenParent_" + suffix);
+            var kid = new GameObject("__KitWrightHiddenKid_" + suffix);
+            kid.transform.SetParent(parent.transform);
+            var hiddenRoot = new GameObject("__KitWrightHiddenRoot_" + suffix);
+            GameObject twin = null;
+            try
+            {
+                kid.SetActive(false);
+                hiddenRoot.SetActive(false);
+                ToolCall.Ok("set_active", "target", kid.name, "active", "true");
+                ToolCall.Ok("set_active", "target", hiddenRoot.name, "active", "true");
+                Assert.IsTrue(kid.activeSelf);
+                Assert.IsTrue(hiddenRoot.activeSelf);
+
+                twin = new GameObject(kid.name);
+                twin.SetActive(false);
+                Assert.AreSame(kid, ObjectsHelper.FindObject(kid.name));
+            }
+            finally
+            {
+                if (twin != null) UnityEngine.Object.DestroyImmediate(twin);
+                UnityEngine.Object.DestroyImmediate(hiddenRoot);
                 UnityEngine.Object.DestroyImmediate(parent);
                 if (!wasDirty && scene.IsValid())
                     ClearSceneDirtiness(scene);
@@ -777,8 +876,8 @@ namespace KitWright.Editor.Tests
                 first = new GameObject(name);
                 second = new GameObject(name);
 
-                var page1 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: "1"));
-                var page2 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: "1", cursor: 1));
+                var page1 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: 1));
+                var page2 = JObject.FromObject(GameObjectFunctions.FindGameObjects(name, max: 1, cursor: 1));
 
                 StringAssert.Contains("Found 2 object(s).", page1.Value<string>("message"));
                 StringAssert.Contains("Showing 1-1 of 2; pass cursor=1", page1.Value<string>("message"));

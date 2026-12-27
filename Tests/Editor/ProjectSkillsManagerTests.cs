@@ -33,6 +33,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PackageSkillCatalog_VersionIgnoresCheckoutLineEndings()
+        {
+            const string markdown = "---\nname: match\ndescription: d\n---\n\n# Match\n";
+            var directory = CreateTempProjectPath();
+
+            try
+            {
+                var sibling = Path.Combine(directory, "notes.md");
+                File.WriteAllText(sibling, "a\nb\n");
+                var lf = PackageSkillCatalog.Parse("match", markdown, directory).Version;
+                File.WriteAllText(sibling, "a\r\nb\r\n");
+
+                Assert.AreEqual(lf, PackageSkillCatalog.Parse("match", markdown.Replace("\n", "\r\n"), directory).Version);
+            }
+            finally
+            {
+                DeleteTempProjectPath(directory);
+            }
+        }
+
+        [Test]
         public void ApplyConfiguration_WritesSkillVersionMarkers()
         {
             var projectRoot = CreateTempProjectPath();
@@ -50,16 +71,16 @@ namespace KitWright.Editor.Tests
                 Assert.IsFalse(status.HasUpdates);
                 Assert.IsTrue(File.Exists(agentsPath));
                 Assert.IsTrue(File.Exists(skillPath));
-                StringAssert.Contains("unity-mcp-workflow@1.0.2", File.ReadAllText(agentsPath));
+                StringAssert.Contains("unity-mcp-workflow@1.0.3", File.ReadAllText(agentsPath));
                 StringAssert.Contains(ProjectSkillsManager.ManagedEndMarker, File.ReadAllText(agentsPath));
                 StringAssert.Contains(ProjectSkillsManager.ManagedEndMarker, File.ReadAllText(claudePath));
-                StringAssert.Contains("version: 1.0.2", File.ReadAllText(skillPath));
-                StringAssert.Contains("<!-- KitWright Unity skill version: unity-mcp-workflow@1.0.2 -->", File.ReadAllText(skillPath));
+                StringAssert.Contains("version: 1.0.3", File.ReadAllText(skillPath));
+                StringAssert.Contains("<!-- KitWright Unity skill version: unity-mcp-workflow@1.0.3 -->", File.ReadAllText(skillPath));
 
                 var manifestJson = File.ReadAllText(ProjectSkillsManager.GetManifestPath(projectRoot));
                 StringAssert.Contains("\"skillVersions\"", manifestJson);
                 StringAssert.Contains("\"id\": \"unity-mcp-workflow\"", manifestJson);
-                StringAssert.Contains("\"version\": \"1.0.2\"", manifestJson);
+                StringAssert.Contains("\"version\": \"1.0.3\"", manifestJson);
             }
             finally
             {
@@ -91,7 +112,58 @@ namespace KitWright.Editor.Tests
                     StringAssert.Contains("force_refresh=false", content, path);
                     StringAssert.Contains("with `get_compilation_errors`", content, path);
                     StringAssert.Contains("`ping`", content, path);
+                    StringAssert.Contains("Safe Mode", content, path);
+                    StringAssert.Contains("wait=true", content, path);
+                    // A Cursor rule that is always applied costs sessions that never touch Unity.
+                    StringAssert.DoesNotContain("alwaysApply: true", content, path);
                     StringAssert.DoesNotContain("\"method\":\"tools/list\"", content, path);
+                    StringAssert.DoesNotContain("rejected while Unity is in Play Mode", content, path);
+                    StringAssert.DoesNotContain("exit Play Mode if needed", content, path);
+                    StringAssert.Contains("exit_play_mode=true", content, path);
+                }
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        // A tool outside the default profile answers TOOL_NOT_EXPOSED, whose hint loads the whole catalog.
+        [Test]
+        public void WorkflowSkill_NamesOnlyCoreTools()
+        {
+            var rules = string.Join("\n", ProjectSkillsManager.GetBuiltInSkills()
+                .Single(skill => skill.Id == "unity-mcp-workflow").Rules);
+
+            foreach (Match match in Regex.Matches(rules, "`([a-z]+(?:_[a-z]+)+)`"))
+                CollectionAssert.Contains(MCPToolExportPolicy.DefaultCoreTools, match.Groups[1].Value);
+        }
+
+        // Only known modal items are refused; a promise that every '...' path is would let an agent hang the editor.
+        [Test]
+        public void WorkflowSkill_DoesNotPromiseThatDialogPathsAreRefused()
+        {
+            var rules = string.Join("\n", ProjectSkillsManager.GetBuiltInSkills()
+                .Single(skill => skill.Id == "unity-mcp-workflow").Rules);
+
+            StringAssert.DoesNotContain("A path ending in '...' is refused", rules);
+            StringAssert.Contains("only known ones are refused (MENU_ITEM_OPENS_MODAL)", rules);
+        }
+
+        // Claude Code already lists every .claude/skills description, so the block would repeat each one.
+        [Test]
+        public void ApplyConfiguration_ClaudeBlockDoesNotRepeatSkillDescriptions()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+
+                var content = File.ReadAllText(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot));
+                foreach (var skill in ProjectSkillsManager.GetInstalledSkills())
+                {
+                    StringAssert.DoesNotContain(skill.Description, content);
                 }
             }
             finally
@@ -255,7 +327,7 @@ namespace KitWright.Editor.Tests
                 ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex" });
                 var skillPath = GetCodexWorkflowSkillPath(projectRoot);
                 RemoveLinesContaining(skillPath, "KitWright Unity skill version:");
-                RemoveLinesContaining(skillPath, "version: 1.0.2");
+                RemoveLinesContaining(skillPath, "version: 1.0.3");
 
                 var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
                 var status = ProjectSkillsManager.GetUpgradeStatus(projectRoot, manifest, "codex");
@@ -264,7 +336,7 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(status.HasUpdates);
                 Assert.IsTrue(skillStatus.RequiresUpgrade);
                 Assert.AreEqual("unknown", skillStatus.InstalledVersion);
-                Assert.AreEqual("1.0.2", skillStatus.ExpectedVersion);
+                Assert.AreEqual("1.0.3", skillStatus.ExpectedVersion);
             }
             finally
             {
@@ -290,7 +362,7 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(status.HasUpdates);
                 Assert.IsTrue(skillStatus.Missing);
                 Assert.AreEqual("missing", skillStatus.InstalledVersion);
-                Assert.AreEqual("1.0.2", skillStatus.ExpectedVersion);
+                Assert.AreEqual("1.0.3", skillStatus.ExpectedVersion);
             }
             finally
             {
@@ -445,6 +517,42 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void Kiro_SkillsGoToTheFolderItsIdeReads()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                var platform = ClientConfigPanel.MapTargetNameToSkillsPlatformId("Kiro");
+                var skill = Path.Combine(projectRoot, ".kiro", "skills", "unity-mcp-workflow", "SKILL.md");
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { platform });
+
+                Assert.IsTrue(File.Exists(skill));
+                Assert.IsFalse(Directory.Exists(ProjectSkillsManager.GetAgentsSkillsRoot(projectRoot)));
+                var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
+                CollectionAssert.Contains(
+                    ProjectSkillsManager.GetGeneratedPathsForPlatform(projectRoot, manifest, platform),
+                    Path.Combine(projectRoot, ".kiro", "skills"));
+                var status = ProjectSkillsManager.GetUpgradeStatus(projectRoot, manifest, platform);
+                Assert.IsNotEmpty(status.Files);
+                Assert.IsFalse(status.HasUpdates);
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+                Assert.IsFalse(File.Exists(skill), "turning the platform off removes what it wrote");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(skill));
+                File.WriteAllText(skill, "# Hand-written\n");
+                CollectionAssert.Contains(
+                    ProjectSkillsManager.GetPlatformConflictPaths(projectRoot, new[] { platform }), skill);
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
         private const string BeginMarker = ProjectSkillsManager.ManagedMarker;
         private const string EndMarker = ProjectSkillsManager.ManagedEndMarker;
 
@@ -570,6 +678,107 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("\r\n", newline);
             CollectionAssert.AreEqual(new byte[] { 0xEF, 0xBB, 0xBF, 0x61 }, ManagedTextFile.Encode("a", true));
             Assert.Throws<DecoderFallbackException>(() => ManagedTextFile.Decode(new byte[] { 0x61, 0xFF, 0x62 }, out _, out _));
+        }
+
+        // The manifest is per machine and often not committed; without it nothing is known to be turned off.
+        [Test]
+        public void ApplyConfiguration_WithoutAManifestKeepsTheOtherPlatformsFiles()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+                File.Delete(ProjectSkillsManager.GetManifestPath(projectRoot));
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "cursor" });
+
+                StringAssert.Contains(BeginMarker, File.ReadAllText(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot)));
+                Assert.IsTrue(File.Exists(ClaudeSkillPath(projectRoot, "unity-mcp-workflow")));
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        [Test]
+        public void ApplyConfiguration_TurningOffOnePlatformKeepsTheBlockOfAFileLinkedToAnother()
+        {
+            var projectRoot = CreateTempProjectPath();
+
+            try
+            {
+                var agentsPath = ProjectSkillsManager.GetCodexAgentsPath(projectRoot);
+                File.WriteAllText(agentsPath, "# Team\n");
+                if (!TryHardLink(ProjectSkillsManager.GetClaudeInstructionsPath(projectRoot), agentsPath))
+                    Assert.Ignore("This machine cannot create a hard link.");
+
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex", "claude" });
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "codex" });
+
+                StringAssert.Contains(BeginMarker, File.ReadAllText(agentsPath));
+            }
+            finally
+            {
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        [Test]
+        public void ApplyConfiguration_AFailedRemovalIsRetriedOnTheNextApply()
+        {
+            var projectRoot = CreateTempProjectPath();
+            var notes = Path.Combine(
+                ProjectSkillsManager.GetClaudeSkillsRoot(projectRoot), "unity-mcp-workflow", "notes.md");
+
+            try
+            {
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new[] { "claude" });
+                File.WriteAllText(notes, "copied");
+                var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
+                manifest.managedFiles.Add(".claude/skills/unity-mcp-workflow/notes.md");
+                ProjectSkillsManager.SaveManifest(projectRoot, manifest);
+                File.SetAttributes(notes, FileAttributes.ReadOnly);
+
+                try
+                {
+                    ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+                    Assert.Ignore("This file system deletes read-only files.");
+                }
+                catch (System.UnauthorizedAccessException)
+                {
+                }
+
+                CollectionAssert.Contains(ProjectSkillsManager.LoadManifest(projectRoot).platforms, "claude");
+
+                File.SetAttributes(notes, FileAttributes.Normal);
+                ProjectSkillsManager.ApplyConfiguration(projectRoot, new string[0]);
+
+                Assert.IsFalse(File.Exists(notes));
+                CollectionAssert.IsEmpty(ProjectSkillsManager.LoadManifest(projectRoot).platforms);
+            }
+            finally
+            {
+                if (File.Exists(notes))
+                    File.SetAttributes(notes, FileAttributes.Normal);
+                DeleteTempProjectPath(projectRoot);
+            }
+        }
+
+        private static bool TryHardLink(string link, string target)
+        {
+            var windows = Path.DirectorySeparatorChar == '\\';
+            var start = new System.Diagnostics.ProcessStartInfo(
+                windows ? "cmd.exe" : "ln",
+                windows ? $"/c mklink /H \"{link}\" \"{target}\"" : $"\"{target}\" \"{link}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using (var process = System.Diagnostics.Process.Start(start))
+                return process.WaitForExit(10000) && process.ExitCode == 0 && File.Exists(link);
         }
 
         [Test]
@@ -973,7 +1182,8 @@ namespace KitWright.Editor.Tests
                     new[]
                     {
                         "SKILL.md", "scripts\\run.py", "references/a.md", "scripts/run.py.meta",
-                        "../evil.txt", "a/../../b.txt", "/abs.txt", "nested/SKILL.md"
+                        "../evil.txt", "a/../../b.txt", "/abs.txt", "nested/SKILL.md",
+                        ".DS_Store", "references/.DS_Store", "references/._a.md"
                     },
                     destination,
                     out var refused);

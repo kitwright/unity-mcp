@@ -35,6 +35,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         internal const string CursorParam =
-            "Resume at this index, as reported by a previous call's next_cursor. 0 starts at the beginning.";
+            "A previous call's next_cursor. Default 0.";
     }
 }

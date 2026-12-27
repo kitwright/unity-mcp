@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -48,7 +49,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void InstantiatePlacesAConnectedInstanceWhereItWasAsked()
         {
-            Ok("instantiate_prefab", "prefab_path", PrefabPath, "position", "1,2,3");
+            var answer = Ok("instantiate_prefab", "prefab_path", PrefabPath, "position", "1,2,3");
+            Assert.IsNotNull(answer["data"]?["instanceId"], "The next call needs a way to name this instance.");
 
             var instance = GameObject.Find(Root);
             Assert.IsNotNull(instance, "The instance should be in the scene under the prefab's root name.");
@@ -65,6 +67,15 @@ namespace KitWright.Editor.Tests
                 Code("instantiate_prefab", "prefab_path", PrefabPath, "position", "over there"));
             Object.DestroyImmediate(instance);
             Assert.IsNull(GameObject.Find(Root), "A refused instantiate must not leave an instance behind.");
+        }
+
+        [Test]
+        public void InstantiateAnswersWithTheNewInstancesId()
+        {
+            var answer = Ok("instantiate_prefab", "prefab_path", PrefabPath, "name", Root);
+
+            Assert.AreSame(GameObject.Find(Root),
+                ObjectsHelper.FindObject(answer["data"]["instanceId"].ToString(), ObjectsHelper.MethodById));
         }
 
         [Test]
@@ -85,6 +96,23 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("GAME_OBJECT_NOT_FOUND",
                 Code("apply_prefab_overrides", "game_object_name", "KwNothingCalledThis"));
+        }
+
+        [Test]
+        public void ApplyAndRevertRefuseAChildBecauseTheyWouldTakeTheWholeInstance()
+        {
+            Ok("instantiate_prefab", "prefab_path", PrefabPath);
+            var instance = GameObject.Find(Root);
+            var child = instance.transform.Find("KwPrefabChild");
+            instance.transform.localScale = new Vector3(2f, 2f, 2f);
+            child.localPosition = new Vector3(1f, 0f, 0f);
+
+            Assert.AreEqual("NOT_PREFAB_ROOT", Code("apply_prefab_overrides", "game_object_name", Root + "/KwPrefabChild"));
+            Assert.AreEqual("NOT_PREFAB_ROOT", Code("revert_prefab_overrides", "game_object_name", Root + "/KwPrefabChild"));
+
+            Assert.AreEqual(Vector3.one, Asset().transform.localScale);
+            Assert.AreEqual(new Vector3(2f, 2f, 2f), instance.transform.localScale);
+            Assert.AreEqual(new Vector3(1f, 0f, 0f), child.localPosition);
         }
 
         [Test]

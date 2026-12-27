@@ -134,6 +134,7 @@ namespace KitWright.Editor.Tools.Builtins
                         }
                         Undo.RecordObject(comp, "Paste Component Values");
                         bool ok = ComponentUtility.PasteComponentValues(comp);
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
                         if (ok) success++;
                         results.Add(ok
                             ? (object)new { target = go.name, instanceId = ObjectIdCodec.GetSerializableId(go), ok = true }

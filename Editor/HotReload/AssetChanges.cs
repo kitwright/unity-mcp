@@ -3,9 +3,13 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using Debug = UnityEngine.Debug;
@@ -32,10 +36,13 @@ namespace KitWright.HotReload.Editor
         private static readonly ConcurrentDictionary<string, long> lastEvent = new ConcurrentDictionary<string, long>();
         // A script that appeared or vanished needs Unity to import it; an edit of one is the patch server's.
         private static readonly ConcurrentDictionary<string, bool> scriptListChanged = new ConcurrentDictionary<string, bool>();
-        private static readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        private static readonly List<IDisposable> watchers = new List<IDisposable>();
         // serverWatches: the patch server only sees Assets and the project's own Packages folder.
         private static readonly List<(string dir, string prefix, bool serverWatches)> roots = new List<(string, string, bool)>();
         private static bool started;
+#if UNITY_EDITOR_WIN
+        private static Task<List<string>> linked;
+#endif
 
         // A file that vanished is only deleted from the asset database once it stays away: tools that save by deleting
         // and writing again, slowly, would otherwise cost the asset its .meta and every reference to it.
@@ -45,10 +52,21 @@ namespace KitWright.HotReload.Editor
         public static void Poll()
         {
             if (!started) Start();
+#if UNITY_EDITOR_WIN
+            if (linked != null && linked.IsCompleted)
+            {
+                var found = linked;
+                linked = null;
+                foreach (var dir in found.Result) Watch(dir);
+            }
+            foreach (var watcher in watchers)
+                if (!((WindowsFolderWatch)watcher).Read(Record)) lostEvents = true;
+#endif
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
             var now = Stopwatch.GetTimestamp();
-            if (lostEvents)
+            // A refresh compiles the patched scripts too, and the reload would end the game being played: it waits.
+            if (lostEvents && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 // A full watcher buffer drops events without saying which: ask Unity to look at everything.
                 lostEvents = false;
@@ -65,7 +83,7 @@ namespace KitWright.HotReload.Editor
 
             if (due.Count > RefreshAbove)
             {
-                AssetDatabase.Refresh();
+                lostEvents = true;
                 return;
             }
             foreach (var path in due) Apply(path, now);
@@ -102,35 +120,45 @@ namespace KitWright.HotReload.Editor
                 Debug.LogWarning("[KitWright Hot Reload] Could not list the packages whose files are watched: " + e.Message);
             }
 
-            foreach (var dir in roots.Select(r => r.dir).Distinct())
-            {
-                if (!Directory.Exists(dir)) continue;
-                try
-                {
-                    var watcher = new FileSystemWatcher(dir)
-                    {
-                        IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
-                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
-                    };
-                    watcher.Error += (_, __) => lostEvents = true;
-                    var watched = dir;
-                    watcher.Changed += (_, e) => Record(watched, e.FullPath, false);
-                    watcher.Created += (_, e) => Record(watched, e.FullPath, true);
-                    watcher.Deleted += (_, e) => Record(watched, e.FullPath, true);
-                    watcher.Renamed += (_, e) => { Record(watched, e.OldFullPath, true); Record(watched, e.FullPath, true); };
-                    watcher.EnableRaisingEvents = true;
-                    watchers.Add(watcher);
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning($"[KitWright Hot Reload] Not watching {dir} for asset changes: {e.Message}");
-                }
-            }
+            var dirs = roots.Select(r => r.dir).Distinct().Where(Directory.Exists).ToList();
+            foreach (var dir in dirs) Watch(dir);
+#if UNITY_EDITOR_WIN
+            // Off the main thread: listing every folder of a large project takes most of a second.
+            linked = Task.Run(() => dirs.SelectMany(WindowsFolderWatch.LinkedFolders).ToList());
+#endif
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
                 foreach (var watcher in watchers) watcher.Dispose();
                 watchers.Clear();
             };
+        }
+
+        private static void Watch(string dir)
+        {
+            try
+            {
+#if UNITY_EDITOR_WIN
+                watchers.Add(new WindowsFolderWatch(dir));
+#else
+                var watcher = new FileSystemWatcher(dir)
+                {
+                    IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
+                };
+                watcher.Error += (_, __) => lostEvents = true;
+                var watched = dir;
+                watcher.Changed += (_, e) => Record(watched, e.FullPath, false);
+                watcher.Created += (_, e) => Record(watched, e.FullPath, true);
+                watcher.Deleted += (_, e) => Record(watched, e.FullPath, true);
+                watcher.Renamed += (_, e) => { Record(watched, e.OldFullPath, true); Record(watched, e.FullPath, true); };
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(watcher);
+#endif
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[KitWright Hot Reload] Not watching {dir} for asset changes: {e.Message}");
+            }
         }
 
         private static void Record(string root, string fullPath, bool listChanged)
@@ -142,12 +170,15 @@ namespace KitWright.HotReload.Editor
 
         // Unity ignores a folder or file that starts with a dot or ends with a tilde, and editors leave such temp files.
         // Only the part below the watched folder counts: the project itself may live under a folder like that.
-        private static bool IsHidden(string root, string fullPath)
+        internal static bool IsHidden(string root, string fullPath)
         {
             var relative = fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? fullPath.Substring(root.Length) : fullPath;
             return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Any(part => part.Length > 0 && (part[0] == '.' || part[0] == '~' || part[part.Length - 1] == '~'));
+                .Any(IsHiddenName);
         }
+
+        internal static bool IsHiddenName(string part) =>
+            part.Length > 0 && (part[0] == '.' || part[0] == '~' || part[part.Length - 1] == '~');
 
         private static void Apply(string fullPath, long now)
         {
@@ -217,4 +248,146 @@ namespace KitWright.HotReload.Editor
             return null;
         }
     }
+
+#if UNITY_EDITOR_WIN
+    /// <summary>
+    /// Changes under a folder, collected by Windows and read when asked, with no thread of its own. Mono's FileSystemWatcher
+    /// does not use that service: its thread lists every file under the folder over and over, hidden ones included, which
+    /// kept a whole CPU core busy in an idle Editor whose package folder held a node_modules.
+    /// </summary>
+    internal sealed unsafe class WindowsFolderWatch : IDisposable
+    {
+        // A network share refuses a larger request than the small one, and says so only when the request ends.
+        private const int BufferBytes = 256 * 1024, ShareBufferBytes = 64 * 1024;
+        private const uint ListDirectory = 0x1, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000, Overlapped = 0x40000000;
+        private const uint NamesSizesAndWrites = 0x1 | 0x2 | 0x8 | 0x10;
+        private const int ErrorInvalidParameter = 87, ErrorIoIncomplete = 996;
+        private const int ActionModified = 3;
+
+        private readonly string dir;
+        private readonly IntPtr handle;
+        private byte* buffer;
+        private NativeOverlapped* pending;
+        private bool listening;
+        private int size = BufferBytes;
+
+        public WindowsFolderWatch(string dir)
+        {
+            this.dir = dir;
+            handle = CreateFileW(dir, ListDirectory, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | Overlapped, IntPtr.Zero);
+            if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            buffer = (byte*)Marshal.AllocHGlobal(BufferBytes);
+            pending = (NativeOverlapped*)Marshal.AllocHGlobal(sizeof(NativeOverlapped));
+            Listen();
+            if (listening) return;
+            var error = Marshal.GetLastWin32Error();
+            Dispose();
+            throw new Win32Exception(error);
+        }
+
+        /// <summary>
+        /// The junctions and symbolic links below a folder. Windows reports nothing from behind one, so each needs its own watch.
+        /// </summary>
+        public static List<string> LinkedFolders(string root)
+        {
+            // shortcut: links inside a link's target are not looked for, and 32 bounds what the buffers take.
+            var links = new List<string>();
+            var folders = new Stack<DirectoryInfo>();
+            folders.Push(new DirectoryInfo(root));
+            while (folders.Count > 0 && links.Count < 32)
+            {
+                try
+                {
+                    foreach (var child in folders.Pop().EnumerateDirectories())
+                    {
+                        if (AssetChanges.IsHiddenName(child.Name)) continue;
+                        if ((child.Attributes & FileAttributes.ReparsePoint) == 0) folders.Push(child);
+                        else if (links.Count < 32) links.Add(child.FullName);
+                    }
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+            return links;
+        }
+
+        /// <summary>
+        /// Calls <paramref name="changed"/> with (watched folder, full path, whether the file appeared or vanished) for each
+        /// change since the last call. False when some changes are unknown: there were too many, or the folder itself has gone.
+        /// </summary>
+        public bool Read(Action<string, string, bool> changed)
+        {
+            var complete = true;
+            // Bounded: a folder that is written to without a pause must not keep the main thread here.
+            for (var turn = 0; listening && turn < 16; turn++)
+            {
+                var ended = GetOverlappedResult(handle, pending, out var bytes, false);
+                var error = ended ? 0 : Marshal.GetLastWin32Error();
+                if (error == ErrorIoIncomplete) break;
+                if (error == ErrorInvalidParameter) size = ShareBufferBytes;
+                if (ended && bytes > 0)
+                {
+                    // Listen must still follow, or every later call would read this buffer and throw again.
+                    try { Report(changed); }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"[KitWright Hot Reload] A change under {dir} could not be read: {e.Message}");
+                        complete = false;
+                    }
+                }
+                else complete = false;
+                Listen();
+            }
+            return complete;
+        }
+
+        private void Report(Action<string, string, bool> changed)
+        {
+            // Each record: offset of the next one, action, length of the name in bytes, the name.
+            for (var at = buffer; ; at += *(int*)at)
+            {
+                var name = new string((char*)(at + 12), 0, *(int*)(at + 8) / sizeof(char));
+                changed(dir, Path.Combine(dir, name), *(int*)(at + 4) != ActionModified);
+                if (*(int*)at == 0) return;
+            }
+        }
+
+        private void Listen()
+        {
+            *pending = default;
+            listening = ReadDirectoryChangesW(handle, buffer, size, true, NamesSizesAndWrites, IntPtr.Zero, pending, IntPtr.Zero);
+        }
+
+        public void Dispose()
+        {
+            if (buffer == null) return;
+            // Windows writes into both blocks until the request has ended, so they are only freed after that.
+            if (listening)
+            {
+                CancelIoEx(handle, pending);
+                GetOverlappedResult(handle, pending, out _, true);
+            }
+            listening = false;
+            CloseHandle(handle);
+            Marshal.FreeHGlobal((IntPtr)buffer);
+            Marshal.FreeHGlobal((IntPtr)pending);
+            buffer = null;
+            pending = null;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool ReadDirectoryChangesW(IntPtr folder, byte* buffer, int size, bool subtree, uint filter, IntPtr bytes, NativeOverlapped* overlapped, IntPtr completion);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetOverlappedResult(IntPtr file, NativeOverlapped* overlapped, out int bytes, bool wait);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(IntPtr file, NativeOverlapped* overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+    }
+#endif
 }

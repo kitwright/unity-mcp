@@ -48,6 +48,20 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, SceneFunctions.EnterPlayModeReply(isPlaying, willChange, scriptCompilationFailed: false));
         }
 
+        // With the patch engine on, Unity never compiles the broken file, so its own flag stays false.
+        [Test]
+        public void EngineRefusal_RefusesOnlyAScriptThatDoesNotCompile()
+        {
+            var broken = CompilationFunctions.DescribeStaleCode(Newtonsoft.Json.Linq.JArray.Parse(
+                "[{\"verdict\":\"compile_error\",\"details\":[\"Bad.cs(1,1): error CS1525\"]}]"));
+
+            StringAssert.Contains("COMPILATION_FAILED", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            StringAssert.Contains("CS1525", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            StringAssert.Contains("then call run_tests again", SceneFunctions.EngineRefusal(broken, "run_tests"));
+            Assert.IsNull(SceneFunctions.EngineRefusal(null, "run_tests"));
+            Assert.IsNull(SceneFunctions.EngineRefusal("The last script edits are not all in the running code", "run_tests"));
+        }
+
         [Test]
         public void EnterPlayModeReply_RefusesWhileAnExitIsStillInFlight()
         {
@@ -205,7 +219,6 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
-                builder.Dispose();
                 logs.Dispose();
             }
         }
@@ -221,16 +234,11 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("Currently compiling", builder.GetCompileErrorContext());
 
                 CompilationService.IsCompilingOverride = false;
-                typeof(EditorContextBuilder)
-                    .GetMethod("OnCompilationStateChanged", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(builder, new object[] { null });
-
                 StringAssert.DoesNotContain("Currently compiling", builder.GetCompileErrorContext());
             }
             finally
             {
                 CompilationService.IsCompilingOverride = null;
-                builder.Dispose();
             }
         }
 

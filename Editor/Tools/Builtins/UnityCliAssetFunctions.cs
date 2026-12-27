@@ -83,18 +83,18 @@ namespace KitWright.Editor.Tools.Builtins
                         writes.Add(() => target.SetInteger(name, value.Value<int>()));
                         break;
                     case ShaderPropertyType.Color:
-                        if (!TryColor(value, out var color)) { unknown.Add(name + " (expected [r,g,b,a] or a hex string)"); continue; }
+                        if (!TryColor(AsArray(value, "rgba"), out var color)) { unknown.Add(name + " (expected [r,g,b,a] or a hex string)"); continue; }
                         writes.Add(() => target.SetColor(name, color));
                         break;
                     case ShaderPropertyType.Vector:
-                        if (!(value is JArray vector) || vector.Count < 2 || vector.Count > 4 || !vector.All(IsFinite)) { unknown.Add(name + " (expected [x,y,z,w] of finite numbers)"); continue; }
+                        if (!(AsArray(value, "xyzw") is JArray vector) || vector.Count < 2 || vector.Count > 4 || !vector.All(IsFinite)) { unknown.Add(name + " (expected [x,y,z,w] of finite numbers)"); continue; }
                         writes.Add(() => target.SetVector(name, new Vector4(Component(vector, 0), Component(vector, 1), Component(vector, 2), Component(vector, 3))));
                         break;
                     case ShaderPropertyType.Texture:
                         Texture texture = null;
                         if (value.Type != JTokenType.Null)
                         {
-                            texture = AssetDatabase.LoadAssetAtPath<Texture>(AssetPath(value.Type == JTokenType.Object ? (value["path"] ?? value["guid"])?.ToString() : value.ToString()));
+                            texture = FindTexture(value);
                             if (texture == null) { unknown.Add(name + " (texture not found)"); continue; }
                         }
                         writes.Add(() => target.SetTexture(name, texture));
@@ -113,12 +113,16 @@ namespace KitWright.Editor.Tools.Builtins
             if (dry_run)
                 return Response.Success("Validated; nothing was written.", new { applied, unknown, dry_run = true });
 
+            if (applied.Count == 0 && unknown.Count > 0 && newShader == null && renderQueue == null && enable.Length == 0 && disable.Length == 0)
+                return Response.Error("PROPERTY_SET_FAILED", new { unknown }, "Nothing was written. get_material_properties lists the names and types.");
+
             Undo.RecordObject(target, "Set material properties");
             if (newShader != null) target.shader = newShader;
             foreach (var write in writes) write();
             foreach (var keyword in enable) target.EnableKeyword(keyword);
             foreach (var keyword in disable) target.DisableKeyword(keyword);
-            if (renderQueue != null) target.renderQueue = renderQueue.Value;
+            // The read shows the effective queue: writing that back must not pin it on an inheriting material.
+            if (renderQueue != null && renderQueue.Value != target.renderQueue) target.renderQueue = renderQueue.Value;
 
             EditorUtility.SetDirty(target);
             var message = $"Applied {applied.Count} propert{(applied.Count == 1 ? "y" : "ies")} to material '{target.name}'.";
@@ -138,10 +142,18 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 #if KITWRIGHT_ANIMATION
+        // An edit to a clip imported from a model is gone at the next reimport.
+        internal static object ReadOnlyClipError(AnimationClip clip, string path) =>
+            AssetImporter.GetAtPath(path) is ModelImporter || !MaterialFunctions.IsEditableMaterial(path, true,
+                (clip.hideFlags & HideFlags.NotEditable) != 0, MaterialFunctions.IsWritablePackageAsset(path))
+                ? Response.Error("CLIP_READ_ONLY", new { clip = path },
+                    "This clip is imported (from a model) or read-only, so an edit would be lost. Duplicate it to a .anim asset and edit that.")
+                : null;
+
         [Description("Add or replace one float curve on an Animation Clip: keys is a JSON array of {time, value, inTangent?, outTangent?, " +
-                     "weightedMode?: None|In|Out|Both}. tangents shapes the keys that give none: 'linear' (default, straight lines between " +
+                     "weightedMode?: None|In|Out|Both, inWeight?, outWeight?}; an 'Infinity' tangent steps. tangents shapes the keys that give none: 'linear' (default, straight lines between " +
                      "keys) or 'flat' (0). property is the serialized field, for a Transform a single axis: 'm_LocalPosition.x'. Re-running for " +
-                     "the same binding replaces it. dry_run validates only.")]
+                     "the same binding replaces it.")]
         [ToolProvider("Animation")]
         public static object SetAnimationCurve(
             [ToolParam("Animation Clip path or GUID")] string clip,
@@ -155,6 +167,8 @@ namespace KitWright.Editor.Tools.Builtins
             var clipPath = AssetPath(clip);
             var animation = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
             if (animation == null) return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip = clipPath });
+            var readOnly = ReadOnlyClipError(animation, clipPath);
+            if (readOnly != null) return readOnly;
 
             var componentType = TypeResolver.Resolve(type);
             if (componentType == null) return Response.Error("TYPE_NOT_FOUND", new { type });
@@ -176,13 +190,12 @@ namespace KitWright.Editor.Tools.Builtins
             for (var i = 0; i < parsed.Count; i++)
             {
                 if (!(parsed[i] is JObject key) || !IsFinite(key["time"]) || !IsFinite(key["value"]))
-                    return Response.Error("INVALID_KEYFRAME", new { index = i }, "Each key needs a finite numeric time and value.");
+                    return Response.Error("INVALID_KEYFRAME", new { index = i },
+                        "Each key is an object with a finite numeric time and value, e.g. [{\"time\":0,\"value\":1}].");
 
-                explicitIn[i] = IsFinite(key["inTangent"]);
-                explicitOut[i] = IsFinite(key["outTangent"]);
-                var frame = new Keyframe(key.Value<float>("time"), key.Value<float>("value"),
-                    explicitIn[i] ? key.Value<float>("inTangent") : 0f,
-                    explicitOut[i] ? key.Value<float>("outTangent") : 0f);
+                explicitIn[i] = TryTangent(key["inTangent"], out var inTangent);
+                explicitOut[i] = TryTangent(key["outTangent"], out var outTangent);
+                var frame = new Keyframe(key.Value<float>("time"), key.Value<float>("value"), inTangent, outTangent);
 
                 var mode = key.Value<string>("weightedMode");
                 if (mode != null)
@@ -190,6 +203,8 @@ namespace KitWright.Editor.Tools.Builtins
                     if (!Enum.TryParse(mode, true, out WeightedMode weighted))
                         return Response.Error("INVALID_KEYFRAME", new { index = i, weightedMode = mode }, "weightedMode is None, In, Out or Both.");
                     frame.weightedMode = weighted;
+                    frame.inWeight = IsFinite(key["inWeight"]) ? key.Value<float>("inWeight") : 1f / 3f;
+                    frame.outWeight = IsFinite(key["outWeight"]) ? key.Value<float>("outWeight") : 1f / 3f;
                 }
 
                 frames[i] = frame;
@@ -198,8 +213,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (frames.Select(f => f.time).Distinct().Count() != frames.Length)
                 return Response.Error("INVALID_KEYFRAME", hint: "Key times must be distinct.");
 
+            var warning = UnknownPropertyWarning(componentType, property);
             if (dry_run)
-                return Response.Success("Validated; nothing was written.", new { keys = frames.Length, dry_run = true });
+                return Response.Success("Validated; nothing was written." + (warning == null ? "" : " Warning: " + warning),
+                    new { keys = frames.Length, dry_run = true, warning });
 
             var curve = new AnimationCurve(frames);
             if (linear)
@@ -218,9 +235,56 @@ namespace KitWright.Editor.Tools.Builtins
             AnimationUtility.SetEditorCurve(animation, binding, curve);
             EditorUtility.SetDirty(animation);
             AssetDatabase.SaveAssetIfDirty(animation);
-            return Response.Success($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s.",
-                new { clip = clipPath, property, keys = curve.length, length = animation.length });
+            return Response.Success(FormattableString.Invariant($"Set a {curve.length}-key curve on '{property}' in '{clipPath}'. Clip length is now {animation.length:0.###}s.") +
+                                    (warning == null ? "" : " Warning: " + warning),
+                new { clip = clipPath, property, keys = curve.length, length = animation.length, warning });
         }
+
+        // A warning, not a refusal: some properties only exist on an object set up a certain way.
+        private static string UnknownPropertyWarning(Type type, string property)
+        {
+            if (!typeof(Component).IsAssignableFrom(type) || property.StartsWith("material.", StringComparison.Ordinal) ||
+                property.StartsWith("blendShape.", StringComparison.Ordinal))
+                return null;
+
+            // Inactive, so no Awake or OnEnable of the type runs.
+            var probe = new GameObject("KitWrightCurveProbe") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                probe.SetActive(false);
+                if (probe.GetComponent(type) == null && (type.IsAbstract || probe.AddComponent(type) == null))
+                    return null;
+                if (AnimationUtility.GetEditorCurveValueType(probe, EditorCurveBinding.FloatCurve(string.Empty, type, property)) != null)
+                    return null;
+
+                var close = AnimationUtility.GetAnimatableBindings(probe, probe).Where(b => b.type == type)
+                    .Select(b => b.propertyName).OrderBy(n => ObjectsHelper.EditDistance(Comparable(n), Comparable(property))).Take(5);
+                return $"Unity finds no property '{property}' on {type.Name}, so this curve may animate nothing. " +
+                       $"Close names: {string.Join(", ", close)}.";
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
+        }
+
+        // An infinite tangent steps; get_animation_clip shows it as a string.
+        private static bool TryTangent(JToken token, out float tangent)
+        {
+            tangent = 0f;
+            if (IsFinite(token))
+            {
+                tangent = token.Value<float>();
+                return true;
+            }
+
+            var text = token?.ToString();
+            if (text != "Infinity" && text != "-Infinity") return false;
+            tangent = text[0] == '-' ? float.NegativeInfinity : float.PositiveInfinity;
+            return true;
+        }
+
+        private static string Comparable(string propertyName) => propertyName.Replace("m_", "").ToLowerInvariant();
 #endif
 
         [Description("Run a Unity Search query and return the results, e.g. 't:Material', 'p: my asset', 'h: Main Camera'.")]
@@ -235,9 +299,17 @@ namespace KitWright.Editor.Tools.Builtins
             limit = Math.Max(1, Math.Min(limit, MaxSearchResults));
             using (var context = UnityEditor.Search.SearchService.CreateContext(query))
             {
-                var items = UnityEditor.Search.SearchService.GetItems(context, UnityEditor.Search.SearchFlags.Synchronous).Take(limit)
+                var all = UnityEditor.Search.SearchService.GetItems(context, UnityEditor.Search.SearchFlags.Synchronous);
+                var items = all.Take(limit)
                     .Select(i => new { id = i.id, label = i.GetLabel(context, true), description = i.GetDescription(context, true), provider = i.provider?.id }).ToArray();
-                return Response.Success($"{items.Length} result(s).", new { count = items.Length, results = items });
+                var message = items.Length < all.Count ? $"Showing {items.Length} of {all.Count} result(s)." : $"{items.Length} result(s).";
+                // "Assets" is the project's default index; a name no index has reads as ready.
+                if (context.providers.Any(p => p.id == "asset") && !UnityEditor.Search.SearchService.IsIndexReady("Assets"))
+                    message += " The search index may be incomplete; use find_assets.";
+                // The scene provider learns of new objects on the next editor tick, which a batch_execute has not reached.
+                if (all.Count == 0 && context.providers.Any(p => p.id == "scene"))
+                    message += " Just-made scene objects may be missing; use find_game_objects.";
+                return Response.Success(message, new { count = items.Length, results = items });
             }
         }
 
@@ -264,6 +336,26 @@ namespace KitWright.Editor.Tools.Builtins
             IsNumber(token) && Math.Abs(token.Value<double>()) <= float.MaxValue;
 
         private static float Component(JArray array, int index) => index < array.Count ? array[index].Value<float>() : 0f;
+
+        private static Texture FindTexture(JToken value)
+        {
+            var members = value as JObject;
+            var reference = (members == null ? value : members["assetPath"] ?? members["path"] ?? members["guid"])?.ToString();
+            var subAsset = members?["subAsset"]?.ToString();
+            if (string.IsNullOrEmpty(subAsset))
+                return AssetDatabase.LoadAssetAtPath<Texture>(AssetPath(reference));
+
+            // A built-in resource's path is not one under Assets/.
+            var builtIn = reference == "Resources/unity_builtin_extra" || reference == "Library/unity default resources";
+            return ComponentSerializer.TryPickSubAsset(builtIn ? reference : AssetPath(reference), subAsset, a => a is Texture, false,
+                out var picked, out _) ? (Texture)picked : null;
+        }
+
+        // get_material_properties shows a color and a vector as objects.
+        private static JToken AsArray(JToken value, string keys) =>
+            value is JObject members && members.Count <= keys.Length && keys.Take(members.Count).All(k => members[k.ToString()] != null)
+                ? new JArray(keys.Take(members.Count).Select(k => members[k.ToString()]))
+                : value;
 
         private static bool TryColor(JToken token, out Color color)
         {

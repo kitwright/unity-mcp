@@ -96,7 +96,7 @@ namespace KitWright.Editor.Tools.Builtins
                 if (stateProp != null) state = stateProp.GetValue(director)?.ToString();
 
                 return Response.Success(
-                    $"Evaluated PlayableDirector on '{go.name}' at time {appliedTime}.",
+                    FormattableString.Invariant($"Evaluated PlayableDirector on '{go.name}' at time {appliedTime}."),
                     new
                     {
                         gameObject = go.name,

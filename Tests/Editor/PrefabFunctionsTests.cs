@@ -2,9 +2,13 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using KitWright.Editor.Services;
+using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
+using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -64,6 +68,205 @@ namespace KitWright.Editor.Tests
                 CloseAnyPrefabStageDiscardingChanges();
                 if (AssetDatabase.IsValidFolder(tempFolder))
                     AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ByPath_InAUiPrefabStage_ResolvesTheReturnedPathAndThePrefabRootedOne()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpUiStagePathTests";
+            var prefabPath = tempFolder + "/KwUiStageRoot.prefab";
+            var source = new GameObject("KwUiStageRoot", typeof(RectTransform));
+            // A CanvasRenderer is what makes Prefab Mode add its canvas above the prefab.
+            new GameObject("KwUiStageKid", typeof(RectTransform), typeof(CanvasRenderer)).transform.SetParent(source.transform, false);
+
+            try
+            {
+                EnsureFolder(tempFolder);
+                PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                UnityEngine.Object.DestroyImmediate(source);
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                var kid = CurrentStageRoot().transform.GetChild(0).gameObject;
+                Assert.IsNotNull(kid.transform.parent.parent, "no environment canvas, the returned path is not the case under test");
+
+                Assert.AreSame(kid, ObjectsHelper.FindObject(ObjectsHelper.GetGameObjectPath(kid), ObjectsHelper.MethodByPath));
+                Assert.AreSame(kid, ObjectsHelper.FindObject("KwUiStageRoot/KwUiStageKid", ObjectsHelper.MethodByPath));
+
+                var hierarchy = HierarchyFunctions.GetHierarchy();
+                StringAssert.Contains("Prefab Mode: " + prefabPath, hierarchy);
+                StringAssert.Contains("KwUiStageKid", hierarchy);
+            }
+            finally
+            {
+                if (source != null)
+                    UnityEngine.Object.DestroyImmediate(source);
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void CreateImage_InAPrefabStage_DoesNotParentIntoTheSceneBehind()
+        {
+            if (ToolRegistry.GetMethod("create_image") == null)
+                Assert.Ignore("uGUI is not installed.");
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageParentTests";
+            var prefabPath = tempFolder + "/KwStageParent.prefab";
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var behind = new GameObject("KwBehind_" + Guid.NewGuid().ToString("N"), typeof(Canvas));
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(prefabPath, "KwStageParent");
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+
+                Assert.AreEqual("PARENT_NOT_FOUND", ToolCall.Code("create_image", "name", "KwImage", "parent_name", behind.name));
+                Assert.AreEqual(0, behind.transform.childCount);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                UnityEngine.Object.DestroyImmediate(behind);
+                if (!wasDirty && scene.IsValid())
+                    HierarchyFunctionsTests.ClearSceneDirtiness(scene);
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void FindGameObjects_InAPrefabStage_HidesInactiveOnesButStillSeesThemAsNamesakes()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageInactiveTests";
+            var prefabPath = tempFolder + "/KwStageInactive.prefab";
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var name = "KwStageHidden_" + Guid.NewGuid().ToString("N");
+            var source = new GameObject("KwStageInactive");
+            GameObject namesake = null;
+            try
+            {
+                var hidden = new GameObject(name);
+                hidden.transform.SetParent(source.transform);
+                hidden.SetActive(false);
+                EnsureFolder(tempFolder);
+                PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                UnityEngine.Object.DestroyImmediate(source);
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+
+                Assert.AreEqual(0, ((JArray)ToolCall.Ok("find_game_objects", "query", name)["data"]).Count);
+                Assert.AreEqual(1, ((JArray)ToolCall.Ok("find_game_objects", "query", name, "include_inactive", "true")["data"]).Count);
+
+                namesake = new GameObject(name);
+                SceneManager.MoveGameObjectToScene(namesake, scene);
+                Assert.AreEqual("AMBIGUOUS_TARGET", ToolCall.Code("delete_game_object", "target", name));
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (source != null)
+                    UnityEngine.Object.DestroyImmediate(source);
+                if (namesake != null)
+                    UnityEngine.Object.DestroyImmediate(namesake);
+                if (!wasDirty && scene.IsValid())
+                    HierarchyFunctionsTests.ClearSceneDirtiness(scene);
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ClosePrefabStage_SavesAnEditThatNeverDirtiedTheStage()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageUndirtiedTests";
+            var prefabPath = tempFolder + "/KwUndirtied.prefab";
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(prefabPath, "KwUndirtied");
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                CurrentStageRoot().transform.localScale = new Vector3(2f, 2f, 2f);
+
+                Assert.That(Json(PrefabFunctions.ClosePrefabStage()), Does.Contain("asset rewritten"));
+                Assert.AreEqual(new Vector3(2f, 2f, 2f),
+                    AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.localScale);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void OpenPrefabStage_SavesTheStageItReplaces()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var tempFolder = "Assets/__KitWrightMcpStageSwitchTests";
+            var firstPath = tempFolder + "/KwFirst.prefab";
+            var secondPath = tempFolder + "/KwSecond.prefab";
+            try
+            {
+                EnsureFolder(tempFolder);
+                CreatePrefabAsset(firstPath, "KwFirst");
+                CreatePrefabAsset(secondPath, "KwSecond");
+                PrefabFunctions.OpenPrefabStage(firstPath);
+                CurrentStageRoot().transform.localScale = new Vector3(2f, 2f, 2f);
+
+                Assert.That(Json(PrefabFunctions.OpenPrefabStage(secondPath)), Does.Contain("asset rewritten: " + firstPath));
+                Assert.AreEqual(secondPath, PrefabStageUtility.GetCurrentPrefabStage().assetPath);
+                Assert.AreEqual(new Vector3(2f, 2f, 2f),
+                    AssetDatabase.LoadAssetAtPath<GameObject>(firstPath).transform.localScale);
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                if (AssetDatabase.IsValidFolder(tempFolder))
+                    AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void ClosePrefabStage_OnAnUntouchedPackagePrefab_ClosesWithoutWritingIt()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            var path = AssetDatabase.FindAssets("t:Prefab", new[] { "Packages" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .FirstOrDefault(p => AssetDatabase.LoadAssetAtPath<GameObject>(p) is { } asset
+                                     && PrefabUtility.IsPartOfImmutablePrefab(asset));
+            if (path == null)
+                Assert.Ignore("No package in this project ships a read-only prefab.");
+
+            try
+            {
+                PrefabFunctions.OpenPrefabStage(path);
+                PrefabStageUtility.GetCurrentPrefabStage().ClearDirtiness();
+
+                Assert.That(Json(PrefabFunctions.ClosePrefabStage()), Does.Contain("read-only prefab, nothing written"));
+                Assert.IsNull(PrefabStageUtility.GetCurrentPrefabStage());
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
             }
         }
 
@@ -334,6 +537,147 @@ namespace KitWright.Editor.Tests
                 EnsureFolder(parent);
 
             AssetDatabase.CreateFolder(parent, name);
+        }
+
+        [Test]
+        public void ADirtyPrefabStage_IsRefusedOrHandled_NeverLeftToUnitysDialog()
+        {
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                Assert.Ignore("A Prefab Stage is already open.");
+
+            const string folder = "Assets/__KitWrightDirtyStageTests";
+            const string prefabPath = folder + "/Open.prefab";
+            const string otherPath = folder + "/Other.prefab";
+            const string scenePath = folder + "/Extra.unity";
+
+            try
+            {
+                EnsureFolder(folder);
+                CreatePrefabAsset(prefabPath, "Open");
+                CreatePrefabAsset(otherPath, "Other");
+                Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), scenePath, true));
+
+                PrefabFunctions.OpenPrefabStage(prefabPath);
+                AddChildToCurrentStage("KwUnsaved");
+
+                var refused = new[]
+                {
+                    AssetFunctions.DeleteAsset(prefabPath),
+                    AssetFunctions.DeleteAsset(folder),
+                    AssetFunctions.MoveAsset(prefabPath, folder + "/Moved.prefab"),
+                    AssetFunctions.CopyAsset(otherPath, prefabPath, overwrite: true),
+                    Json(PrefabFunctions.CreatePrefabVariant(otherPath, prefabPath, overwrite: true)),
+                    Json(PrefabFunctions.CreatePrefab("KwUnsaved", prefabPath, overwrite: true)),
+                    Json(FileFunctions.WriteFile(prefabPath, "x", CodeFunctions.ComputeSha256(System.IO.File.ReadAllText(prefabPath)))),
+                    Json(EditorUtilityFunctions.ImportAsset(System.IO.Path.GetFullPath(otherPath), prefabPath, confirm: true))
+                };
+                foreach (var answer in refused)
+                    Assert.That(answer, Does.Contain("PREFAB_STAGE_DIRTY"));
+
+                var unsaved = SceneFunctions.OpenScene(scenePath, additive: true, save_first: false);
+                Assert.That(unsaved, Does.Contain("SCENE_HAS_UNSAVED_CHANGES").And.Contain(prefabPath));
+                Assert.IsTrue(PrefabStageUtility.GetCurrentPrefabStage().scene.isDirty);
+
+                Assert.IsNull(SceneFunctions.UnsavedChangesError(false, true, stageOnly: true));
+                Assert.IsFalse(PrefabStageUtility.GetCurrentPrefabStage().scene.isDirty);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.Find("KwUnsaved"));
+
+                AddChildToCurrentStage("KwDropped");
+                Assert.IsNull(SceneFunctions.UnsavedChangesError(true, true, stageOnly: true));
+                Assert.IsNull(PrefabStageUtility.GetCurrentPrefabStage());
+                Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.Find("KwDropped"));
+            }
+            finally
+            {
+                CloseAnyPrefabStageDiscardingChanges();
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        // A reference written straight to a field is an override only once it is recorded; without that, redo drops it.
+        [Test]
+        public void AssignedReferencesOnAPrefabInstanceSurviveUndoAndRedo()
+        {
+            const string folder = "Assets/__KwOverrideRedoTests";
+            const string name = "KwOverrideRoot";
+            GameObject instance = null;
+            var donor = new GameObject("KwOverrideDonor");
+            try
+            {
+                EnsureFolder(folder);
+                var material = new Material(Shader.Find("Hidden/InternalErrorShader"));
+                AssetDatabase.CreateAsset(material, folder + "/KwMaterial.mat");
+
+                var root = new GameObject(name, typeof(MeshRenderer), typeof(LODGroup));
+                new GameObject("KwSource").transform.SetParent(root.transform);
+#if KITWRIGHT_ANIMATION
+                root.AddComponent<Animator>();
+                root.AddComponent<UnityEngine.Animations.ParentConstraint>();
+                var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/KwController.controller");
+#endif
+#if KITWRIGHT_AUDIO
+                root.AddComponent<AudioSource>();
+                var clip = AudioClip.Create("KwClip", 80, 1, 8000, false);
+                AssetDatabase.CreateAsset(clip, folder + "/KwClip.asset");
+                var otherClip = AudioClip.Create("KwOtherClip", 80, 1, 8000, false);
+                AssetDatabase.CreateAsset(otherClip, folder + "/KwOtherClip.asset");
+#endif
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, folder + "/" + name + ".prefab");
+                UnityEngine.Object.DestroyImmediate(root);
+                instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+
+                var renderer = instance.GetComponent<MeshRenderer>();
+                // sharedMaterial has no serialized property of that name, so it goes through the reflection write.
+                var other = new Material(material);
+                AssetDatabase.CreateAsset(other, folder + "/KwOther.mat");
+                UndoRedoKeeps(() => renderer.sharedMaterial == other,
+                    "set_component_properties", "target", name, "component", "MeshRenderer",
+                    "properties", "{\"sharedMaterial\":{\"assetPath\":\"" + folder + "/KwOther.mat\"}}");
+                // Back to no override, or the next call on the same field passes on this one's.
+                Undo.PerformUndo();
+                UndoRedoKeeps(() => renderer.sharedMaterial == material,
+                    "assign_material", "game_object_name", name, "material_path", folder + "/KwMaterial.mat");
+
+                var lods = instance.GetComponent<LODGroup>();
+                UndoRedoKeeps(() => lods.GetLODs().SelectMany(l => l.renderers).Any(r => r == renderer),
+                    "create_lod_group", "target", name, "levels", "2");
+#if KITWRIGHT_ANIMATION
+                var animator = instance.GetComponent<Animator>();
+                UndoRedoKeeps(() => animator.runtimeAnimatorController == controller,
+                    "assign_animator", "game_object_name", name, "controller_path", folder + "/KwController.controller");
+
+                var constraint = instance.GetComponent<UnityEngine.Animations.ParentConstraint>();
+                UndoRedoKeeps(() => constraint.sourceCount == 1 && constraint.GetSource(0).sourceTransform != null,
+                    "add_constraint", "target", name, "type", "parent", "source", name + "/KwSource");
+#endif
+#if KITWRIGHT_AUDIO
+                var audio = instance.GetComponent<AudioSource>();
+                UndoRedoKeeps(() => audio.clip == clip, "add_audio_source", "target", name, "clip", folder + "/KwClip.asset");
+                Undo.PerformUndo();
+
+                donor.AddComponent<AudioSource>().clip = otherClip;
+                ToolCall.Ok("copy_component", "source_target", donor.name, "component_type", "AudioSource");
+                UndoRedoKeeps(() => audio.clip == otherClip, "paste_component_values", "targets", name, "component_type", "AudioSource");
+#endif
+            }
+            finally
+            {
+                if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+                UnityEngine.Object.DestroyImmediate(donor);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        private static void UndoRedoKeeps(Func<bool> applied, string tool, params string[] pairs)
+        {
+            Undo.IncrementCurrentGroup();
+            ToolCall.Ok(tool, pairs);
+            Assert.IsTrue(applied(), tool);
+            Undo.IncrementCurrentGroup();
+            Undo.PerformUndo();
+            Assert.IsFalse(applied(), tool + ": undo left it");
+            Undo.PerformRedo();
+            Assert.IsTrue(applied(), tool + ": redo lost it");
         }
     }
 }

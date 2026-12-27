@@ -8,6 +8,7 @@ using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
 using KitWright.Editor.Settings;
+using KitWright.Editor.State;
 using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -18,32 +19,19 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("MCP")]
     internal static class BatchFunctions
     {
-        [Description("Run multiple MCP tool calls sequentially in a single request, on the main thread, saving round-trips. " +
-                     "Pass a JSON array of {\"name\": \"<tool_name>\", \"params\": {..}} objects. Each result is returned in order. " +
-                     "By default a failing call stops the batch; set stop_on_error=false to continue past failures. " +
-                     "A capture in the batch comes back as an image block of the response, with {\"image_index\": N} " +
-                     "standing in for it in results (N counts the response's images from 0). " +
-                     "The scene changes the whole batch makes collapse into a single Undo step, so the user can revert " +
-                     "the batch with one Ctrl+Z instead of one per command. File writes, asset imports and play-mode " +
-                     "changes are outside Unity's undo system and are not reverted by it. " +
-                     "rollback_on_error=true also reverts that step when the batch stops on a failure or its time budget. " +
-                     "resolve_references=true lets a command use an earlier command's result; dry_run validates without running.")]
+        [Description("Run up to 100 tool calls in order in one request; results come back in order (a capture appears as " +
+                     "{\"image_index\":N}, N from 0, plus an image block). Stops at the first failure unless stop_on_error=false. " +
+                     "Scene changes form one Undo step; file, asset, settings and Play Mode changes are not undoable.")]
         public static async Task<object> BatchExecute(
-            [ToolParam("JSON array of commands, e.g. [{\"name\":\"create_game_object\",\"params\":{\"name\":\"Box\",\"primitive\":\"Cube\"}},{\"name\":\"get_hierarchy\",\"params\":{}}]. " +
-                       "With resolve_references each command may carry an id matching ^[A-Za-z_][A-Za-z0-9_-]*$, unique in the batch.")] string commands,
-            [ToolParam("Stop the batch when a call fails (default true). If false, remaining calls still run.", Required = false)] bool stop_on_error = true,
-            [ToolParam("Name shown in Unity's Edit > Undo menu for the collapsed step.", Required = false)] string undo_label = null,
-            [ToolParam("Revert the batch's Undo-tracked scene changes when it stops on a failure or its time budget (default false). " +
-                       "File, asset, settings and Play Mode changes are not reverted. With stop_on_error=false only the time budget " +
-                       "stops the batch, so only that rolls it back. Edits made in the Editor while the batch runs are reverted with it. " +
-                       "undo/redo commands are refused; execute_menu_item 'Edit/Undo' or Undo.PerformUndo in execute_code are not " +
-                       "caught and can pop an Undo step from before the batch.", Required = false)] bool rollback_on_error = false,
-            [ToolParam("Replace a string param whose whole value is \"$<id or index>.<path>\" with that earlier command's result, read " +
-                       "under its data first (\"$0.instanceId\"), then the whole result (\"$0.data.instanceId\"). The path starts with a " +
-                       "letter or '_', so \"$0.99\" stays text, and \"$$<id>.<path>\" passes \"$<id>.<path>\" through literally. A reference " +
-                       "to a later, failed or unknown command, or a path that is not there, fails that command with UNRESOLVED_REFERENCE. " +
-                       "Default false: every string arrives as written.", Required = false)] bool resolve_references = false,
-            [ToolParam("Validate the command names (and the ids, with resolve_references) without running anything.", Required = false)] bool dry_run = false)
+            [ToolParam("JSON array, e.g. [{\"name\":\"create_game_object\",\"params\":{\"name\":\"Box\"}},{\"name\":\"get_hierarchy\",\"params\":{}}].")] string commands,
+            [ToolParam("Default true.", Required = false)] bool stop_on_error = true,
+            [ToolParam("Name of the Undo step.", Required = false)] string undo_label = null,
+            [ToolParam("On a failure or timeout that stops the batch, revert its Undo-tracked scene changes (including Editor edits " +
+                       "made meanwhile). Refuses undo/redo, scene open/create/close, recompile and package commands; an Undo run " +
+                       "through execute_menu_item or execute_code is not caught. Default false.", Required = false)] bool rollback_on_error = false,
+            [ToolParam("A string param that is wholly \"$<id or index>.<path>\" takes that value from an earlier successful result " +
+                       "($0.instanceId). Give commands an \"id\" to name them; \"$$\" escapes. Default false.", Required = false)] bool resolve_references = false,
+            [ToolParam("Only check command names and ids. Default false.", Required = false)] bool dry_run = false)
         {
             JArray parsed;
             try
@@ -56,6 +44,17 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return await Run(parsed, stop_on_error, undo_label, rollback_on_error, resolve_references, dry_run);
+        }
+
+        // Read back after a domain reload cut the batch: without it the caller resends commands already applied.
+        private static string DescribeProgress(int running, List<string> names, bool[] succeeded, bool rollback)
+        {
+            var failed = string.Join(", ", Enumerable.Range(0, running).Where(i => !succeeded[i]));
+            return $"The first {running} of {names.Count} command(s) had run" +
+                   (failed.Length > 0 ? $" (failed: index {failed})" : string.Empty) +
+                   $"; command index {running} ('{names[running]}') was running and may be partly applied, none after it ran. " +
+                   (rollback ? "Nothing was rolled back. " : string.Empty) +
+                   "Send only what is still missing, not the whole batch.";
         }
 
         // References are opt-in because batch_execute shipped without them: a "$5.99" label a client already
@@ -91,13 +90,53 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            // Ignoring a misplaced argument runs the tool on its defaults: close_prefab_stage would save a
+            // prefab the caller said to discard. Checked for every command before any of them runs.
+            for (int i = 0; i < parsed.Count; i++)
+            {
+                if (!(parsed[i] is JObject command))
+                    continue;
+
+                var unexpected = command.Properties().Select(p => p.Name)
+                    .Where(key => key != "name" && key != "params" && key != "id").ToArray();
+                var given = command["params"];
+                if (unexpected.Length > 0 || (given != null && given.Type != JTokenType.Object && given.Type != JTokenType.Null))
+                    return Response.Error("INVALID_COMMAND", new { index = i, name = names[i], unexpected },
+                        "A command is {\"name\", \"params\": {..}} plus an optional \"id\"; put the tool's arguments in an object under params. Nothing ran.");
+            }
+
+            // This runs its own invoker, so MCPExecutionBridge never sees the sub-commands:
+            // without this check a batch reaches tools that a direct call answers with
+            // TOOL_NOT_EXPOSED. Unknown names answer UNKNOWN_TOOL first, as a direct call does.
+            // The budget, the clock and the undo group are this batch's: an inner batch would
+            // hide its commands from the budget and start a clock of its own.
+            string Refusal(string name)
+            {
+                if (string.Equals(name, ToolRegistry.BatchToolName, System.StringComparison.OrdinalIgnoreCase))
+                    return ToolResultFormatter.Error("BATCH_NESTED", new { tool = name },
+                        "batch_execute cannot run inside batch_execute. Put the inner commands in this batch's own commands array (up to 100).");
+                if (ToolRegistry.GetMethod(name) == null && !ToolRegistry.IsManualTool(name))
+                    return MCPExecutionBridge.UnknownToolError(name);
+                return MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey)
+                    ? null
+                    : MCPExecutionBridge.WithheldToolError(
+                        name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings(), name));
+            }
+
             if (dryRun)
             {
                 var unknown = names.Select((n, at) => new { index = at, name = n })
                     .Where(c => string.IsNullOrEmpty(c.name) || (ToolRegistry.GetMethod(c.name) == null && !ToolRegistry.IsManualTool(c.name)))
                     .ToArray();
-                return unknown.Length > 0
-                    ? Response.Error("UNKNOWN_TOOL", new { commands = unknown }, "Every command needs a name naming a registered tool.")
+                if (unknown.Length > 0)
+                    return Response.Error("UNKNOWN_TOOL", new { commands = unknown }, "Every command needs a name naming a registered tool.");
+
+                var refused = names.Select((n, at) => new { index = at, name = n, refusal = Refusal(n) })
+                    .Where(c => c.refusal != null)
+                    .Select(c => new { c.index, c.name, result = JToken.Parse(c.refusal) })
+                    .ToArray();
+                return refused.Length > 0
+                    ? Response.Error(refused[0].result["code"]?.ToString(), new { commands = refused }, "The run would refuse these commands.")
                     : Response.Success($"{parsed.Count} command(s) are valid; nothing ran.", new { count = parsed.Count, dry_run = true });
             }
 
@@ -125,7 +164,7 @@ namespace KitWright.Editor.Tools.Builtins
             var undoName = string.IsNullOrWhiteSpace(undo_label)
                 ? $"MCP batch ({parsed.Count} command(s))"
                 : undo_label;
-            Undo.SetCurrentGroupName(undoName);
+            ScriptExecutionFunctions.NameUndoGroup(undoName);
 
             try
             {
@@ -153,21 +192,7 @@ namespace KitWright.Editor.Tools.Builtins
                         continue;
                     }
 
-                    // This runs its own invoker, so MCPExecutionBridge never sees the sub-commands:
-                    // without this check a batch reaches tools that a direct call answers with
-                    // TOOL_NOT_EXPOSED. Unknown names answer UNKNOWN_TOOL first, as a direct call does.
-                    // The budget, the clock and the undo group are this batch's: an inner batch would
-                    // hide its commands from the budget and start a clock of its own.
-                    string refusal = null;
-                    if (string.Equals(name, ToolRegistry.BatchToolName, System.StringComparison.OrdinalIgnoreCase))
-                        refusal = ToolResultFormatter.Error("BATCH_NESTED", new { tool = name },
-                            "batch_execute cannot run inside batch_execute. Put the inner commands in this batch's own commands array (up to 100).");
-                    else if (ToolRegistry.GetMethod(name) == null && !ToolRegistry.IsManualTool(name))
-                        refusal = ToolResultFormatter.Error("UNKNOWN_TOOL", new { tool = name });
-                    else if (!MCPToolExportPolicy.IsToolAllowed(name, Settings(), out var profileKey))
-                        refusal = MCPExecutionBridge.WithheldToolError(
-                            name, profileKey, ToolPackageGate.MissingPackageFor(name), MCPExecutionBridge.NotExposedHint(Settings()));
-
+                    var refusal = Refusal(name);
                     if (refusal != null)
                     {
                         results.Add(new { index = i, name, result = JToken.Parse(refusal) });
@@ -197,9 +222,11 @@ namespace KitWright.Editor.Tools.Builtins
                     // Await instead of blocking: async tools pump their state
                     // machine on EditorApplication.update — a sync .GetAwaiter().GetResult() here
                     // deadlocks the editor main thread against that update loop.
+                    DomainReloadHandler.SetPendingProgress(
+                        DescribeProgress(i, names, succeeded, rollback_on_error), ToolRegistry.BatchToolName);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(cancellation))
-                        invocation = invoker.InvokeAsync(fc);
+                        invocation = MCPExecutionBridge.InvokeTool(invoker, fc);
                     var raw = await invocation;
                     // The bridge adds the Play Mode note to a direct call; this loop never goes through it.
                     raw = MCPExecutionBridge.AppendPlayModeNote(raw, name, IsPlaying());
@@ -218,7 +245,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // RecordObject entries are finalized at end of frame, so without the flush the last
                 // command's component changes land in a group opened after the collapse.
                 Undo.FlushUndoRecordObjects();
-                Undo.SetCurrentGroupName(undoName);
+                ScriptExecutionFunctions.NameUndoGroup(undoName);
                 Undo.CollapseUndoOperations(undoGroup);
             }
 

@@ -121,24 +121,6 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void HintForCompileErrors_NamesTheCommandSignatureAndStaysQuietOtherwise()
-        {
-            var wrongSignature = new[]
-            {
-                new ScriptCompilationError
-                {
-                    code = "CS0738",
-                    text = "'A' does not implement interface member 'IKitWrightCommand.Execute(ExecutionContext)'."
-                }
-            };
-            var unrelated = new[] { new ScriptCompilationError { code = "CS0103", text = "The name 'x' does not exist" } };
-
-            StringAssert.Contains("void Execute(ExecutionContext ctx)",
-                ScriptExecutionFunctions.HintForCompileErrors(wrongSignature));
-            Assert.IsNull(ScriptExecutionFunctions.HintForCompileErrors(unrelated));
-        }
-
-        [Test]
         public void ReachableProjectNamespaceUsings_AreDerivedFromLoadedScriptAssemblies()
         {
             var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -315,6 +297,11 @@ namespace KitWright.Editor.Tests
         [TestCase("var path = \"/var/log/syslog\";", "Absolute")]
         [TestCase("var path = \"/private/tmp/x\";", "Absolute")]
         [TestCase("var path = \"/tmp/x\";", "Absolute")]
+        [TestCase("var path = \"/Volumes/Work/x\";", "Absolute")]
+        [TestCase("var path = \"/opt/x\";", "Absolute")]
+        [TestCase("var path = \"/mnt/data/x\";", "Absolute")]
+        [TestCase("var path = \"/media/user/x\";", "Absolute")]
+        [TestCase("var path = \"/srv/x\";", "Absolute")]
         [TestCase("var path = @\"C:\\Windows\\System32\\cmd.exe\";", "Absolute")]
         [TestCase("var path = @\"D:\\SomeFolder\\file.txt\";", "Absolute")]
         public void StrictRule_BlocksAbsoluteOrSystemPaths(string code, string expectedReasonPart)
@@ -390,6 +377,7 @@ namespace KitWright.Editor.Tests
         [TestCase("var file = \"test\";", true)]
         [TestCase("Debug.Log(\"Hello World\");", true)]
         [TestCase("var path = \"Assets/Scripts/MyScript.cs\";", true)]
+        [TestCase("Debug.Log(\"Loading...\\n\" + name);", true)]
         public void StrictRules_AllowsSafePatterns(string code, bool strict)
         {
             AssertAllowed(code, strict);

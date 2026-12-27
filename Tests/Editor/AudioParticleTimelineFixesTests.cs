@@ -304,6 +304,8 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual(0.3f, fire.GetComponent<ParticleSystem>().time, 0.05f);
             Assert.AreEqual(0.3f, smoke.GetComponent<ParticleSystem>().time, 0.05f);
+            using (new CommaCulture())
+                StringAssert.Contains("to 0.3s", (string)Ok("particle_control", "target", root.name, "action", "simulate", "time", "0.3")["message"]);
 
             var data = answer["data"];
             Assert.AreEqual(2, ((JArray)data["systems"]).Count, "Embers is nested under Smoke, so it is not a top-level system.");

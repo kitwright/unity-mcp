@@ -499,8 +499,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ParentNotFoundHint_OffersCreateCanvasOnlyWhenThatToolIsExposed()
         {
-            StringAssert.Contains("Create a Canvas first", UIFunctions.ParentNotFoundHint(true));
-            StringAssert.DoesNotContain("Create a Canvas", UIFunctions.ParentNotFoundHint(false));
+            StringAssert.Contains("create_canvas", UIFunctions.ParentNotFoundHint(true));
+            StringAssert.DoesNotContain("create_canvas", UIFunctions.ParentNotFoundHint(false));
             StringAssert.Contains("parent_name", UIFunctions.ParentNotFoundHint(false));
         }
     }

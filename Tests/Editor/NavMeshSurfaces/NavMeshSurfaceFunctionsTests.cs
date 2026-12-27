@@ -75,6 +75,52 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(surface.navMeshData);
             Assert.IsNotEmpty(AssetDatabase.GetAssetPath(surface.navMeshData));
             Assert.AreEqual(1, ((JArray)result["data"]["baked"]).Count);
+            StringAssert.Contains("save_scene", result.Value<string>("hint"));
+        }
+
+        [UnityTest]
+        public IEnumerator BakeNavMeshSurfaces_WithoutWaiting_SaysToSaveOnlyAfterTheBake()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject.CreatePrimitive(PrimitiveType.Plane).isStatic = true;
+            var surface = new GameObject("Surface").AddComponent<NavMeshSurface>();
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+
+            var result = Json(NavMeshSurfaceFunctions.BakeNavMeshSurfaces(false).Result);
+            StringAssert.Contains("only after the bake finishes", result.Value<string>("hint"));
+
+            // The bake must end before TearDown deletes the folder it writes into.
+            var deadline = EditorApplication.timeSinceStartup + 120;
+            while (surface.navMeshData == null && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsNotNull(surface.navMeshData);
+        }
+
+        [UnityTest]
+        public IEnumerator BakeNavMeshSurfaces_DoesNotStartASecondBakeOfABakingSurface()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject.CreatePrimitive(PrimitiveType.Plane).isStatic = true;
+            var surface = new GameObject("Surface").AddComponent<NavMeshSurface>();
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+
+            var first = Json(NavMeshSurfaceFunctions.BakeNavMeshSurfaces(false).Result);
+            var second = Json(NavMeshSurfaceFunctions.BakeNavMeshSurfaces(false).Result);
+            var waiting = NavMeshSurfaceFunctions.BakeNavMeshSurfaces(true, 120);
+            while (!waiting.IsCompleted)
+                yield return null;
+
+            Assert.AreEqual(1, first["data"].Value<int>("started"), first.ToString());
+            Assert.AreEqual(0, first["data"].Value<int>("alreadyBaking"), first.ToString());
+            StringAssert.DoesNotContain("already baking", first.Value<string>("message"));
+            Assert.AreEqual(0, second["data"].Value<int>("started"), second.ToString());
+            Assert.AreEqual(1, second["data"].Value<int>("alreadyBaking"), second.ToString());
+
+            var waited = Json(waiting.Result);
+            Assert.IsTrue(waited.Value<bool>("success"), waited.ToString());
+            StringAssert.Contains("already baking", waited.Value<string>("message"));
+            StringAssert.DoesNotContain("after this finishes", waited.Value<string>("message"), "it has finished by now");
+            Assert.IsNotNull(surface.navMeshData);
         }
     }
 }

@@ -43,6 +43,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "shows up in the window's snapshot list. WARNING: in-editor captures include editor-owned memory " +
                      "and can be hundreds of MB to several GB on large projects; the capture stalls the editor for a " +
                      "few seconds while it runs.")]
+        [LongRunningTool(930)] // timeout_seconds goes up to 900
         public static async Task<string> MemoryTakeFullSnapshot(
             [ToolParam("Base file name (timestamp and .snap extension are appended). Default 'mcp'.", Required = false)] string name = null,
             [ToolParam("Comma-separated capture flags: ManagedObjects, NativeObjects, NativeAllocations, " +
@@ -62,7 +63,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var dir = ResolveStorageDirectory();
                 Directory.CreateDirectory(dir);
                 var baseName = SanitizeFileNameFragment(string.IsNullOrWhiteSpace(name) ? "mcp" : name);
-                path = Path.Combine(dir, baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".snap");
+                path = Path.Combine(dir, baseName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".snap");
             }
             catch (Exception ex)
             {
@@ -110,7 +111,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (open_in_profiler)
                 opened = TryOpenSnapshotInProfiler(path, out openError);
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 "Memory snapshot captured.",
                 new
                 {
@@ -121,9 +122,13 @@ namespace KitWright.Editor.Tools.Builtins
                     duration_seconds = Math.Round(EditorApplication.timeSinceStartup - startedAt, 1),
                     opened_in_profiler = opened,
                     open_error = openError,
-                    hint = "Open it with memory_open_snapshot_in_profiler, then use capture_editor_window('Memory Profiler') to inspect the analysis visually."
+                    hint = OpenHint(ToolPackageGate.IsUnavailable("memory_open_snapshot_in_profiler"))
                 }));
         }
+
+        internal static string OpenHint(bool profilerMissing) => profilerMissing
+            ? "The .snap file is on disk. Install com.unity.memoryprofiler to open and analyse it."
+            : "Open it with memory_open_snapshot_in_profiler, then use capture_editor_window('Memory Profiler') to inspect the analysis visually.";
 
         [Description("List the REAL .snap memory snapshots in the Memory Profiler package's snapshot folder " +
                      "(the ones memory_take_full_snapshot writes and the Memory Profiler window lists). " +
@@ -142,7 +147,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (!Directory.Exists(dir))
-                return JsonConvert.SerializeObject(Response.Success("No snapshot folder yet.", new { directory = dir, snapshots = Array.Empty<object>() }));
+                return ServerJson.Serialize(Response.Success("No snapshot folder yet.", new { directory = dir, snapshots = Array.Empty<object>() }));
 
             var snapshots = Directory.GetFiles(dir, "*.snap")
                 .Select(f => new FileInfo(f))
@@ -157,7 +162,7 @@ namespace KitWright.Editor.Tools.Builtins
                 })
                 .ToArray();
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 $"{snapshots.Length} snapshot(s) in {dir}.",
                 new { directory = dir, snapshots }));
         }
@@ -187,7 +192,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryOpenSnapshotInProfiler(path, out var error))
                 return ToolResultFormatter.Error("OPEN_IN_PROFILER_FAILED", new { path, message = error });
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 "Snapshot loaded in the Memory Profiler window.",
                 new { path, hint = "Use capture_editor_window('Memory Profiler') to inspect the analysis visually." }));
         }
@@ -238,7 +243,7 @@ namespace KitWright.Editor.Tools.Builtins
                         })
                         .ToArray();
 
-                    return JsonConvert.SerializeObject(Response.Success(
+                    return ServerJson.Serialize(Response.Success(
                         $"{top.Length} native object(s) (out of {accessor.NativeObjectCount} total in the snapshot).",
                         new { path, type_filter, objects = top }));
                 }
@@ -303,7 +308,7 @@ namespace KitWright.Editor.Tools.Builtins
                     var references = Paging.Page(all, cursor, max_results);
                     var nextCursor = Paging.Next(cursor, references.Count, all.Length);
 
-                    return JsonConvert.SerializeObject(Response.Success(
+                    return ServerJson.Serialize(Response.Success(
                         $"{all.Length} {directionNormalized} reference(s) for '{resolved.Name}'." +
                         Paging.Suffix(cursor, references.Count, all.Length),
                         new
@@ -476,6 +481,18 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
+        // 1.1.6 to 1.1.9 take only the path; 1.1.5 and older have no such method.
+        internal static bool TryCrawl(object service, string path, out object snapshot)
+        {
+            var load = service?.GetType().GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            snapshot = load?.Invoke(service, load.GetParameters().Length == 1 ? new object[] { path } : new object[] { path, true });
+            return load != null;
+        }
+
+        internal static string CannotCrawl(bool installed) => installed
+            ? "This com.unity.memoryprofiler version cannot query snapshots. Update it to 1.1.6 or newer: install_package (package_id 'com.unity.memoryprofiler')."
+            : "The com.unity.memoryprofiler package is not installed. Install it via the Package Manager to analyze snapshots.";
+
         private static Type ResolvePackageType(string fullName)
         {
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -521,13 +538,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             private readonly object _cachedSnapshot;
+            private readonly object _service;
             private readonly Type _cachedSnapshotType;
             private readonly List<NativeObjectRow> _rows;
 
             public long NativeObjectCount => _rows.Count;
 
-            private SnapshotAccessor(object cachedSnapshot, Type cachedSnapshotType, List<NativeObjectRow> rows)
+            private SnapshotAccessor(object service, object cachedSnapshot, Type cachedSnapshotType, List<NativeObjectRow> rows)
             {
+                _service = service;
                 _cachedSnapshot = cachedSnapshot;
                 _cachedSnapshotType = cachedSnapshotType;
                 _rows = rows;
@@ -536,18 +555,20 @@ namespace KitWright.Editor.Tools.Builtins
             public static SnapshotAccessor Load(string path, out string error)
             {
                 error = null;
+                object service = null, cachedSnapshot = null;
+                SnapshotAccessor loaded = null;
                 try
                 {
                     var serviceType = ResolvePackageType("Unity.MemoryProfiler.Editor.SnapshotDataService");
-                    if (serviceType == null)
+                    if (serviceType != null)
+                        service = Activator.CreateInstance(serviceType, nonPublic: true);
+
+                    if (!TryCrawl(service, path, out cachedSnapshot))
                     {
-                        error = "The com.unity.memoryprofiler package is not installed. Install it via the Package Manager to analyze snapshots.";
+                        error = CannotCrawl(ResolvePackageType(PackageWindowTypeName) != null);
                         return null;
                     }
 
-                    var service = Activator.CreateInstance(serviceType, nonPublic: true);
-                    var loadMethod = serviceType.GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    var cachedSnapshot = loadMethod?.Invoke(service, new object[] { path, true });
                     if (cachedSnapshot == null)
                     {
                         error = "The Memory Profiler package could not crawl this file (LoadWithoutLoadingToUI returned null).";
@@ -556,13 +577,25 @@ namespace KitWright.Editor.Tools.Builtins
 
                     var csType = cachedSnapshot.GetType();
                     var rows = BuildNativeObjectRows(cachedSnapshot, csType);
-                    return new SnapshotAccessor(cachedSnapshot, csType, rows);
+                    return loaded = new SnapshotAccessor(service, cachedSnapshot, csType, rows);
                 }
                 catch (Exception ex)
                 {
                     error = ex.InnerException?.Message ?? ex.Message;
                     return null;
                 }
+                finally
+                {
+                    if (loaded == null)
+                        Release(cachedSnapshot, service);
+                }
+            }
+
+            // The package's service starts a folder watcher and an editor update hook that only Dispose stops.
+            private static void Release(object cachedSnapshot, object service)
+            {
+                (cachedSnapshot as IDisposable)?.Dispose();
+                (service as IDisposable)?.Dispose();
             }
 
             private static List<NativeObjectRow> BuildNativeObjectRows(object cachedSnapshot, Type csType)
@@ -673,10 +706,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            public void Dispose()
-            {
-                (_cachedSnapshot as IDisposable)?.Dispose();
-            }
+            public void Dispose() => Release(_cachedSnapshot, _service);
         }
     }
 }

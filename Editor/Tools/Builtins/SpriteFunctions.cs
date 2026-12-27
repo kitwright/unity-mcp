@@ -219,7 +219,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             result = Vector2Int.zero;
             if (string.IsNullOrEmpty(value)) return false;
-            var p = value.Trim('(', ')', ' ').Split(',');
+            var p = ValueConverter.VectorText(value).Split(',');
             if (p.Length != 2) return false;
             if (!ValueConverter.TryParseInt(p[0].Trim(), out var x)) return false;
             if (!ValueConverter.TryParseInt(p[1].Trim(), out var y)) return false;

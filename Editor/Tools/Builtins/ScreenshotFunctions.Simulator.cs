@@ -51,6 +51,7 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
+            TryRepaintNow(simulatorWindow as EditorWindow);
             var sourceTexture = GetPropertyOrField<Texture>(deviceView, "PreviewTexture");
             if ((sourceTexture == null || sourceTexture.width <= 0 || sourceTexture.height <= 0) && !string.IsNullOrWhiteSpace(device_name))
             {
@@ -88,7 +89,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             return CaptureTexture(sourceTexture, width, height, safeArea, flipVertically: true,
-                saveToFile: save_to_file, outputPath: output_path, defaultBaseName: "simulator-view");
+                saveToFile: save_to_file, outputPath: output_path, defaultBaseName: "simulator-view", noteScreen: true);
         }
 
         private static bool TryGetSimulatorWindow(bool openIfNeeded, out object simulatorWindow, out object errorDetail)
@@ -96,9 +97,9 @@ namespace KitWright.Editor.Tools.Builtins
             simulatorWindow = null;
             errorDetail = null;
 
-            var simulatorWindowType = ResolveType(
-                "UnityEditor.DeviceSimulation.SimulatorWindow",
-                "UnityEditor.DeviceSimulatorModule");
+            const string typeName = "UnityEditor.DeviceSimulation.SimulatorWindow";
+            var simulatorWindowType = Type.GetType(typeName + ",UnityEditor.DeviceSimulatorModule")
+                                      ?? TypeResolver.FindType(typeName);
             if (simulatorWindowType == null)
             {
                 errorDetail = new
@@ -394,33 +395,6 @@ namespace KitWright.Editor.Tools.Builtins
                    safeArea.yMin >= -1f &&
                    safeArea.xMax <= maxWidth &&
                    safeArea.yMax <= maxHeight;
-        }
-
-        private static Type ResolveType(string fullName, string assemblyName)
-        {
-            var type = Type.GetType($"{fullName},{assemblyName}") ?? Type.GetType(fullName);
-            if (type != null)
-                return type;
-
-            try
-            {
-                var assembly = Assembly.Load(assemblyName);
-                type = assembly?.GetType(fullName);
-                if (type != null)
-                    return type;
-            }
-            catch
-            {
-            }
-
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                type = assembly.GetType(fullName);
-                if (type != null)
-                    return type;
-            }
-
-            return null;
         }
 
         private static T GetPropertyOrField<T>(object instance, string name)

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
 using UnityEditor;
+using UnityEditor.Rendering;
 using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
@@ -25,6 +26,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_NAME", new { name, hint = "letters, digits, underscore; cannot start with a digit" });
 
             var (fullPath, relativePath) = ResolvePaths(name, path);
+            var tooLong = AssetFunctions.LongNameError(relativePath);
+            if (tooLong != null)
+                return tooLong;
 
             if (File.Exists(fullPath))
                 return Response.Error("SHADER_EXISTS", new { path = relativePath, hint = "use write_file (with expected_sha256 from read_file) to modify" });
@@ -35,9 +39,14 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
                 AtomicFile.WriteAllText(fullPath, contents ?? DefaultShader(name));
-                AssetDatabase.ImportAsset(relativePath);
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-                return Response.Success($"Shader '{name}.shader' created.", new { path = relativePath });
+                AssetDatabase.ImportAsset(relativePath, ImportAssetOptions.ForceSynchronousImport);
+
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(relativePath);
+                var errors = shader == null ? null : CompileErrors(shader);
+                var message = $"Shader '{name}.shader' created.";
+                if (errors == null || errors.Length > 0)
+                    message = $"Shader '{name}.shader' created, but it does not compile; fix the errors with write_file.";
+                return Response.Success(message, new { path = relativePath, shaderName = shader == null ? null : shader.name, errors });
             }
             catch (Exception e)
             {
@@ -69,9 +78,35 @@ namespace KitWright.Editor.Tools.Builtins
                 renderQueue = shader.renderQueue,
                 maximumLOD = shader.maximumLOD,
                 assetPath = AssetDatabase.GetAssetPath(shader),
+                errors = CompileErrors(shader),
                 propertyCount = propCount,
                 properties = props
             });
+        }
+
+        // get_compilation_errors reads C# only, so a shader that renders magenta is reported nowhere else.
+        // Unity compiles a pass when something first draws it: until then only syntax errors are known.
+        internal static object[] CompileErrors(Shader shader)
+        {
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                // shortcut: a shader with many slow passes is checked for 5 s only; report the unchecked passes if that is ever hit.
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (var pass = 0; pass < material.passCount && clock.ElapsedMilliseconds < 5000; pass++)
+                    ShaderUtil.CompilePass(material, pass, true);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+
+            return ShaderUtil.GetShaderMessages(shader)
+                .Where(m => m.severity == ShaderCompilerMessageSeverity.Error)
+                .Select(m => (object)new { m.message, m.line, m.file })
+                .Distinct()
+                .Take(10)
+                .ToArray();
         }
 
         internal static (string fullPath, string relativePath) ResolvePaths(string name, string path)

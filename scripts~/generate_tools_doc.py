@@ -50,7 +50,7 @@ def description_of(block):
     joined = "".join(STRING_RE.findall(m.group(1)))
     joined = joined.replace('\\"', '"').replace("\\n", " ").replace("|", "\\|")
     joined = re.sub(r"\s+", " ", joined).strip()
-    return re.split(r"(?<=\.)\s", joined, maxsplit=1)[0]
+    return re.split(r"(?<!e\.g\.)(?<!i\.e\.)(?<=\.)\s", joined, maxsplit=1)[0]
 
 
 def core_tools():

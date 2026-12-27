@@ -22,6 +22,14 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(Time.timeScale, timeScale.Value<float>(), 0.0001f);
         }
 
+        [Test]
+        public void GetEditorState_HasNoFrameCountOutsidePlayMode()
+        {
+            var data = JObject.FromObject(EditorStateFunctions.GetEditorState())["data"];
+
+            Assert.IsNull(data["frameCount"]);
+        }
+
         // Several editors can hold the same project name, so an agent confirming which server it
         // reached needs the path as well.
         [Test]

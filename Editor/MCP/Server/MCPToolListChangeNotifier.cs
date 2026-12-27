@@ -51,7 +51,7 @@ namespace KitWright.Editor.MCP.Server
         private static bool _updateHooked;
 
         /// <summary>
-        /// Compare the currently exposed tool names against the last observed set.
+        /// Compare the currently exposed tool definitions against the last observed set.
         /// Called on the main thread when the server (re)starts with a freshly built
         /// exporter. The first observation in an editor session only records the baseline.
         /// </summary>
@@ -186,18 +186,15 @@ namespace KitWright.Editor.MCP.Server
 
         private static string ComputeToolListHash(MCPToolExporter toolExporter)
         {
-            var tools = toolExporter.ExportTools();
-            var names = new List<string>(tools.Count);
-            foreach (var tool in tools)
-            {
-                if (tool.TryGetValue("name", out var name) && name is string s)
-                    names.Add(s);
-            }
-            names.Sort(StringComparer.Ordinal);
+            // The whole definition, not the name: a client keeps calling by the schema it listed.
+            var tools = new List<string>();
+            foreach (var tool in toolExporter.ExportTools())
+                tools.Add(JsonCodec.Serialize(tool));
+            tools.Sort(StringComparer.Ordinal);
 
             using (var sha = System.Security.Cryptography.SHA1.Create())
             {
-                var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", names)));
+                var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", tools)));
                 return Convert.ToBase64String(bytes);
             }
         }

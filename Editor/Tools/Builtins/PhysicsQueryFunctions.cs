@@ -129,7 +129,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         // com.unity.modules.physics2d is optional; without it the 2D query disappears.
 #if KITWRIGHT_PHYSICS2D
-        [Description("2D overlap-point query (Physics2D.OverlapPointAll) for the 2D merge board. " +
+        [Description("2D overlap-point query (Physics2D.OverlapPointAll). " +
                      "Returns every 2D collider overlapping the point. Works in Edit Mode. point is an 'x,y' string.")]
         [ReadOnlyTool]
         public static object Physics2DOverlapPoint(

@@ -51,7 +51,7 @@ namespace KitWright.Editor.MCP.Server
                     pid = Process.GetCurrentProcess().Id
                 };
 
-                File.WriteAllText(path, JsonConvert.SerializeObject(entry, Formatting.Indented));
+                File.WriteAllText(path, ServerJson.Serialize(entry, Formatting.Indented));
             }
             catch (Exception ex)
             {
@@ -112,7 +112,7 @@ namespace KitWright.Editor.MCP.Server
         {
             try
             {
-                var entry = JsonConvert.DeserializeObject<InstanceEntry>(File.ReadAllText(file));
+                var entry = ServerJson.Deserialize<InstanceEntry>(File.ReadAllText(file));
                 return entry != null && entry.pid > 0 && entry.port > 0 ? entry : null;
             }
             catch

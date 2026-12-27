@@ -1,9 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json.Linq;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
@@ -21,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
         public static async Task<object> ListTests(
             [ToolParam("'all', 'EditMode' or 'PlayMode'. Default all.", Required = false)] string mode = "all",
             [ToolParam("Keep only tests whose full name contains this text (case-insensitive)", Required = false)] string name_filter = null,
-            [ToolParam("Most tests to list, 1 to 5000. Default 500.", Required = false)] int limit = 500)
+            [ToolParam("Most tests to list, 1 to 5000. Default 200.", Required = false)] int limit = 200)
         {
             var wanted = new List<TestMode>();
             switch ((mode ?? "all").Trim().ToLowerInvariant())
@@ -37,7 +39,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_PARAM", new { param = "limit", provided = limit },
                     $"limit must be from 1 to {MaxLimit}.");
 
-            var tests = new List<object>();
+            var tests = new List<JObject>();
             var total = 0;
             foreach (var testMode in wanted)
             {
@@ -54,18 +56,24 @@ namespace KitWright.Editor.Tools.Builtins
                             continue;
 
                         total++;
-                        if (tests.Count < limit)
-                            tests.Add(new
-                            {
-                                fullName = test.FullName,
-                                mode = testMode.ToString(),
-                                assembly = assembly.Name,
-                                categories = test.Categories
-                            });
+                        if (tests.Count >= limit)
+                            continue;
+
+                        var row = new JObject
+                        {
+                            ["fullName"] = test.FullName,
+                            ["mode"] = testMode.ToString(),
+                            ["assembly"] = TestRunnerFunctions.BareAssemblyName(assembly.Name)
+                        };
+                        // NUnit files every uncategorised test under this name, which says nothing.
+                        if (test.Categories.Any(category => category != "Uncategorized"))
+                            row["categories"] = new JArray(test.Categories);
+                        tests.Add(row);
                     }
             }
 
-            return Response.Success($"{total} test(s) match; {tests.Count} listed.",
+            var narrow = total > tests.Count ? " Narrow with name_filter or mode." : string.Empty;
+            return Response.Success($"{total} test(s) match; {tests.Count} listed.{narrow}",
                 new { total, truncated = total > tests.Count, tests });
         }
 

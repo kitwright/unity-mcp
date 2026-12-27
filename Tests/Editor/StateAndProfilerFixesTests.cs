@@ -40,7 +40,7 @@ namespace KitWright.Editor.Tests
             _made.Clear();
 
             foreach (var name in _addedSortingLayers)
-                Call("remove_sorting_layer", "name", name);
+                Call("remove_sorting_layer", "name", name, "confirm", "true");
             _addedSortingLayers.Clear();
 
             ProfilerFunctions.ProfilerStop();

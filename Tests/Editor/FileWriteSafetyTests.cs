@@ -94,6 +94,29 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void WriteAllText_OverAReadOnlyFile_IsRefusedAndKeepsItsContent()
+        {
+            var path = Path.Combine(_root, "locked.txt");
+            File.WriteAllText(path, "old");
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) == 0)
+                    Assert.Ignore("This account writes read-only files.");
+
+                var refused = Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.WriteAllText(path, "new"));
+
+                StringAssert.Contains("is read-only", refused.Message);
+                Assert.AreEqual("old", File.ReadAllText(path));
+                Assert.AreEqual(1, Directory.GetFiles(_root).Length, "a temp file was left behind");
+            }
+            finally
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+            }
+        }
+
+        [Test]
         public void WriteAllText_ThroughASymlink_WritesTheTargetAndKeepsTheLink()
         {
             var target = Path.Combine(_root, "target.txt");

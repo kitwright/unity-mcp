@@ -72,6 +72,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (spatial_blend.HasValue) src.spatialBlend = Mathf.Clamp01(spatial_blend.Value);
             if (min_distance.HasValue) src.minDistance = Mathf.Max(0f, min_distance.Value);
             if (max_distance.HasValue) src.maxDistance = Mathf.Max(0f, max_distance.Value);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(src);
 
             EditorUtility.SetDirty(src);
             return Response.Success($"AudioSource configured on '{go.name}'.", Describe(src));
@@ -143,7 +144,7 @@ namespace KitWright.Editor.Tools.Builtins
                     new[] { typeof(AudioClip), typeof(int), typeof(bool) }, out var error))
                 return Response.Error("AUDIO_PREVIEW_UNAVAILABLE", new { message = error });
 
-            return Response.Success($"Previewing '{clip}' ({loaded.length:F2}s).");
+            return Response.Success(FormattableString.Invariant($"Previewing '{clip}' ({loaded.length:F2}s)."));
         }
 
         [Description("Stop all editor audio clip previews, including ones started from the Inspector, not only those from play_clip_preview.")]

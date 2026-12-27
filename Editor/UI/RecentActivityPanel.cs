@@ -11,7 +11,7 @@ namespace KitWright.Editor.MCP.Server
 {
     internal sealed class RecentActivityPanel : IDisposable
     {
-        private readonly MCPServerService _server;
+        private readonly MCPInteractionLog _log;
         private readonly List<Texture2D> _previewTextures = new List<Texture2D>();
         private readonly Dictionary<string, Button> _filterButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Label> _filterLabels = new Dictionary<string, Label>();
@@ -22,9 +22,9 @@ namespace KitWright.Editor.MCP.Server
         private const float BottomThreshold = 20f;
         private bool _stickToBottom = true;
 
-        public RecentActivityPanel(MCPServerService server)
+        public RecentActivityPanel(MCPInteractionLog log)
         {
-            _server = server;
+            _log = log;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
@@ -36,6 +36,10 @@ namespace KitWright.Editor.MCP.Server
             // Rebuild synchronously: RenderEntries uploads fresh textures from the on-disk PNGs, so it
             // replaces the context-lost (black) ones immediately. A delayCall waits for the next editor
             // tick, which on an idle editor can be a few hundred ms -- long enough to see a black flash.
+            // Nothing uploaded means nothing went black, and the rebuild costs every card.
+            if (_previewTextures.Count == 0)
+                return;
+
             if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode)
                 RenderEntries();
         }
@@ -129,7 +133,7 @@ namespace KitWright.Editor.MCP.Server
 
             var clearButton = new Button(() =>
             {
-                _server.InteractionLog.Clear();
+                _log.Clear();
                 ClearPreviewTextures();
                 _scrollView?.contentContainer.Clear();
                 RefreshFilterCounts();
@@ -195,7 +199,7 @@ namespace KitWright.Editor.MCP.Server
             if (_filterButtons.Count == 0)
                 return;
 
-            var entries = _server.InteractionLog.GetEntries();
+            var entries = _log.GetEntries();
             var success = 0;
             var interrupted = 0;
             var error = 0;
@@ -272,7 +276,7 @@ namespace KitWright.Editor.MCP.Server
 
             // GetEntries is newest-first; the cards read oldest-first so a live append lands at
             // the bottom, where stick-to-bottom and ScrollToBottom expect the newest one.
-            var entries = _server.InteractionLog.GetEntries();
+            var entries = _log.GetEntries();
             for (int i = entries.Count - 1; i >= 0; i--)
             {
                 if (PassesFilter(entries[i].Status))
@@ -298,22 +302,48 @@ namespace KitWright.Editor.MCP.Server
 
         public void OnEntryAdded(MCPLogEntry entry)
         {
-            EditorApplication.delayCall += () =>
+            Threading.EditorThreadHelper.OnNextUpdate(() => Append(entry));
+        }
+
+        internal void Append(MCPLogEntry entry)
+        {
+            if (_scrollView == null)
+                return;
+
+            RefreshFilterCounts();
+
+            if (!PassesFilter(entry.Status))
+                return;
+
+            AddRow(entry);
+            TrimRows();
+
+            // Stick-to-bottom: only auto-scroll if user was already at the bottom.
+            if (_stickToBottom)
+                ScrollToBottom();
+        }
+
+        // The log drops its oldest entry at capacity; the card and its decoded preview go with it.
+        private void TrimRows()
+        {
+            var shown = 0;
+            foreach (var entry in _log.GetEntries())
             {
-                if (_scrollView == null)
-                    return;
+                if (PassesFilter(entry.Status))
+                    shown++;
+            }
 
-                RefreshFilterCounts();
-
-                if (!PassesFilter(entry.Status))
-                    return;
-
-                AddRow(entry);
-
-                // Stick-to-bottom: only auto-scroll if user was already at the bottom.
-                if (_stickToBottom)
-                    ScrollToBottom();
-            };
+            var cards = _scrollView.contentContainer;
+            while (cards.childCount > shown)
+            {
+                cards[0].Query<Image>().ForEach(image =>
+                {
+                    // Only our own decoded previews: the status icon is Unity's texture.
+                    if (image.image is Texture2D texture && _previewTextures.Remove(texture))
+                        UnityEngine.Object.DestroyImmediate(texture);
+                });
+                cards.RemoveAt(0);
+            }
         }
 
         // Assigning float.MaxValue is clamped by the scroller's high value, which is still the

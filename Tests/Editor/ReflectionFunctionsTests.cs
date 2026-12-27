@@ -152,6 +152,7 @@ namespace KitWright.Editor.Tests
         {
             Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("Camera.GateFitMode", out _, out _));
             Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("UnityEngine.Camera+GateFitMode", out _, out _));
+            Assert.AreEqual(typeof(Camera.GateFitMode), ReflectionFunctions.Resolve("UnityEngine.Camera.GateFitMode", out _, out _));
         }
 
         [Test]
@@ -195,6 +196,9 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Resolve_UnknownNameReturnsNoCandidates()
         {
+            ReflectionFunctions.Resolve("Rigibody", out var unasked, out _, suggest: false);
+            Assert.IsEmpty(unasked);
+
             var type = ReflectionFunctions.Resolve("Zzz_NoSuchType_9", out var candidates, out _);
 
             Assert.IsNull(type);
@@ -219,6 +223,19 @@ namespace KitWright.Editor.Tests
 
             Assert.IsNotEmpty(ReflectionFunctions.Signatures(
                 typeof(Rigidbody), "GetComponent", ReflectionFunctions.InheritedMembers));
+            Assert.IsNotEmpty(ReflectionFunctions.Signatures(
+                typeof(GameObject), "Instantiate", ReflectionFunctions.InheritedMembers), "a base class's static");
+        }
+
+        [Test]
+        public void Resolve_TakesGenericsAsCSharpSpellsThem()
+        {
+            System.Type Of(string name) => ReflectionFunctions.Resolve(name, out _, out _);
+
+            Assert.AreEqual(typeof(System.Collections.Generic.List<int>), Of("List<int>"));
+            Assert.AreEqual(typeof(System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<float>>),
+                Of("Dictionary<string, List<float>>"));
+            Assert.AreEqual(typeof(System.Collections.Generic.Dictionary<,>), Of("Dictionary<,>"));
         }
 
         [Test]

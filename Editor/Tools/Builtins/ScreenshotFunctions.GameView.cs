@@ -11,14 +11,12 @@ namespace KitWright.Editor.Tools.Builtins
 {
     internal static partial class ScreenshotFunctions
     {
-        [Description("Capture a screenshot of the Game View (what the main camera sees). Returns a base64-encoded PNG image, " +
-                     "or a saved file path when save_to_file=true. The image keeps the game's aspect ratio. With no width or height its " +
-                     "longest side is the 'Screenshot default size' setting (512 unless changed); with either, it is the size asked for, " +
-                     "within 64-4096 (width and height together are a box the image fits inside).")]
+        [Description("Screenshot the Game View. Base64 PNG, or a path with save_to_file. Longest side 512 px by default (MCP " +
+                     "setting), aspect kept, so image pixels are usually NOT screen pixels.")]
         [ReadOnlyTool]
         public static string CaptureGameView(
-            [ToolParam("Width of the screenshot in pixels (64-4096). Without width and height the longest side is the default size setting.", Required = false)] int width = 0,
-            [ToolParam("Height of the screenshot in pixels (64-4096). Without width and height the longest side is the default size setting.", Required = false)] int height = 0,
+            [ToolParam("64-4096; with height, a box to fit in.", Required = false)] int width = 0,
+            [ToolParam("64-4096.", Required = false)] int height = 0,
             [ToolParam(SaveToFileParamDescription, Required = false)] bool save_to_file = false,
             [ToolParam(OutputPathParamDescription, Required = false)] string output_path = null)
         {
@@ -38,9 +36,16 @@ namespace KitWright.Editor.Tools.Builtins
                 height = Mathf.Max(64, Mathf.RoundToInt(height * scale));
             }
 
-            var playModePng = TryCapturePlayModeViewPngBytes(width, height);
+            var playModePng = TryCapturePlayModeViewPngBytes(width, height, out var repainted);
             if (playModePng != null)
-                return FinishCapture(playModePng, save_to_file, output_path, "game-view");
+            {
+                var note = ScreenNote(width, height);
+                if (!repainted)
+                    note += " The Game view could not be repainted, so this frame may be old.";
+                // Only a view's own drawing uses placeholders; the camera render below compiles before it draws.
+                return FinishCapture(playModePng, save_to_file, output_path, "game-view",
+                    AddCompileNote(note, UnityEditor.ShaderUtil.anythingCompiling));
+            }
 
             var camera = Camera.main;
             if (camera == null)
@@ -51,7 +56,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                return FinishCapture(CaptureWithUIPngBytes(camera, width, height), save_to_file, output_path, "game-view");
+                return FinishCapture(CaptureWithUIPngBytes(camera, width, height), save_to_file, output_path, "game-view",
+                    ScreenNote(width, height));
             }
             catch (Exception ex)
             {
@@ -133,9 +139,10 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        private static byte[] TryCapturePlayModeViewPngBytes(int width, int height)
+        private static byte[] TryCapturePlayModeViewPngBytes(int width, int height, out bool repainted)
         {
             Texture2D screenshot = null;
+            repainted = false;
 
             try
             {
@@ -146,6 +153,8 @@ namespace KitWright.Editor.Tools.Builtins
                 var playModeView = getMainPlayModeView?.Invoke(null, null);
                 if (playModeView == null)
                     return null;
+
+                repainted = TryRepaintNow(playModeView as UnityEditor.EditorWindow);
 
                 var renderTextureField = playModeView.GetType().GetField(
                     "m_RenderTexture",

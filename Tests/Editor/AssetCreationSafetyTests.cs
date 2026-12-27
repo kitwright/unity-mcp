@@ -529,7 +529,7 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(State("Idle").transitions);
 
             StringAssert.DoesNotContain("INVALID_PARAM",
-                AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", null, 0, false, 0f));
+                AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", null, 0, true, 0f));
         }
 
         [Test]

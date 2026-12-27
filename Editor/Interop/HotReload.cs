@@ -383,7 +383,7 @@ namespace KitWright.Editor.Interop
                     Role = Name(EntryTypeNames, entry.Value<int?>("entryType")),
                     Error = entry.Value<string>("errorString"),
                     Method = entry.Value<string>("methodSimpleName") ?? entry.Value<string>("methodName"),
-                    PatchedMembers = entry["patchedMembersDisplayNames"]?.ToObject<string[]>()
+                    PatchedMembers = entry["patchedMembersDisplayNames"]?.To<string[]>()
                 })
                 .ToList();
         }

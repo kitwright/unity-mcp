@@ -13,19 +13,16 @@ namespace KitWright.Editor.Tools.Builtins
 {
     internal static partial class ScreenshotFunctions
     {
-        [Description("Capture a screenshot of any open EditorWindow (Inspector, Console, Project, custom tool windows...) " +
-                     "identified by its title or type name. Captures directly from the window's render surface via the editor's " +
-                     "internal GUIView, so the window does not need to be unoccluded on screen (it does need to be open). " +
-                     "Returns a base64-encoded PNG image, or a saved file path when save_to_file=true.")]
+        [Description("Screenshot an open EditorWindow (Inspector, Console, custom tools...), even if covered by other windows. " +
+                     "Base64 PNG, or a path with save_to_file.")]
         [ReadOnlyTool]
         public static string CaptureEditorWindow(
-            [ToolParam("Window title (e.g. 'Inspector', 'MCP Server') or window type name (e.g. 'ConsoleWindow'). " +
-                       "Case-insensitive. Exact title match wins, then title contains, then type name.")] string window,
-            [ToolParam("Width of the screenshot in pixels. 0 keeps the window's native size.", Required = false)] int width = 0,
-            [ToolParam("Height of the screenshot in pixels. 0 keeps the window's native size.", Required = false)] int height = 0,
+            [ToolParam("Window title or type name, e.g. 'Inspector', 'ConsoleWindow'; exact title wins.")] string window,
+            [ToolParam("Pixels. Without width and height the longest side is capped at the MCP Settings size (512).", Required = false)] int width = 0,
+            [ToolParam("Pixels.", Required = false)] int height = 0,
             [ToolParam(SaveToFileParamDescription, Required = false)] bool save_to_file = false,
             [ToolParam(OutputPathParamDescription, Required = false)] string output_path = null,
-            [ToolParam("Focus the window before capturing (brings its tab to the front of its dock area). Default true.", Required = false)] bool focus = true)
+            [ToolParam("Bring its tab to the front first. Default true.", Required = false)] bool focus = true)
         {
             if (string.IsNullOrWhiteSpace(window))
                 return ToolResultFormatter.Error("INVALID_WINDOW", new { hint = "Provide a window title or type name." });
@@ -73,14 +70,29 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
-            var nativeWidth = Mathf.Clamp(Mathf.RoundToInt(target.position.width * pixelsPerPoint), 16, 8192);
-            var nativeHeight = Mathf.Clamp(Mathf.RoundToInt(target.position.height * pixelsPerPoint), 16, 8192);
+            // A dock area draws only its selected tab, so a hidden window has to be selected for the grab.
+            var selected = focus ? null : parent.GetType()
+                .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(parent) as EditorWindow;
 
             RenderTexture grabTexture = null;
             Texture2D screenshot = null;
             try
             {
+                if (selected != null && selected != target)
+                    target.ShowTab();
+
+                // A grab can hand back an older buffer of the swapchain, which after a tab switch shows another window:
+                // one repaint for each of its buffers.
+                TryRepaintNow(target);
+                TryRepaintNow(target);
+                TryRepaintNow(target);
+
+                // Read after the swap: a hidden tab can hold a stale size.
+                var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
+                var nativeWidth = Mathf.Clamp(Mathf.RoundToInt(target.position.width * pixelsPerPoint), 16, 8192);
+                var nativeHeight = Mathf.Clamp(Mathf.RoundToInt(target.position.height * pixelsPerPoint), 16, 8192);
+
                 // Linear RT: GrabPixels bytes are already sRGB-final; a Default/sRGB RT double-encodes
                 // them in a Linear-colorspace project and washes the capture out.
                 grabTexture = new RenderTexture(nativeWidth, nativeHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -116,7 +128,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 var baseName = "window-" + SanitizeFileNameFragment(target.titleContent.text);
-                return FinishCapture(screenshot.EncodeToPNG(), save_to_file, output_path, baseName);
+                return FinishCapture(screenshot.EncodeToPNG(), save_to_file, output_path, baseName,
+                    AddCompileNote($"Image {width}x{height} of a {nativeWidth}x{nativeHeight} px window. For simulate_editor_window_click (extended profile) pass " +
+                                   $"x,y as read off it with image_width={width}.", ShaderUtil.anythingCompiling));
             }
             catch (Exception ex)
             {
@@ -124,6 +138,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
+                if (selected != null && selected != target)
+                    selected.ShowTab();
                 if (grabTexture != null)
                 {
                     grabTexture.Release();

@@ -41,16 +41,17 @@ tests** step lists them per leg. Run them once per release in an editor that has
 open a project with both packages as testables, then run the EditMode suite from the Test Runner
 window. Batchmode will not do, since it skips these tests too.
 
-- [ ] `ScreenshotFunctionsTests`: capture read-back (graphics device)
+- [ ] `ScreenshotFunctionsTests`: capture read-back and the hidden tab (graphics device)
 - [ ] `EditorWindowInteractionFunctionsTests`: UI Toolkit click (rendered view)
-- [ ] `EditorThreadHelperStallTests.SinceLastPump_IsFreshWhileTheEditorIsRunningThisTest` (editor loop ticking)
+- [ ] `EditorThreadHelperStallTests.SinceLastPump_IsFreshWhileTheEditorIsRunningThisTest` (editor loop ticking) and `AProgressBar_IsReportedAsWorkAndNotAsAQuestion` (a Windows editor's progress window)
 - [ ] The patch engine's parity suite (unity-mcp-pro `Tests~/parity`, about 3 hours; CI has no Editor to patch): every case answers what it expects
 - [ ] `HotReloadInteropTests` (SingularityGroup Hot Reload installed: the canaries that pin the plugin's reflected members skip without it), and the Volume tools' tests (URP installed)
 - [ ] Hot Reload verdicts (plugin installed, server running): in Play Mode edit a method body, then `request_recompile` answers `verdict` `applied` and the game runs the new code; add a field to a struct and it answers `HOT_RELOAD_NEEDS_RECOMPILE`, and with `exit_play_mode=true` Unity compiles; break the syntax and it answers `COMPILATION_FAILED` with the `error CS` line; with no edit it answers at once
 - [ ] KitWright patch engine verdicts (unity-mcp-pro installed, patch server built): in Play Mode edit a method body, then `request_recompile` answers that the engine patched it (`verdicts` `applied`) and the game runs the new code; add a field to a struct and it answers `HOT_RELOAD_NEEDS_RECOMPILE`, and with `exit_play_mode=true` Unity compiles; break the syntax and it answers `COMPILATION_FAILED` with the `error CS` line
 - [ ] Same engine in Edit Mode: a method body edit answers patched without a recompile, and a change it cannot patch (a new field) falls back to a full compile; `get_code_patching_status` lists the engine with `compile_pipeline_suppressed` true
-- [ ] `InputSimulationFunctionsTests` mouse drag, touch and gamepad (a Game View to route device input to)
-- [ ] `PowerThrottlingTests` (Windows)
+- [ ] `InputSimulationFunctionsTests.SimulateMouseDrag_WhilePausedTakesItsDurationAndNoLonger` (graphics device)
+- [ ] `PowerThrottlingTests` and `ProjectSkillsManagerTests.ApplyConfiguration_AFailedRemovalIsRetriedOnTheNextApply` (Windows)
+- [ ] `UIControlFunctionsTests` and `UICreationToolsTests` TextMeshPro cases (TMP Essential Resources imported), `PrefabFunctionsTests.ClosePrefabStage_OnAnUntouchedPackagePrefab_ClosesWithoutWritingIt` (a registry package that ships a prefab), `SceneAndModuleToolsTests.TheAddressableToolsKeepAnEntryAndSeeAFolderEntry` (Addressables), `MCPToolExporterTests.MinimalListsNoneOfTheInstalledAddOnsTools` (the add-on)
 - [ ] `PortedUnityToolsTests.Build_RunsAStandalonePlayerBuildToCompletion` (a Windows editor with Windows Mono build support; Explicit, so run it by name)
 - [ ] Add-on: `UIReconstructToolsTests`, the whole match pipeline (graphics device), and `RuntimeToolsPlayModeTests` drag and scroll (a screen larger than 640x480)
 

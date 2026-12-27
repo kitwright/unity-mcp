@@ -48,6 +48,8 @@ namespace KitWright.Editor.MCP.Server
                     return;
 
                 PluginDebugLogger.Log("[KitWright MCP Server] Saving state before domain reload");
+                foreach (var callKey in RequestCancellation.KeysNotStarted())
+                    State.DomainReloadHandler.SetWaiting(callKey, true);
                 SessionState.SetBool(WasRunningKey, true);
                 // Port lags a settings change until the restart binds it, and the hint beats the
                 // configured port, so only a settled bind is worth remembering.

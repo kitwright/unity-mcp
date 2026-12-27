@@ -21,6 +21,11 @@
             "name": "com.unity.project-auditor",
             "expression": "",
             "define": "KITWRIGHT_PROJECT_AUDITOR"
+        },
+        {
+            "name": "Unity",
+            "expression": "6000.4",
+            "define": "KITWRIGHT_PROJECT_AUDITOR"
         }
     ],
     "noEngineReferences": false

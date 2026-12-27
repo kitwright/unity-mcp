@@ -8,6 +8,7 @@ using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
@@ -25,6 +26,29 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("INVALID_NAME", ShaderFunctions.CreateShader("Custom/Nested").ToString());
 
             Assert.IsFalse(File.Exists(ShaderFunctions.ResolvePaths("9Lives", "Shaders").fullPath));
+        }
+
+        // Compiled from memory: no .shader is imported.
+        [Test]
+        public void CompileErrors_NamesTheLineOfAShaderThatDoesNotCompile()
+        {
+            var shader = ShaderUtil.CreateShaderAsset(
+                "Shader \"Hidden/KwBrokenShaderProbe\" { SubShader { Pass { HLSLPROGRAM\n#pragma vertex vert\n" +
+                "#pragma fragment frag\nfloat4 vert(float4 v : POSITION) : SV_POSITION { return v; }\n" +
+                "float4 frag() : SV_Target { return nope; }\nENDHLSL } } }");
+            LogAssert.ignoreFailingMessages = true;
+            try
+            {
+                var errors = ShaderFunctions.CompileErrors(shader);
+
+                Assert.IsNotEmpty(errors);
+                StringAssert.Contains("line =", errors[0].ToString());
+            }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = false;
+                UnityEngine.Object.DestroyImmediate(shader);
+            }
         }
 
         [Test]

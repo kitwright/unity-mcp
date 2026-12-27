@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -504,7 +505,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] Error handling request: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] Error handling request: {ex.Message}");
                 if (stream != null)
                     await SendErrorResponseAsync(stream, request?.Id, -32603, $"Internal error: {ex.Message}", CancellationToken.None);
             }
@@ -562,6 +563,7 @@ namespace KitWright.Editor.MCP.Server
                 return null;
 
             var contentLength = 0;
+            var chunked = false;
             var acceptsEventStream = false;
             string sessionId = null;
             string origin = null;
@@ -580,6 +582,11 @@ namespace KitWright.Editor.MCP.Server
                     if (!int.TryParse(lines[i].Substring(separator + 1).Trim(), out contentLength) ||
                         contentLength < 0 || contentLength > MaxBodyBytes)
                         return null;
+                }
+                else if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                {
+                    chunked = lines[i].Substring(separator + 1)
+                        .IndexOf("chunked", StringComparison.OrdinalIgnoreCase) >= 0;
                 }
                 else if (string.Equals(name, "Accept", StringComparison.OrdinalIgnoreCase))
                 {
@@ -601,9 +608,22 @@ namespace KitWright.Editor.MCP.Server
             }
 
             var bodyStart = headerEnd + 4;
-            var bodyBytes = new byte[contentLength];
-            var copied = Math.Min(contentLength, requestBytes.Length - bodyStart);
-            if (copied > 0)
+            byte[] bodyBytes;
+            if (chunked)
+            {
+                // Closing the client, as the read timeout does, ends these blocking reads too.
+                bodyBytes = await Task.Run(() => ReadChunkedBody(stream, requestBytes, bodyStart), ct);
+                if (bodyBytes == null)
+                    return null;
+                contentLength = bodyBytes.Length;
+            }
+            else
+            {
+                bodyBytes = new byte[contentLength];
+            }
+
+            var copied = chunked ? contentLength : Math.Min(contentLength, requestBytes.Length - bodyStart);
+            if (copied > 0 && !chunked)
                 Buffer.BlockCopy(requestBytes, bodyStart, bodyBytes, 0, copied);
 
             while (copied < contentLength)
@@ -613,6 +633,10 @@ namespace KitWright.Editor.MCP.Server
                     break;
                 copied += read;
             }
+
+            // A body cut short is not the request: it would run a tool on half its arguments.
+            if (copied < contentLength)
+                return null;
 
             return new HttpRequestData
             {
@@ -624,6 +648,64 @@ namespace KitWright.Editor.MCP.Server
                 Host = host,
                 Body = Encoding.UTF8.GetString(bodyBytes, 0, copied)
             };
+        }
+
+        // Null when the body is cut short, malformed or over the limit. .NET's JsonContent sends no
+        // Content-Length, so a client built on it posts every message this way.
+        private static byte[] ReadChunkedBody(Stream stream, byte[] head, int offset)
+        {
+            var body = new MemoryStream();
+            var buffer = new byte[8192];
+            while (true)
+            {
+                var line = ReadBodyLine(stream, head, ref offset);
+                int size;
+                if (line == null || !int.TryParse(line.Split(';')[0].Trim(), NumberStyles.HexNumber,
+                        CultureInfo.InvariantCulture, out size) || size < 0 || size > MaxBodyBytes - body.Length)
+                    return null;
+
+                if (size == 0)
+                {
+                    // Read through the trailers: closing over unread bytes resets the connection.
+                    while (!string.IsNullOrEmpty(line = ReadBodyLine(stream, head, ref offset)))
+                    {
+                    }
+
+                    return line == null ? null : body.ToArray();
+                }
+
+                var held = Math.Min(size, head.Length - offset);
+                body.Write(head, offset, held);
+                offset += held;
+                for (var left = size - held; left > 0;)
+                {
+                    var read = stream.Read(buffer, 0, Math.Min(left, buffer.Length));
+                    if (read == 0)
+                        return null;
+                    body.Write(buffer, 0, read);
+                    left -= read;
+                }
+
+                if (ReadBodyLine(stream, head, ref offset) != string.Empty)
+                    return null;
+            }
+        }
+
+        // The bytes that came with the header first, then the socket. Null at its end or past 1 KB.
+        private static string ReadBodyLine(Stream stream, byte[] head, ref int offset)
+        {
+            var line = new StringBuilder();
+            while (line.Length <= 1024)
+            {
+                var next = offset < head.Length ? head[offset++] : stream.ReadByte();
+                if (next < 0)
+                    return null;
+                if (next == '\n')
+                    return line.ToString().TrimEnd('\r');
+                line.Append((char)next);
+            }
+
+            return null;
         }
 
         private static int FindHeaderEnd(byte[] buffer, int length)
@@ -659,7 +741,7 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[KitWright MCP Server] JSON parse error: {ex.Message}");
+                Debug.LogWarning($"[KitWright MCP Server] JSON parse error: {ex.Message}");
                 return null;
             }
         }
@@ -857,15 +939,32 @@ namespace KitWright.Editor.MCP.Server
             return SendRawResponseAsync(stream, (int)HttpStatusCode.MethodNotAllowed, "Method Not Allowed", "text/plain", string.Empty, ct, "Allow: " + allowHeader + "\r\n");
         }
 
+        // The path is read before the token check, so any web page can choose it, and agents read the console.
+        internal static string ShowablePin(string pin) =>
+            pin.Length == ProjectIdentity.PinLength &&
+            uint.TryParse(pin, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _)
+                ? pin
+                : "(not a pin)";
+
+        private readonly HashSet<string> _loggedWrongPins = new HashSet<string>();
+
+        internal bool FirstRefusalOf(string pin)
+        {
+            lock (_loggedWrongPins)
+                return _loggedWrongPins.Count < 16 && _loggedWrongPins.Add(pin);
+        }
+
         private Task SendWrongProjectAsync(NetworkStream stream, string path, CancellationToken ct)
         {
-            Debug.LogWarning(
-                $"[KitWright MCP Server] Refused a request for project pin '{ExtractPin(path)}' — this server " +
-                $"serves pin '{_projectPin}' on port {_port}. The client's MCP config points at the wrong port; " +
-                "re-run Configure in the KitWright MCP window for that project.");
+            var pin = ShowablePin(ExtractPin(path));
+            if (FirstRefusalOf(pin))
+                Debug.LogWarning(
+                    $"[KitWright MCP Server] Refused a request for project pin '{pin}' — this server " +
+                    $"serves pin '{_projectPin}' on port {_port}. The client's MCP config points at the wrong port; " +
+                    "re-run Configure in the KitWright MCP window for that project.");
 
             return SendRawResponseAsync(stream, (int)HttpStatusCode.NotFound, "Not Found", "text/plain",
-                $"This KitWright MCP server serves project pin {_projectPin}, not {ExtractPin(path)}.", ct);
+                $"This KitWright MCP server serves project pin {_projectPin}, not {pin}.", ct);
         }
 
         private Task SendAcceptedAsync(NetworkStream stream, CancellationToken ct)

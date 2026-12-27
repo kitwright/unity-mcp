@@ -30,7 +30,7 @@
 
 | 工具 | 参数 | 返回值 | 说明 |
 |---|---|---|---|
-| `get_performance_snapshot` | `sample_frames`(int,可选,默认 1,限制在 1–30) | CPU/GPU 平均帧时间(ms)+ 估算 FPS | 使用 `UnityEngine.FrameTimingManager`。**不需要**先调用 `profiler_start`。如果暂时没有可用的计时样本,会回退到 `Time.unscaledDeltaTime`。 |
+| `get_performance_snapshot` | `sample_frames`(int,可选,默认 30,限制在 1–30) | CPU/GPU 平均帧时间(ms)+ 估算 FPS,仅限 Play Mode | 使用 `UnityEngine.FrameTimingManager`。**不需要**先调用 `profiler_start`。如果暂时没有可用的计时样本,会回退到 `Time.unscaledDeltaTime`。 |
 | `get_counters` | `names`(string,可选,逗号分隔) | 每个计数器一行:`last`、`current`、`unit` | 读取 `profiler_start` 启动的常驻 recorder。没有会话时只读 Memory 类计数器(一次性读取,recorder 随后释放)并给出提示;此时按名字请求 Render 类计数器会返回 `UNKNOWN_COUNTERS`,因为它们需要先 `profiler_start` 并等几帧。 |
 
 #### 默认计数器
@@ -75,6 +75,7 @@ Memory/Gfx Used Memory, Memory/Total Used Memory
 
 ## 已知限制
 
+- **真实的 `.snap` 快照是另外的工具，本文未涵盖**：`memory_take_full_snapshot`、`memory_query_top_objects`、`memory_query_references` 等，见 [TOOLS.md](TOOLS.md)。
 - **Render 类计数器曾经在 Unity Editor 里读到 `0`**,这并不是 Editor 的限制:recorder 创建时没带 `StartImmediately`,所以从未启动。现在它们随会话启动并读到真实数值(例如在有渲染的场景里 `Draw Calls Count`、`Triangles Count` 非零)。下面的测试报告是在这次修复之前做的,所以仍然写着 `0`。
 - **`memory_take_snapshot` 不是真实的 Unity Memory Profiler 快照。** `com.unity.memoryprofiler` 的公开脚本 API 几乎为空(反射其全部程序集只找到 3 个跟捕获/对比无关的公开类型),旧的 `UnityEngine.Profiling.Memory.Experimental.MemoryProfiler.TakeSnapshot` 在 Unity 6 已被完全移除,`ProfilerDriver.RequestMemorySnapshot()` 在测试中也没能可靠落盘生成文件——而且中等规模项目的真实快照文件可能达到数 GB,不适合作为能被 AI agent 频繁调用的工具动作。所以这个工具改成用一套自定义 JSON 格式记录一小组聚合数字,与任何真实的 `.snap` 文件分开存放。
 - **`frame_debugger_disable` 会关闭所有已打开的 Frame Debugger 窗口**,不仅是这个工具自己打开的那一个——如果最终用户手动开着一个窗口,这一点值得让调用方(LLM)知会用户。

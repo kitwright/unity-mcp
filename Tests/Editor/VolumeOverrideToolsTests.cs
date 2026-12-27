@@ -166,6 +166,38 @@ namespace KitWright.Editor.Tests
                 Object.DestroyImmediate(bare);
             }
         }
+
+        [Test]
+        public void AnAddedOverrideSurvivesUndoAndRedo()
+        {
+            const string folder = "Assets/__KwVolumeRedoTests";
+            const string path = folder + "/KwProfile.asset";
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets", "__KwVolumeRedoTests");
+
+            var saved = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(saved, path);
+            subject.GetComponent<Volume>().sharedProfile = saved;
+
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                Ok("add_volume_override", "target", Subject, "override_type", "Bloom");
+                Undo.IncrementCurrentGroup();
+
+                Undo.PerformUndo();
+                Assert.IsEmpty(saved.components);
+                Undo.PerformRedo();
+
+                var bloom = saved.components.Single();
+                Assert.IsNotNull(bloom);
+                Assert.Contains(bloom, AssetDatabase.LoadAllAssetsAtPath(path));
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
     }
 }
 #endif

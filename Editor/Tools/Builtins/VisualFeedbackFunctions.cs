@@ -77,32 +77,22 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Showed notification: {title}";
         }
 
-        [Description("Get recent console log messages from Unity. " +
-                     "Returns Debug.Log, Debug.LogWarning, and Debug.LogError output. " +
-                     "Useful for checking runtime behavior after play mode actions. " +
-                     "Supports reading from the live log cache, clearing the cache, time-based filtering, " +
-                     "case-insensitive text filtering, collapsing repeated identical messages into one " +
-                     "'message (xN)' line so spammy warnings don't drown out unique entries, and optionally " +
-                     "including each entry's stack trace (truncated separately from the message) or the time " +
-                     "each entry was logged. Unity rich-text markup (<color>, <b>, ...) is stripped from every " +
-                     "message, so filter_text matches the readable text rather than the markup. " +
-                     "Reading from the cache, a page cut short by count reports a next_cursor to pass back as cursor " +
-                     "for the older entries. The cache keeps the last 1000 entries across domain reloads; its header gives " +
-                     "latest_seq (pass it back as since_seq to read only what came after) and this session's error/warning totals.")]
+        [Description("Read recent Unity console messages (rich-text tags stripped). The cache keeps the last 1000 across " +
+                     "domain reloads; its header gives latest_seq and error/warning totals.")]
         [ReadOnlyTool]
         [ToolProvider("Console")]
         public static string GetConsoleLogs(
-            [ToolParam("Filter by log type: 'all', 'log', 'warning', 'error'", Required = false)] string log_type = "all",
-            [ToolParam("Maximum number of entries to return", Required = false)] int count = 30,
-            [ToolParam("Source: 'auto', 'cache', or 'console'", Required = false)] string source = "auto",
-            [ToolParam("Clear the cached logs before reading", Required = false)] bool clear_cache = false,
-            [ToolParam("Only include cached log entries from the last N seconds (cache/auto only)", Required = false)] int since_seconds = 0,
-            [ToolParam("Only include entries whose message contains this text (case-insensitive)", Required = false)] string filter_text = null,
-            [ToolParam("Collapse repeated identical messages into one line with a (xN) count", Required = false)] bool group_duplicates = false,
-            [ToolParam("Include each entry's stack trace, indented below the message (its own truncation cap, separate from the message's).", Required = false)] bool include_stack_trace = false,
-            [ToolParam("Prefix each entry with the HH:mm:ss it was logged (cache/auto only; the Editor console keeps no timestamps).", Required = false)] bool include_timestamps = false,
-            [ToolParam("Resume at this entry index counting back from the newest, as reported by a previous call's next_cursor. Cache source only. 0 starts at the newest.", Required = false)] int cursor = 0,
-            [ToolParam("Only entries logged after this latest_seq from an earlier call (cache only).", Required = false)] long since_seq = 0)
+            [ToolParam("all (default), log, warning, error.", Required = false)] string log_type = "all",
+            [ToolParam("Max entries (1-200, default 30).", Required = false)] int count = 30,
+            [ToolParam("auto (default), cache, console.", Required = false)] string source = "auto",
+            [ToolParam("Clear the cache BEFORE reading. Default false.", Required = false)] bool clear_cache = false,
+            [ToolParam("Only the last N seconds (cache/auto).", Required = false)] int since_seconds = 0,
+            [ToolParam("Case-insensitive substring.", Required = false)] string filter_text = null,
+            [ToolParam("Merge repeats into 'message (xN)'. Default false.", Required = false)] bool group_duplicates = false,
+            [ToolParam("Add stack traces. Default false.", Required = false)] bool include_stack_trace = false,
+            [ToolParam("Add HH:mm:ss (cache/auto). Default false.", Required = false)] bool include_timestamps = false,
+            [ToolParam("next_cursor from a previous call: older entries (cache).", Required = false)] int cursor = 0,
+            [ToolParam("latest_seq from a previous call: only newer entries (cache/auto).", Required = false)] long since_seq = 0)
         {
             if (!TryNormalizeLogType(log_type, out var normalizedLogType))
                 return ToolResultFormatter.Error("INVALID_PARAM",
@@ -171,12 +161,14 @@ namespace KitWright.Editor.Tools.Builtins
             // GetEntryInternal, so a user who muted Log+Warning while chasing an error would be
             // told the console is empty while it is full. Force the level bits on for the read and
             // restore the user's flags after. Mechanism from CoplayDev/unity-mcp issue #1239 (MIT).
+            // The window's search box filters the same way.
+            var searchText = ClearConsoleSearch(logEntriesType, out var setSearchMethod);
             var forcedBits = ForceConsoleLevelBits(logEntriesType, out var setFlagMethod);
             try
             {
                 int totalCount = (int)getCountMethod.Invoke(null, null);
                 if (totalCount == 0)
-                    return "Console reports no entries (the Console window's search box, if set, also filters this read)";
+                    return "Console reports no entries";
 
                 startMethod.Invoke(null, null);
                 try
@@ -194,17 +186,9 @@ namespace KitWright.Editor.Tools.Builtins
                     if (message != null &&
                         message.StartsWith("[KitWright", StringComparison.Ordinal)) continue;
 
-                    // Classify: ERROR (bits 0,1,4,8,11), WARN (bits 9,12), LOG (others)
-                    const int errorMask = 1 | (1 << 1) | (1 << 4) | (1 << 8) | (1 << 11);
-                    const int warningMask = (1 << 9) | (1 << 12);
-
-                    bool isError = (mode & errorMask) != 0;
-                    bool isWarning = !isError && (mode & warningMask) != 0;
-
-                    string typeLabel;
-                    if (isError) typeLabel = "ERROR";
-                    else if (isWarning) typeLabel = "WARN";
-                    else typeLabel = "LOG";
+                    var typeLabel = ConsoleModeLabel(mode);
+                    bool isError = typeLabel == "ERROR";
+                    bool isWarning = typeLabel == "WARN";
 
                     string filterLower = log_type.ToLowerInvariant();
                     if (filterLower == "error" && !isError) continue;
@@ -227,7 +211,7 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 if (lines.Count == 0)
-                    return $"No {log_type} entries matched in console (the Console window's search box, if set, also filters this read)";
+                    return $"No {log_type} entries matched in console";
 
                 var sb = new StringBuilder();
                 var uniqueCount = UnityLogsRepository.AppendLines(sb, lines, group_duplicates);
@@ -248,6 +232,8 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 foreach (var bit in forcedBits)
                     setFlagMethod.Invoke(null, new object[] { bit, false });
+                if (searchText != null)
+                    setSearchMethod.Invoke(null, new object[] { searchText });
             }
         }
 
@@ -257,6 +243,28 @@ namespace KitWright.Editor.Tools.Builtins
         {
             normalized = string.IsNullOrWhiteSpace(logType) ? "all" : logType.Trim().ToLowerInvariant();
             return normalized == "all" || normalized == "log" || normalized == "warning" || normalized == "error";
+        }
+
+        // Error, Assert, Fatal, AssetImportError, ScriptingError, ScriptCompileError, ScriptingException,
+        // GraphCompileError and ScriptingAssertion of UnityEditor.ConsoleWindow.Mode.
+        private const int ConsoleErrorModes = 1 | 1 << 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 11 | 1 << 17 | 1 << 20 | 1 << 21;
+        // AssetImportWarning, ScriptingWarning, ScriptCompileWarning.
+        private const int ConsoleWarningModes = 1 << 7 | 1 << 9 | 1 << 12;
+
+        internal static string ConsoleModeLabel(int mode) =>
+            (mode & ConsoleErrorModes) != 0 ? "ERROR" : (mode & ConsoleWarningModes) != 0 ? "WARN" : "LOG";
+
+        // Returns the text to put back, or null when the search box was not filtering.
+        private static string ClearConsoleSearch(Type logEntriesType, out MethodInfo setMethod)
+        {
+            const BindingFlags anyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            setMethod = logEntriesType.GetMethod("SetFilteringText", anyStatic);
+            var text = logEntriesType.GetMethod("GetFilteringText", anyStatic)?.Invoke(null, null) as string;
+            if (setMethod == null || string.IsNullOrEmpty(text))
+                return null;
+
+            setMethod.Invoke(null, new object[] { string.Empty });
+            return text;
         }
 
         // LogLevelLog, LogLevelWarning, LogLevelError in UnityEditor's console flags.

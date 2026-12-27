@@ -51,8 +51,11 @@ namespace KitWright.Editor.Tools.Builtins
             var eventSystemNote = EnsureEventSystem();
 
             Selection.activeGameObject = canvasGo;
-            return $"Created Canvas '{name}' with {mode} render mode.{note}{eventSystemNote}";
+            return Created(canvasGo, $"Created Canvas '{name}' with {mode} render mode.{note}{eventSystemNote}");
         }
+
+        private static string Created(GameObject go, string message) => ToolResultFormatter.Success(message,
+            new { instanceId = ObjectIdCodec.GetSerializableId(go), name = go.name, path = ObjectsHelper.GetGameObjectPath(go) });
 
         internal static bool TryParseRenderMode(string value, out RenderMode mode)
         {
@@ -61,7 +64,7 @@ namespace KitWright.Editor.Tools.Builtins
                 ValueConverter.TryParseEnum(value.Replace("_", "").Replace("-", "").Replace(" ", ""), out mode);
         }
 
-        [Description("Create a UI Button")]
+        [Description("Create a UI Button with a TextMeshPro label (legacy UI.Text if TMP Essential Resources are not imported).")]
         public static string CreateButton(
             [ToolParam("Name for the button")] string name,
             [ToolParam("Button label text")] string text,
@@ -80,8 +83,9 @@ namespace KitWright.Editor.Tools.Builtins
                 return invalidLayout;
 
             var buttonGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(buttonGo, $"Create Button {name}");
             buttonGo.transform.SetParent(parent, false);
+            // After parenting: registering dirties the scene (or stage) the object is in right then.
+            Undo.RegisterCreatedObjectUndo(buttonGo, $"Create Button {name}");
 
             var rect = buttonGo.AddComponent<RectTransform>();
             rect.sizeDelta = ValueConverter.ParseVector2(size, new Vector2(160, 40));
@@ -100,21 +104,16 @@ namespace KitWright.Editor.Tools.Builtins
             textRect.anchorMax = Vector2.one;
             textRect.sizeDelta = Vector2.zero;
 
-            var textComp = textGo.AddComponent<Text>();
-            textComp.text = text;
-            textComp.alignment = TextAnchor.MiddleCenter;
-            textComp.color = Color.white;
-            textComp.fontSize = 16;
-            textComp.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var labelNote = AddLabel(textGo, text, 16);
 
             SetLayerRecursively(buttonGo, parent.gameObject.layer);
             var eventSystemNote = EnsureEventSystem();
 
             Selection.activeGameObject = buttonGo;
-            return $"Created UI Button '{name}' with text '{text}'{eventSystemNote}";
+            return Created(buttonGo, $"Created UI Button '{name}' with text '{text}'{labelNote}{eventSystemNote}");
         }
 
-        [Description("Create a UI Text element")]
+        [Description("Create a UI text element: TextMeshPro, or legacy UI.Text if TMP Essential Resources are not imported.")]
         public static string CreateText(
             [ToolParam("Name for the text element")] string name,
             [ToolParam("Text content")] string text,
@@ -138,8 +137,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return invalidLayout;
 
             var textGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(textGo, $"Create Text {name}");
             textGo.transform.SetParent(parent, false);
+            Undo.RegisterCreatedObjectUndo(textGo, $"Create Text {name}");
             textGo.layer = parent.gameObject.layer;
 
             var rect = textGo.AddComponent<RectTransform>();
@@ -147,26 +146,22 @@ namespace KitWright.Editor.Tools.Builtins
             rect.anchoredPosition = ValueConverter.ParseVector2(position, Vector2.zero);
             ApplyAnchorPreset(rect, anchor, pivot);
 
-            var textComp = textGo.AddComponent<Text>();
-            textComp.text = text;
-            textComp.alignment = TextAnchor.MiddleCenter;
-            textComp.color = Color.white;
-            textComp.fontSize = fontSize;
-            textComp.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var labelNote = AddLabel(textGo, text, fontSize);
 
             Selection.activeGameObject = textGo;
-            return $"Created UI Text '{name}'";
+            return Created(textGo, $"Created UI Text '{name}'{labelNote}");
         }
 
-        [Description("Create a UI Image element")]
+        [Description("Create a UI Image.")]
         public static string CreateImage(
-            [ToolParam("Name for the image element")] string name,
-            [ToolParam("Parent Canvas/UI element name, hierarchy path, or instance ID (finds inactive too)", Required = false)] string parent_name = "Canvas",
-            [ToolParam("Color as 'r,g,b,a' or hex", Required = false)] string color = "1,1,1,1",
-            [ToolParam("Size as 'width,height'", Required = false)] string size = "100,100",
-            [ToolParam("Anchored position as 'x,y'", Required = false)] string position = "0,0",
-            [ToolParam("Anchor preset: 'top-left','top-center','top-right','middle-left','center','middle-right','bottom-left','bottom-center','bottom-right','stretch-horizontal','stretch-vertical','stretch-full'", Required = false)] string anchor = null,
-            [ToolParam("Pivot as 'x,y' (0-1)", Required = false)] string pivot = null)
+            [ToolParam("Name of the image")] string name,
+            [ToolParam("Parent UI element: name, path or instance id, inactive included. Default 'Canvas'.", Required = false)] string parent_name = "Canvas",
+            [ToolParam("0-1 'r,g,b,a', #hex or color name. Default white.", Required = false)] string color = "1,1,1,1",
+            [ToolParam("'w,h'. Default 100,100.", Required = false)] string size = "100,100",
+            [ToolParam("Anchored 'x,y'. Default 0,0.", Required = false)] string position = "0,0",
+            [ToolParam("top-/bottom- + left/center/right, middle-left, center, middle-right, stretch-horizontal/-vertical/-full",
+                Required = false)] string anchor = null,
+            [ToolParam("'x,y' (0-1)", Required = false)] string pivot = null)
         {
             var parent = ResolveParent(parent_name, out var parentError);
             if (parent == null)
@@ -186,12 +181,13 @@ namespace KitWright.Editor.Tools.Builtins
             image.color = imageColor;
 
             Selection.activeGameObject = imageGo;
-            return $"Created UI Image '{name}'";
+            return Created(imageGo, $"Created UI Image '{name}'");
         }
 
         [Description("Create a compound uGUI control — the same object Unity's GameObject > UI menu creates, with its " +
                      "whole child tree already wired: a Slider's Fill Area/Handle, a Dropdown's Template and item list, " +
                      "a ScrollView's Viewport/Content/Scrollbars, and the built-in UI skin sprites on each. " +
+                     "Dropdown and input_field are TextMeshPro when TMP Essential Resources are imported; a Toggle's label is legacy UI.Text. " +
                      "create_button, create_text and create_image cover the three single-part elements; this covers the " +
                      "rest.\n" +
                      "Layout groups are deliberately not here: add_component with VerticalLayoutGroup, " +
@@ -217,13 +213,23 @@ namespace KitWright.Editor.Tools.Builtins
             var normalized = (kind ?? string.Empty).ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
             var resources = BuiltinControlResources();
 
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var activeWasClean = !active.isDirty;
+
             GameObject go;
+            var labelNote = string.Empty;
             switch (normalized)
             {
                 case "slider": go = DefaultControls.CreateSlider(resources); break;
                 case "toggle": go = DefaultControls.CreateToggle(resources); break;
-                case "dropdown": go = DefaultControls.CreateDropdown(resources); break;
-                case "inputfield": go = DefaultControls.CreateInputField(resources); break;
+                case "dropdown":
+                    go = CreateTmpControl("CreateDropdown", resources);
+                    if (go == null) { go = DefaultControls.CreateDropdown(resources); labelNote = LegacyTextNote(); }
+                    break;
+                case "inputfield":
+                    go = CreateTmpControl("CreateInputField", resources);
+                    if (go == null) { go = DefaultControls.CreateInputField(resources); labelNote = LegacyTextNote(); }
+                    break;
                 case "scrollview": go = DefaultControls.CreateScrollView(resources); break;
                 case "scrollbar": go = DefaultControls.CreateScrollbar(resources); break;
                 case "panel": go = DefaultControls.CreatePanel(resources); break;
@@ -236,10 +242,13 @@ namespace KitWright.Editor.Tools.Builtins
                     });
             }
 
-            Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
             if (!string.IsNullOrWhiteSpace(name))
                 go.name = name;
             go.transform.SetParent(parent, false);
+            // Unity's factories assemble the children in the active scene, which marks it changed though nothing stays there.
+            if (activeWasClean && go.scene != active)
+                SceneFunctions.ClearSceneDirtiness?.Invoke(null, new object[] { active });
+            Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
             SetLayerRecursively(go, parent.gameObject.layer);
             var eventSystemNote = EnsureEventSystem();
 
@@ -253,7 +262,64 @@ namespace KitWright.Editor.Tools.Builtins
             ApplyAnchorPreset(rect, anchor, pivot);
 
             Selection.activeGameObject = go;
-            return $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{eventSystemNote}";
+            return Created(go, $"Created UI {normalized} '{go.name}' under '{parent.name}' with {go.transform.childCount} child object(s).{labelNote}{eventSystemNote}");
+        }
+
+        internal static string LegacyTextNote()
+        {
+            var tmp = TypeResolver.Resolve("TMPro.TextMeshProUGUI");
+            if (tmp == null)
+                return " Legacy UI.Text: TextMeshPro is not installed.";
+
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(tmp.Assembly)?.assetPath;
+            return " Legacy UI.Text: TMP Essential Resources are missing. Import with execute_code: " +
+                   $"AssetDatabase.ImportPackage(\"{package}/Package Resources/TMP Essential Resources.unitypackage\", false)";
+        }
+
+        // Null without TMP Essential Resources: adding a TMP text then opens the TMP Importer window.
+        private static Type TmpTextType() =>
+            Resources.Load("TMP Settings") == null ? null : TypeResolver.Resolve("TMPro.TextMeshProUGUI");
+
+        // Returns the note for the answer: empty for TextMeshPro.
+        private static string AddLabel(GameObject go, string text, int fontSize)
+        {
+            var tmp = TmpTextType();
+            if (tmp == null)
+            {
+                var legacy = go.AddComponent<Text>();
+                legacy.text = text;
+                legacy.alignment = TextAnchor.MiddleCenter;
+                legacy.color = Color.white;
+                legacy.fontSize = fontSize;
+                legacy.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                return LegacyTextNote();
+            }
+
+            // TMP swaps a sizeDelta of exactly (100, 100) for the TMP Settings default as it is added.
+            var rect = (RectTransform)go.transform;
+            var size = rect.sizeDelta;
+            var label = (Graphic)go.AddComponent(tmp);
+            rect.sizeDelta = size;
+            tmp.GetProperty("text").SetValue(label, text);
+            tmp.GetProperty("fontSize").SetValue(label, (float)fontSize);
+            var alignment = tmp.GetProperty("alignment");
+            alignment.SetValue(label, Enum.Parse(alignment.PropertyType, "Center"));
+            label.color = Color.white;
+            return string.Empty;
+        }
+
+        private static GameObject CreateTmpControl(string factory, DefaultControls.Resources sprites)
+        {
+            var create = TmpTextType()?.Assembly.GetType("TMPro.TMP_DefaultControls")?.GetMethod(factory);
+            if (create == null)
+                return null;
+
+            // TMP declares its own Resources struct, with the same field names.
+            var resourcesType = create.GetParameters()[0].ParameterType;
+            var resources = Activator.CreateInstance(resourcesType);
+            foreach (var field in typeof(DefaultControls.Resources).GetFields())
+                resourcesType.GetField(field.Name)?.SetValue(resources, field.GetValue(sprites));
+            return (GameObject)create.Invoke(null, new[] { resources });
         }
 
         // The sprites Unity's own GameObject > UI menu hands DefaultControls. Missing ones stay null,
@@ -282,12 +348,17 @@ namespace KitWright.Editor.Tools.Builtins
             if (existing.Length > 0)
                 return existing.Any(e => e.gameObject.activeInHierarchy) ? string.Empty : InactiveEventSystemNote;
 
+            // The current stage is the prefab itself, and every instance of it would bring a second EventSystem.
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+                return " No EventSystem added inside a prefab; the scene that shows it needs one.";
+
             var esGo = new GameObject("EventSystem");
             StageUtility.PlaceGameObjectInCurrentStage(esGo);
+            // Registered before its components, or undo leaves it behind.
+            Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
             esGo.AddComponent<EventSystem>();
             ObjectFactory.AddComponent(esGo, ChooseInputModuleType(ActiveInputHandler(), TypeResolver.Resolve(InputSystemModuleTypeName)));
-            Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
-            return string.Empty;
+            return " Added an EventSystem.";
         }
 
         private const string InactiveEventSystemNote = " An EventSystem exists but is inactive: activate it for the UI to respond.";
@@ -320,8 +391,8 @@ namespace KitWright.Editor.Tools.Builtins
         internal static GameObject CreateImageObject(Transform parent, string name, Vector2 size, Vector2 position, string anchor, string pivot)
         {
             var imageGo = new GameObject(name);
-            Undo.RegisterCreatedObjectUndo(imageGo, $"Create Image {name}");
             imageGo.transform.SetParent(parent, false);
+            Undo.RegisterCreatedObjectUndo(imageGo, $"Create Image {name}");
             imageGo.layer = parent.gameObject.layer;
 
             var rect = imageGo.AddComponent<RectTransform>();
@@ -333,17 +404,16 @@ namespace KitWright.Editor.Tools.Builtins
             return imageGo;
         }
 
-        [Description("Set RectTransform layout on a UI element: anchor preset, anchored position, size, and pivot. " +
-                     "anchor presets: top-left/top-center/top-right/middle-left/center/middle-right/bottom-left/bottom-center/bottom-right/stretch-horizontal/stretch-vertical/stretch-full. " +
-                     "Any omitted value is kept, with two exceptions: an anchor preset also sets the pivot to the preset's own " +
-                     "(pass pivot to override it), and the stretch-* presets reset the offsets of the stretched axis, " +
-                     "so its width or height is lost. At least one of anchor, anchored_position, size, pivot is required.")]
+        [Description("Set a UI element's RectTransform; give at least one value, omitted ones are kept. " +
+                     "But an anchor preset also sets the pivot (pivot overrides), and stretch-* resets the stretched axis's " +
+                     "offsets, losing that width or height.")]
         public static string SetRectTransform(
-            [ToolParam("UI GameObject name, hierarchy path, or instance ID")] string target,
-            [ToolParam("Anchor preset (see description)", Required = false)] string anchor = null,
-            [ToolParam("Anchored position as 'x,y'", Required = false)] string anchored_position = null,
-            [ToolParam("Size delta (width,height) as 'w,h'", Required = false)] string size = null,
-            [ToolParam("Pivot as 'x,y' (0-1)", Required = false)] string pivot = null)
+            [ToolParam("UI element: name, path or instance id")] string target,
+            [ToolParam("top-/bottom- + left/center/right, middle-left, center, middle-right, stretch-horizontal/-vertical/-full",
+                Required = false)] string anchor = null,
+            [ToolParam("'x,y'", Required = false)] string anchored_position = null,
+            [ToolParam("Size delta 'w,h'", Required = false)] string size = null,
+            [ToolParam("'x,y' (0-1)", Required = false)] string pivot = null)
         {
             var go = ObjectsHelper.FindTarget(target);
             if (go == null)
@@ -361,6 +431,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "anchor/anchored_position/size/pivot" },
                     "Give at least one of anchor, anchored_position, size, pivot.");
 
+            // A pending layout rebuild still drives a rect that has just opted out, and a save in that state writes zeros.
+            Canvas.ForceUpdateCanvases();
             Undo.RecordObject(rect, $"Set RectTransform of {go.name}");
 
             if (!string.IsNullOrEmpty(anchor) || !string.IsNullOrEmpty(pivot))
@@ -370,7 +442,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrEmpty(size))
                 rect.sizeDelta = ValueConverter.ParseVector2(size, Vector2.zero);
 
-            return $"RectTransform on '{go.name}': anchoredPos={rect.anchoredPosition}, sizeDelta={rect.sizeDelta}, pivot={rect.pivot}";
+            var driver = rect.drivenByObject as Component;
+            var note = driver == null
+                ? ""
+                : $". Warning: {driver.GetType().Name} on '{driver.name}' drives this RectTransform and may overwrite these values";
+            return $"RectTransform on '{go.name}': anchoredPos={rect.anchoredPosition}, sizeDelta={rect.sizeDelta}, pivot={rect.pivot}{note}";
         }
 
         private static readonly string[] AnchorPresets =
@@ -508,19 +584,31 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         internal static string ParentNotFoundHint(bool canvasToolExposed) =>
-            canvasToolExposed ? "Create a Canvas first." : "Pass an existing Canvas or a UI element inside one as parent_name.";
+            canvasToolExposed
+                ? "No object has that name. Create it first (create_canvas if there is no Canvas), or pass an existing UI element."
+                : "No object has that name. Pass an existing Canvas or a UI element inside one as parent_name.";
 
         private static Transform ResolveParent(string name, out string error)
         {
             error = null;
-            var parent = ObjectsHelper.FindTarget(name)?.transform;
+            // In Prefab Mode a bare name, the default 'Canvas' above all, must not reach into the scene behind.
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            var inPrefab = stage != null && !string.IsNullOrEmpty(name) && !name.Contains("/") && !ObjectIdCodec.LooksLikeId(name);
+            var parent = (inPrefab
+                ? ObjectsHelper.FindObject(name, ObjectsHelper.MethodByName, searchInactive: true, root: stage.prefabContentsRoot)
+                : ObjectsHelper.FindTarget(name))?.transform;
             if (parent == null)
             {
-                error = ToolResultFormatter.Error("PARENT_NOT_FOUND", new { parent_name = name, hint = ParentNotFoundHint(MCPToolExportPolicy.IsToolExposed("create_canvas")) });
+                var hint = inPrefab
+                    ? $"The open prefab has no object with that name. Pass one of its objects as parent_name; its root is '{stage.prefabContentsRoot.name}'."
+                    : ParentNotFoundHint(MCPToolExportPolicy.IsToolExposed("create_canvas"));
+                error = ToolResultFormatter.Error("PARENT_NOT_FOUND", new { parent_name = name, hint });
                 return null;
             }
 
-            if (parent.GetComponentInParent<Canvas>(true) == null)
+            // A UI prefab is usually edited without a Canvas of its own; it gets one where it is used.
+            if (parent.GetComponentInParent<Canvas>(true) == null &&
+                (stage == null || !stage.IsPartOfPrefabContents(parent.gameObject)))
             {
                 error = ToolResultFormatter.Error("NOT_UNDER_CANVAS", new { parent_name = name },
                     "A UI element only renders under a Canvas: pass a Canvas or a UI element inside one as parent_name" +
@@ -538,20 +626,16 @@ namespace KitWright.Editor.Tools.Builtins
             return parent;
         }
 
-        [Description("Diagnose what UI (or physics) elements a click/tap at a screen point would hit, using the live " +
-                     "EventSystem's RaycastAll. Returns the full ordered hit chain -- for each hit: hierarchy path, the " +
-                     "raycast-receiving Graphic and its raycastTarget flag, sorting info, and the IPointerClickHandler " +
-                     "that would actually receive the click (resolved by bubbling up the hierarchy, exactly like uGUI does). " +
-                     "The summary names the click receiver, or the element silently swallowing the click when the topmost " +
-                     "hit has no click handler anywhere up its parent chain -- the classic 'invisible raycast blocker' bug. " +
-                     "Requires a live EventSystem (Play Mode).")]
+        [Description("Play Mode: what a click at a screen point would hit (EventSystem.RaycastAll): ordered hits, the handler " +
+                     "that receives the click or the element swallowing it, and screen_size.")]
         [ReadOnlyTool]
         public static string RaycastAtPoint(
-            [ToolParam("X coordinate of the point to test.")] float x,
-            [ToolParam("Y coordinate of the point to test.")] float y,
-            [ToolParam("Interpret x/y as normalized 0-1 viewport coordinates instead of pixels.", Required = false)] bool normalized = false,
-            [ToolParam("Coordinate origin: 'bottom_left' (Unity screen space, default) or 'top_left' (screenshot/image space).", Required = false)] string origin = "bottom_left",
-            [ToolParam("Maximum number of hits to include in the result. Default 20.", Required = false)] int max_results = 20)
+            [ToolParam("Screen X in pixels.")] float x,
+            [ToolParam("Screen Y in pixels.")] float y,
+            [ToolParam("x,y are 0-1 of the screen. Default false.", Required = false)] bool normalized = false,
+            [ToolParam("bottom_left (default) or top_left (y down). Downscaled screenshot pixels are not screen pixels: divide " +
+                       "by the image size and set normalized.", Required = false)] string origin = "bottom_left",
+            [ToolParam("1-100, default 20.", Required = false)] int max_results = 20)
         {
             if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y))
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "x/y", x = x.ToString(), y = y.ToString() },
@@ -597,7 +681,6 @@ namespace KitWright.Editor.Tools.Builtins
                     continue;
 
                 var graphic = go.GetComponent<Graphic>();
-                var clickHandlerGo = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);
                 hits.Add(new
                 {
                     path = ObjectsHelper.GetGameObjectPath(go),
@@ -608,7 +691,7 @@ namespace KitWright.Editor.Tools.Builtins
                     sorting_order = result.sortingOrder,
                     depth = result.depth,
                     distance = result.distance,
-                    click_handler = DescribeClickHandler(clickHandlerGo)
+                    click_handler = DescribeClickHandler(PressHandlerOf(go))
                 });
             }
 
@@ -616,7 +699,7 @@ namespace KitWright.Editor.Tools.Builtins
             object swallowedBy = null;
             if (results.Count > 0 && results[0].gameObject != null)
             {
-                var topHandlerGo = ExecuteEvents.GetEventHandler<IPointerClickHandler>(results[0].gameObject);
+                var topHandlerGo = PressHandlerOf(results[0].gameObject);
                 if (topHandlerGo != null)
                     clickReceiver = DescribeClickHandler(topHandlerGo);
                 else
@@ -624,15 +707,15 @@ namespace KitWright.Editor.Tools.Builtins
                     {
                         path = ObjectsHelper.GetGameObjectPath(results[0].gameObject),
                         hint = results[0].gameObject.GetComponent<Graphic>() != null
-                            ? "The topmost hit has no IPointerClickHandler anywhere up its parent chain, so a click " +
+                            ? "The topmost hit has no click or pointer-down handler up its parent chain, so a click " +
                               "here is consumed without reaching anything -- check for a stray raycastTarget Graphic " +
                               "or a leftover full-screen shield."
-                            : "The topmost hit is a physics object with no IPointerClickHandler anywhere up its parent " +
+                            : "The topmost hit is a physics object with no click or pointer-down handler up its parent " +
                               "chain, so a click here reaches nothing."
                     };
             }
 
-            return JsonConvert.SerializeObject(Response.Success(
+            return ServerJson.Serialize(Response.Success(
                 results.Count == 0
                     ? outsideScreen
                         ? $"The point ({px:0.##}, {py:0.##}) is outside the {screenWidth}x{screenHeight} screen, so nothing can be hit there."
@@ -648,6 +731,13 @@ namespace KitWright.Editor.Tools.Builtins
                     swallowed_by = swallowedBy,
                     hits
                 }));
+        }
+
+        // Sliders and scrollbars act on pointer-down alone.
+        internal static GameObject PressHandlerOf(GameObject go)
+        {
+            var handler = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);
+            return handler != null ? handler : ExecuteEvents.GetEventHandler<IPointerDownHandler>(go);
         }
 
         private static string DescribeNonGraphicRaycastReceiver(GameObject go)
@@ -671,7 +761,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
 
             var handlerComponents = handlerGo.GetComponents<Component>()
-                .Where(c => c is IPointerClickHandler)
+                .Where(c => c is IPointerClickHandler || c is IPointerDownHandler)
                 .Select(c => c.GetType().Name)
                 .ToArray();
 

@@ -6,37 +6,19 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Services.UnityLogs;
+using KitWright.Editor.Tools.Builtins;
 using UnityEditor;
-using UnityEditor.Compilation;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace KitWright.Editor.Services
 {
-    internal class EditorContextBuilder : IDisposable
+    // Nothing is kept between reads: Unity raises its change events a tick after the change, and a client's
+    // next request can come first.
+    internal class EditorContextBuilder
     {
-        [Flags]
-        private enum RefreshFlags
-        {
-            None = 0,
-            Scene = 1 << 0,
-            Selection = 1 << 1,
-            Console = 1 << 2,
-            Compile = 1 << 3,
-            All = Scene | Selection | Console | Compile
-        }
-
-        private readonly object _lock = new object();
         private readonly CompilationService _compilationService;
         private readonly UnityLogsRepository _unityLogsRepository;
-
-        private string _cachedContext = string.Empty;
-        private string _cachedSceneSummary = "Scene context unavailable.";
-        private string _cachedSelectionSummary = "No active selection.";
-        private string _cachedConsoleErrorSummary = "No recent console errors.";
-        private string _cachedCompileErrorContext = "No compilation errors detected.";
-        private RefreshFlags _dirtyFlags = RefreshFlags.All;
-        private bool _disposed;
 
         public EditorContextBuilder(
             CompilationService compilationService,
@@ -44,191 +26,10 @@ namespace KitWright.Editor.Services
         {
             _compilationService = compilationService;
             _unityLogsRepository = unityLogsRepository;
-
-            Selection.selectionChanged += OnSelectionChanged;
-            EditorApplication.hierarchyChanged += OnHierarchyChanged;
-            EditorApplication.projectChanged += OnProjectChanged;
-            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
-            EditorSceneManager.activeSceneChangedInEditMode += OnActiveSceneChanged;
-            EditorSceneManager.sceneOpened += OnSceneOpened;
-            EditorSceneManager.sceneSaved += OnSceneSaved;
-            EditorSceneManager.newSceneCreated += OnNewSceneCreated;
-            CompilationPipeline.compilationStarted += OnCompilationStateChanged;
-            CompilationPipeline.compilationFinished += OnCompilationStateChanged;
-            Application.logMessageReceived += OnLogMessage;
-
             _unityLogsRepository?.StartListening();
         }
 
         public string GetContextBlock()
-        {
-            EnsureFresh();
-            lock (_lock)
-                return _cachedContext;
-        }
-
-        public string GetActiveSceneSummary()
-        {
-            EnsureFresh();
-            lock (_lock)
-                return _cachedSceneSummary;
-        }
-
-        public string GetSelectionSummary(int maxItems = 5)
-        {
-            EnsureFresh();
-            if (maxItems != 5)
-                return BuildSelectionSummary(maxItems);
-
-            lock (_lock)
-                return _cachedSelectionSummary;
-        }
-
-        public string GetConsoleErrorSummary(int count = 5)
-        {
-            EnsureFresh();
-            if (count != 5)
-                return BuildConsoleErrorSummary(count);
-
-            lock (_lock)
-                return _cachedConsoleErrorSummary;
-        }
-
-        public string GetCompileErrorContext(int maxEntries = 5, int snippetRadius = 3)
-        {
-            EnsureFresh();
-            if (maxEntries != 5 || snippetRadius != 3)
-                return BuildCompileErrorContext(maxEntries, snippetRadius);
-
-            lock (_lock)
-                return _cachedCompileErrorContext;
-        }
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-
-            _disposed = true;
-            Selection.selectionChanged -= OnSelectionChanged;
-            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
-            EditorApplication.projectChanged -= OnProjectChanged;
-            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
-            EditorSceneManager.activeSceneChangedInEditMode -= OnActiveSceneChanged;
-            EditorSceneManager.sceneOpened -= OnSceneOpened;
-            EditorSceneManager.sceneSaved -= OnSceneSaved;
-            EditorSceneManager.newSceneCreated -= OnNewSceneCreated;
-            CompilationPipeline.compilationStarted -= OnCompilationStateChanged;
-            CompilationPipeline.compilationFinished -= OnCompilationStateChanged;
-            Application.logMessageReceived -= OnLogMessage;
-        }
-
-        private void OnSelectionChanged()
-        {
-            RequestRefresh(RefreshFlags.Selection);
-        }
-
-        private void OnHierarchyChanged()
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Selection);
-        }
-
-        private void OnProjectChanged()
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Compile);
-        }
-
-        private void OnPlayModeStateChanged(PlayModeStateChange _)
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Console);
-        }
-
-        // A compile that fails raises no projectChanged and does not reload the domain, so without
-        // these the text cached while it ran ("Currently compiling...") would outlive it.
-        private void OnCompilationStateChanged(object _)
-        {
-            RequestRefresh(RefreshFlags.Compile);
-        }
-
-        // An exception thrown by a running game raises no editor event either.
-        private void OnLogMessage(string condition, string stackTrace, LogType type)
-        {
-            if (type != LogType.Log && type != LogType.Warning)
-                RequestRefresh(RefreshFlags.Console);
-        }
-
-        private void OnActiveSceneChanged(UnityEngine.SceneManagement.Scene _, UnityEngine.SceneManagement.Scene __)
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Selection);
-        }
-
-        private void OnSceneOpened(UnityEngine.SceneManagement.Scene _, OpenSceneMode __)
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Selection);
-        }
-
-        private void OnSceneSaved(UnityEngine.SceneManagement.Scene _)
-        {
-            RequestRefresh(RefreshFlags.Scene);
-        }
-
-        private void OnNewSceneCreated(UnityEngine.SceneManagement.Scene _, NewSceneSetup __, NewSceneMode ___)
-        {
-            RequestRefresh(RefreshFlags.Scene | RefreshFlags.Selection);
-        }
-
-        private void EnsureFresh()
-        {
-            if (_disposed)
-                return;
-
-            if (_dirtyFlags == RefreshFlags.None && !string.IsNullOrEmpty(_cachedContext))
-                return;
-
-            RefreshSnapshot();
-        }
-
-        // Only marks what is stale: the snapshot is rebuilt by the next getter, so a Play Mode
-        // session spawning objects every frame does not rebuild a resource nobody reads.
-        private void RequestRefresh(RefreshFlags flags)
-        {
-            if (_disposed)
-                return;
-
-            _dirtyFlags |= flags;
-        }
-
-        private void RefreshSnapshot()
-        {
-            if (_disposed)
-                return;
-
-            var flags = _dirtyFlags;
-            if (flags == RefreshFlags.None && !string.IsNullOrEmpty(_cachedContext))
-                return;
-
-            var sceneSummary = (flags & RefreshFlags.Scene) != 0 ? BuildSceneSummary() : _cachedSceneSummary;
-            var selectionSummary = (flags & RefreshFlags.Selection) != 0 ? BuildSelectionSummary(5) : _cachedSelectionSummary;
-            var consoleSummary = (flags & RefreshFlags.Console) != 0 ? BuildConsoleErrorSummary(5) : _cachedConsoleErrorSummary;
-            var compileSummary = (flags & RefreshFlags.Compile) != 0 ? BuildCompileErrorContext(5, 3) : _cachedCompileErrorContext;
-            var context = BuildSnapshot(sceneSummary, selectionSummary, consoleSummary, compileSummary);
-
-            lock (_lock)
-            {
-                _cachedSceneSummary = sceneSummary;
-                _cachedSelectionSummary = selectionSummary;
-                _cachedConsoleErrorSummary = consoleSummary;
-                _cachedCompileErrorContext = compileSummary;
-                _cachedContext = context;
-                _dirtyFlags = RefreshFlags.None;
-            }
-        }
-
-        private static string BuildSnapshot(
-            string sceneSummary,
-            string selectionSummary,
-            string consoleSummary,
-            string compileSummary)
         {
             var scene = EditorSceneManager.GetActiveScene();
             var sb = new StringBuilder();
@@ -238,20 +39,20 @@ namespace KitWright.Editor.Services
             sb.AppendLine($"- Compiling: {EditorApplication.isCompiling}");
             sb.AppendLine();
             sb.AppendLine("### Scene");
-            sb.AppendLine(TrimLines(sceneSummary, 20));
+            sb.AppendLine(TrimLines(GetActiveSceneSummary(), 20));
             sb.AppendLine();
             sb.AppendLine("### Selection");
-            sb.AppendLine(TrimLines(selectionSummary, 10));
+            sb.AppendLine(TrimLines(GetSelectionSummary(), 10));
             sb.AppendLine();
             sb.AppendLine("### Compilation");
-            sb.AppendLine(TrimLines(compileSummary, 12));
+            sb.AppendLine(TrimLines(GetCompileErrorContext(), 12));
             sb.AppendLine();
             sb.AppendLine("### Console Errors");
-            sb.AppendLine(TrimLines(consoleSummary, 12));
+            sb.AppendLine(TrimLines(GetConsoleErrorSummary(), 12));
             return sb.ToString().Trim();
         }
 
-        private static string BuildSceneSummary()
+        public string GetActiveSceneSummary()
         {
             var scene = EditorSceneManager.GetActiveScene();
             var rootObjects = scene.GetRootGameObjects();
@@ -323,7 +124,7 @@ namespace KitWright.Editor.Services
             return names.Count > 0 ? string.Join(", ", names) : string.Empty;
         }
 
-        private static string BuildSelectionSummary(int maxItems)
+        public string GetSelectionSummary(int maxItems = 5)
         {
             maxItems = Mathf.Clamp(maxItems, 1, 20);
             var selection = Selection.objects;
@@ -331,7 +132,8 @@ namespace KitWright.Editor.Services
                 return "No active selection.";
 
             var sb = new StringBuilder();
-            sb.AppendLine($"Selection ({Math.Min(selection.Length, maxItems)} item(s)):");
+            var cut = selection.Length > maxItems ? ", the first " + maxItems : string.Empty;
+            sb.AppendLine($"Selection ({selection.Length} item(s){cut}):");
 
             for (int i = 0; i < selection.Length && i < maxItems; i++)
             {
@@ -349,7 +151,7 @@ namespace KitWright.Editor.Services
             return sb.ToString().Trim();
         }
 
-        private string BuildConsoleErrorSummary(int count)
+        public string GetConsoleErrorSummary(int count = 5)
         {
             count = Mathf.Clamp(count, 1, 20);
             var cachedLogs = _unityLogsRepository?.GetRecentLogs("error", count, 0);
@@ -359,7 +161,7 @@ namespace KitWright.Editor.Services
             return "No recent console errors.";
         }
 
-        private string BuildCompileErrorContext(int maxEntries, int snippetRadius)
+        public string GetCompileErrorContext(int maxEntries = 5, int snippetRadius = 3)
         {
             if (_compilationService == null)
                 return "Compilation service unavailable.";
@@ -367,12 +169,9 @@ namespace KitWright.Editor.Services
             if (_compilationService.IsCompiling)
                 return "Currently compiling... Please wait.";
 
-            var compileSummary = _compilationService.GetCompilationErrors(maxEntries, false);
-            if (string.IsNullOrEmpty(compileSummary) ||
-                compileSummary.StartsWith("No compilation errors", StringComparison.OrdinalIgnoreCase))
-            {
-                return "No compilation errors detected.";
-            }
+            var compileSummary = CompilationFunctions.CurrentReport(_compilationService, maxEntries);
+            if (!compileSummary.Contains("\n- ["))
+                return compileSummary;
 
             var sb = new StringBuilder();
             sb.AppendLine("Compilation error context:");
@@ -390,7 +189,8 @@ namespace KitWright.Editor.Services
         private IEnumerable<string> ExtractFileSnippets(string text, int maxEntries, int snippetRadius)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var regex = new Regex(@"\((?<path>[^:\n]+):(?<line>\d+)\)", RegexOptions.Multiline);
+            // "- [Error] path(line,column): " as Unity writes it, or " (path:line)" where its message names no file.
+            var regex = new Regex(@"^- \[\w+\] (?<path>.+?)\((?<line>\d+),\d+\): |\((?<path>[^:\n]+):(?<line>\d+)\)", RegexOptions.Multiline);
             var matches = regex.Matches(text ?? string.Empty);
             var count = 0;
 

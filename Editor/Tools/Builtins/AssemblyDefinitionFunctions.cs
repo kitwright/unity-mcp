@@ -35,6 +35,13 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (!IsUnderAssets(path)) return Response.Error("INVALID_PATH", new { path, hint = "path must be under Assets/" });
             path = path.Replace('\\', '/');
+            // With the extension appended it would sit beside the folder and take in everything there.
+            if (AssetDatabase.IsValidFolder(path.TrimEnd('/')))
+            {
+                path = path.TrimEnd('/');
+                return Response.Error("INVALID_PATH", new { path },
+                    $"path is a folder. Name the file: '{path}/{(string.IsNullOrEmpty(name) ? Path.GetFileName(path) : name)}.asmdef'.");
+            }
             if (!path.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase)) path += ".asmdef";
 
             string fullPath;
@@ -43,13 +50,26 @@ namespace KitWright.Editor.Tools.Builtins
             { return Response.Error("INVALID_PATH", new { path, message = ex.Message }); }
 
             if (File.Exists(fullPath)) return Response.Error("ASMDEF_EXISTS", new { path });
+            var tooLong = AssetFunctions.LongNameError(path);
+            if (tooLong != null) return tooLong;
+
+            var folder = Path.GetDirectoryName(fullPath);
+            var occupant = !Directory.Exists(folder) ? null : Directory.EnumerateFiles(folder).FirstOrDefault(f =>
+                f.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".asmref", StringComparison.OrdinalIgnoreCase));
+            if (occupant != null)
+                return Response.Error("FOLDER_HAS_ASSEMBLY", new { path, existing = Path.GetFileName(occupant) },
+                    "Unity allows one .asmdef or .asmref per folder.");
 
             var asmName = string.IsNullOrEmpty(name) ? Path.GetFileNameWithoutExtension(path) : name;
 
             var includes = SplitCsv(include_platforms);
             var excludes = SplitCsv(exclude_platforms);
-            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms);
+            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms)
+                ?? UnknownPlatformRefusal(includes.Concat(excludes));
             if (bothLists != null) return bothLists;
+
+            var badName = BadNameRefusal(asmName);
+            if (badName != null) return badName;
 
             var nameTaken = NameTakenRefusal(asmName, null);
             if (nameTaken != null) return nameTaken;
@@ -83,25 +103,25 @@ namespace KitWright.Editor.Tools.Builtins
         public static object GetAssemblyDefInfo(
             [ToolParam("Asset path of the .asmdef file")] string path)
         {
-            var obj = LoadAsmdef(path, out var error);
+            var obj = LoadAsmdef(path, out var error, toEdit: false);
             if (obj == null) return error;
             return Response.Success($"Assembly definition '{obj["name"]}'.", new
             {
                 path,
                 name = (string)obj["name"],
                 rootNamespace = (string)obj["rootNamespace"],
-                references = obj["references"]?.ToObject<string[]>() ?? Array.Empty<string>(),
-                includePlatforms = obj["includePlatforms"]?.ToObject<string[]>() ?? Array.Empty<string>(),
-                excludePlatforms = obj["excludePlatforms"]?.ToObject<string[]>() ?? Array.Empty<string>(),
+                references = obj["references"]?.To<string[]>() ?? Array.Empty<string>(),
+                includePlatforms = obj["includePlatforms"]?.To<string[]>() ?? Array.Empty<string>(),
+                excludePlatforms = obj["excludePlatforms"]?.To<string[]>() ?? Array.Empty<string>(),
                 allowUnsafeCode = (bool?)obj["allowUnsafeCode"] ?? false,
                 autoReferenced = (bool?)obj["autoReferenced"] ?? true,
                 noEngineReferences = (bool?)obj["noEngineReferences"] ?? false,
-                defineConstraints = obj["defineConstraints"]?.ToObject<string[]>() ?? Array.Empty<string>()
+                defineConstraints = obj["defineConstraints"]?.To<string[]>() ?? Array.Empty<string>()
             });
         }
 
         [Description("List all Assembly Definition files, optionally scoped to a folder and including Packages/. " +
-                     "editable is false for an asmdef in a package that is not embedded in the project (a file: or registry package), which the other assembly definition tools cannot read or change.")]
+                     "editable is false for an asmdef in a package that is not embedded in the project (a file: or registry package), which the other assembly definition tools cannot change.")]
         [ReadOnlyTool]
         public static object ListAssemblyDefs(
             [ToolParam("Folder to search in (default 'Assets')", Required = false)] string folder = "Assets",
@@ -192,7 +212,8 @@ namespace KitWright.Editor.Tools.Builtins
             var obj = LoadAsmdef(path, out var error);
             if (obj == null) return error;
 
-            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms);
+            var bothLists = BothPlatformListsRefusal(include_platforms, exclude_platforms)
+                ?? UnknownPlatformRefusal(SplitCsv(include_platforms).Concat(SplitCsv(exclude_platforms)));
             if (bothLists != null) return bothLists;
 
             if (include_platforms != null)
@@ -209,8 +230,8 @@ namespace KitWright.Editor.Tools.Builtins
             Save(path, obj);
             return Response.Success($"Platforms updated for '{obj["name"]}'.", new
             {
-                includePlatforms = obj["includePlatforms"].ToObject<string[]>(),
-                excludePlatforms = obj["excludePlatforms"].ToObject<string[]>()
+                includePlatforms = obj["includePlatforms"].To<string[]>(),
+                excludePlatforms = obj["excludePlatforms"].To<string[]>()
             });
         }
 
@@ -234,6 +255,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (!string.IsNullOrEmpty(name))
             {
+                var badName = BadNameRefusal(name);
+                if (badName != null) return badName;
+
                 var nameTaken = NameTakenRefusal(name, PathSafety.ResolveProjectPath(path));
                 if (nameTaken != null) return nameTaken;
             }
@@ -320,6 +344,27 @@ namespace KitWright.Editor.Tools.Builtins
                 "An assembly definition lists the platforms it includes or the ones it excludes, never both: Unity refuses the file. Pass one of them.");
         }
 
+        private static object UnknownPlatformRefusal(IEnumerable<string> platforms)
+        {
+            var valid = CompilationPipeline.GetAssemblyDefinitionPlatforms().Select(p => p.Name).ToArray();
+            var unknown = platforms.Where(p => !valid.Contains(p, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (unknown.Length == 0) return null;
+
+            // Near ones first: 'Windows' is meant to be WindowsStandalone64.
+            return Response.Error("INVALID_PARAM", new
+            {
+                unknown,
+                valid = valid.OrderByDescending(v => unknown.Any(u => v.IndexOf(u, StringComparison.OrdinalIgnoreCase) >= 0)).ToArray()
+            });
+        }
+
+        // The name becomes the dll's file name, so a bad one only shows as CS2021 at the next compile.
+        private static object BadNameRefusal(string name) =>
+            string.IsNullOrWhiteSpace(name) || name.IndexOfAny(AssetFunctions.InvalidNameChars) >= 0
+                ? Response.Error("INVALID_PARAM", new { param = "name", provided = name },
+                    "The assembly name is also a file name: not blank, and no characters a file name cannot hold.")
+                : null;
+
         // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
         internal static object NameTakenRefusal(string asmName, string ownFullPath)
         {
@@ -335,15 +380,20 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string[] SplitCsv(string csv)
         {
             if (string.IsNullOrWhiteSpace(csv)) return Array.Empty<string>();
-            return csv.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
+            var text = csv.Trim();
+            // A JSON array reaches a string parameter as its own text; splitting that wrote '["A"' into the file.
+            var parts = text.StartsWith("[", StringComparison.Ordinal)
+                ? JsonParse.Array(text).Select(t => t.ToString())
+                : text.Split(',');
+            return parts.Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
         }
 
-        private static JObject LoadAsmdef(string path, out object error)
+        private static JObject LoadAsmdef(string path, out object error, bool toEdit = true)
         {
             error = null;
             string full = null;
-            // The project root rather than Assets/: the asmdef of an embedded package under Packages/ lives inside
-            // the project, so it can be edited. A file: or registry package lives outside it and PathSafety refuses it.
+            // The project root rather than Assets/: an embedded package's asmdef can be edited, and a registry
+            // package's read. Most file: packages live outside the project and PathSafety refuses them.
             if (!string.IsNullOrEmpty(path))
             {
                 try { full = PathSafety.ResolveProjectPath(path); }
@@ -355,9 +405,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
             if (full == null || !path.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
             {
-                error = Response.Error("ASMDEF_NOT_FOUND", new { path }, NotEmbeddedHint(path, PackageSourceOf(path)));
+                error = Response.Error("ASMDEF_NOT_FOUND", new { path });
                 return null;
             }
+            if (toEdit && (error = FileFunctions.ReadOnlyPackageRefusal(path, full)) != null) return null;
             try { return JsonParse.Object(File.ReadAllText(full)); }
             catch (Exception e) { error = Response.Error("ASMDEF_PARSE_FAILED", new { path, message = e.Message }); return null; }
         }
@@ -375,7 +426,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string NotEmbeddedHint(string path, UnityEditor.PackageManager.PackageSource? source) =>
             source == null || IsEditableLocation(path, source)
                 ? null
-                : $"'{path}' is in a package that is not embedded in the project (a file: or registry package lives outside it), " +
+                : $"'{path}' is in a package that is not embedded in the project (a file: package lives outside it), " +
                   "so this tool can neither read nor edit its asmdef. Embed the package under Packages/, or work on the files at the package's own location.";
 
         private static JObject TryParse(string path)
@@ -388,7 +439,10 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var full = PathSafety.ResolveProjectPath(path);
             AtomicFile.WriteAllText(full, Serialize(obj, File.Exists(full) ? File.ReadAllText(full) : null));
-            AssetDatabase.ImportAsset(full.Substring(Path.GetFullPath(ApplicationPaths.ProjectRoot).Length).TrimStart('\\', '/').Replace('\\', '/'));
+            // A file: package may lie elsewhere in the project folder, where the path on disk is not the asset path.
+            AssetDatabase.ImportAsset(AssetFunctions.TryNormalizeAssetPath(path, out var assetPath)
+                ? assetPath
+                : full.Substring(Path.GetFullPath(ApplicationPaths.ProjectRoot).Length).TrimStart('\\', '/').Replace('\\', '/'));
         }
 
         // Unity writes asmdef files with 4-space indents; Json.NET's own default is 2 spaces and the platform's

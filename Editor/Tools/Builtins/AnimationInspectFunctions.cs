@@ -17,6 +17,7 @@ namespace KitWright.Editor.Tools.Builtins
     internal static class AnimationInspectFunctions
     {
         private const int MaxBindings = 500;
+        private const int MaxKeys = 1000;
 
         [Description("Add a layer to an Animator Controller asset. The layer starts with an empty state machine; " +
                      "fill it with add_animator_state using the new layer's index (get_animator_controller lists it).")]
@@ -30,7 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_PARAM", new { param = "name", provided = name });
 
             if (float.IsNaN(weight) || float.IsInfinity(weight) || weight < 0f || weight > 1f)
-                return Response.Error("INVALID_PARAM", new { param = "weight", provided = weight.ToString() },
+                return Response.Error("INVALID_PARAM", new { param = "weight", provided = weight.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                     "weight must be a finite number from 0 to 1.");
 
             if (!ValueConverter.TryParseEnum<AnimatorLayerBlendingMode>(blending_mode, out var mode))
@@ -91,19 +92,39 @@ namespace KitWright.Editor.Tools.Builtins
                 new { controller_path, name = controller.name, parameters, layers });
         }
 
-        [Description("Read an Animation Clip's metadata and its float curve bindings. include_keys adds each binding's " +
-                     "keyframes; a non-finite tangent (a stepped key) is reported as null. At most 500 bindings are listed.")]
+        [Description("Read an Animation Clip's metadata and its float curve bindings. Sprite and other object curves are in " +
+                     "objectReferenceBindings. include_keys adds keyframes, at most 1000 in total (narrow with filter); " +
+                     "a stepped key's tangent is null. At most 500 bindings of each kind are listed.")]
         [ReadOnlyTool]
         public static object GetAnimationClip(
             [ToolParam("Path to the .anim clip asset")] string clip_path,
-            [ToolParam("Include every binding's keyframes. Default false.", Required = false)] bool include_keys = false)
+            [ToolParam("Include every binding's keyframes. Default false.", Required = false)] bool include_keys = false,
+            [ToolParam(AnimationFunctions.ClipNameDescription, Required = false)] string clip_name = null,
+            [ToolParam("Only bindings whose path or property contains this text", Required = false)] string filter = null)
         {
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+            var clip = AnimationFunctions.ResolveClip(clip_path, clip_name, out var code, out var detail);
             if (clip == null)
-                return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
 
             var bindings = AnimationUtility.GetCurveBindings(clip);
-            var listed = bindings.Take(MaxBindings).Select(binding =>
+            var references = AnimationUtility.GetObjectReferenceCurveBindings(clip);
+            bool Contains(string text) => text.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+            bool Matches(EditorCurveBinding b) => string.IsNullOrEmpty(filter) || Contains(b.path) || Contains(b.propertyName);
+            var matched = bindings.Where(Matches).ToArray();
+            var matchedReferences = references.Where(Matches).ToArray();
+
+            // shortcut: keys past MaxKeys of one curve cannot be read; add a key offset if that is ever needed.
+            var remaining = MaxKeys;
+            var omittedKeys = 0;
+            int Allow(int count)
+            {
+                var allowed = Math.Min(count, remaining);
+                remaining -= allowed;
+                omittedKeys += count - allowed;
+                return allowed;
+            }
+
+            var listed = matched.Take(MaxBindings).Select(binding =>
             {
                 var curve = AnimationUtility.GetEditorCurve(clip, binding);
                 return new
@@ -113,18 +134,32 @@ namespace KitWright.Editor.Tools.Builtins
                     property = binding.propertyName,
                     keyCount = curve?.length ?? 0,
                     keys = include_keys && curve != null
-                        ? curve.keys.Select(k => new
+                        ? curve.keys.Take(Allow(curve.length)).Select(KeyRow).ToArray()
+                        : null
+                };
+            }).ToArray();
+
+            var listedReferences = matchedReferences.Take(MaxBindings).Select(binding =>
+            {
+                var keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                return new
+                {
+                    path = binding.path,
+                    type = binding.type?.FullName,
+                    property = binding.propertyName,
+                    keyCount = keys?.Length ?? 0,
+                    keys = include_keys && keys != null
+                        ? keys.Take(Allow(keys.Length)).Select(k => new
                         {
                             time = k.time,
-                            value = k.value,
-                            inTangent = Finite(k.inTangent),
-                            outTangent = Finite(k.outTangent)
+                            asset = k.value != null ? k.value.name : null,
+                            assetPath = k.value != null ? AssetDatabase.GetAssetPath(k.value) : null
                         }).ToArray()
                         : null
                 };
             }).ToArray();
 
-            return Response.Success($"Read '{clip_path}' ({bindings.Length} curve(s)).", new
+            return Response.Success($"Read '{clip_path}' ({bindings.Length + references.Length} curve(s)).", new
             {
                 clip_path,
                 name = clip.name,
@@ -134,11 +169,13 @@ namespace KitWright.Editor.Tools.Builtins
                 wrapMode = clip.wrapMode.ToString(),
                 legacy = clip.legacy,
                 curveCount = bindings.Length,
-                truncated = bindings.Length > MaxBindings,
-                objectReferenceCurveCount = AnimationUtility.GetObjectReferenceCurveBindings(clip).Length,
+                truncated = matched.Length > MaxBindings || matchedReferences.Length > MaxBindings || omittedKeys > 0,
+                omittedKeys,
+                objectReferenceCurveCount = references.Length,
                 eventCount = AnimationUtility.GetAnimationEvents(clip).Length,
-                bindings = listed
-            });
+                bindings = listed,
+                objectReferenceBindings = listedReferences
+            }, omittedKeys > 0 ? "Pass filter to read the keys of fewer curves at a time." : null);
         }
 
         [Description("Remove one float curve binding from an Animation Clip. Destructive: requires confirm=true. " +
@@ -149,11 +186,15 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Curve property name, e.g. 'm_LocalPosition.x'")] string property,
             [ToolParam("Child path under the animated root. Empty for the root object.", Required = false)] string relative_path = "",
             [ToolParam("Must be true to actually remove the curve", Required = false)] bool confirm = false,
-            [ToolParam("Report the curve that would be removed without removing it", Required = false)] bool dry_run = false)
+            [ToolParam("Report the curve that would be removed without removing it", Required = false)] bool dry_run = false,
+            [ToolParam(AnimationFunctions.ClipNameDescription, Required = false)] string clip_name = null)
         {
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clip_path);
+            var clip = AnimationFunctions.ResolveClip(clip_path, clip_name, out var code, out var detail);
             if (clip == null)
-                return Response.Error("ANIMATION_CLIP_NOT_FOUND", new { clip_path });
+                return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
+            var readOnly = UnityCliAssetFunctions.ReadOnlyClipError(clip, clip_path);
+            if (readOnly != null)
+                return readOnly;
 
             var componentType = TypeResolver.Resolve(type);
             if (componentType == null)
@@ -249,8 +290,22 @@ namespace KitWright.Editor.Tools.Builtins
             };
         }
 
-        private static float? Finite(float value) =>
-            float.IsNaN(value) || float.IsInfinity(value) ? (float?)null : value;
+        // A stepped key has an infinite tangent, shown as the string set_animation_curve takes back.
+        private static object Tangent(float value) =>
+            float.IsInfinity(value) ? (value > 0 ? "Infinity" : "-Infinity") : (object)value;
+
+        private static object KeyRow(Keyframe k) => k.weightedMode == WeightedMode.None
+            ? (object)new { time = k.time, value = k.value, inTangent = Tangent(k.inTangent), outTangent = Tangent(k.outTangent) }
+            : new
+            {
+                time = k.time,
+                value = k.value,
+                inTangent = Tangent(k.inTangent),
+                outTangent = Tangent(k.outTangent),
+                weightedMode = k.weightedMode.ToString(),
+                inWeight = k.inWeight,
+                outWeight = k.outWeight
+            };
     }
 }
 #endif

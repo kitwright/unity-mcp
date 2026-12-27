@@ -26,12 +26,22 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator Audit_ScansTheProjectSettingsIntoACsv()
+        public IEnumerator Audit_ScansTheProjectSettingsIntoACsv() => ScanIntoACsv("ProjectSetting");
+
+        // Its module reports from a background thread, unlike the settings one.
+        [UnityTest]
+        public IEnumerator Audit_ScansTheCodeIntoACsv() => ScanIntoACsv("Code");
+
+        private static IEnumerator ScanIntoACsv(string category)
         {
+#if UNITY_6000_4_OR_NEWER
+            if (UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/com.unity.project-auditor-rules") == null)
+                Assert.Ignore("Project Auditor Rules is not installed");
+#endif
             if (File.Exists(Output))
                 File.Delete(Output);
 
-            var started = Json(AuditFunctions.Audit("ProjectSetting", Output));
+            var started = Json(AuditFunctions.Audit(category, Output));
             Assert.IsTrue(started.Value<bool>("success"), started.ToString());
 
             var deadline = Time.realtimeSinceStartup + ScanTimeoutSeconds;

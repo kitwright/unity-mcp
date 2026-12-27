@@ -123,11 +123,14 @@ namespace KitWright.PatchServer
         {
             var artifacts = Path.Combine(projectRoot, "Library", "Bee", "artifacts");
             if (!System.IO.Directory.Exists(artifacts)) return null;
-            var debug = LoadedIsDebug(projectRoot, assemblyName);
-            return System.IO.Directory.GetDirectories(artifacts, "*E.dag").Concat(System.IO.Directory.GetDirectories(artifacts, "*EDbg.dag"))
-                .Select(dir => (dir, rsp: Path.Combine(dir, assemblyName + ".rsp")))
+            var candidates = System.IO.Directory.GetDirectories(artifacts, "*E.dag").Concat(System.IO.Directory.GetDirectories(artifacts, "*EDbg.dag"))
+                .Select(dir => (isDebug: dir.EndsWith("Dbg.dag", StringComparison.Ordinal), rsp: Path.Combine(dir, assemblyName + ".rsp")))
                 .Where(c => File.Exists(c.rsp))
-                .OrderByDescending(c => c.dir.EndsWith("Dbg.dag", StringComparison.Ordinal) == debug)
+                .ToList();
+            // Reading the dll of each of a few hundred assemblies held a cold start up for half a minute, so only when there is a choice.
+            var debug = candidates.Any(c => c.isDebug) && candidates.Any(c => !c.isDebug) && LoadedIsDebug(projectRoot, assemblyName);
+            return candidates
+                .OrderByDescending(c => c.isDebug == debug)
                 .ThenByDescending(c => File.GetLastWriteTimeUtc(c.rsp))
                 .Select(c => c.rsp)
                 .FirstOrDefault();

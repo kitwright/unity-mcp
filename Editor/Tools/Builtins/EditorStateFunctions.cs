@@ -6,6 +6,7 @@ using System.Linq;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools.Helpers;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -30,7 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
             // which is why the transport's project pin is a hash of the path rather than the name.
             var projectPath = ApplicationPaths.ProjectRoot.Replace('\\', '/');
 
-            return Response.Success("Editor state", new
+            var state = ServerJson.ObjectFrom(new
             {
                 projectName = Application.productName,
                 projectPath,
@@ -44,6 +45,11 @@ namespace KitWright.Editor.Tools.Builtins
                 timeScale = Time.timeScale,
                 unityVersion = Application.unityVersion
             });
+            // Two reads tell a running game from a standing one.
+            if (EditorApplication.isPlaying)
+                state["frameCount"] = Time.frameCount;
+
+            return Response.Success("Editor state", state);
         }
 
         // ----- Selection -----
@@ -68,14 +74,11 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        [Description("Replace the current selection. Pass either a comma-separated list of instance ids, names, or paths. " +
-                     "Use find_method to control how each token is resolved (by_id, by_name, by_path). " +
-                     "Duplicate tokens count once; tokens that match nothing are listed in notFound. " +
-                     "If no token resolves the call fails and the current selection is left untouched; an empty targets clears the selection. " +
-                     "An inactive object is not found by name: give its hierarchy path or instance id.")]
+        [Description("Replace the selection with GameObjects. Unmatched tokens go to notFound; if none match, " +
+                     "the selection stays.")]
         public static object SetSelection(
-            [ToolParam("Comma-separated instance ids, names, or paths")] string targets,
-            [ToolParam("How to resolve each token: " + ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
+            [ToolParam("Comma-separated instance ids, names or paths; empty clears.")] string targets,
+            [ToolParam(ObjectsHelper.FindMethodValues, Required = false)] string find_method = null)
         {
             if (string.IsNullOrWhiteSpace(targets))
             {
@@ -320,10 +323,11 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Renamed sorting layer '{old_name}' to '{new_name}'.");
         }
 
-        [Description("Remove a sorting layer by name. The built-in 'Default' layer cannot be removed.")]
+        [Description("Remove a sorting layer by name. Destructive: requires confirm=true. The built-in 'Default' layer cannot be removed.")]
         [ToolProvider("ProjectSettings")]
         public static object RemoveSortingLayer(
-            [ToolParam("Sorting layer name to remove")] string name)
+            [ToolParam("Sorting layer name to remove")] string name,
+            [ToolParam("Must be true to actually remove the layer", Required = false)] bool confirm = false)
         {
             if (name == "Default")
                 return Response.Error("CANNOT_REMOVE_DEFAULT", new { name });
@@ -334,6 +338,9 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 if (layersProp.GetArrayElementAtIndex(i).FindPropertyRelative("name").stringValue == name)
                 {
+                    if (!confirm)
+                        return Response.Error("CONFIRM_REQUIRED", new { name },
+                            "Renderers on this layer fall back to Default. Pass confirm=true to remove it.");
                     layersProp.DeleteArrayElementAtIndex(i);
                     tagManager.ApplyModifiedProperties();
                     FlushSortingLayers();

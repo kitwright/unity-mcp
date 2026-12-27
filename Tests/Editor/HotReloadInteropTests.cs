@@ -218,6 +218,66 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(repaired), "the last patch of an assembly holds all its edits");
         }
 
+        // The server never sees a file: package: its pending script must not ride on another assembly's patch.
+        [Test]
+        public void EngineOutcomes_APendingAssemblyWithNoVerdictIsNotPatched()
+        {
+            var patched = Outcomes(("A", "applied", 1));
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(patched, new[] { "a" }));
+            Assert.AreEqual(KitWrightEngine.PatchResult.NeedsRecompile, KitWrightEngine.Classify(patched, new[] { "A", "Unseen" }));
+        }
+
+        [TestCase(true, "applied")]
+        [TestCase(true, "partial")]
+        [TestCase(true, "inlined")]
+        [TestCase(false, "compile_error", TestName = "IsPatched_NotByAnEditThatNeverCompiled")]
+        [TestCase(false, "not_applied")]
+        [TestCase(false, "applied", "no_change", TestName = "IsPatched_NotAfterTheUndoWasTaken")]
+        [TestCase(true, "no_change", "applied", TestName = "IsPatched_ByAnEditAfterAnUndo")]
+        [TestCase(true, "applied", "compile_error", TestName = "IsPatched_ByTheEditBeforeTheOneThatDoesNotCompile")]
+        public void IsPatched_ReadsTheVerdictsOnThatScript(bool expected, params string[] verdicts)
+        {
+            var outcomes = new JArray(verdicts.Select(v => new JObject { ["verdict"] = v, ["files"] = new JArray("Assets/Game/Fish.cs") }));
+
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/Fish.cs"));
+            Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "c:/project/assets/game/fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/BigFish.cs"));
+        }
+
+        [Test]
+        public void IsPatched_NeedsAVerdictThatNamesItsFiles()
+        {
+            Assert.IsFalse(KitWrightEngine.IsPatched((JArray)null, "C:/Project/Assets/Fish.cs"));
+            Assert.IsFalse(KitWrightEngine.IsPatched(Outcomes(("A", "applied", 1)), "C:/Project/Assets/Fish.cs"));
+        }
+
+        [Test]
+        public void EngineOutcomes_AnOldPendingSourceDoesNotAskForAVerdict()
+        {
+            var old = Path.GetTempFileName();
+            var recent = Path.GetTempFileName();
+            try
+            {
+                var now = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(old, now.AddHours(-1));
+                File.SetLastWriteTimeUtc(recent, now);
+
+                var state = EditorRefreshPipeline.AnalyzeScriptChangeState(new[]
+                {
+                    new ScriptCompilationArtifact("Old.dll", new[] { old }, now.AddHours(-2)),
+                    new ScriptCompilationArtifact("Recent.dll", new[] { recent }, now.AddHours(-2)),
+                }, null, TimeSpan.FromSeconds(1));
+
+                CollectionAssert.AreEqual(new[] { "Recent" }, state.AssembliesEditedSince(now.AddMinutes(-10)));
+            }
+            finally
+            {
+                File.Delete(old);
+                File.Delete(recent);
+            }
+        }
+
         [Test]
         public void EngineOutcomes_FromBeforeUnityCompiledTheAssemblyDoNotCount()
         {
@@ -278,6 +338,36 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1))));
             StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "not_applied", 1))));
             StringAssert.Contains("error CS1002", CompilationFunctions.DescribeStaleCode(error));
+
+            Assert.IsNull(CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A" }));
+            StringAssert.Contains("request_recompile", CompilationFunctions.DescribeStaleCode(Outcomes(("A", "applied", 1)), new[] { "A", "FilePackage" }),
+                "the server does not see a file: package, so an edit there is not in the running code");
+        }
+
+        [Test]
+        public void CompileReport_IsOutOfDateOnlyForEditsTheEngineDidNotTake()
+        {
+            const string clean = "No compilation errors detected.";
+            string Report(JArray outcomes, string report, params string[] edited) =>
+                CompilationFunctions.ReportOfPatches(outcomes, edited, report, DateTime.UtcNow);
+
+            Assert.AreEqual(clean, Report(Outcomes(("A", "applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), clean, "A", "FilePackage"));
+            Assert.IsNull(Report(Outcomes(("A", "not_applied", 1)), clean, "A"));
+            Assert.IsNull(Report(Outcomes(("A", "applied", 1)), "Compilation issues (1 total):\n- [Error] A.cs(1,1): error CS1002: ; expected", "A"),
+                "the edit may have mended that error");
+        }
+
+        [Test]
+        public void CompileReport_ListsTheErrorsTheEngineFound()
+        {
+            var outcomes = JArray.Parse(
+                "[{\"verdict\":\"partial\",\"assembly\":\"B\",\"details\":[\"AddMethodWithAttributes: B::Run()\"]}," +
+                "{\"verdict\":\"compile_error\",\"assembly\":\"A\",\"details\":[\"Assets/A.cs(3,1): error CS1002: ; expected\",\"Assets/A.cs(4,1): error CS1513: } expected\"]}]");
+
+            Assert.AreEqual(
+                "Compilation issues (2 total):\n- [Error] Assets/A.cs(3,1): error CS1002: ; expected\n- [Error] Assets/A.cs(4,1): error CS1513: } expected",
+                CompilationFunctions.ReportOfPatches(outcomes, new[] { "A", "B" }, "No compilation errors detected.", DateTime.UtcNow));
         }
 
         [TestCase("C:/P/Assets/A.cs", null)]

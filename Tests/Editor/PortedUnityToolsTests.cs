@@ -120,6 +120,24 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void WaitFor_ForAComponentsMemberOnTheTargetNamesTheComponent()
+        {
+            var go = new GameObject("KwWaitMember");
+            try
+            {
+                var answer = JObject.FromObject(WaitFunctions.WaitFor("position", "equals", "0", target: "KwWaitMember").Result).ToString();
+                StringAssert.Contains("'Transform.position'", answer);
+
+                var nowhere = JObject.FromObject(WaitFunctions.WaitFor("noSuchMember", "equals", "0", target: "KwWaitMember").Result).ToString();
+                StringAssert.DoesNotContain("a component has it", nowhere);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void WaitFor_MeetsATimesOutAndFailsOnStaticMembers()
         {
             AssertSuccess(WaitFunctions.WaitFor("UnityEngine.Application.isEditor", "equals", "true").Result);
@@ -127,6 +145,71 @@ namespace KitWright.Editor.Tests
             AssertError(WaitFunctions.WaitFor("UnityEngine.Application.noSuchMember", "equals", "1").Result, "WAIT_FAILED");
             AssertError(WaitFunctions.WaitFor("UnityEngine.Application.noSuchMember", "equals", "1", timeout_seconds: 0, tolerate_missing: true).Result, "WAIT_TIMEOUT");
             AssertError(WaitFunctions.WaitStatus("nope"), "WAIT_NOT_FOUND");
+        }
+
+#if !UNITY_EDITOR_WIN
+        [Test]
+        public void GetEditorDialog_DoesNotReportNoDialogWhereItCannotLook() =>
+            AssertError(EditorDialogFunctions.GetEditorDialog(), "PLATFORM_UNSUPPORTED");
+#endif
+
+        [UnityTest]
+        public IEnumerator WaitFor_EndsWhenPlayModeDoesUnderASceneObject()
+        {
+            yield return new EnterPlayMode();
+            new GameObject("KwWaitInPlay");
+            var wait = WaitFunctions.WaitFor("name", "equals", "never", target: "KwWaitInPlay",
+                timeout_seconds: 60, tolerate_missing: true);
+            yield return null;
+            yield return new ExitPlayMode();
+
+            var giveUp = EditorApplication.timeSinceStartup + 10;
+            while (!wait.IsCompleted && EditorApplication.timeSinceStartup < giveUp)
+                yield return null;
+
+            Assert.IsTrue(wait.IsCompleted, "the wait kept polling after Play Mode had ended");
+            AssertError(wait.Result, "WAIT_FAILED");
+            StringAssert.Contains("Play Mode ended", Json(wait.Result).ToString());
+        }
+
+        [UnityTest]
+        public IEnumerator WaitFor_AskedForAfterTheExitWasRequestedStillWaits()
+        {
+            yield return new EnterPlayMode();
+            EditorApplication.isPlaying = false;
+            var wait = WaitFunctions.WaitFor("name", "equals", "never", target: "KwWaitNowhere",
+                timeout_seconds: 1, tolerate_missing: true);
+
+            var giveUp = EditorApplication.timeSinceStartup + 10;
+            while (!wait.IsCompleted && EditorApplication.timeSinceStartup < giveUp)
+                yield return null;
+
+            Assert.IsFalse(EditorApplication.isPlaying);
+            AssertError(wait.Result, "WAIT_TIMEOUT");
+        }
+
+        [Test]
+        public void WaitFor_KeepsTheTargetItFoundUntilItStopsBeingThatObject()
+        {
+            var first = new GameObject("KwWaitTarget");
+            GameObject second = null;
+            try
+            {
+                Assert.AreSame(first, WaitFunctions.Retarget(null, "KwWaitTarget"));
+                // A search by name would now find two; the object already found needs none.
+                second = new GameObject("KwWaitTarget");
+                Assert.AreSame(first, WaitFunctions.Retarget(first, "KwWaitTarget"));
+
+                Object.DestroyImmediate(first);
+                Assert.AreSame(second, WaitFunctions.Retarget(first, "KwWaitTarget"));
+            }
+            finally
+            {
+                if (first != null)
+                    Object.DestroyImmediate(first);
+                if (second != null)
+                    Object.DestroyImmediate(second);
+            }
         }
 
         [Test]
@@ -148,6 +231,7 @@ namespace KitWright.Editor.Tests
         // A real player build blocks the editor for a minute or more, so it only runs when asked for by name.
         [UnityTest]
         [Explicit("Builds a Windows player")]
+        [Timeout(660000)]
         public IEnumerator Build_RunsAStandalonePlayerBuildToCompletion()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor ||
@@ -228,6 +312,22 @@ namespace KitWright.Editor.Tests
 
             var data = AssertSuccess(task.Result)["data"];
             Assert.Greater((int)data["total"], 0);
+            foreach (var test in data["tests"])
+                StringAssert.DoesNotEndWith(".dll", (string)test["assembly"], "run_tests matches the bare name");
+        }
+
+        [UnityTest]
+        public IEnumerator ListTests_AnswersADefaultCallInAFewRows()
+        {
+            var task = TestListFunctions.ListTests("editmode");
+            while (!task.IsCompleted)
+                yield return null;
+
+            var data = AssertSuccess(task.Result)["data"];
+            Assert.IsNotEmpty((Newtonsoft.Json.Linq.JArray)data["tests"]);
+            Assert.LessOrEqual(((Newtonsoft.Json.Linq.JArray)data["tests"]).Count, 200);
+            foreach (var test in data["tests"])
+                Assert.AreNotEqual("[\"Uncategorized\"]", test["categories"]?.ToString(Newtonsoft.Json.Formatting.None));
         }
 
         [UnityTest]
@@ -278,6 +378,10 @@ namespace KitWright.Editor.Tests
             BuildAsyncFunctions.RecordSwitchRequest(EditorUserBuildSettings.activeBuildTarget);
 
             Assert.AreEqual("completed", (string)AssertSuccess(BuildAsyncFunctions.SwitchBuildTargetStatus())["data"]["state"]);
+
+            BuildAsyncFunctions.RecordSwitchFailure(EditorUserBuildSettings.activeBuildTarget == BuildTarget.WebGL
+                ? BuildTarget.Android : BuildTarget.WebGL);
+            Assert.AreEqual("failed", (string)AssertSuccess(BuildAsyncFunctions.SwitchBuildTargetStatus())["data"]["state"]);
             SessionState.EraseString("KitWright.Build.SwitchRequest");
         }
 
@@ -291,6 +395,62 @@ namespace KitWright.Editor.Tests
             AssertError(AssetCreateFunctions.CreateAsset(material, "Material"), "ASSET_EXISTS");
             AssertSuccess(AssetCreateFunctions.CreateAsset(Folder + "/Clip.anim", "AnimationClip"));
             AssertError(AssetCreateFunctions.CreateAsset(Folder + "/Nope.asset", "Rigidbody"), "NOT_CREATABLE");
+        }
+
+        [Test]
+        public void CreateAsset_RefusesAnExtensionUnityKeepsNoNativeAssetIn_AndWritesNothing()
+        {
+            var kept = Folder + "/kept.txt";
+            File.WriteAllText(kept, "user text");
+            AssetDatabase.ImportAsset(kept);
+
+            AssertError(AssetCreateFunctions.CreateAsset(kept, "Material", overwrite: true), "INVALID_PATH");
+            Assert.AreEqual("user text", File.ReadAllText(kept));
+
+            foreach (var name in new[] { "noext", "a.png", "b.mat.meta", "c.prefab", "d.unity", "e.cs", "f.physicsMaterial" })
+            {
+                AssertError(AssetCreateFunctions.CreateAsset(Folder + "/" + name, "Material"), "INVALID_PATH");
+                Assert.IsFalse(File.Exists(Folder + "/" + name), name);
+            }
+
+            // A native extension reaches the type check, whose answer is the true one.
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/r.renderTexture", "RenderTexture"), "NOT_CREATABLE");
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/c.cubemap", "Cubemap"), "NOT_CREATABLE");
+
+            AssertError(AssetCreateFunctions.CreateAsset(Folder + "/Sub/g.txt", "Material"), "INVALID_PATH");
+            Assert.IsFalse(Directory.Exists(Folder + "/Sub"), "a refused call must not leave a folder behind");
+        }
+
+        // An extension Unity does not take is logged as an error, which fails the test.
+        [TestCase("Material", ".asset")]
+        [TestCase("Material", ".MAT")]
+        [TestCase("AnimationClip", ".anim")]
+        [TestCase("AnimatorController", ".controller")]
+        [TestCase("AnimatorOverrideController", ".overrideController")]
+        [TestCase("AvatarMask", ".mask")]
+#if UNITY_6000_0_OR_NEWER
+        [TestCase("PhysicsMaterial", ".physicMaterial")]
+#else
+        [TestCase("PhysicMaterial", ".physicMaterial")]
+#endif
+        [TestCase("PhysicsMaterial2D", ".physicsMaterial2D")]
+        [TestCase("LightingSettings", ".lighting")]
+        [TestCase("LightmapParameters", ".giparams")]
+        [TestCase("GUISkin", ".guiskin")]
+        [TestCase("Font", ".fontsettings")]
+        [TestCase("Flare", ".flare")]
+        [TestCase("ShaderVariantCollection", ".shadervariants")]
+        [TestCase("SpriteAtlas", ".spriteatlas")]
+        [TestCase("Mesh", ".mesh")]
+        [TestCase("TerrainLayer", ".terrainlayer")]
+        [TestCase("SceneTemplateAsset", ".scenetemplate")]
+        public void CreateAsset_TakesANativeExtension(string type, string extension)
+        {
+            var path = Folder + "/Native" + extension;
+
+            AssertSuccess(AssetCreateFunctions.CreateAsset(path, type));
+
+            Assert.IsTrue(File.Exists(path));
         }
 
         [Test]
@@ -345,6 +505,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void SetAutotick_SignalsWhileTheEditorThreadIsBusy()
+        {
+            AssertSuccess(EditorTickFunctions.SetAutotick(true, 5, false));
+            try
+            {
+                var before = EditorTickFunctions.Signalled;
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => EditorTickFunctions.Signalled > before + 1, 5000),
+                    "ticks must not depend on the update they are there to speed up");
+            }
+            finally
+            {
+                EditorTickFunctions.SetAutotick(false, 16, false);
+            }
+
+            System.Threading.Thread.Sleep(50);
+            var stopped = EditorTickFunctions.Signalled;
+            System.Threading.Thread.Sleep(50);
+            Assert.AreEqual(stopped, EditorTickFunctions.Signalled, "off stops the signals");
+        }
+
+        [Test]
         public void SetAutotick_RefusesAnIntervalOutOfRange_AndTurnsOffAgain()
         {
             AssertError(EditorTickFunctions.SetAutotick(true, -1), "INVALID_PARAM");
@@ -369,6 +550,41 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
+                File.Delete(source);
+            }
+        }
+
+        [Test]
+        public void ImportAsset_OfAReadOnlySource_LeavesAnAssetThatCanBeReplaced_ButNeverReplacesAReadOnlyOne()
+        {
+            var source = Path.Combine(Path.GetTempPath(), "kw_import_readonly_source.txt");
+            var destination = Folder + "/from_readonly.txt";
+            if (File.Exists(source)) File.SetAttributes(source, FileAttributes.Normal);
+            File.WriteAllText(source, "first");
+            File.SetAttributes(source, FileAttributes.ReadOnly);
+            try
+            {
+                AssertSuccess(EditorUtilityFunctions.ImportAsset(source, destination));
+                Assert.AreEqual((FileAttributes)0, File.GetAttributes(destination) & FileAttributes.ReadOnly);
+
+                File.SetAttributes(source, FileAttributes.Normal);
+                File.WriteAllText(source, "second");
+                File.SetAttributes(source, FileAttributes.ReadOnly);
+                AssertSuccess(EditorUtilityFunctions.ImportAsset(source, destination, confirm: true));
+                Assert.AreEqual("second", File.ReadAllText(destination));
+
+                // Only Windows is sure to refuse the copy: root on Linux writes a read-only file.
+                if (Application.platform != RuntimePlatform.WindowsEditor) return;
+
+                File.SetAttributes(destination, FileAttributes.ReadOnly);
+                Assert.Throws<System.UnauthorizedAccessException>(
+                    () => EditorUtilityFunctions.ImportAsset(source, destination, confirm: true));
+                Assert.AreNotEqual((FileAttributes)0, File.GetAttributes(destination) & FileAttributes.ReadOnly);
+            }
+            finally
+            {
+                if (File.Exists(destination)) File.SetAttributes(destination, FileAttributes.Normal);
+                File.SetAttributes(source, FileAttributes.Normal);
                 File.Delete(source);
             }
         }
