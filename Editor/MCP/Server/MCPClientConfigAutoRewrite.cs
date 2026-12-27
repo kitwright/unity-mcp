@@ -55,7 +55,8 @@ namespace KitWright.Editor.MCP.Server
 
                         var changed = target.IsToml
                             ? RewriteToml(path, serverName, serverUrl, global)
-                            : RewriteJson(path, target.RootKey, serverName, serverUrl, global);
+                            : RewriteJson(path, target.RootKey, serverName, serverUrl, global,
+                                global && target.GlobalHoldsProjectEntries ? ApplicationPaths.ProjectRoot : null);
 
                         if (changed)
                             rewritten.Add($"{target.Name} ({path})");
@@ -109,7 +110,7 @@ namespace KitWright.Editor.MCP.Server
 
         internal static bool RewriteJson(
             string configPath, string targetRootKey, string serverName, string serverUrl,
-            bool leaveOtherProjectsAlone = false)
+            bool leaveOtherProjectsAlone = false, string localProjectPath = null)
         {
             var json = ClientConfigPanel.ReadExistingConfig(configPath);
             if (json == null)
@@ -119,10 +120,43 @@ namespace KitWright.Editor.MCP.Server
                 return false;
 
             var rootKey = string.IsNullOrEmpty(targetRootKey) ? "mcpServers" : targetRootKey;
-            if (!(root.TryGetValue(rootKey, out var serversObj) && serversObj is Dictionary<string, object> servers))
+            var spans = StaleUrlSpans(
+                configPath, json, root, serverUrl, leaveOtherProjectsAlone, rootKey, serverName);
+
+            // Claude Code's local scope: projects/<path>/mcpServers in the same file, read before every other
+            // scope. The client keys one project under several spellings of its path (C:/ and c:/).
+            if (localProjectPath != null &&
+                root.TryGetValue("projects", out var projectsObj) && projectsObj is Dictionary<string, object> projects)
+            {
+                var ours = ProjectIdentity.PinFromProjectPath(localProjectPath);
+                foreach (var key in projects.Keys.Where(key => ProjectIdentity.PinFromProjectPath(key) == ours))
+                    spans.AddRange(StaleUrlSpans(
+                        configPath, json, root, serverUrl, false, "projects", key, rootKey, serverName));
+            }
+
+            if (spans.Count == 0)
                 return false;
-            if (!(servers.TryGetValue(serverName, out var entryObj) && entryObj is Dictionary<string, object> entry))
-                return false;
+
+            var replacement = Newtonsoft.Json.JsonConvert.ToString(serverUrl);
+            var updated = json;
+            foreach (var span in spans.OrderByDescending(span => span.Start))
+                updated = updated.Substring(0, span.Start) + replacement + updated.Substring(span.Start + span.Length);
+
+            return WriteIfUnchanged(configPath, json, updated);
+        }
+
+        private static List<(int Start, int Length)> StaleUrlSpans(
+            string configPath, string json, Dictionary<string, object> root, string serverUrl,
+            bool leaveOtherProjectsAlone, params string[] entryPath)
+        {
+            var none = new List<(int Start, int Length)>();
+            var entry = root;
+            foreach (var key in entryPath)
+            {
+                if (!(entry.TryGetValue(key, out var child) && child is Dictionary<string, object> next))
+                    return none;
+                entry = next;
+            }
 
             // Clients diverge on the URL property name ("url" / "serverUrl" / "httpUrl");
             // update whichever the entry actually uses.
@@ -144,12 +178,12 @@ namespace KitWright.Editor.MCP.Server
             }
 
             if (stale.Count == 0)
-                return false;
+                return none;
 
             // The text is edited, not the parsed tree written back: the codec reads no comments or
             // trailing commas, so serializing what it did parse dropped every key after one. Only the
             // entry's own URL literals change: the same URL in another entry or in a comment is not ours.
-            var urlSpans = JsonCodec.FindStringValues(json, rootKey, serverName)
+            var urlSpans = JsonCodec.FindStringValues(json, entryPath.Select(EscapeKey).ToArray())
                 .Where(span => ClientConfigPanel.UrlProperties.Contains(span.Key))
                 .Select(span => (Start: span.Start, Length: span.Length, Text: json.Substring(span.Start, span.Length)))
                 .ToList();
@@ -158,15 +192,18 @@ namespace KitWright.Editor.MCP.Server
             if (staleLiterals.Any(literal => !urlSpans.Any(span => span.Text == literal)))
             {
                 Debug.LogWarning($"[KitWright MCP Server] Config auto-rewrite left {configPath} alone: its URL is written in a form this rewrite cannot replace in place.");
-                return false;
+                return none;
             }
 
-            var replacement = Newtonsoft.Json.JsonConvert.ToString(serverUrl);
-            var updated = json;
-            foreach (var target in urlSpans.Where(span => staleLiterals.Contains(span.Text)).OrderByDescending(span => span.Start))
-                updated = updated.Substring(0, target.Start) + replacement + updated.Substring(target.Start + target.Length);
+            return urlSpans.Where(span => staleLiterals.Contains(span.Text))
+                .Select(span => (span.Start, span.Length)).ToList();
+        }
 
-            return WriteIfUnchanged(configPath, json, updated);
+        // FindStringValues compares keys as written in the file, where a Windows path has its backslashes doubled.
+        private static string EscapeKey(string key)
+        {
+            var literal = Newtonsoft.Json.JsonConvert.ToString(key);
+            return literal.Substring(1, literal.Length - 2);
         }
 
         internal static bool RewriteToml(
