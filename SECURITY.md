@@ -22,6 +22,18 @@ These are the properties a report can hold us to:
 
 - **Loopback only.** The HTTP transport binds `IPAddress.Loopback` and the keepalive broker listens on
   `127.0.0.1`. There is no LAN bind option, so anything reachable off-host is a bug.
+- **One web page, and only when switched on.** The SpriteLens web link (the SpriteLens toggle, off by default)
+  opens a second loopback port, the first free one of 47630 to 47634, that answers only requests whose
+  `Origin` is exactly `https://spritelens.com` and only a browser the user has connected to this project.
+  Turning the link on opens the page with a random code that works once, for ten minutes, and with the
+  project's name to show there, both after the address's `#`, which a browser never sends to the site.
+  Pressing Connect there sends the code back with a key the browser made for itself, and the Editor keeps
+  only the key's SHA-256.
+  A browser that is not connected is told nothing about the project, and turning the link off disconnects
+  every browser. The link tells a connected page the project's name and folder name, the
+  Unity version, the active scene's name and whether the Editor is playing, paused or compiling, and it
+  saves a prefab with its PNG pictures under `Assets/SpriteLens`. It calls no MCP tool, runs no code and
+  returns no file. The MCP port refuses every web page, that one included, whether the link is on or off.
 - **Project containment.** File-touching tools route through `PathSafety`, which resolves the target and
   rejects anything outside the project root with `PATH_OUTSIDE_PROJECT`. By design, `import_asset` reads
   its source from any absolute path, a build writes to the output folder it is given, and the memory
@@ -44,6 +56,10 @@ These are the properties a report can hold us to:
   all is served on purpose, for configs written before pinning; the sweep at server start rewrites those,
   so a pinless request being answered is a stale config, not a bypass
 - A tool request served without the access token
+- Through the SpriteLens web link: getting an answer from it with another `Origin`, learning anything about
+  the project from a browser the user never connected, connecting with a used or expired code, writing outside
+  `Assets/SpriteLens`, writing anything but a prefab, its PNG pictures and their `.meta` files, or getting
+  code to run
 - Credential or token leakage in logs, exported configs, or error responses
 
 ## What Doesn't Count
@@ -52,7 +68,8 @@ These are the properties a report can hold us to:
   `delete_asset` do exactly what they say, and any client that reaches the server can call them
 - Issues that require the attacker to already run code as the user on the same machine. Such a process can
   read the access token from the client config files or EditorPrefs and then call every tool; the console
-  log naming each new client is observability, not a gate
+  log naming each new client is observability, not a gate. The same holds for the SpriteLens web link: a
+  local process can send any `Origin` it likes
 - Getting past `execute_code`'s `safety_checks`. The flag is a tool argument, so any client that can
   call `execute_code` can pass `safety_checks=false` and skip both the source blocklist and the
   compiled-assembly guard — no bypass is needed, and finding a pattern the blocklist misses is not a

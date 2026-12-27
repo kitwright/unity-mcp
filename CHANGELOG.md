@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- SpriteLens web link (`Editor/WebLink`), the SpriteLens toggle at the top of the MCP window's Settings tab, off by default and kept per project. Turning it on opens spritelens.com, which asks whether to connect; the code in that address works once, for ten minutes. A browser that has not been connected learns nothing, and turning the link off disconnects every browser. Until then the line under the toggle says in a few words what SpriteLens does (the rest is its tooltip); after that it says whether the page has been in touch, and Open SpriteLens opens it again, for another browser too. Once connected, the page sees the open project (name, folder name, Unity version, active scene, playing, paused, compiling) and saves a prefab with its pictures into `Assets/SpriteLens`, where Unity imports it at once. It listens on 127.0.0.1, on the first free port of 47630 to 47634, answers only `Origin: https://spritelens.com` with the key of a connected browser, accepts only a prefab, PNG pictures and their `.meta` files, and never replaces a prefab unless asked to. It is separate from the MCP port, which still refuses every web page. What it can and cannot do: `SECURITY.md`.
 - Hot reload takes a new `virtual` or `abstract` method (or property) of a class, a new method of an interface, and their overrides. The edit was refused, and every later one with it, until a compile. Still refused: in a struct or a generic class, or when a delegate is made from the new method.
 
 ### Changed
@@ -14,6 +15,7 @@
 - `get_console_logs` reading the Editor console says how many older entries it did not read, and `get_scene_info` how many children an object has below the depth it lists.
 
 ### Fixed
+- Configure and the automatic URL repair now also update Claude Code's per-project `kitwright` entry (`projects/<path>/mcpServers` in `~/.claude.json`). Claude Code reads it before the entry Configure writes, so an old port there kept the client disconnected under a "Configured" result.
 - Hot reload: adding an override of a method that has a default argument (`virtual int V(int n = 5)`) no longer crashes the Editor.
 - Hot reload: a file saved again with the text it was compiled from (an undone edit, a branch switched and back) no longer blocks every edit of its assembly. The answer was "recompile it in Unity first", and Unity had nothing to compile.
 - Hot reload: a new `Update`, `LateUpdate` or `OnValidate` runs only on the objects Unity would call it on, not on those of a derived class that has its own. Removing one from a derived class lets the base class's run again; neither ran.

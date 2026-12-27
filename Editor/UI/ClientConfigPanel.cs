@@ -611,6 +611,7 @@ namespace KitWright.Editor.MCP.Server
                     Name = "Claude Code",
                     ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".claude.json"),
+                    GlobalHoldsProjectEntries = true,
                     IncludeTypeField = true
                 },
                 new MCPConfigTarget
@@ -872,7 +873,7 @@ namespace KitWright.Editor.MCP.Server
             // the global file gave them.
             try
             {
-                return backupNote + ClearShadowingGlobalEntry(target);
+                return backupNote + ClearShadowingGlobalEntry(target) + RepairProjectEntriesInGlobal(target);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -908,6 +909,19 @@ namespace KitWright.Editor.MCP.Server
 
             return $" Also removed the \"{ServerEntryName}\" entry from the global config, which was " +
                    "shadowing this project; re-run Configure in any other project that relied on it.";
+        }
+
+        // Claude Code reads this project's own entry in ~/.claude.json before the one Configure writes, so a
+        // stale one kept the client on a dead port under a "Configured" result.
+        private string RepairProjectEntriesInGlobal(MCPConfigTarget target)
+        {
+            if (!target.GlobalHoldsProjectEntries || !File.Exists(target.GlobalConfigPath))
+                return null;
+
+            return MCPClientConfigAutoRewrite.RewriteJson(
+                target.GlobalConfigPath, target.RootKey, ServerEntryName, GetServerUrl(), true, ApplicationPaths.ProjectRoot)
+                ? $" Also updated an outdated \"{ServerEntryName}\" entry for this project in {target.GlobalConfigPath}."
+                : null;
         }
 
         // JSON only: the sole client that shadows is Antigravity, and Codex is the only TOML target.
@@ -1669,6 +1683,9 @@ namespace KitWright.Editor.MCP.Server
             // global entry of ours wins however correct the project file is. Most clients do the
             // opposite, and there a global entry is the user's deliberate all-projects setup.
             public bool GlobalShadowsProject;
+
+            /// <summary>The global file also keeps per-project entries (projects/&lt;path&gt;) that win over every other scope.</summary>
+            public bool GlobalHoldsProjectEntries;
 
             public bool Supports(bool global)
                 => !string.IsNullOrEmpty(global ? GlobalConfigPath : ProjectConfigPath);
