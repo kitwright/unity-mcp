@@ -98,7 +98,10 @@ namespace KitWright.Editor.MCP.Server
             var isImage = Base64Of(resultSummary) != null;
             var imageFilePath = isImage
                 ? SaveImageToDisk(resultSummary)
-                : TryExtractScreenshotPath(resultSummary);
+                // Other tools also answer with a .png path (create_texture, its TEXTURE_EXISTS error).
+                : status == MCPToolCallStatus.Success && toolName?.StartsWith("capture_", StringComparison.Ordinal) == true
+                    ? TryExtractScreenshotPath(resultSummary)
+                    : null;
 
             var display = ExtractMessage(resultSummary);
             var entry = new MCPLogEntry
@@ -222,7 +225,8 @@ namespace KitWright.Editor.MCP.Server
 
         private static string TryExtractScreenshotPath(string result)
         {
-            if (string.IsNullOrEmpty(result) || result.IndexOf(".png", StringComparison.OrdinalIgnoreCase) < 0)
+            // With the quote: a listing that merely mentions .png files is not worth a full parse.
+            if (string.IsNullOrEmpty(result) || result.IndexOf(".png\"", StringComparison.OrdinalIgnoreCase) < 0)
                 return null;
 
             try

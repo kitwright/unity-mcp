@@ -170,6 +170,30 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("TypeResolverLeft.TypeResolverProbeDuplicate", result);
         }
 
+        [TestCase("by_component", "NoSuchKwComponent", "COMPONENT_TYPE_NOT_FOUND")]
+        [TestCase("by_layer", "NoSuchKwLayer", "LAYER_NOT_FOUND")]
+        public void FindGameObjects_AnUnknownNameIsAnErrorNotZeroMatches(string method, string query, string code)
+        {
+            var result = new FunctionInvoker().Invoke(new FunctionCall
+            {
+                FunctionName = "find_game_objects",
+                Parameters = new Dictionary<string, string> { ["query"] = query, ["find_method"] = method }
+            });
+
+            StringAssert.Contains("\"code\":\"" + code + "\"", result);
+        }
+
+        [Test]
+        public void SerializeResult_AnErrorThatCannotBeSerializedStaysAnError()
+        {
+            var error = KitWright.Editor.Tools.Helpers.Response.Error("NOPE", new { position = new Vector3(1f, 2f, 3f) });
+
+            var result = Newtonsoft.Json.Linq.JObject.Parse(FunctionInvoker.SerializeResult(error));
+
+            Assert.IsFalse((bool)result["success"], result.ToString());
+            Assert.AreEqual("NOPE", (string)result["code"]);
+        }
+
         [Test]
         public void Invoke_WrapsLegacyStringSuccess()
         {
@@ -293,6 +317,14 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("a\nb", (string)listing["message"]);
             Assert.AreEqual("a\r\nb", (string)read["data"]["content"]);
+        }
+
+        [Test]
+        public void WrapLegacyStringResult_SendsLfOnly()
+        {
+            var wrapped = Newtonsoft.Json.Linq.JObject.Parse(FunctionInvoker.WrapLegacyStringResult("a\r\nb\r\n"));
+
+            Assert.AreEqual("a\nb\n", (string)wrapped["message"]);
         }
 
         [Test]

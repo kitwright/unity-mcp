@@ -357,12 +357,17 @@ namespace KitWright.Editor.Tests
                 "create_game_object", "instantiate_prefab", "delete_game_object", "duplicate_game_object",
                 "set_transform", "set_parent", "set_active", "rename_game_object", "add_component", "remove_component",
                 "set_component_properties", "set_tag_and_layer", "set_rect_transform", "create_canvas",
-                "create_button", "create_text", "create_image", "create_ui_element", "set_camera_settings", "set_camera_projection"
+                "create_button", "create_text", "create_image", "create_ui_element", "set_camera_settings", "set_camera_projection",
+                "paste_component_values", "assign_material", "create_lod_group", "unpack_prefab", "revert_prefab_overrides"
             })
             {
                 Assert.IsTrue(ToolRegistry.SceneEditingTools.Contains(name), name);
                 Assert.IsNotNull(ToolRegistry.GetMethod(name), name + " is not a tool");
             }
+
+            // These write the profile asset, which Play Mode does not take back.
+            foreach (var name in new[] { "add_volume_override", "set_volume_override_property", "remove_volume_override" })
+                Assert.IsFalse(ToolRegistry.SceneEditingTools.Contains(name), name);
 
             foreach (var name in ToolRegistry.SceneEditingTools)
             {

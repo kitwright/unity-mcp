@@ -13,6 +13,36 @@ namespace KitWright.Editor.Tests
     public sealed class MCPInteractionLogTests
     {
         [Test]
+        public void OnlyASuccessfulCaptureReadsAPngPathAsAScreenshot()
+        {
+            var liveLog = SessionState.GetString(MCPInteractionLog.SessionStateKey, null);
+            SessionState.EraseString(MCPInteractionLog.SessionStateKey);
+            var png = Path.GetFullPath("Temp/KwInteractionLog.png");
+            File.WriteAllBytes(png, new byte[] { 1 });
+
+            try
+            {
+                var log = new MCPInteractionLog(60);
+                var data = "\"data\":{\"path\":\"" + png.Replace('\\', '/') + "\"}}";
+
+                log.Add("create_texture", MCPToolCallStatus.Error, "{\"success\":false,\"error\":\"TEXTURE_EXISTS\"," + data);
+                Assert.IsNull(log.GetEntries()[0].ImageFilePath);
+                Assert.AreEqual("TEXTURE_EXISTS", log.GetEntries()[0].ResultSummary);
+
+                log.Add("capture_game_view", MCPToolCallStatus.Success, "{\"success\":true,\"message\":\"ok\"," + data);
+                Assert.IsNotNull(log.GetEntries()[0].ImageFilePath);
+            }
+            finally
+            {
+                File.Delete(png);
+                if (liveLog != null)
+                    SessionState.SetString(MCPInteractionLog.SessionStateKey, liveLog);
+                else
+                    SessionState.EraseString(MCPInteractionLog.SessionStateKey);
+            }
+        }
+
+        [Test]
         public void AnEvictedEntry_TakesItsImageWithIt()
         {
             // The key is the live editor's activity log: it is set aside so this log starts empty and

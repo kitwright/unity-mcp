@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System.IO;
+using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
@@ -282,6 +283,34 @@ namespace KitWright.Editor.Tests
             var after = new FileInfo(OccupiedPath);
             Assert.AreEqual(length, after.Length);
             Assert.AreEqual(lastWrite, after.LastWriteTimeUtc);
+        }
+
+        [Test]
+        public void SaveScene_OfAnUnsavedSceneRefusesToOverwriteAFile()
+        {
+            // Replacing a modified scene raises Unity's save prompt, which blocks the editor loop.
+            for (var i = 0; i < SceneManager.sceneCount; i++)
+            {
+                if (SceneManager.GetSceneAt(i).isDirty)
+                    Assert.Ignore("A loaded scene has unsaved changes.");
+            }
+
+            var setup = EditorSceneManager.GetSceneManagerSetup();
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            try
+            {
+                // Without the refusal Unity opens a file picker, which blocks the Editor.
+                StringAssert.Contains("SCENE_HAS_NO_PATH", SceneFunctions.SaveScene());
+                var result = SceneFunctions.SaveScene(OccupiedPath);
+
+                StringAssert.Contains("SCENE_EXISTS", result);
+                Assert.AreEqual("%YAML 1.1\n", File.ReadAllText(OccupiedPath));
+            }
+            finally
+            {
+                if (setup.Any(s => s.isLoaded) && setup.All(s => !string.IsNullOrEmpty(s.path)))
+                    EditorSceneManager.RestoreSceneManagerSetup(setup);
+            }
         }
 
         [Test]

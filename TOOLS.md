@@ -242,7 +242,7 @@
 | `get_code_patching_status` | Report whether saved .cs edits are patched into the running code: the status of KitWright's own patch engine (off, idle, busy, patched, needs_recompile or compile_error, plus why_off and the last verdict) and of SingularityGroup Hot Reload. |
 | `get_compilation_errors` *(core)* | Get the errors of the latest script compilation. |
 | `get_reload_recovery_status` *(core)* | Get the latest domain reload recovery event, if any. |
-| `reload_file` | Compile the edited methods tagged [CodeReload] in a source file and apply them in place to the running code, through the Unity Pipeline package's Assembly.Load backend (Editor Play Mode). |
+| `reload_file` | Compile the edited methods tagged [CodeReload] ([MethodReload] from package version 0.9) in a source file and apply them in place to the running code, through the Unity Pipeline package's Assembly.Load backend (Editor Play Mode). |
 | `reload_file_editor_interpreter` | Like reload_file, but the reloaded methods run through the Pipeline package's IL interpreter VM in this process instead of Assembly.Load. |
 | `reload_file_player_interpreter` | Compile a file's (or a folder's) [CodeReload] methods in the editor and push the IL to a connected development player over PlayerConnection, where the interpreter applies it (IL2CPP-safe). |
 | `request_recompile` *(core)* | Import external file changes and compile them. |

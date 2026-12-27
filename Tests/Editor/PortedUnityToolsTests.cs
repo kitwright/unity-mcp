@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System.Collections;
 using System.IO;
+using System.Linq;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -499,9 +500,17 @@ namespace KitWright.Editor.Tests
             Assert.Throws<KitWright.Editor.Tools.Helpers.PathOutsideProjectException>(() => CodeReloadFunctions.ReloadFile("../../outside.cs"));
             AssertError(CodeReloadFunctions.ReloadFile(" "), "INVALID_PARAM");
 
-            Assert.IsFalse(Json(CodeReloadFunctions.ReloadFile(Folder + "/NoSuchFile.cs")).Value<bool>("success"));
-            Assert.IsFalse(Json(CodeReloadFunctions.ReloadFileEditorInterpreter(Folder + "/NoSuchFile.cs")).Value<bool>("success"));
-            Assert.IsFalse(Json(CodeReloadFunctions.ReloadFilePlayerInterpreter(Folder + "/NoSuchFile.cs")).Value<bool>("success"));
+            var installed = System.AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Unity.Pipeline");
+            foreach (var answer in new[]
+            {
+                CodeReloadFunctions.ReloadFile(Folder + "/NoSuchFile.cs"),
+                CodeReloadFunctions.ReloadFileEditorInterpreter(Folder + "/NoSuchFile.cs"),
+                CodeReloadFunctions.ReloadFilePlayerInterpreter(Folder + "/NoSuchFile.cs"),
+            })
+            {
+                Assert.IsFalse(Json(answer).Value<bool>("success"));
+                Assert.AreEqual(!installed, Json(answer).Value<string>("code") == "PACKAGE_NOT_INSTALLED");
+            }
         }
 
         [Test]

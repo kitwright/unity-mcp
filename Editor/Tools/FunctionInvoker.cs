@@ -165,9 +165,18 @@ namespace KitWright.Editor.Tools
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool result: {ex.Message}");
+                // A Vector3 in an error's data lands here, and must not turn the error into a success.
+                if (EnvelopeMember(value, "success") is false)
+                    return ToolResultFormatter.Error(EnvelopeMember(value, "code") as string ?? "FUNCTION_FAILED",
+                        new { result = value.ToString(), serialization_error = ex.Message });
                 return ServerJson.Serialize(Response.Success(value.ToString() ?? "OK"));
             }
         }
+
+        private static object EnvelopeMember(object envelope, string name) =>
+            envelope is IDictionary<string, object> dict
+                ? dict.TryGetValue(name, out var member) ? member : null
+                : envelope.GetType().GetProperty(name)?.GetValue(envelope);
 
         // Response builds its envelopes as anonymous objects, so this reads the shape, not a type.
         private static bool IsEnvelopeObject(object value)
@@ -200,7 +209,8 @@ namespace KitWright.Editor.Tools
                 return s;
             if (TryParseJsonPayload(s, out var payload))
                 return ServerJson.Serialize(Response.Success("OK", payload));
-            return ServerJson.Serialize(Response.Success(s));
+            // AppendLine writes CRLF on Windows: a wasted token on every line the agent reads.
+            return ServerJson.Serialize(Response.Success(s.Replace("\r\n", "\n")));
         }
 
         // A legacy tool that hand-builds JSON without a `success` field would otherwise have its

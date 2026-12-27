@@ -155,6 +155,8 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByPath:
                 {
+                    // GameObject.Find takes "/Root/Child" too.
+                    target = target.TrimStart('/');
                     if (root != null)
                     {
                         AddPathMatches(root.transform, target, results);
@@ -223,7 +225,8 @@ namespace KitWright.Editor.Tools.Helpers
                     {
                         foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
-                            if (go.GetComponent(compType) != null)
+                            // GetComponent allocates in the Editor for every object that lacks the type.
+                            if (go.TryGetComponent(compType, out _))
                                 results.Add(go);
                         }
                     }
