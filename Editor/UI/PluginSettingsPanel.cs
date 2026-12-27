@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using KitWright.Editor.Interop;
 using KitWright.Editor.Settings;
+using KitWright.Editor.WebLink;
 
 namespace KitWright.Editor.MCP.Server
 {
@@ -43,6 +44,17 @@ namespace KitWright.Editor.MCP.Server
             var (settingsSection, settingsFoldout) = MCPSection.Create(
                 "Settings", "Settings", labelColor: MCPPalette.HeadingBlue);
             _container.Add(settingsSection);
+
+            var webLinkCard = AddToggleCard(settingsFoldout,
+                "SpriteLens",
+                SpriteLensTooltip,
+                WebLinkServer.Enabled,
+                value =>
+                {
+                    WebLinkServer.SetEnabled(value);
+                    if (value && WebLinkServer.Port != 0) Application.OpenURL(WebLinkServer.NewConnectUrl());
+                });
+            webLinkCard.Add(BuildWebLinkStatus());
 
             var autostartSection = new VisualElement().Card();
             var autostartToggle = new MCPSwitchToggle("Autostart on Unity open");
@@ -130,7 +142,7 @@ namespace KitWright.Editor.MCP.Server
         private const int ScreenshotSizeMin = 64;
         private const int ScreenshotSizeMax = 4096;
 
-        private static void AddToggleCard(VisualElement parent, string title, string hint, bool value, Action<bool> onChanged)
+        private static VisualElement AddToggleCard(VisualElement parent, string title, string hint, bool value, Action<bool> onChanged)
         {
             var toggle = new MCPSwitchToggle(title);
             toggle.tooltip = hint;
@@ -140,6 +152,56 @@ namespace KitWright.Editor.MCP.Server
             var card = new VisualElement().Card();
             card.Add(toggle);
             parent.Add(card);
+            return card;
+        }
+
+        private const string SpriteLensTooltip =
+            "SpriteLens finds the sprites and texts in a screenshot or mockup, on spritelens.com, and builds a UGUI prefab from them.\n\n" +
+            "Turn this on and press Connect on the page it opens: prefabs are then saved straight into Assets/SpriteLens of this project. " +
+            "Only that page, in a browser you connected, sees the project. It cannot run code or read files. Turning this off disconnects every browser.";
+
+        private static VisualElement BuildWebLinkStatus()
+        {
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.marginTop = 8;
+
+            var status = new Label();
+            status.style.flexGrow = 1;
+            status.style.fontSize = 12;
+            status.style.color = MCPPalette.TextHint;
+            status.style.whiteSpace = WhiteSpace.Normal;
+            status.Shrinkable();
+            status.tooltip = SpriteLensTooltip;
+            row.Add(status);
+
+            var open = new Button(() => Application.OpenURL(WebLinkServer.NewConnectUrl())) { text = "Open SpriteLens" };
+            open.style.height = 22;
+            open.style.flexShrink = 0;
+            open.style.marginLeft = 8;
+            open.Rounded(4);
+            open.style.backgroundColor = MCPPalette.AccentBlue;
+            open.style.color = Color.white;
+            row.Add(open);
+
+            void Refresh()
+            {
+                var enabled = WebLinkServer.Enabled;
+                open.style.display = enabled ? DisplayStyle.Flex : DisplayStyle.None;
+                if (!WebLinkServer.Paired && (!enabled || WebLinkServer.Port != 0))
+                {
+                    status.text = "Turns a screenshot into a UGUI prefab in this project.";
+                    return;
+                }
+
+                status.text = WebLinkServer.Status.Replace("Connected to spritelens.com",
+                    $"<color=#{ColorUtility.ToHtmlStringRGB(MCPPalette.AccentGreen)}>Connected to spritelens.com</color>");
+            }
+
+            Refresh();
+            row.schedule.Execute(Refresh).Every(250);
+            return row;
         }
 
         private VisualElement BuildSizeSlider(string labelText, string tooltip, Func<int> getter, Action<int> setter, int min = ScreenshotSizeMin, int max = ScreenshotSizeMax)
