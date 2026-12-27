@@ -36,7 +36,7 @@ namespace KitWright.Editor.Tests
         private static readonly string PictureMeta =
             "fileFormatVersion: 2\nguid: " + Guid + "\nTextureImporter:\n  serializedVersion: 13\n  spriteMode: 1\n  textureType: 8\n";
 
-        private const string BrowserKey = "0123456789abcdef0123456789abcdef";
+        private const string BrowserKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
         private bool _wasRunning;
         private bool _wasEnabled;
