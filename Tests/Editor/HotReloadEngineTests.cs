@@ -3,6 +3,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using KitWright.HotReload.Editor;
 using NUnit.Framework;
@@ -279,6 +283,65 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(uint.MaxValue, FieldStore.Get<uint>(probe, "Kw::mask:System.UInt32"));
             FieldStore.SetDefault("Kw::on:System.Boolean", "1");
             Assert.IsTrue(FieldStore.Get<bool>(probe, "Kw::on:System.Boolean"));
+        }
+
+        private static class Patched
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)] public static int One() => 1;
+            [MethodImpl(MethodImplOptions.NoInlining)] public static int Two() => 2;
+        }
+
+        private static readonly string PatchedAssembly = typeof(Patched).Assembly.GetName().Name;
+
+        private static DetourInfo Detour(string method, string holder) =>
+            new DetourInfo { token = typeof(Patched).GetMethod(method).MetadataToken, original = $"System.Int32 Patched::{method}()", holder = holder };
+
+        // A patch as the server writes it: a dll with a static method for each of these, which returns the number.
+        private static Outcome PatchOf(params (string name, int returns, int args)[] methods)
+        {
+            var name = "KitWrightTestPatch" + Guid.NewGuid().ToString("N");
+            var dir = Directory.CreateDirectory(Path.Combine("Temp", "KitWrightPatches")).FullName;
+            var assembly = AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName(name), AssemblyBuilderAccess.RunAndSave, dir);
+            var holder = assembly.DefineDynamicModule(name, name + ".dll").DefineType("Holder", TypeAttributes.Public);
+            foreach (var m in methods)
+            {
+                var il = holder.DefineMethod(m.name, MethodAttributes.Public | MethodAttributes.Static, typeof(int), Enumerable.Repeat(typeof(object), m.args).ToArray()).GetILGenerator();
+                il.Emit(OpCodes.Ldc_I4, m.returns);
+                il.Emit(OpCodes.Ret);
+            }
+            holder.CreateType();
+            assembly.Save(name + ".dll");
+            return new Outcome
+            {
+                assembly = PatchedAssembly, patch = Path.Combine(dir, name + ".dll"), holder = "Holder",
+                detours = methods.Where(m => typeof(Patched).GetMethod(m.name) != null).Select(m => Detour(m.name, m.name)).ToArray(),
+            };
+        }
+
+        // The compiler writes a static and an instance method under one name; the copy in the patch takes `this` as one more argument.
+        [Test]
+        public void ANewMethodThatIsNoLongerStaticIsPatchedAgain()
+        {
+            var copies = new MethodInfo[3];
+            int Call(int copy) => (int)copies[copy].Invoke(null, new object[copies[copy].GetParameters().Length]);
+            try
+            {
+                var shapes = new[] { 1, 2, 1 };
+                for (var i = 0; i < shapes.Length; i++)
+                {
+                    var patch = PatchOf(("One", 11 + i, 0), ("Added", 100 + i, shapes[i]));
+                    patch.new_methods = new[] { "System.Int32 Patched::Added(System.Object)\tAdded" };
+                    PatchApplier.Apply(patch);
+                    Assert.AreEqual(11 + i, Patched.One());
+                    copies[i] = AppDomain.CurrentDomain.GetAssemblies().Last(a => a.GetName().Name == Path.GetFileNameWithoutExtension(patch.patch)).GetType("Holder").GetMethod("Added");
+                }
+                Assert.AreEqual(102, Call(0), "a copy of the same shape hands over to the newest");
+                Assert.AreEqual(101, Call(1), "one of another shape keeps its own code");
+            }
+            finally
+            {
+                PatchApplier.Revert(PatchedAssembly);
+            }
         }
     }
 }

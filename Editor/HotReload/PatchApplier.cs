@@ -273,7 +273,8 @@ namespace KitWright.HotReload.Editor
                 if (current == null || current.IsGenericMethodDefinition) continue;
                 var key = entry.Substring(0, tab);
                 if (!byMethod.TryGetValue(key, out var copies)) byMethod[key] = copies = new List<MethodInfo>();
-                foreach (var older in copies) pairs.Add((older, current));
+                // A method that stopped or started being static has the same name and one argument more or less: its copy keeps its own code.
+                foreach (var older in copies.Where(c => c.GetParameters().Length == current.GetParameters().Length)) pairs.Add((older, current));
                 copies.Add(current);
             }
             return pairs;

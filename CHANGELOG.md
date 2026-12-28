@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
+
 ## [1.2.1] - 2026-12-28
 
 ### Added
