@@ -37,10 +37,15 @@ namespace KitWright.HotReload.Editor
             lock (defaults) defaults[key] = value;
         }
 
-        // Same for an initializer that is not a constant: a static method of the patch that computes the value.
-        internal static void SetInitializer(string key, MethodInfo initializer)
+        // Same for an initializer that is not a constant: a static method of the patch that computes the value. Returns the one it replaces.
+        internal static MethodInfo SetInitializer(string key, MethodInfo initializer)
         {
-            lock (defaults) initializers[key] = initializer;
+            lock (defaults)
+            {
+                initializers.TryGetValue(key, out var before);
+                initializers[key] = initializer;
+                return before;
+            }
         }
 
         // Set overwrites the value, so it must not run the initializer first.

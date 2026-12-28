@@ -343,5 +343,40 @@ namespace KitWright.Editor.Tests
                 PatchApplier.Revert(PatchedAssembly);
             }
         }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void APatchThatFailsLeavesTheOneBeforeItInPlace(bool inInitializer)
+        {
+            const string field = "Kw::list:System.Int32";
+            Outcome Failing()
+            {
+                var patch = PatchOf(("One", 21, 0), ("Init", 5, 0));
+                patch.field_initializers = new[] { field + "\tInit" };
+                if (inInitializer) patch.static_inits = new[] { "NoSuchType::field\thash\tInit" };
+                else patch.detours = patch.detours.Append(Detour("Two", "NoSuchMethod")).ToArray();
+                return patch;
+            }
+            try
+            {
+                Assert.Catch(() => PatchApplier.Apply(Failing()));
+                Assert.AreEqual((1, 2), (Patched.One(), Patched.Two()), "nothing before it: the compiled code");
+
+                var good = PatchOf(("One", 11, 0), ("Two", 12, 0), ("Init", 4, 0));
+                good.field_initializers = new[] { field + "\tInit" };
+                PatchApplier.Apply(good);
+                Assert.Catch(() => PatchApplier.Apply(Failing()));
+                Assert.AreEqual((11, 12), (Patched.One(), Patched.Two()));
+                Assert.AreEqual(4, FieldStore.Get<int>(new Probe(), field));
+
+                PatchApplier.Apply(PatchOf(("One", 31, 0)));
+                Assert.AreEqual((31, 2), (Patched.One(), Patched.Two()), "the next one replaces the good one as a whole");
+            }
+            finally
+            {
+                PatchApplier.Revert(PatchedAssembly);
+            }
+            Assert.AreEqual((1, 2), (Patched.One(), Patched.Two()));
+        }
     }
 }

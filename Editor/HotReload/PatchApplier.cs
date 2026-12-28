@@ -120,34 +120,24 @@ namespace KitWright.HotReload.Editor
             var patch = Load(outcome.patch);
             MonoMethodFlags.SkipVisibility(patch);
             var holder = patch.GetType(outcome.holder, true);
+            var oldInitializers = new List<(string key, MethodInfo method)>();
             foreach (var entry in outcome.field_initializers)
             {
                 var tab = entry.IndexOf('\t');
                 var init = tab > 0 ? holder.GetMethod(entry.Substring(tab + 1), BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
-                if (init != null) FieldStore.SetInitializer(entry.Substring(0, tab), init);
-            }
-
-            // Every patch is relative to the baseline, so the newest one brings the whole list of messages to call.
-            UnityMessageBridge.Clear(outcome.assembly);
-            foreach (var entry in outcome.unity_messages)
-            {
-                var parts = entry.Split('\t');
-                if (parts.Length != 3) continue;
-                var component = original.GetType(parts[0].Replace('/', '+'));
-                var method = component == null ? null : holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (method != null) UnityMessageBridge.Register(outcome.assembly, component, parts[1], method);
+                if (init != null) oldInitializers.Add((entry.Substring(0, tab), FieldStore.SetInitializer(entry.Substring(0, tab), init)));
             }
 
             var inlined = new List<string>();
             var now = new HashSet<MethodBase>();
+            patchedByAssembly.TryGetValue(outcome.assembly, out var before);
+            var last = before?.ToDictionary(m => m, m => targets[m]);
             try
             {
                 foreach (var (older, current) in EarlierCopiesOfNewMethods(outcome, holder))
                 {
-                    if (targets.ContainsKey(older)) harmony.Unpatch(older, HarmonyPatchType.Transpiler, HarmonyId);
-                    targets[older] = current;
                     now.Add(older);
-                    harmony.Patch(older, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+                    Point(older, current);
                 }
                 foreach (var d in outcome.detours)
                 {
@@ -175,31 +165,19 @@ namespace KitWright.HotReload.Editor
                         }
                         everPatched.Add(closedFrom);
                         MonoMethodFlags.DisableInlining(closedFrom);
-                        if (targets.ContainsKey(closedFrom)) harmony.Unpatch(closedFrom, HarmonyPatchType.Transpiler, HarmonyId);
-                        targets[closedFrom] = closedTo;
                         now.Add(closedFrom);
-                        harmony.Patch(closedFrom, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(recompileOnly ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+                        Point(closedFrom, closedTo);
                     }
                 }
-                if (patchedByAssembly.TryGetValue(outcome.assembly, out var before))
+                if (before != null)
                     foreach (var stale in before.Where(m => !now.Contains(m)))
                     {
                         harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
                         targets.Remove(stale);
                     }
                 patchedByAssembly[outcome.assembly] = now;
-            }
-            catch
-            {
-                // Half of a patch mixes two versions of the code; fall back to the compiled one as a whole.
-                foreach (var m in now) Restore(m);
-                Revert(outcome.assembly);
-                throw;
-            }
 
-            Step("initializers");
-            try
-            {
+                Step("initializers");
                 var anyRan = false;
                 foreach (var entry in outcome.static_inits)
                 {
@@ -226,11 +204,51 @@ namespace KitWright.HotReload.Editor
             }
             catch
             {
-                // The detours are already in: an initializer that threw must not leave them standing under a not_applied verdict.
-                Revert(outcome.assembly);
+                foreach (var (key, method) in oldInitializers)
+                    if (method != null) FieldStore.SetInitializer(key, method);
+                GoBack(outcome.assembly, now, last);
                 throw;
             }
+
+            // Every patch is relative to the baseline, so the newest one brings the whole list of messages to call.
+            UnityMessageBridge.Clear(outcome.assembly);
+            foreach (var entry in outcome.unity_messages)
+            {
+                var parts = entry.Split('\t');
+                if (parts.Length != 3) continue;
+                var component = original.GetType(parts[0].Replace('/', '+'));
+                var method = component == null ? null : holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (method != null) UnityMessageBridge.Register(outcome.assembly, component, parts[1], method);
+            }
             return inlined;
+        }
+
+        // No target: the method keeps its own code and is only compiled again.
+        private static void Point(MethodBase from, MethodInfo to)
+        {
+            var again = targets.ContainsKey(from);
+            targets[from] = to;
+            if (again) harmony.Unpatch(from, HarmonyPatchType.Transpiler, HarmonyId);
+            harmony.Patch(from, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(to == null ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+        }
+
+        // Half of a patch mixes two versions of the code, so a patch that failed goes out as a whole. The one before it comes back, not
+        // the compiled code: it made the objects alive now, and the slot of a field whose type it changed is empty in them.
+        private static void GoBack(string assembly, HashSet<MethodBase> now, Dictionary<MethodBase, MethodInfo> last)
+        {
+            foreach (var m in now.Where(m => last == null || !last.ContainsKey(m))) Restore(m);
+            if (last != null)
+            {
+                patchedByAssembly[assembly] = new HashSet<MethodBase>(last.Keys);
+                try
+                {
+                    foreach (var pair in last)
+                        if (!targets.TryGetValue(pair.Key, out var to) || to != pair.Value) Point(pair.Key, pair.Value);
+                    return;
+                }
+                catch (Exception e) { UnityEngine.Debug.LogWarning($"[KitWright] hot reload could not go back to the patch before: {e.Message}"); }
+            }
+            Revert(assembly);
         }
 
         private static bool IsWhole(string initializer) => initializer.EndsWith("::.cctor", StringComparison.Ordinal);
