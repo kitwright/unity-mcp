@@ -143,7 +143,7 @@ namespace KitWright.Editor.Tests
             HierarchyFunctionsTests.SkipIfAnySceneDirty();
 
             var setup = EditorSceneManager.GetSceneManagerSetup();
-            var material = new Material(Shader.Find("Sprites/Default"));
+            Material material = null;
             try
             {
                 var active = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -152,7 +152,8 @@ namespace KitWright.Editor.Tests
                 var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 cube.name = Unique("Cube");
                 SceneManager.MoveGameObjectToScene(cube, additive);
-                cube.GetComponent<Renderer>().sharedMaterial = material;
+                // Not earlier: opening a scene destroys a material nothing uses yet.
+                cube.GetComponent<Renderer>().sharedMaterial = material = new Material(Shader.Find("Sprites/Default"));
                 Assert.IsTrue(EditorSceneManager.SaveScene(additive, Folder + "/Additive.unity"));
                 SceneManager.SetActiveScene(active);
 
