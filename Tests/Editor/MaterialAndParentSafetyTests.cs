@@ -140,11 +140,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void SetMaterialProperties_DirtiesTheSceneOfTheRendererNotTheActiveOne()
         {
-            for (var i = 0; i < SceneManager.sceneCount; i++)
-            {
-                if (SceneManager.GetSceneAt(i).isDirty)
-                    Assert.Ignore("A loaded scene has unsaved changes.");
-            }
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
 
             var setup = EditorSceneManager.GetSceneManagerSetup();
             var material = new Material(Shader.Find("Sprites/Default"));

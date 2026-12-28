@@ -288,12 +288,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void SaveScene_OfAnUnsavedSceneRefusesToOverwriteAFile()
         {
-            // Replacing a modified scene raises Unity's save prompt, which blocks the editor loop.
-            for (var i = 0; i < SceneManager.sceneCount; i++)
-            {
-                if (SceneManager.GetSceneAt(i).isDirty)
-                    Assert.Ignore("A loaded scene has unsaved changes.");
-            }
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
 
             var setup = EditorSceneManager.GetSceneManagerSetup();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -310,6 +305,8 @@ namespace KitWright.Editor.Tests
             {
                 if (setup.Any(s => s.isLoaded) && setup.All(s => !string.IsNullOrEmpty(s.path)))
                     EditorSceneManager.RestoreSceneManagerSetup(setup);
+                else
+                    EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
             }
         }
 
