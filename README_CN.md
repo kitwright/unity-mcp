@@ -76,7 +76,7 @@ openupm add com.kitwright.unity.mcp
     }
   ],
   "dependencies": {
-    "com.kitwright.unity.mcp": "1.1.1"
+    "com.kitwright.unity.mcp": "1.2.1"
   }
 }
 ```
