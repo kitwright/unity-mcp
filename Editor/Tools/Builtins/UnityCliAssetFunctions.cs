@@ -107,8 +107,10 @@ namespace KitWright.Editor.Tools.Builtins
                 applied.Add(name);
             }
 
-            var enable = Keywords(enableKeywords);
-            var disable = Keywords(disableKeywords);
+            if (!TryKeywords(enableKeywords, out var enable))
+                return KeywordsError("enable_keywords", enableKeywords);
+            if (!TryKeywords(disableKeywords, out var disable))
+                return KeywordsError("disable_keywords", disableKeywords);
 
             if (dry_run)
                 return Response.Success("Validated; nothing was written.", new { applied, unknown, dry_run = true });
@@ -134,11 +136,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             // A scene-embedded material has no asset to save: the scene has to show as modified, or the edit vanishes on reload.
-            var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
-            if (scene.IsValid() && !EditorApplication.isPlaying)
-                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+            // Only a scene object's renderer leads to such a material; its scene (additive or prefab stage) need not be the active one.
+            var owner = ObjectsHelper.FindTarget(material);
+            var playing = EditorApplication.isPlaying;
+            if (owner != null && !playing)
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(owner.scene);
             return Response.Success(message, new { applied, unknown, assetPath = (string)null, source,
-                note = "The material is scene-embedded (not an asset); the scene was marked dirty. Save the scene to persist." });
+                note = "The material is scene-embedded (not an asset). " + (playing
+                    ? SceneFunctions.DiscardedWithPlayMode
+                    : "Its scene was marked dirty. Save the scene to persist.") });
         }
 
 #if KITWRIGHT_ANIMATION
@@ -369,12 +375,17 @@ namespace KitWright.Editor.Tools.Builtins
             return token != null && token.Type == JTokenType.String && ColorUtility.TryParseHtmlString(token.ToString(), out color);
         }
 
-        private static string[] Keywords(string json)
+        private static bool TryKeywords(string json, out string[] keywords)
         {
-            if (string.IsNullOrWhiteSpace(json)) return new string[0];
-            try { return JsonParse.Array(json).Select(t => t.ToString()).Where(k => k.Length > 0).ToArray(); }
-            catch { return new string[0]; }
+            keywords = new string[0];
+            if (string.IsNullOrWhiteSpace(json)) return true;
+            try { keywords = JsonParse.Array(json).Select(t => t.ToString()).Where(k => k.Length > 0).ToArray(); }
+            catch (Newtonsoft.Json.JsonException) { return false; }
+            return true;
         }
+
+        private static object KeywordsError(string param, string provided) =>
+            Response.Error("INVALID_PARAM", new { param, provided }, "Pass a JSON array of keyword names, e.g. [\"_EMISSION\"].");
     }
 
     /// <summary>Asset paths as the Unity CLI writes them: the Assets/ prefix and the extension are optional, bare paths follow the authoring root.</summary>

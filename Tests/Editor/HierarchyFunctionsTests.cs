@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using KitWright.Editor.Services;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
@@ -175,6 +176,60 @@ namespace KitWright.Editor.Tests
 
                 if (AssetDatabase.IsValidFolder(tempFolder))
                     AssetDatabase.DeleteAsset(tempFolder);
+            }
+        }
+
+        [Test]
+        public void SceneAndSelectionResources_SayWhatTheyLeaveOut()
+        {
+            var parent = new GameObject("ResourceCap_" + Guid.NewGuid().ToString("N"));
+            var selected = Selection.objects;
+            try
+            {
+                var children = new UnityEngine.Object[510];
+                for (var i = 0; i < children.Length; i++)
+                {
+                    var child = new GameObject("c" + i);
+                    child.transform.SetParent(parent.transform);
+                    children[i] = child;
+                }
+                Selection.objects = children;
+
+                var context = new EditorContextBuilder(null, null);
+                var scene = context.GetActiveSceneSummary();
+                Assert.AreEqual(501, scene.Split('\n').Length);
+                Assert.That(scene, Does.EndWith("... (truncated)"));
+                Assert.That(context.GetSelectionSummary(), Does.StartWith("Selection (510 item(s), the first 5):"));
+            }
+            finally
+            {
+                Selection.objects = selected;
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        [Test]
+        public void FindObject_TakesANumericNameAndALeadingSlash_AndSceneInfoMarksHiddenChildren()
+        {
+            // Past the int range, so it can never be a live instance id.
+            var root = new GameObject("9000000001");
+            try
+            {
+                var parent = root.transform;
+                for (var i = 0; i < 3; i++)
+                {
+                    var child = new GameObject("Deep_" + i);
+                    child.transform.SetParent(parent);
+                    parent = child.transform;
+                }
+
+                Assert.AreSame(root, ObjectsHelper.FindObject(root.name));
+                Assert.AreSame(root.transform.GetChild(0).gameObject, ObjectsHelper.FindObject("/" + root.name + "/Deep_0"));
+                Assert.That(SceneFunctions.GetSceneInfo(), Does.Contain("- Deep_1 (1 children)"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
             }
         }
 

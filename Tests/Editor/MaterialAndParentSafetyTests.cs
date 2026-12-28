@@ -8,7 +8,9 @@ using KitWright.Editor.Tools.Helpers;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using static KitWright.Editor.Tests.ToolCall;
 using Object = UnityEngine.Object;
@@ -133,6 +135,41 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual(path, (string)answer["data"]["assetPath"]);
             Assert.AreEqual(Color.blue, AssetDatabase.LoadAssetAtPath<Material>(path).GetColor("_Color"));
+        }
+
+        [Test]
+        public void SetMaterialProperties_DirtiesTheSceneOfTheRendererNotTheActiveOne()
+        {
+            HierarchyFunctionsTests.SkipIfAnySceneDirty();
+
+            var setup = EditorSceneManager.GetSceneManagerSetup();
+            Material material = null;
+            try
+            {
+                var active = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Assert.IsTrue(EditorSceneManager.SaveScene(active, Folder + "/Active.unity"));
+                var additive = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = Unique("Cube");
+                SceneManager.MoveGameObjectToScene(cube, additive);
+                // Not earlier: opening a scene destroys a material nothing uses yet.
+                cube.GetComponent<Renderer>().sharedMaterial = material = new Material(Shader.Find("Sprites/Default"));
+                Assert.IsTrue(EditorSceneManager.SaveScene(additive, Folder + "/Additive.unity"));
+                SceneManager.SetActiveScene(active);
+
+                Ok("set_material_properties", "material", cube.name, "properties", "{\"_Color\":[0,0,1,1]}");
+
+                Assert.IsTrue(additive.isDirty);
+                Assert.IsFalse(active.isDirty);
+            }
+            finally
+            {
+                if (setup.Any(s => s.isLoaded) && setup.All(s => !string.IsNullOrEmpty(s.path)))
+                    EditorSceneManager.RestoreSceneManagerSetup(setup);
+                else
+                    EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+                Object.DestroyImmediate(material);
+            }
         }
 
         [Test]

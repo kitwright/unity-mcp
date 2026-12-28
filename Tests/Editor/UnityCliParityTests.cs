@@ -253,6 +253,7 @@ namespace KitWright.Editor.Tests
 
             Assert.IsTrue((bool)Success(UnityCliAssetFunctions.SetMaterialProperties(path, "{\"_Color\":\"#00FF00\"}", dry_run: true))["data"]["dry_run"]);
             Error(UnityCliAssetFunctions.SetMaterialProperties(path, null, "No/Such/Shader"), "SHADER_NOT_FOUND");
+            Error(UnityCliAssetFunctions.SetMaterialProperties(path, enableKeywords: "_EMISSION"), "INVALID_PARAM");
         }
 
 #if KITWRIGHT_ANIMATION

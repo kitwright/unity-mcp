@@ -504,9 +504,9 @@ namespace KitWright.HotReload.Editor
             catch (Exception) { }
         }
 
-        // An async method or coroutine already running finishes on the old code while every later call runs the new one,
-        // which is not worth a domain reload.
-        private static readonly string[] LimitsOfRunningCalls = { "EditAsyncMethod:", "EditCoroutine:" };
+        // An async method or coroutine already running, or a delegate already made, keeps the old code while every later
+        // one runs the new, which is not worth a domain reload.
+        private static readonly string[] LimitsOfRunningCalls = { "EditAsyncMethod:", "EditCoroutine:", "EditLambdaCapture:" };
 
         /// <summary>
         /// Whether the running code differs from the file somewhere the patch could not reach; Unity compiles it once

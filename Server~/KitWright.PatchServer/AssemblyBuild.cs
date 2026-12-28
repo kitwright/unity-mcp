@@ -12,6 +12,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -412,10 +413,32 @@ namespace KitWright.PatchServer
             var pdb = Path.ChangeExtension(dll, ".pdb");
             var loaded = Path.Combine(Rsp.ProjectRoot, "Library", "ScriptAssemblies", Rsp.AssemblyName + ".dll");
             if (!File.Exists(dll) || !File.Exists(pdb) || !File.Exists(loaded)) return null;
-            var written = File.GetLastWriteTimeUtc(dll);
-            if (Rsp.Sources.Any(s => File.GetLastWriteTimeUtc(Rsp.Resolve(s)) > written)) return null;
+            if (NotIn(dll, Rsp.Sources.Select(Rsp.Resolve)).Count > 0) return null;
             var image = new Image { Pe = File.ReadAllBytes(dll), Pdb = File.ReadAllBytes(pdb) };
-            return Mvid(image.Pe) == Mvid(File.ReadAllBytes(loaded)) ? image : null;
+            var written = File.ReadAllBytes(loaded);
+            if (!written.AsSpan().SequenceEqual(image.Pe)) image.Loaded = written;
+            return Mvid(image.Pe) == Mvid(written) ? image : null;
+        }
+
+        // The sources whose saved text a dll does not hold. Undoing an edit or switching branches and back leaves a file newer than
+        // the dll with the text it was compiled from: Unity compiles nothing then, so the time alone would refuse every edit for good.
+        public static List<string> NotIn(string dll, IEnumerable<string> sources)
+        {
+            var written = File.GetLastWriteTimeUtc(dll);
+            var newer = sources.Where(f => File.GetLastWriteTimeUtc(f) > written).ToList();
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            if (newer.Count == 0 || !File.Exists(pdb)) return newer;
+            var compiled = new HashSet<string>();
+            using (var provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb)))
+            {
+                var reader = provider.GetMetadataReader();
+                foreach (var handle in reader.Documents) compiled.Add(Path.GetFileName(reader.GetString(reader.GetDocument(handle).Name)) + Convert.ToHexString(reader.GetBlobBytes(reader.GetDocument(handle).Hash)));
+            }
+            return newer.Where(f =>
+            {
+                var bytes = File.ReadAllBytes(f);
+                return !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA1.HashData(bytes))) && !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA256.HashData(bytes)));
+            }).ToList();
         }
 
         private static Guid Mvid(byte[] image)

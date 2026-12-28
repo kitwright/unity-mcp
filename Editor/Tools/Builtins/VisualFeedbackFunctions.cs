@@ -103,18 +103,26 @@ namespace KitWright.Editor.Tools.Builtins
             since_seconds = Mathf.Clamp(since_seconds, 0, 86400);
             source = string.IsNullOrEmpty(source) ? "auto" : source.ToLowerInvariant();
 
-            var logsRepository = RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
-            logsRepository?.StartListening();
-
-            if (clear_cache)
-                logsRepository?.Clear();
-
+            // Every refusal comes before clear_cache: a refused call must not have emptied the cache.
             if (source != "auto" && source != "cache" && source != "console")
                 return ToolResultFormatter.Error("INVALID_SOURCE", new { source, accepted = new[] { "auto", "cache", "console" } });
 
             if (since_seq > 0 && source == "console")
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "since_seq", source },
                     "since_seq reads the cache; the Editor console keeps no seqs. Use source 'auto' or 'cache'.");
+
+            if (cursor > 0 && source == "console")
+                return ToolResultFormatter.Error("INVALID_PARAM", new { param = "cursor", source },
+                    "cursor pages the cache only. Use source 'auto' or 'cache', or raise count.");
+
+            if (since_seconds > 0 && source == "console")
+                return ToolResultFormatter.Error("INVALID_SINCE_SECONDS", new { since_seconds, hint = "since_seconds is only supported with source 'cache' or 'auto'." });
+
+            var logsRepository = RootScopeServices.Services?.GetService(typeof(UnityLogsRepository)) as UnityLogsRepository;
+            logsRepository?.StartListening();
+
+            if (clear_cache)
+                logsRepository?.Clear();
 
             if (source == "cache" || source == "auto")
             {
@@ -127,9 +135,6 @@ namespace KitWright.Editor.Tools.Builtins
                         ? $"No {log_type} entries found in cached logs from the last {since_seconds} second(s)"
                         : $"No {log_type} entries found in cached logs";
             }
-
-            if (since_seconds > 0)
-                return ToolResultFormatter.Error("INVALID_SINCE_SECONDS", new { since_seconds, hint = "since_seconds is only supported with source 'cache' or 'auto'." });
 
             var logEntriesType = Type.GetType("UnityEditor.LogEntries, UnityEditor");
             if (logEntriesType == null)
@@ -175,7 +180,8 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                 var lines = new System.Collections.Generic.List<string>();
 
-                for (int i = totalCount - 1; i >= 0 && lines.Count < count; i--)
+                var i = totalCount - 1;
+                for (; i >= 0 && lines.Count < count; i--)
                 {
                     var entry = Activator.CreateInstance(logEntryType);
                     getEntryMethod.Invoke(null, new object[] { i, entry });
@@ -220,7 +226,8 @@ namespace KitWright.Editor.Tools.Builtins
                 var groupSuffix = group_duplicates && uniqueCount < lines.Count
                     ? $", {uniqueCount} unique"
                     : string.Empty;
-                return $"Console logs ({lines.Count} entries{groupSuffix}, filter: {log_type}, source: console{textSuffix}):\n{sb}";
+                var olderSuffix = i >= 0 ? $", {i + 1} older entries not read" : string.Empty;
+                return $"Console logs ({lines.Count} entries{groupSuffix}, filter: {log_type}, source: console{textSuffix}{olderSuffix}):\n{sb}";
                 }
                 finally
                 {

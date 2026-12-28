@@ -21,9 +21,11 @@ namespace KitWright.Editor.Tools.Builtins
         private const string RuntimeAssembly = "Unity.Pipeline";
         private const string EditorAssembly = "Unity.Pipeline.Editor";
         private const string RuntimeCommands = "Unity.Pipeline.Runtime.Commands.CodeReloadCommands";
+        // Version 0.9 renamed Code Reload to Method Reload, the attribute included, and takes the timeout in seconds.
+        private const string RenamedCommands = "Unity.Pipeline.Runtime.Commands.MethodReloadCommands";
         private const string PushCommand = "Unity.Pipeline.Editor.Commands.PushReloadCommand";
 
-        [Description("Compile the edited methods tagged [CodeReload] in a source file and apply them in place to the running code, through " +
+        [Description("Compile the edited methods tagged [CodeReload] ([MethodReload] from package version 0.9) in a source file and apply them in place to the running code, through " +
                      "the Unity Pipeline package's Assembly.Load backend (Editor Play Mode). The tag must already be on the method when the " +
                      "code compiled, since the dispatch is woven in then. The body may only touch public members of its type. Needs " +
                      "com.unity.pipeline; the file must be inside the project.")]
@@ -34,7 +36,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Emit a portable PDB mapped to the source so breakpoints bind (compiles unoptimized)", Required = false)] bool pdb = false)
         {
             var file = ResolveInsideProject(filename, out var error);
-            return error ?? Invoke(RuntimeAssembly, RuntimeCommands, "ReloadFile", file, timeout, assembly_dir, pdb);
+            return error ?? InvokeRenamed(RuntimeAssembly, RenamedCommands, "Reload", file, timeout / 1000.0, assembly_dir, pdb)
+                ?? Invoke(RuntimeAssembly, RuntimeCommands, "ReloadFile", file, timeout, assembly_dir, pdb);
         }
 
         [Description("Like reload_file, but the reloaded methods run through the Pipeline package's IL interpreter VM in this process " +
@@ -47,7 +50,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Emit a portable PDB mapped to the source", Required = false)] bool pdb = false)
         {
             var file = ResolveInsideProject(filename, out var error);
-            return error ?? Invoke(RuntimeAssembly, RuntimeCommands, "ReloadFileEditorInterpreter", file, timeout, assembly_dir, pdb);
+            return error ?? InvokeRenamed(RuntimeAssembly, RenamedCommands, "ReloadEditor", file, timeout / 1000.0, assembly_dir, pdb)
+                ?? Invoke(RuntimeAssembly, RuntimeCommands, "ReloadFileEditorInterpreter", file, timeout, assembly_dir, pdb);
         }
 
         [Description("Compile a file's (or a folder's) [CodeReload] methods in the editor and push the IL to a connected development player " +
@@ -59,7 +63,8 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Connected player id; -1 (default) broadcasts to every connected player", Required = false)] int player = -1)
         {
             var path = ResolveInsideProject(filename, out var error);
-            return error ?? Invoke(EditorAssembly, PushCommand, "PushReload", path, player);
+            return error ?? InvokeRenamed(EditorAssembly, PushCommand, "ReloadPlayer", path, player)
+                ?? Invoke(EditorAssembly, PushCommand, "PushReload", path, player);
         }
 
         private static string ResolveInsideProject(string filename, out object error)
@@ -74,12 +79,18 @@ namespace KitWright.Editor.Tools.Builtins
             return PathSafety.ResolveProjectPath(filename.Trim());
         }
 
+        private static MethodInfo Find(string assemblyName, string typeName, string method) => AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(a => a.GetName().Name == assemblyName)
+            ?.GetType(typeName, false)
+            ?.GetMethod(method, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+
+        // Null when the installed package does not have the new name.
+        private static object InvokeRenamed(string assemblyName, string typeName, string method, params object[] args) =>
+            Find(assemblyName, typeName, method) == null ? null : Invoke(assemblyName, typeName, method, args);
+
         private static object Invoke(string assemblyName, string typeName, string method, params object[] args)
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => a.GetName().Name == assemblyName)
-                ?.GetType(typeName, false);
-            var target = type?.GetMethod(method, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            var target = Find(assemblyName, typeName, method);
             if (target == null)
                 return Response.Error("PACKAGE_NOT_INSTALLED", new { package = "com.unity.pipeline", missing = $"{typeName}.{method}" },
                     "Install com.unity.pipeline (the Unity CLI's package) to use the [CodeReload] tools. A newer version may have renamed the command.");

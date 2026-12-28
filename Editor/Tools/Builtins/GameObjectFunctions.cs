@@ -450,6 +450,14 @@ namespace KitWright.Editor.Tools.Builtins
                     return ObjectsHelper.NotFound("in_parent", in_parent, null, "PARENT_NOT_FOUND");
             }
 
+            // "Found 0" for a misspelt name reads as "the scene has none".
+            if (find_method == ObjectsHelper.MethodByComponent && TypeResolver.ResolveComponent(query) == null &&
+                TypeResolver.AmbiguousCandidates(query) == null)
+                return Response.Error("COMPONENT_TYPE_NOT_FOUND", new { query },
+                    "Not a component type (interfaces are not searchable).");
+            if (find_method == ObjectsHelper.MethodByLayer && !int.TryParse(query, out _) && LayerMask.NameToLayer(query) < 0)
+                return Response.Error("LAYER_NOT_FOUND", new { query }, "Pass a layer name or index; get_tags_layers lists them.");
+
             var matches = ObjectsHelper.FindObjects(query, find_method, findAll: true,
                 searchInactive: inactive, root: root);
 

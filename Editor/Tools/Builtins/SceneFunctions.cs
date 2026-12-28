@@ -51,6 +51,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (string.IsNullOrEmpty(path))
                 path = scene.path;
+            else if (string.IsNullOrEmpty(scene.path) && System.IO.File.Exists(PathSafety.ResolveProjectPath(path)))
+                return ToolResultFormatter.Error("SCENE_EXISTS", new { path },
+                    "save_scene never overwrites another asset. Pass another path, or delete that asset first (delete_asset).");
 
             return EditorSceneManager.SaveScene(scene, path)
                 ? $"Saved scene '{scene.name}' to {path}"
@@ -302,6 +305,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (System.IO.File.Exists(fullPath))
                 return ToolResultFormatter.Error("SCENE_EXISTS", new { path = fullPath },
                     "create_new_scene never overwrites. Open it with open_scene, or pick another name.");
+            if (EditorApplication.isPlaying)
+                return ToolResultFormatter.Error("EDIT_MODE_REQUIRED", new { path = fullPath }, "Call exit_play_mode first.");
 
             // NewScene replaces the open scene, so a SaveScene that is bound to fail must be caught here.
             if (!CanSaveSceneAt(name, fullPath, resolved))
@@ -555,7 +560,8 @@ namespace KitWright.Editor.Tools.Builtins
                     compNames.Add(c.GetType().Name);
             }
             var compStr = compNames.Count > 0 ? $" [{string.Join(", ", compNames)}]" : "";
-            sb.AppendLine($"{indent}- {t.name}{compStr}");
+            var hidden = depth == maxDepth && t.childCount > 0 ? $" ({t.childCount} children)" : "";
+            sb.AppendLine($"{indent}- {t.name}{compStr}{hidden}");
 
             for (int i = 0; i < t.childCount; i++)
             {

@@ -24,15 +24,15 @@ namespace KitWright.PatchServer.Tests
             foreach (var test in new Action[]
                      {
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
-                         QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy,
+                         QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
-                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported,
-                         RunningStateMachinesKeepTheirCode, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
+                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
+                         RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
                          DebugInfoOfLambdasSurvivesToo, SlimCallsAnEditedExtensionMethod, SlimReachesANewMemberThroughAnUneditedType,
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
                          SlimPatchesTheFilesThatCopiedAValue, SlimPatchesAnOverrideOfAnUneditedBase,
                          SlimPatchesAValueAgainInAFileThatCameBack, ADeletedTypeStillNamedIsUsed, SlimLeavesAnUnnamedCallToTheWholeAssembly,
-                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline,
+                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline, APostProcessedDllIsTheLoadedOne,
                      })
             {
                 try { test(); Console.WriteLine("ok   " + test.Method.Name); }
@@ -127,6 +127,26 @@ namespace KitWright.PatchServer.Tests
             True(server.UsedByOthers("Sample")("Ext::One"), "the loaded copy still calls it");
         });
 
+        private static void VersionsOnlyAnotherAssemblyRunsAreDetoured() => InTempDir(dir =>
+        {
+            var dag = Directory.CreateDirectory(Path.Combine(dir, "Library", "Bee", "artifacts", "1E.dag")).FullName;
+            var scripts = Directory.CreateDirectory(Path.Combine(dir, "Library", "ScriptAssemblies")).FullName;
+            Directory.CreateDirectory(Path.Combine(dir, "Library", "KitWright", "HotReload"));
+            Image Lib(string text) => Compile("public class Pool<T> { public class In { public string Of() => \"" + text + "\"; } public T V; public string Go() { System.Func<string> f = () => V + \"" + text + "\"; return f(); } }"
+                + "public static class Ext { public static string Name<T>(T t) => t + \"" + text + "\"; } public class One<T> { public string Of() => \"" + text + "\" + typeof(T).Name; } public class Two<T> { public string Of() => \"" + text + "\" + typeof(T).Name; }");
+            File.WriteAllText(Path.Combine(dag, "Other.rsp"), "-out:\"Other.dll\"\n-r:\"Library/Bee/artifacts/1E.dag/Sample.ref.dll\"");
+            File.WriteAllBytes(Path.Combine(scripts, "Other.dll"), Compile("public struct Pt { } public class Sub : Pool<long> { } public class Use { public string Run() => new Pool<Pt>().Go() + Ext.Name<byte>(1) + new Pool<int[]>.In().Of() + new One<Use>().Of() + new Two<Use>().Of() + new Two<Sub>().Of(); void Open<T>() { new Pool<T>().Go(); } }", "Other", Lib("a")).Pe);
+
+            var server = new PatchServer(dir);
+            var result = PatchBuilder.Build(Lib("a"), Lib("b"), "Sample", 1, null, server.UsedByOthers("Sample"), carried: new Carried { ClosedElsewhere = server.ClosedByOthers("Sample") });
+            IEnumerable<string> Versions(string method) => result.Detours.Single(d => d.Original.Contains(method)).Instantiations.OrderBy(x => x, StringComparer.Ordinal);
+            Same(new[] { "Pt", "System.Int64", "System.Object" }, Versions(">b__"));
+            Same(new[] { "System.Byte", "System.Object" }, Versions("::Name"));
+            Same(new[] { "System.Int32[]" }, Versions("/In::Of"));
+            Same(new[] { "Use" }, Versions("One`1::Of"));
+            True(result.Unsupported.Any(u => u.Contains("Two`1::Of") && u.Contains(" for Use and Sub,")), "typeof(T) is taken for the same in two versions that share code: " + string.Join("; ", result.Unsupported));
+        });
+
         private static void InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem()
         {
             Image Source(int n, string more) => Compile("public class Ext { public static int Twice(int n) => n * " + n + "; }"
@@ -162,6 +182,20 @@ namespace KitWright.PatchServer.Tests
             var second = PatchBuilder.Build(baseline, Compile(Ext(20) + added), "Sample", 2, null, carried: carried);
 
             True(second.Requires.Count == 1 && !second.Detours.Single().Callers, "the loaded copy of Added is missed");
+        }
+
+        // `base.V()` and a method that only implements an interface are called without a virtual table, so Mono inlines them. A struct's
+        // is inlined through the interface too, where the caller is not known: the Editor has to look whether it was.
+        private static void ADirectCallOfAVirtualMethodIsReached()
+        {
+            const string shared = "public interface IVal { int V(); } public class Use { public int Class(Impl i) => i.V(); public int Struct(Val v) => v.V(); public int Interface(IVal i) => i.V(); public int Virtual(Base b) => b.V(); }";
+            Image Source(int n) => Compile(shared + "public class Impl : IVal { public int V() => " + n + "; } public struct Val : IVal { public int V() => " + n + "; }"
+                + "public class Base { public virtual int V() => " + n + "; } public class Sub : Base { public override int V() => base.V() + 100; }");
+
+            var result = PatchBuilder.Build(Source(1), Source(2), "Sample", 1, null);
+
+            Same(new[] { "Base::V", "Impl::V", "Sub::V", "Use::Class", "Val::V" }, result.Detours.Select(d => d.Original.Split(' ')[1].Split('(')[0]).OrderBy(x => x, StringComparer.Ordinal));
+            True(result.Detours.All(d => d.Callers != d.Original.Contains("Val::V")), "every direct caller of a class's method is in the assembly");
         }
 
         // `Get` holds the field's value and is inlined into `Use`; the static constructor has run and never reads it again.
@@ -201,8 +235,24 @@ namespace KitWright.PatchServer.Tests
             Same(new[] { "EditBurstCompiled: System.Int32 Help::B(System.Int32)" }, PatchBuilder.Build(Source(2), Source(3), "Sample", 1, null).Partial);
         }
 
-        private static PatchResult Edit(string before, string after, Func<string, bool> usedByOthers = null, params string[] ran) =>
-            PatchBuilder.Build(Compile(before), Compile(after), "Sample", 1, null, usedByOthers, carried: new Carried(ran));
+        private static PatchResult Edit(string before, string after, Func<string, bool> usedByOthers = null, params string[] ran)
+        {
+            var result = PatchBuilder.Build(Compile(before), Compile(after), "Sample", 1, null, usedByOthers, carried: new Carried(ran));
+            if (result.Dll == null) return result;
+            // What the patch names in the loaded dll has to be there: Mono finds out only when the code runs.
+            using var loaded = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(Compile(before).Pe));
+            using (var p = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(result.Dll)))
+                foreach (var m in p.GetMemberReferences().Where(x => x.DeclaringType.GetElementType().Scope is Mono.Cecil.AssemblyNameReference { Name: "Sample" }))
+                {
+                    var type = loaded.GetType(m.DeclaringType.GetElementType().FullName);
+                    True(m is Mono.Cecil.FieldReference ? type?.Fields.Any(x => x.Name == m.Name) == true : type?.Methods.Any(x => x.Name == m.Name && x.Parameters.Count == ((Mono.Cecil.MethodReference)m).Parameters.Count) == true, "the loaded dll has no " + m.FullName + " for " + after);
+                }
+            using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(result.Dll));
+            // Mono dies in GetParameters() on a parameter that says it has a default and names none.
+            foreach (var m in patch.GetTypes().SelectMany(t => t.Methods))
+                True(m.Parameters.All(x => !x.HasDefault || x.HasConstant), m.Name + " has a default without a value");
+            return result;
+        }
 
         private static void ALambdaAddedInFrontLeavesTheOthersTheirCode()
         {
@@ -213,6 +263,33 @@ namespace KitWright.PatchServer.Tests
             True(added.Verdict == "applied" && added.Detours.All(d => !d.Original.Contains(">b__")), "the loaded lambda gets the code of the new one");
             True(Edit(before, Lambdas("System.Func<int> b = () => 3; Kept = b; return b();")) is { Verdict: "applied" } edited && edited.Detours.Any(d => d.Original.Contains(">b__")), "the edited lambda is not patched");
             True(Edit(before, Lambdas("System.Func<int> a = () => 1; System.Func<int> b = () => 3; Kept = b; return a() + b();")).Partial.Single().StartsWith("EditLambda: "), "a guess is not reported");
+
+            // An anonymous type with other names is another type.
+            string Anonymous(string code) => $"public class Host {{ public string Run() => ({code}).ToString(); }}";
+            foreach (var (x, y) in new[] { ("new { a = 1 }", "new { b = 1 }"), ("new { a = 1, b = 2 }", "new { b = 1, a = 2 }") })
+                True(Edit(Anonymous(x), Anonymous(y)) is { Verdict: "applied" } named && named.Detours.Single().Original.Contains("::Run"), $"{x} becomes {y}");
+
+            // Two that change places leave the code around them alike.
+            string Two(string a, string b) => Lambdas($"int k = 1; k++; return Sum(() => {a}, () => {b}); }} static int Sum(System.Func<int> a, System.Func<int> b) {{ return a() * 10 + b();");
+            foreach (var (a, b) in new[] { ("1", "2"), ("k", "9"), ("k", "-k") })
+                True(Edit(Two(a, b), Two(b, a)).Detours.Any(d => d.Original.Contains("::Run")), $"swapped lambdas {a} and {b} are not seen");
+            // The loaded lambda is a method of another class than the new one: a delegate made from it stays as it was.
+            string Field(string code) => $"public class Host {{ int k; public System.Func<int> Kept; public void Run() {{ int n = 5; n++; Kept = () => {code}; }} }}";
+            foreach (var (a, b) in new[] { ("1", "k"), ("k", "1"), ("1", "n"), ("n", "1"), ("k", "n"), ("n", "k"), ("k", "k + n"), ("k + n", "k") })
+                Same(new[] { "EditLambdaCapture: System.Void Host::Run()" }, Edit(Field(a), Field(b)).Partial);
+            True(Edit(Field("1"), Field("2")).Verdict == "applied", "a delegate made before runs the new code");
+            string Overloads(int a, int b) => $"public class Host {{ int q; System.Func<int> F(int i) => () => q + {a}; System.Func<int> F(string s) => () => q + {b}; public int Run() => F(0)() * 10 + F(null)(); }}";
+            True(Edit(Overloads(1, 2), Overloads(2, 1)).Detours.Any(d => d.Original.Contains("::Run")), "the caller keeps the inlined F");
+            string Generic(string code) => "public class Host<T> { static int Sum(System.Func<int> a, System.Func<int> b) => a() * 10 + b(); public int Run(T v) { " + code + " } }";
+            Edit(Generic("return Sum(() => 1, () => 2);"), Generic("return Sum(() => 2, () => 1);"));
+            Edit(Generic("System.Func<int> a = () => 1; return a();"), Generic("System.Func<int> b = () => 5; System.Func<int> a = () => 1; return a() + b();"));
+            Edit(Generic("System.Func<T> a = () => v; return a().GetHashCode();"), Generic("System.Func<int> b = () => 5; System.Func<T> a = () => v; return a().GetHashCode() + b();"));
+            Edit("public class Host<T> { int count; public int Run() => ++count; }", "public class Host<T> { int size; public int Run() => ++size + 1; }");
+            string Statics(string a, string b) => $"public class Host {{ public static System.Func<int> A = () => {a}, B = () => {b}; }}";
+            foreach (var a in new[] { "2", "3" })
+                Same(new[] { "Host::A", "Host::B" }, Edit(Statics("1", "2"), Statics(a, "1")).StaticInits.Select(i => i.Split('\t')[0]));
+            string Locals(string a, string b) => Lambdas($"return F() * 10 + G(); static int F() {{ System.Func<int> f = () => {a}; return f(); }} static int G() {{ System.Func<int> f = () => {b}; return f(); }}");
+            True(Edit(Locals("1", "2"), Locals("3", "1")).Detours.Count(d => d.Original.Contains(">g__")) == 2, "a local function makes a new lambda");
         }
 
         private static void VersionsOnlyTheEditUsesAreDetoured()
@@ -225,6 +302,33 @@ namespace KitWright.PatchServer.Tests
 
             Same(new[] { "System.Int32", "System.Int64", "System.Object", "System.ValueTuple`2[System.Int32,System.Byte[]]" }, Versions(result, "::Name"));
             Same(new[] { "System.Byte", "System.Object" }, Versions(result, "::Of"));
+
+            // Nobody calls the state machine of an iterator, nor names the type it is closed over.
+            string Iterator(string text) => "public class Base<T> { public T V; public System.Collections.IEnumerable Go() { System.Func<string> f = () => V + \"" + text + "\"; yield return f(); yield return \"" + text + "\"; } } public class Sub : Base<int> { public object Run() => Go(); }";
+            result = Edit(Iterator("a"), Iterator("b"));
+            Same(new[] { "System.Int32", "System.Object" }, Versions(result, "::MoveNext"));
+            Same(new[] { "System.Int32", "System.Object" }, Versions(result, ">b__"));
+
+            string Two(string text) => "public class A { } public class B { } public class Base<T> { public System.Collections.IEnumerable Go() { yield return \"" + text + "\" + typeof(T).Name; } } public class SubA : Base<A> { } public class SubB : Base<B> { } public class Use { public object Run(SubA a, SubB b) => a.Go() ?? b.Go(); }";
+            result = Edit(Two("a"), Two("b"));
+            True(result.Unsupported.Any(u => u.Contains(" for A and B,")), "two versions that share code are told apart: " + result.Verdict);
+
+            string Via(string arg, string text) => "public struct W<T> { } public class Host { static string Name<T>() => \"" + text + "\" + typeof(T).Name; static string Via<T>() => Name<" + arg + ">(); public static string Run() => Via<int>() + Name<string>(); }";
+            Same(new[] { "System.String", "W`1[System.Int32]", "W`1[System.Object]" }, Versions(Edit(Via("W<T>", "a"), Via("W<T>", "b")), "::Name"));
+            True(Edit(Via("T[]", "a"), Via("T[]", "b")).Unsupported.Any(u => u.Contains("System.String and System.Int32[]") || u.Contains("System.Int32[] and System.String")), "int[] and string share code");
+            string Endless(string text) => "public class Host { static string Name<T>(int n) => n == 0 ? \"" + text + "\" + typeof(T).Name : Name<T[]>(n - 1) + Name<System.Func<T>>(n - 1); public static string Run() => Name<int>(3); }";
+            try { True(Edit(Endless("a"), Endless("b")).Verdict == "not_applied", "ever larger type arguments"); }
+            catch (NotSupportedException) { }
+
+            string Through(string text) => "public interface IShow { string Show(); } public class Top<T> : IShow { public virtual string Show() => \"" + text + "\"; } public class Mid<T> : Top<T> { } public class Low<T> : Mid<T> { } public class Use { public string Run() { IShow s = new Low<int>(); return s.Show(); } }";
+            Same(new[] { "System.Int32", "System.Object" }, Versions(Edit(Through("a"), Through("b")), "::Show"));
+
+            string Pool(string text) => "public class A { } public class B { } public class Pool<T> { T[] items; public string S; public virtual T Get(T old) { S = \"" + text + "\"; items[1] = old; return items[0]; } } public class Use { public object Run() => new Pool<A>().Get(null) ?? (object)new Pool<B>().Get(null); }";
+            True(Edit(Pool("a"), Pool("b")).Verdict == "applied", "an element of an array of T needs no type argument");
+
+            // Each of its methods is reached from all the others.
+            string Node(int n) => "public class Node<T> { " + string.Concat(Enumerable.Range(0, 12).Select(i => $"public virtual int M{i}(Node<T> o) {{ var next = new Node<T>(); return next.M{(i + 1) % 12}(o) + {n}; }} ")) + "} public class Leaf : Node<int> { }";
+            Same(new[] { "System.Int32", "System.Object" }, Versions(Edit(Node(1), Node(2)), "::M7"));
         }
 
         private static void StaticInitializersKeepTheState()
@@ -246,6 +350,9 @@ namespace KitWright.PatchServer.Tests
 
         private static void WhatAPatchCannotCarryIsReported()
         {
+            string Tree(string code, string more) => "public class Host { public int Old() => 1; " + more + " public object Run() { System.Linq.Expressions.Expression<System.Func<Host, int>> e = h => " + code + "; return e; } }";
+            True(Edit(Tree("1", ""), Tree("h.Old()", "")).Verdict == "applied", "a loaded method in an expression tree");
+            True(Edit(Tree("1", ""), Tree("h.Two()", "int Two() => 2;")).Verdict == "not_applied", "an expression tree has no use for the patch's static copy");
             void Reports(string partial, string before, string after) => Same(new[] { partial }, Edit(before, after).Partial);
             Reports("EditAttributes: Kind", "public enum Kind { A = 1, B = 2 }", "[System.Flags] public enum Kind { A = 1, B = 2 }");
             Reports("EditAttributes: Host::P", "public class Host { [System.Obsolete(\"a\")] public int P { get; set; } }", "public class Host { [System.Obsolete(\"b\")] public int P { get; set; } }");
@@ -261,10 +368,61 @@ namespace KitWright.PatchServer.Tests
             const string shared = "public interface IHas { int M(); } public class Base { public virtual int V() => 1; } ";
             Reports("RemoveOverride: Host::IHas.M", shared + "public class Host : IHas { int IHas.M() => 2; public int M() => 1; }", shared + "public class Host : IHas { public int M() => 1; }");
 
+            Reports("AddOverride: System.String Host::ToString()", "public class Host { public int N() => 1; }", "public class Host { public int N() => 2; public override string ToString() => \"h\" + N() + base.ToString(); }");
+            Reports("AddOverride: System.Int32 Val::GetHashCode()", "public struct Val { }", "public struct Val { public override int GetHashCode() => 1; }");
+            const string single = "public class Single<T> { protected virtual int V() => 1; public int Run() => V(); } ";
+            Reports("AddOverride: System.Int32 Host::V()", single + "public class Host : Single<Host> { }", single + "public class Host : Single<Host> { protected override int V() => base.V() + 1; }");
+            True(Edit("public abstract class Host : System.IO.TextWriter { }", "public abstract class Host : System.IO.TextWriter { public override System.Text.Encoding Encoding => null; } public class New : Host { }").Verdict == "not_applied", "a new class would not load");
+
             string Derived(string v) => shared + "public class Host : Base { " + v + " }";
             True(Edit(Derived("public sealed override int V() => 2;"), Derived("")).Detours.Count == 1, "a removed sealed override still runs");
             True(Edit(Derived("public override int V() => 2;"), Derived("public new int V() => 2;")).Verdict == "not_applied", "an override turned into a new method");
             True(Edit(Derived("public new int V() => 2;"), Derived("public override int V() => 2;")).Verdict == "not_applied", "a new method turned into an override");
+        }
+
+        private static void AMethodThatHasOrGetsNoBodyIsRefused()
+        {
+            void Refused(string before, string after) => True(Edit(before, after) is { Verdict: "not_applied" } result && result.Unsupported.Count == 1, "applied: " + after);
+            Refused("public interface I { int M(); }", "public interface I { int M() => 5; }");
+            Refused("public abstract class Host { public abstract int M(); }", "public abstract class Host { public virtual int M() => 3; }");
+            Refused("public class Host { }", "public class Host { [System.Runtime.InteropServices.DllImport(\"none\")] static extern void F(); }");
+        }
+
+        private static void AMessageIsMatchedWithTheBaseClasses()
+        {
+            const string unity = "namespace UnityEngine { public class MonoBehaviour { public void Invoke(string name) { } } } ";
+            const string update = " void Update() { }";
+            string Pair(string top, string sub) => unity + "public class Top : UnityEngine.MonoBehaviour { " + top + " } public class Sub : Top { " + sub + " }";
+            string Generic(string top) => unity + "public class Top<T> : UnityEngine.MonoBehaviour { " + top + " } public class Sub : Top<int> { }";
+
+            var added = Edit(Pair("", ""), Pair(update, update));
+            True(added.Verdict == "applied" && added.UnityMessages.Count == 2, "two new messages");
+            Same(new[] { "AddUnityMessage: System.Void Sub::Update()" }, Edit(Pair(update, ""), Pair(update, update)).Partial);
+            True(Edit(Pair(update, ""), Pair("", update)) is { Verdict: "applied", UnityMessages: { Count: 1 } }, "moved to the derived class");
+            Same(new[] { "AddUnityMessage: System.Void Top`1::Update()" }, Edit(Generic(""), Generic(update)).Partial);
+
+            foreach (var removed in new[] { Edit(Pair(update, update), Pair(update, "")), Edit(Pair("", update), Pair(update, "")) })
+            {
+                using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(removed.Dll));
+                var stub = patch.GetType(removed.HolderType).Methods.Single(m => m.Name.EndsWith("__removed", StringComparison.Ordinal));
+                True(removed.Verdict == "applied" && stub.Body.Instructions.Any(i => i.Operand is Mono.Cecil.MethodReference to && to.FullName.Contains("Top") && to.Name.Contains("Update")), "the base class's message does not run");
+            }
+
+            string Named(string more) => Pair("public void Run() { Invoke(\"Later\"); } public string Text() => \"Other\";", more);
+            Same(new[] { "AddMethodCalledByName: System.Void Sub::Later()" }, Edit(Named(""), Named("void Later() { }")).Partial);
+            Same(Array.Empty<string>(), Edit(Named(""), Named("void Other() { }")).Partial);
+            string Delegate(string more) => Pair("public void Run(System.Action done) { done.Invoke(); Text(\"Later\"); } void Text(string text) { }", more);
+            Same(Array.Empty<string>(), Edit(Delegate(""), Delegate("void Later() { }")).Partial);
+
+            var library = Compile(unity + "public class FarBase : UnityEngine.MonoBehaviour { }", "Library");
+            InTempDir(dir =>
+            {
+                File.WriteAllBytes(Path.Combine(dir, "Library.dll"), library.Pe);
+                using var resolver = new Mono.Cecil.DefaultAssemblyResolver();
+                resolver.AddSearchDirectory(dir);
+                Image Far(string code) => Compile("public class Far : FarBase { " + code + " }", "Sample", library);
+                Same(new[] { "AddUnityMessage: System.Void Far::OnDestroy()" }, PatchBuilder.Build(Far(""), Far("void OnDestroy() { }"), "Sample", 1, resolver).Partial);
+            });
         }
 
         private static void RunningStateMachinesKeepTheirCode()
@@ -280,6 +438,93 @@ namespace KitWright.PatchServer.Tests
                 Same(new[] { reason }, result.Partial);
                 True(result.Detours.All(d => !d.Original.Contains("MoveNext")), "the one that runs is sent to the new code");
             }
+
+            // Mono inlined Steps into Run, which would go on making the old coroutine.
+            string Started(string code) => "public class Host { object Run() => Steps(); System.Collections.IEnumerator Steps() { yield return null; " + code + " } }";
+            Same(new[] { "Host::Run", "Host::Steps" }, Edit(Started(""), Started("yield return null;")).Detours.Select(d => d.Original.Split(' ')[1].Split('(')[0]).OrderBy(x => x, StringComparer.Ordinal));
+        }
+
+        // The loaded types have no slot for it, so its calls go to a method that asks the object for its type.
+        private static void ANewVirtualMethodIsDispatched()
+        {
+            string Host(string face, string top, string sub, string use) => "public interface IFace { int A(); " + face + " } public abstract class Top : IFace { public int A() => 1; " + top + " } "
+                + "public class Sub : Top { " + sub + " } public struct Val { } public class Use { public int Run(IFace i, Top t) => i.A() + t.A()" + use + "; }";
+            var before = Host("", "", "", "");
+            void Applied(string after) => True(Edit(before, after) is { Verdict: "applied" }, "not applied: " + after);
+            void Refused(string after) => True(Edit(before, after) is { Verdict: "not_applied" }, "applied: " + after);
+
+            Applied(Host("", "protected virtual int V() => 1; public int All() => V();", "protected override int V() => base.V() + 2;", " + t.All()"));
+            Applied(Host("", "public abstract int V();", "public override int V() => 2;", " + t.V()"));
+            Applied(Host("", "public virtual int V(int n = 5) => n;", "public override int V(int n = 6) => n + 1;", " + t.V()"));
+            Applied(Host("int B();", "public int B() => 2;", "", " + i.B() + t.B()"));
+            Applied(Host("int B();", "public virtual int B() => 2;", "public override int B() => 3;", " + i.B()"));
+            Applied(Host("int B { get; }", "int IFace.B => 2;", "", " + i.B"));
+            Refused(Host("", "public abstract int V();", "public override int V() => 2;", " + new System.Func<int>(t.V)()"));
+            Refused(Host("int B();", "public int B() => 2;", "", "; int Any<T>(T t) where T : IFace => t.B()"));
+            Refused(Host("", "public abstract int V();", "public override int V() => 2; } public class Gen<T> : Top { public override int V() => 3;", " + t.V()"));
+            Refused(Host("string ToString();", "", "", " + i.ToString().Length"));
+            True(Edit(before, before.Replace("struct Val { }", "struct Val { public override int GetHashCode() => 1; }")) is { Verdict: "partial" }, "the loaded struct has no override");
+        }
+
+        // The body a new slot stands for is there, but not where a dispatcher would find it: the edit has to wait for a compile.
+        private static void ANewVirtualMethodWithAHiddenBodyIsRefused()
+        {
+            string Hold(string members, string use) => "public interface IHold { " + members + " } public class Pool<T> { public T Get() => default; public T Same(T t) => t; } public class Mine : Pool<int>, IHold { } public class Use { public int Run(IHold i) => 0" + use + "; }";
+            void Refused(string before, string after) => True(Edit(before, after) is { Verdict: "not_applied" }, "applied: " + after);
+            Refused(Hold("", ""), Hold("int Get();", " + i.Get()"));
+            Refused(Hold("", ""), Hold("int Get() => -1;", " + i.Get()"));
+            Refused(Hold("", ""), Hold("int Same(int n);", " + i.Same(1)"));
+            True(Edit(Hold("", ""), Hold("int Other() => 5;", " + i.Other()")) is { Verdict: "applied" }, "the generic base has nothing like it");
+
+            string Single(string members, string use) => "public interface IMe { " + members + " } public class Single<T> { public T Me() => default; } public class Mgr : Single<Mgr>, IMe { } public class Use { public object Run(IMe i) => null" + use + "; }";
+            Refused(Single("", ""), Single("Mgr Me();", " ?? i.Me()"));
+
+            string Sub(string top, string sub, string use) => "public interface ITop { " + top + " } public interface ISub : ITop { " + sub + " } public class Has : ISub { } public class Use { public int Run(ITop i) => 0" + use + "; }";
+            Refused(Sub("", "", ""), Sub("int V();", "int ITop.V() => 2;", " + i.V()"));
+            Refused(Sub("", "", ""), Sub("int V() => 1;", "int ITop.V() => 2;", " + i.V()"));
+
+            // `C` overrides the method of `A` in the loaded code and the one of `B` after a compile.
+            string Middle(string b, string use) => "public class A { public virtual int V() => 1; } public class B : A { " + b + " } public class C : B { public override int V() => 3; } public class Use { public int Run(B b) => 0" + use + "; }";
+            Refused(Middle("", ""), Middle("public new virtual int V() => 2;", " + b.V()"));
+        }
+
+        // `C` names only `J`, yet has the method that `I` gains; `E` overrides one through a class nobody edited.
+        private static void SlimDispatchesToClassesInOtherFiles() => InTempDir(dir =>
+        {
+            void Dispatches(string[] files, string[] edits, string to)
+            {
+                var (build, baseline) = Baseline(dir, files);
+                for (var i = 0; i < edits.Length; i++) build.SetSource(At(dir, i), edits[i]);
+                var result = Slim(dir, build, baseline, out var note);
+                True(result?.Verdict == "applied", note ?? string.Join("; ", result.Unsupported));
+                using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(result.Dll));
+                True(patch.GetType(result.HolderType).Methods.Single(m => m.Name.EndsWith("_dispatch", StringComparison.Ordinal)).Body.Instructions
+                    .Any(i => i.OpCode.Name == "isinst" && ((Mono.Cecil.TypeReference)i.Operand).Name == to), to + " is not asked for");
+            }
+            Dispatches(new[] { "public interface I { } public class Use { public string Run(I i) => null; }", "public interface J : I { }", "public class C : J { public string M() => null; }" },
+                new[] { "public interface I { string M(); } public class Use { public string Run(I i) => i.M(); }" }, "C");
+            Dispatches(new[] { "public class Top { public int Run() => 1; }", "public class E : Mid { }", "public class Mid : Top { }" },
+                new[] { "public class Top { public int Run() => V(); protected virtual int V() => 1; }", "public class E : Mid { protected override int V() => 2; }" }, "E");
+        });
+
+        // A closure with one more variable has no slot for it in the loaded one, nor has what keeps it in a field.
+        private static void ACapturedVariableMayBeAdded()
+        {
+            string Host(string returns, string code) => "public class Host { public static " + returns + " Run() { int a = 1, b = 2; " + code + " } }";
+            string[] Reports(string returns, string before, string after)
+            {
+                var result = Edit(Host(returns, before), Host(returns, after));
+                True(result.Verdict != "not_applied" && result.Detours.All(d => !d.Original.Contains("DisplayClass") && !d.Original.Contains("g__F")), "the loaded closure is used: " + after);
+                return result.Partial.Select(x => x.Split(':')[0]).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            }
+            Same(Array.Empty<string>(), Reports("int", "int F() => a; return F() + b;", "int F() => a + b; return F();"));
+            Same(Array.Empty<string>(), Reports("int", "int F() => a; return F() + b;", "int F() => a + b; System.Func<int> f = F; return f();"));
+            string Generic(string code) => "public class Host { public static string Run<T>() { int a, b = 5; Init(); return F(); " + code + " } }";
+            True(Edit(Generic("void Init() { a = 1; } string F() => \"\" + a;"), Generic("void Init() { a = 1; b = 2; } string F() => \"\" + a + b;")).Detours.Any(d => d.Original.Contains("Host::Run")), "a method that only hands the closure on makes the old one");
+            const string loop = "int t = 0; for (int i = 0; i < 2; i++) { int j = i; System.Func<int> f = () => ";
+            Same(new[] { "AddLambdaCapture", "AddLambdaCapture" }, Reports("int", loop + "j + a; t += f(); } return t + b;", loop + "j + a + b; t += f(); } return t;"));
+            const string steps = "System.Collections.Generic.IEnumerable<int>";
+            Same(new[] { "AddLambdaCapture", "EditCoroutine" }, Reports(steps, "System.Func<int> f = () => a; yield return b; yield return f();", "System.Func<int> f = () => a + b; yield return b; yield return f();"));
         }
 
         private static void AConstantCopiedIntoAnotherAssemblyIsReported()
@@ -310,6 +555,13 @@ namespace KitWright.PatchServer.Tests
             using (var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(field.Dll)))
                 True(patch.GetMemberReferences().All(m => m.Name != "Extra"), "the loaded assembly has no such field");
             Same(new[] { "Fresh is new in another assembly, which Unity has not compiled yet" }, Use("Fresh.N").Unsupported);
+
+            // The dispatcher of a new virtual method is in the patch of its own assembly, which knows no class of this one.
+            var top = Compile("public class Top { public int Run() => V(); protected virtual int V() => 1; } public interface IFace { int B() => 1; }", "Lib");
+            dependencies["Lib"] = PatchBuilder.Build(Compile("public class Top { public int Run() => 1; } public interface IFace { }", "Lib"), top, "Lib", 1, null);
+            PatchResult Sub(string code) => PatchBuilder.Build(Compile("public class Sub : Top, IFace { }", "Sample", top), Compile("public class Sub : Top, IFace { " + code + " }", "Sample", top), "Sample", 1, null, dependencies: dependencies);
+            True(Sub("protected override int V() => 2;").Verdict == "not_applied", "an override nobody calls is said to run");
+            True(Sub("public int B() => 2;").Verdict == "not_applied", "an implementation nobody calls is said to run");
         }
 
         private static void SlimPatchesTheCallersOfANewOverload() => SlimPatches(
@@ -485,7 +737,48 @@ namespace KitWright.PatchServer.Tests
 
             File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
             True(build.UnityBaseline() == null, "a source was saved after the compile");
+
+            // Saved again with the text it was compiled from.
+            Write(built, Baseline(dir, new[] { use, other }).baseline);
+            File.WriteAllText(At(dir, 1), other, System.Text.Encoding.UTF8);
+            File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
+            Same(Array.Empty<string>(), AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
+            File.WriteAllText(At(dir, 1), other + " ");
+            File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
+            Same(new[] { At(dir, 1) }, AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
         });
+
+        private static void APostProcessedDllIsTheLoadedOne()
+        {
+            string Source(int n) => "public class A { class In { int X() => 1; } public int Get() => " + n + "; } public class B { public int F; public int Get() => " + n + "; }"
+                + "public class C { public void Set(B b) { b.F = 1; } } public class D { public void Set(B b) { if (b.F == " + n + ") b.F = 2; } }";
+            PatchResult Patched(Action<Mono.Cecil.ModuleDefinition> process, string edited, out Mono.Cecil.ModuleDefinition loaded)
+            {
+                var baseline = Compile(Source(1));
+                using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(baseline.Pe));
+                module.Types.Add(new Mono.Cecil.TypeDefinition("", "Registration", Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object));
+                process(module);
+                var written = new MemoryStream();
+                module.Write(written);
+                baseline.Loaded = written.ToArray();
+                loaded = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(baseline.Loaded));
+                return PatchBuilder.Build(baseline, Compile(Source(1).Replace(edited, edited.Replace("1", "3"))), "Sample", 1, null);
+            }
+
+            var result = Patched(m => { }, "Get() => 1", out var now);
+            True(result.Verdict == "applied", string.Join("; ", result.Unsupported));
+            Same(result.Detours.Select(d => d.Original), result.Detours.Select(d => ((Mono.Cecil.MethodDefinition)now.LookupToken(d.Token)).FullName));
+
+            // As Mirror does with a synced field: what writes it calls something else.
+            void Sync(Mono.Cecil.ModuleDefinition module)
+            {
+                var set = module.GetType("C").Methods.Single(m => m.Name == "Set").Body;
+                set.Instructions.Single(i => i.OpCode.Name == "stfld").OpCode = Mono.Cecil.Cil.OpCodes.Pop;
+            }
+            True(Patched(Sync, "public class A { class In { int X() => 1", out _).Verdict == "applied", "code the post-processor left alone");
+            True(Patched(Sync, "b.F = 1", out _).Verdict == "not_applied", "the edited method was changed after the compile");
+            True(Patched(Sync, "b.F == 1", out _).Verdict == "not_applied", "the edit uses a field whose uses are replaced");
+        }
 
         private static PatchResult Slim(string dir, AssemblyBuild build, Image baseline, out string note) =>
             PatchServer.SlimPatch(build, new[] { At(dir, 0) }, baseline, () => new BaselineModule(baseline, build.CecilResolver(false)), "Sample", 1, null, new Carried(), out note);
@@ -537,7 +830,7 @@ namespace KitWright.PatchServer.Tests
         private static Image Compile(string source, string name = "Sample", params Image[] references)
         {
             var compilation = CSharpCompilation.Create(name, new[] { CSharpSyntaxTree.ParseText(SourceText.From(source, System.Text.Encoding.UTF8), path: "Sample.cs") },
-                references.Select(r => MetadataReference.CreateFromImage(r.Pe)).Append(MetadataReference.CreateFromFile(typeof(object).Assembly.Location)), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                references.Select(r => MetadataReference.CreateFromImage(r.Pe)).Concat(new[] { typeof(object).Assembly, typeof(System.Linq.Expressions.Expression).Assembly, System.Reflection.Assembly.Load("System.Runtime") }.Select(x => MetadataReference.CreateFromFile(x.Location))), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var pe = new MemoryStream();
             using var pdb = new MemoryStream();
             var emitted = compilation.Emit(pe, pdb, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));

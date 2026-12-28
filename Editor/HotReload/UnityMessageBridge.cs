@@ -77,7 +77,7 @@ namespace KitWright.HotReload.Editor
             Entry[] all;
             lock (gate) all = byAssembly.Values.SelectMany(l => l).ToArray();
             if (all.Length == 0) return;
-            foreach (var entry in all.Where(e => e.Pending)) ValidateExisting(entry);
+            foreach (var entry in all.Where(e => e.Pending)) ValidateExisting(entry, all);
 
             if (!EditorApplication.isPlaying || EditorApplication.isPaused) return;
             var entries = all.Where(e => e.Message != ValidateMessage).ToArray();
@@ -94,7 +94,7 @@ namespace KitWright.HotReload.Editor
                 if (entry.Failures >= MaxFailures) continue;
                 if (refresh || !instances.ContainsKey(entry))
                 {
-                    try { instances[entry] = Object.FindObjectsByType(entry.Type, FindObjectsInactive.Exclude, FindObjectsSortMode.None); }
+                    try { instances[entry] = Object.FindObjectsByType(entry.Type, FindObjectsInactive.Exclude, FindObjectsSortMode.None).Where(o => !IsHidden(entry, o.GetType(), all)).ToArray(); }
                     catch (Exception e)
                     {
                         // An open generic type or the like: it would throw again every frame.
@@ -111,7 +111,16 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        private static void ValidateExisting(Entry entry)
+        // Unity calls the method of the most derived class that declares it, and no other.
+        private static bool IsHidden(Entry entry, Type type, Entry[] all)
+        {
+            for (; type != null && type != entry.Type; type = type.BaseType)
+                if (type.GetMethod(entry.Message, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null) != null
+                    || all.Any(e => e.Type == type && e.Message == entry.Message)) return true;
+            return false;
+        }
+
+        private static void ValidateExisting(Entry entry, Entry[] all)
         {
             entry.Pending = false;
             lock (gate) validated.Add(entry.Type);
@@ -126,7 +135,7 @@ namespace KitWright.HotReload.Editor
             foreach (var instance in found)
             {
                 // The components of a prefab asset are not instances in a scene; a loaded ScriptableObject is one, asset or not.
-                if (instance == null || (EditorUtility.IsPersistent(instance) && !(instance is ScriptableObject))) continue;
+                if (instance == null || (EditorUtility.IsPersistent(instance) && !(instance is ScriptableObject)) || IsHidden(entry, instance.GetType(), all)) continue;
                 Call(entry, instance);
             }
         }
@@ -168,7 +177,7 @@ namespace KitWright.HotReload.Editor
                 var now = EditorApplication.timeSinceStartup;
                 if (lastValidated.TryGetValue(id, out var last) && now - last < ValidateCooldownSeconds) continue;
                 foreach (var entry in entries)
-                    if (entry.Type.IsInstanceOfType(target))
+                    if (entry.Type.IsInstanceOfType(target) && !IsHidden(entry, target.GetType(), entries))
                     {
                         lastValidated[id] = now;
                         Call(entry, target);

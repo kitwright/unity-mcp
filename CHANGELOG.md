@@ -4,9 +4,48 @@
 
 ### Added
 - SpriteLens web link (`Editor/WebLink`), the SpriteLens toggle at the top of the MCP window's Settings tab, off by default and kept per project. Turning it on opens spritelens.com, which asks whether to connect; the code in that address works once, for ten minutes. A browser that has not been connected learns nothing, and turning the link off disconnects every browser. Until then the line under the toggle says in a few words what SpriteLens does (the rest is its tooltip); after that it says whether the page has been in touch, and Open SpriteLens opens it again, for another browser too. Once connected, the page sees the open project (name, folder name, Unity version, active scene, playing, paused, compiling) and saves a prefab with its pictures into `Assets/SpriteLens`, where Unity imports it at once. It listens on 127.0.0.1, on the first free port of 47630 to 47634, answers only `Origin: https://spritelens.com` with the key of a connected browser, accepts only a prefab, PNG pictures and their `.meta` files, and never replaces a prefab unless asked to. It is separate from the MCP port, which still refuses every web page. What it can and cannot do: `SECURITY.md`.
+- Hot reload takes a new `virtual` or `abstract` method (or property) of a class, a new method of an interface, and their overrides. The edit was refused, and every later one with it, until a compile. Still refused: in a struct or a generic class, when a delegate is made from the new method, or when a generic base class has the body.
+
+### Changed
+- Hot reload: a new override of a method from another assembly or a generic base class (`ToString`, the `Awake` of a `Singleton<T>`) no longer refuses the whole edit and every later one. The rest of the edit runs, and the override is reported as waiting for a compile.
+- Hot reload: an edit of a small virtual method takes effect at once in the code that calls it directly (`base.Method()`, a class that only implements an interface with it). It waited for a compile.
+- Text results (hierarchy, scene info, asset and file listings, console logs) use LF line endings on Windows too: one token less per line. `read_file` content is unchanged.
+- `find_game_objects` by component no longer allocates for every object without the component (4,850 objects: 14 ms and 8,000 allocations down to 1.4 ms and none), and the activity log no longer parses a whole result that only mentions `.png` files.
+- The active scene resource lists at most 500 lines and says when it was cut; it had no limit.
+- `get_console_logs` reading the Editor console says how many older entries it did not read, and `get_scene_info` how many children an object has below the depth it lists.
 
 ### Fixed
 - Configure and the automatic URL repair now also update Claude Code's per-project `kitwright` entry (`projects/<path>/mcpServers` in `~/.claude.json`). Claude Code reads it before the entry Configure writes, so an old port there kept the client disconnected under a "Configured" result.
+- Hot reload: giving an abstract or interface method a body, or adding an `extern` method, is reported as needing a compile. The patch server failed with a `NullReferenceException`.
+- Hot reload: adding an override of a method that has a default argument (`virtual int V(int n = 5)`) no longer crashes the Editor.
+- Hot reload: a file saved again with the text it was compiled from (an undone edit, a branch switched and back) no longer blocks every edit of its assembly. The answer was "recompile it in Unity first", and Unity had nothing to compile.
+- Hot reload: a new `Update`, `LateUpdate` or `OnValidate` runs only on the objects Unity would call it on, not on those of a derived class that has its own. Removing one from a derived class lets the base class's run again; neither ran.
+- Hot reload: a new `Update` is reported as needing a compile when a base class has one (both ran) or the class is generic (it never ran), and so is a new method that `Invoke`, `SendMessage` or `StartCoroutine` calls by name (it was not found).
+- Hot reload: a local function can use one more variable of its method, or become a delegate. The edit was refused with "Adding instance field ... to struct", and so was every later one until a compile.
+- Hot reload: a coroutine started after an edit that adds or removes a `yield` runs the new code. A short method that starts one kept making the old one.
+- Hot reload: an edited coroutine or async method of a generic class, and a lambda in it, runs the new code in a class closed over a value type (`Pool<int>`). It kept the old code and did not say so.
+- Hot reload: an edit of a generic type or method reaches the versions only another assembly runs (`Pool<int>` of a library `.asmdef`, used by the game). They kept the old code, and a `T` that is a class was taken for `object`, under an "applied" result.
+- Hot reload: so does a version reached only through other generic code: `Name<List<T>>()` called in `Via<T>()`, or a method of `Base<T>` called through an interface on a `Sub<int>`.
+- Hot reload: a method of `Pool<T>` that only reads and writes a `T[]` or an `out T` no longer needs a compile when the pool is used for several classes.
+- Hot reload: two lambdas that change places (`OrderBy(x => x.Name).ThenBy(x => x.Level)` turned round) run in their new order. The edit was "applied" and the old order went on.
+- Hot reload: when an edited lambda starts or stops using a field or a local (`() => Hit(1)` to `() => Hit(damage)`), the outcome says that a delegate made before the edit keeps its old code. It was a plain "applied".
+- Hot reload: in a generic class, an edit that adds or removes a lambda, or renames a field, no longer names members the loaded class does not have (`MissingFieldException` when the code ran).
+- Hot reload: a renamed member of an anonymous type (`new { level = 1 }` to `new { lvl = 1 }`) is patched. The edit was refused with "Adding a constructor to <>f__AnonymousType0", and so was every later one until a compile.
+- Hot reload: an expression tree that uses a new method is reported as needing a compile. It was "applied" and threw when it ran.
+- Hot reload works in an assembly that an IL post-processor writes again after the compile, such as one with an `IJob`: nearly every edit was refused with "Token ... in the loaded Assembly-CSharp". An edit of a type the post-processor changes itself (Netcode, Mirror) is reported as needing a compile.
+- Hot reload: a lambda in a coroutine, an async method or a loop that captures one more variable runs with it; the loaded coroutine or outer closure had no place for the new one.
+- Hot reload: a new `Update` runs, and the other new messages are reported, also in a component whose base class is in another assembly. Both were missed.
+- `save_scene` on a never-saved scene refuses a path that already holds a file (`SCENE_EXISTS`); it replaced that asset.
+- A tool error whose data cannot be serialized (a `Vector3`) stays an error; it was answered as a success.
+- `set_material_properties` refuses `enable_keywords` / `disable_keywords` that are not a JSON array; they were ignored under a success answer.
+- `set_material_properties` on a scene-embedded material marks the renderer's scene dirty, not the active one, so the edit is saved.
+- `find_game_objects` refuses an unknown component type or layer name instead of answering 0 matches.
+- A hierarchy path with a leading slash ("/Canvas/Button") resolves.
+- `get_console_logs` refuses `cursor` with `source="console"` instead of repeating the newest page, and a refused call no longer clears the cache first.
+- `create_new_scene` in Play Mode answers `EDIT_MODE_REQUIRED` before it touches the open scenes.
+- `reload_file`, `reload_file_editor_interpreter` and `reload_file_player_interpreter` work with com.unity.pipeline 0.9, which renamed its commands; they answered `PACKAGE_NOT_INSTALLED`.
+- In Play Mode, `paste_component_values`, `assign_material`, `assign_animator`, `add_constraint`, `create_lod_group`, `unpack_prefab` and `revert_prefab_overrides` say that the change is discarded when it ends, and the volume override tools, which save their profile asset, no longer do.
+- The activity log no longer records another tool's `.png` path, or its error, as "Screenshot captured successfully."
 
 ## [1.1.1] - 2026-12-27
 

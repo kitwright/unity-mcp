@@ -73,7 +73,7 @@ namespace KitWright.Editor.Services
             for (int i = 0; i < rootObjects.Length; i++)
                 AppendHierarchy(sb, rootObjects[i].transform, 0, 3);
 
-            return sb.ToString().Trim();
+            return TrimLines(sb.ToString(), 500);
         }
 
         private static void AppendHierarchy(StringBuilder sb, Transform transform, int depth, int maxDepth)

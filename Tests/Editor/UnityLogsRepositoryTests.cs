@@ -645,6 +645,26 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void GetConsoleLogs_ARefusedCallLeavesTheCacheAlone()
+        {
+            var token = "KitWrightConsoleToolRefusal_" + System.Guid.NewGuid().ToString("N");
+            var repository = KitWright.Editor.DI.RootScopeServices.Services?.GetService(
+                typeof(UnityLogsRepository)) as UnityLogsRepository;
+            if (repository == null)
+                Assert.Ignore("The tool reads the repository off the root scope, which is not up here.");
+
+            repository.StartListening();
+            Debug.Log(token);
+
+            Assert.That(Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs(source: "consle", clear_cache: true),
+                Does.Contain("INVALID_SOURCE"));
+            Assert.That(Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs(source: "console", cursor: 1, clear_cache: true),
+                Does.Contain("INVALID_PARAM"));
+            Assert.That(Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs(source: "cache", filter_text: token),
+                Does.Contain("[LOG] " + token));
+        }
+
+        [Test]
         public void GetConsoleLogs_SinceSecondsInAutoModeWithNoMatchIsAnEmptyAnswerNotAUsageError()
         {
             var result = Tools.Builtins.VisualFeedbackFunctions.GetConsoleLogs(
