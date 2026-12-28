@@ -358,6 +358,7 @@ namespace KitWright.PatchServer
         // Virtual methods, also an interface's, that the loaded type has no slot for. Only edited code can name one, so its calls go
         // straight to a dispatcher.
         private readonly HashSet<MethodDefinition> newSlots = new HashSet<MethodDefinition>();
+        private readonly HashSet<MethodDefinition> abstractSlots = new HashSet<MethodDefinition>();
         private readonly Dictionary<MethodDefinition, MethodDefinition> methodMap = new Dictionary<MethodDefinition, MethodDefinition>();
         private readonly Dictionary<FieldDefinition, FieldDefinition> fieldMap = new Dictionary<FieldDefinition, FieldDefinition>();
         private AssemblyNameReference originalRef;
@@ -1054,6 +1055,7 @@ namespace KitWright.PatchServer
             newSlots.Add(m);
             if (!m.IsAbstract) return true;
             // Every class that compiles has a body for it.
+            abstractSlots.Add(m);
             m.IsAbstract = false;
             m.Body = new MethodBody(m);
             m.Body.Instructions.Add(Instruction.Create(OpCodes.Ldnull));
@@ -1089,9 +1091,15 @@ namespace KitWright.PatchServer
                 foreach (var type in types.Where(t => !t.IsInterface && t.Interfaces.Any(i => i.InterfaceType == slot.DeclaringType)))
                 {
                     MethodDefinition body = null;
-                    for (var t = type; t != null && body == null; t = BaseOf(t)) body = Declared(t, slot);
+                    var hidden = abstractSlots.Contains(slot);
+                    for (var t = type; t != null && body == null; t = BaseOf(t))
+                    {
+                        body = Declared(t, slot);
+                        // A generic base may have it in terms of its `T`, and one that is not found may have it too.
+                        hidden |= (t.BaseType != null && BaseOf(t) == null) || (t.HasGenericParameters && t.Methods.Any(m => m.Name == slot.Name && m.Parameters.Count == slot.Parameters.Count));
+                    }
                     if (body != null && overrideBase.TryGetValue(body, out var top)) body = top;
-                    if (type.IsValueType || type.HasGenericParameters || (body != null && (body.Module != p || body.DeclaringType.HasGenericParameters))) Refuse(slot);
+                    if (type.IsValueType || type.HasGenericParameters || (body == null ? hidden : body.Module != p || body.DeclaringType.HasGenericParameters)) Refuse(slot);
                     else if (body != null) ListOverride(slot, type, body);
                 }
             foreach (var m in newSlots.Where(m => !m.DeclaringType.IsInterface))
@@ -1102,12 +1110,13 @@ namespace KitWright.PatchServer
                 catch (AssemblyResolutionException) { implemented = null; }
                 if (implemented == null || implemented.Any(slot => !newSlots.Contains(slot)) || (m.IsFinal && implemented.Count == 0)) Refuse(m);
             }
-            foreach (var m in types.Where(t => !typeMap.ContainsKey(t) && !t.IsInterface).SelectMany(t => t.Methods).Where(m => m.IsVirtual && !m.IsNewSlot))
+            foreach (var m in types.Where(t => !t.IsInterface).SelectMany(t => t.Methods).Where(m => m.IsVirtual && !m.IsNewSlot && !newMethods.Contains(m)))
             {
                 var slot = OverriddenMethod(m);
                 while (slot != null && overrideBase.TryGetValue(slot, out var above)) slot = above;
                 if (slot == null || !newSlots.Contains(slot)) continue;
-                if (m.DeclaringType.HasGenericParameters) Refuse(slot);
+                // A loaded override stays in the slot above until a compile moves it to the new one.
+                if (m.DeclaringType.HasGenericParameters || typeMap.ContainsKey(m.DeclaringType)) Refuse(slot);
                 else ListOverride(slot, m.DeclaringType, m);
             }
             // A struct called through its type parameter, or a delegate made from the slot, would need the slot itself.

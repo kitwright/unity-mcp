@@ -27,7 +27,7 @@ namespace KitWright.PatchServer.Tests
                          QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
                          ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMessageIsMatchedWithTheBaseClasses,
-                         RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
+                         RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
                          DebugInfoOfLambdasSurvivesToo, SlimCallsAnEditedExtensionMethod, SlimReachesANewMemberThroughAnUneditedType,
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
                          SlimPatchesTheFilesThatCopiedAValue, SlimPatchesAnOverrideOfAnUneditedBase,
@@ -456,6 +456,28 @@ namespace KitWright.PatchServer.Tests
             Refused(Host("", "public abstract int V();", "public override int V() => 2; } public class Gen<T> : Top { public override int V() => 3;", " + t.V()"));
             Refused(Host("string ToString();", "", "", " + i.ToString().Length"));
             True(Edit(before, before.Replace("struct Val { }", "struct Val { public override int GetHashCode() => 1; }")) is { Verdict: "partial" }, "the loaded struct has no override");
+        }
+
+        // The body a new slot stands for is there, but not where a dispatcher would find it: the edit has to wait for a compile.
+        private static void ANewVirtualMethodWithAHiddenBodyIsRefused()
+        {
+            string Hold(string members, string use) => "public interface IHold { " + members + " } public class Pool<T> { public T Get() => default; public T Same(T t) => t; } public class Mine : Pool<int>, IHold { } public class Use { public int Run(IHold i) => 0" + use + "; }";
+            void Refused(string before, string after) => True(Edit(before, after) is { Verdict: "not_applied" }, "applied: " + after);
+            Refused(Hold("", ""), Hold("int Get();", " + i.Get()"));
+            Refused(Hold("", ""), Hold("int Get() => -1;", " + i.Get()"));
+            Refused(Hold("", ""), Hold("int Same(int n);", " + i.Same(1)"));
+            True(Edit(Hold("", ""), Hold("int Other() => 5;", " + i.Other()")) is { Verdict: "applied" }, "the generic base has nothing like it");
+
+            string Single(string members, string use) => "public interface IMe { " + members + " } public class Single<T> { public T Me() => default; } public class Mgr : Single<Mgr>, IMe { } public class Use { public object Run(IMe i) => null" + use + "; }";
+            Refused(Single("", ""), Single("Mgr Me();", " ?? i.Me()"));
+
+            string Sub(string top, string sub, string use) => "public interface ITop { " + top + " } public interface ISub : ITop { " + sub + " } public class Has : ISub { } public class Use { public int Run(ITop i) => 0" + use + "; }";
+            Refused(Sub("", "", ""), Sub("int V();", "int ITop.V() => 2;", " + i.V()"));
+            Refused(Sub("", "", ""), Sub("int V() => 1;", "int ITop.V() => 2;", " + i.V()"));
+
+            // `C` overrides the method of `A` in the loaded code and the one of `B` after a compile.
+            string Middle(string b, string use) => "public class A { public virtual int V() => 1; } public class B : A { " + b + " } public class C : B { public override int V() => 3; } public class Use { public int Run(B b) => 0" + use + "; }";
+            Refused(Middle("", ""), Middle("public new virtual int V() => 2;", " + b.V()"));
         }
 
         // `C` names only `J`, yet has the method that `I` gains; `E` overrides one through a class nobody edited.
