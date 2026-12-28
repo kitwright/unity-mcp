@@ -26,7 +26,7 @@ namespace KitWright.PatchServer.Tests
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
                          QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
-                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMessageIsMatchedWithTheBaseClasses,
+                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
                          RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
                          DebugInfoOfLambdasSurvivesToo, SlimCallsAnEditedExtensionMethod, SlimReachesANewMemberThroughAnUneditedType,
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
@@ -378,6 +378,14 @@ namespace KitWright.PatchServer.Tests
             True(Edit(Derived("public sealed override int V() => 2;"), Derived("")).Detours.Count == 1, "a removed sealed override still runs");
             True(Edit(Derived("public override int V() => 2;"), Derived("public new int V() => 2;")).Verdict == "not_applied", "an override turned into a new method");
             True(Edit(Derived("public new int V() => 2;"), Derived("public override int V() => 2;")).Verdict == "not_applied", "a new method turned into an override");
+        }
+
+        private static void AMethodThatHasOrGetsNoBodyIsRefused()
+        {
+            void Refused(string before, string after) => True(Edit(before, after) is { Verdict: "not_applied" } result && result.Unsupported.Count == 1, "applied: " + after);
+            Refused("public interface I { int M(); }", "public interface I { int M() => 5; }");
+            Refused("public abstract class Host { public abstract int M(); }", "public abstract class Host { public virtual int M() => 3; }");
+            Refused("public class Host { }", "public class Host { [System.Runtime.InteropServices.DllImport(\"none\")] static extern void F(); }");
         }
 
         private static void AMessageIsMatchedWithTheBaseClasses()

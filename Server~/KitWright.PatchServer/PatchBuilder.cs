@@ -911,6 +911,11 @@ namespace KitWright.PatchServer
                         }
                         result.Partial.Add($"AddOverride: {m.FullName}");
                     }
+                    if (!m.HasBody)
+                    {
+                        result.Unsupported.Add($"Adding {m.FullName} without a body is not supported");
+                        continue;
+                    }
                     if (m.IsConstructor && !m.IsStatic)
                     {
                         if (tp.HasGenericParameters || IsUnityObject(tp))
@@ -957,6 +962,11 @@ namespace KitWright.PatchServer
                     continue;
                 }
                 if (!m.HasBody) continue;
+                if (!ma.HasBody)
+                {
+                    result.Unsupported.Add($"Giving {m.FullName} a body is not supported");
+                    continue;
+                }
                 // A static constructor the edit left alone still has to set back an initializer an earlier patch changed.
                 if (!IsEdited(ma, m) && !(m.IsConstructor && m.IsStatic && !tp.HasGenericParameters && RunsEarlierInitializer(m))) continue;
                 if (m.IsConstructor && m.IsStatic)
