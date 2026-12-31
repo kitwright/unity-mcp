@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Stopwatch = System.Diagnostics.Stopwatch;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
@@ -76,6 +77,7 @@ namespace KitWright.Editor.Tools.Builtins
                     var candidates = Array.FindAll(AssetDatabase.GetAllAssetPaths(),
                         x => !string.IsNullOrEmpty(x) && x.StartsWith("Assets/", StringComparison.Ordinal));
                     scanCandidates = candidates.Length;
+                    ForgetDependenciesOfEditedFiles();
                     foreach (var p in candidates)
                     {
                         if (p == target) continue;
@@ -299,6 +301,26 @@ namespace KitWright.Editor.Tools.Builtins
         // answer for assets that were not touched (a moved or newly imported dependency), so any change drops all.
         private static readonly Dictionary<string, string[]> s_dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
         private static uint s_dependencyVersion;
+        private static long s_assetFilesStamp;
+
+        // GetDependencies reads a YAML asset from disk, edits Unity has not imported included, and no version or
+        // callback reports those. The files' stamps do, for far less than asking about every asset again.
+        private static void ForgetDependenciesOfEditedFiles()
+        {
+            long stamp = 0;
+            try
+            {
+                foreach (var file in new DirectoryInfo("Assets").EnumerateFiles("*", SearchOption.AllDirectories))
+                    stamp = unchecked(stamp * 31 + file.LastWriteTimeUtc.Ticks + file.Length * 397 + file.FullName.GetHashCode());
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                s_dependencies.Clear();
+            }
+
+            if (stamp != s_assetFilesStamp) s_dependencies.Clear();
+            s_assetFilesStamp = stamp;
+        }
 
         internal static string[] DirectDependencies(string path)
         {

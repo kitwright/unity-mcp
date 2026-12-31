@@ -176,15 +176,22 @@ namespace KitWright.Editor.Tests
             AssetDatabase.DeleteAsset(moved);
             Matches("DeleteAsset of the dependency");
 
-            var file = File.ReadAllText(user);
-            var shaderOnly = System.Text.RegularExpressions.Regex.Replace(file, "m_Shader: \\{[^}]*\\}", "m_Shader: {fileID: 0}");
-            File.WriteAllText(user, shaderOnly);
+            var first = Folder + "/first.asset";
+            var second = Folder + "/second.asset";
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), first);
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), second);
+            material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(first);
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+            yield return Scan(second);
+            CollectionAssert.IsEmpty(Users());
+
+            File.WriteAllText(user, File.ReadAllText(user).Replace(AssetDatabase.AssetPathToGUID(first), AssetDatabase.AssetPathToGUID(second)));
+            yield return Scan(second);
+            CollectionAssert.Contains(Users(), user, "an edit on disk not yet imported");
             Matches("an edit on disk not yet imported");
             AssetDatabase.ImportAsset(user, ImportAssetOptions.ForceSynchronousImport);
             Matches("ImportAsset");
-            File.WriteAllText(user, file);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-            Matches("Refresh");
         }
 
         // The scene scan reads properties only when Unity says the scene uses the target at all.
