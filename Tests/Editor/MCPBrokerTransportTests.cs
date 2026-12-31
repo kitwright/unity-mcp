@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -60,6 +61,64 @@ namespace KitWright.Editor
                 MCPBrokerProcessManager.Stop(paths);
                 DeleteTempRoot(root);
             }
+        }
+
+        // After a reload the server's await resumes a tick after the broker answered: one that went meanwhile must be
+        // started again, not left for the in-process fallback.
+        [UnityTest]
+        public IEnumerator BrokerProcess_GoneBeforeTheConnectResumesIsStartedAgain()
+        {
+            var root = CreateTempRoot();
+            var paths = CreateBrokerPaths(root);
+            var port = GetFreeTcpPort();
+
+            try
+            {
+                Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
+                    "Unity-bundled Mono is required for broker process tests.");
+                Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
+                Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var first));
+
+                // Holds back what comes after the probe off the editor thread until the broker is gone.
+                var editor = SynchronizationContext.Current;
+                var held = new HeldContext();
+                Task<MCPBrokerProcessManager.BrokerConnectionInfo> connect;
+                SynchronizationContext.SetSynchronizationContext(held);
+                try { connect = MCPBrokerProcessManager.ConnectAsync(port, string.Empty, paths); }
+                finally { SynchronizationContext.SetSynchronizationContext(editor); }
+
+                Assert.IsTrue(held.Posts.TryTake(out var resume, 10000), "the probe did not answer");
+                using (var broker = Process.GetProcessById(first.Pid))
+                {
+                    broker.Kill();
+                    Assert.IsTrue(broker.WaitForExit(5000));
+                }
+
+                var clock = Stopwatch.StartNew();
+                resume();
+                while (!connect.IsCompleted && clock.ElapsedMilliseconds < 60000)
+                {
+                    while (held.Posts.TryTake(out resume))
+                        resume();
+                    yield return null;
+                }
+
+                Assert.IsTrue(connect.IsCompleted);
+                Assert.IsNotNull(connect.Result, MCPBrokerProcessManager.LastError);
+                Assert.AreNotEqual(first.Pid, connect.Result.Pid);
+            }
+            finally
+            {
+                MCPBrokerProcessManager.Stop(paths);
+                DeleteTempRoot(root);
+            }
+        }
+
+        private sealed class HeldContext : SynchronizationContext
+        {
+            public readonly BlockingCollection<Action> Posts = new BlockingCollection<Action>();
+
+            public override void Post(SendOrPostCallback callback, object state) => Posts.Add(() => callback(state));
         }
 
         [Test]

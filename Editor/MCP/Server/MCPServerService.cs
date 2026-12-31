@@ -714,12 +714,11 @@ namespace KitWright.Editor.MCP.Server
         {
             if (_settings.MCPBrokerModeEnabled)
             {
-                var brokerReady = await MCPBrokerProcessManager
-                    .EnsureRunningAsync(startupPort, _settings.MCPBrokerMonoPath)
+                var broker = await MCPBrokerProcessManager
+                    .ConnectAsync(startupPort, _settings.MCPBrokerMonoPath)
                     .ConfigureAwait(true);
 
-                if (brokerReady &&
-                    MCPBrokerProcessManager.TryGetConnectionInfo(startupPort, out var broker))
+                if (broker != null)
                 {
                     var transport = new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
                     transport.OnBrokerLost += () => _threadHelper.ExecuteOnEditorThreadAsync(() => RestartAfterLosingTheBroker(transport));

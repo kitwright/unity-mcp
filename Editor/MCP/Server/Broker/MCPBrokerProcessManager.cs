@@ -60,9 +60,32 @@ namespace KitWright.Editor.MCP.Server
             EditorApplication.quitting += StopOnQuit;
         }
 
-        public static Task<bool> EnsureRunningAsync(int port, string monoPathOverride)
+        public static Task<BrokerConnectionInfo> ConnectAsync(int port, string monoPathOverride)
         {
-            return EnsureRunningAsync(port, monoPathOverride, DefaultPaths);
+            return ConnectAsync(port, monoPathOverride, DefaultPaths);
+        }
+
+        /// <summary>
+        /// The broker to attach to, started if needed; null when none can be had. The probe that found it is from
+        /// before the await resumed, up to a tick ago after a reload: one that has gone since is started again, and
+        /// one still there is not asked a second time on the editor thread.
+        /// </summary>
+        internal static async Task<BrokerConnectionInfo> ConnectAsync(
+            int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                if (!await EnsureRunningAsync(port, monoPathOverride, paths).ConfigureAwait(true))
+                    break;
+
+                if (TryReadState(paths.PidFilePath, out var state) && state.Port == port &&
+                    (IsBrokerProcess(state) || TryProbeBroker(port, state.Token, out var health) && health.Pid == state.Pid))
+                {
+                    return new BrokerConnectionInfo { Pid = state.Pid, Port = state.Port, Token = state.Token };
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -234,11 +257,6 @@ namespace KitWright.Editor.MCP.Server
         public static bool IsRunning(out int pid, out int port)
         {
             return IsRunning(DefaultPaths, out pid, out port);
-        }
-
-        public static bool TryGetConnectionInfo(int expectedPort, out BrokerConnectionInfo connection)
-        {
-            return TryGetConnectionInfo(DefaultPaths, expectedPort, out connection);
         }
 
         internal static bool TryGetConnectionInfo(MCPBrokerRuntimePaths paths, int expectedPort, out BrokerConnectionInfo connection)
