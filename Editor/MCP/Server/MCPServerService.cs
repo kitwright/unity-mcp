@@ -39,6 +39,7 @@ namespace KitWright.Editor.MCP.Server
         private MCPRequestHandler _requestHandler;
         private MCPResourceProvider _resourceProvider;
         private Task<bool> _startTask;
+        private Task _publishing;
         private CancellationTokenSource _startCts;
         private int _lifecycleVersion;
         private bool _isRunning;
@@ -240,7 +241,10 @@ namespace KitWright.Editor.MCP.Server
                         PluginDebugLogger.Log($"[KitWright] MCP Server started on http://127.0.0.1:{Port}/ If this tool saves you time, please consider giving it a Star on GitHub: https://github.com/kitwright/unity-mcp");
                     }
                     PowerThrottling.OptOut();
-                    MCPInstanceRegistry.Publish(Port, ApplicationPaths.ProjectRoot, projectName, projectIdentity);
+                    // Off the editor thread: the domain's first Newtonsoft serialization is compiled here, ~80 ms.
+                    var port = Port;
+                    var projectRoot = ApplicationPaths.ProjectRoot;
+                    _publishing = Task.Run(() => MCPInstanceRegistry.Publish(port, projectRoot, projectName, projectIdentity));
                     MCPClientConfigAutoRewrite.Schedule(Port);
                     ExternalSyncRecoveryTracker.TryCompletePendingRecovery();
                     CheckForInterruptedExecution();
@@ -377,6 +381,9 @@ namespace KitWright.Editor.MCP.Server
             }
 
             DisposeTransportState(transportToDispose, resourceProviderToDispose);
+
+            // A publish still running would write the entry back after the remove.
+            _publishing?.Wait();
 
             if (hadState)
                 MCPInstanceRegistry.Remove(ApplicationPaths.ProjectRoot);

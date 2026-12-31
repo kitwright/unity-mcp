@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged.
+- Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged. Starting the server, which a domain reload does, holds the editor thread about 80 ms less: the instance registry entry is written on a background thread.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
