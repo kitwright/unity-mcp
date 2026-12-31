@@ -93,13 +93,17 @@ namespace KitWright.Editor.Tools.Builtins
         private static DateTime? resolveCompletedUtc;
 
         [InitializeOnLoadMethod]
-        private static void TrackResolveCompletion() =>
-            Events.registeredPackages += _ =>
-            {
-                s_searches.Clear();
-                if (resolveRequestedUtc != null)
-                    resolveCompletedUtc = DateTime.UtcNow;
-            };
+        private static void TrackResolveCompletion() => Events.registeredPackages += OnPackagesRegistered;
+
+        internal static void OnPackagesRegistered(PackageRegistrationEventArgs _)
+        {
+            s_searches.Clear();
+            if (resolveRequestedUtc != null)
+                resolveCompletedUtc = DateTime.UtcNow;
+        }
+
+        // Replaced by tests: a real resolve may reload the domain.
+        internal static Action Resolve = Client.Resolve;
 
         [Description("Resolve and refresh every package in Packages/manifest.json (Client.Resolve): re-fetch and re-link. Returns at once; " +
                      "package_status reports it. It may reload the domain, and it needs the registries in the manifest: an internal " +
@@ -113,7 +117,7 @@ namespace KitWright.Editor.Tools.Builtins
             lastRequestWhat = "resolve";
 
             s_searches.Clear();
-            Client.Resolve();
+            Resolve();
             return Response.Success("Started resolving the packages. Poll package_status.", new { requestedUtc = resolveRequestedUtc.Value.ToString("o") });
         }
 
@@ -163,8 +167,38 @@ namespace KitWright.Editor.Tools.Builtins
         // A registry can publish at any moment and nothing here sees it, so a reply is repeated only this long.
         // What changes on this machine is in the stamp or clears the cache.
         internal static TimeSpan SearchLifetime = TimeSpan.FromMinutes(5);
-        private static readonly Dictionary<(string query, bool offline), (object reply, string stamp, DateTime at)> s_searches =
-            new Dictionary<(string query, bool offline), (object reply, string stamp, DateTime at)>();
+        private static readonly Dictionary<(string query, bool offline), (int total, object[] listed, string stamp, DateTime at)> s_searches =
+            new Dictionary<(string query, bool offline), (int total, object[] listed, string stamp, DateTime at)>();
+        private const int SearchListed = 200;
+
+        internal static void RememberSearch(string query, bool offline, int total, object[] listed, string stamp, DateTime at)
+        {
+            // An online search refills the local metadata cache an offline one reads.
+            if (!offline)
+                foreach (var stale in s_searches.Keys.Where(key => key.offline).ToArray())
+                    s_searches.Remove(stale);
+
+            s_searches[(query, offline)] = (total, listed, stamp, at);
+        }
+
+        /// <summary>The reply to repeat, saying how old it is; null when the Package Manager has to be asked.</summary>
+        internal static object RecallSearch(string query, bool offline, string stamp)
+        {
+            if (!s_searches.TryGetValue((query, offline), out var known) || known.stamp != stamp)
+                return null;
+
+            var age = DateTime.UtcNow - known.at;
+            return age < SearchLifetime ? SearchReply(known.total, known.listed, (int)age.TotalSeconds) : null;
+        }
+
+        private static object SearchReply(int total, object[] listed, int? cachedAge)
+        {
+            var message = $"{total} package(s) found.";
+            var truncated = total > SearchListed;
+            return cachedAge == null
+                ? Response.Success(message, new { total, truncated, packages = listed })
+                : Response.Success(message, new { total, truncated, packages = listed, cached_age_seconds = cachedAge.Value });
+        }
 
         // Replaced by tests.
         internal static Func<string> SearchStamp = PackageFilesStamp;
@@ -184,7 +218,7 @@ namespace KitWright.Editor.Tools.Builtins
         [Description("Search the package registry. A package name (e.g. 'com.unity.timeline') returns that package; an empty " +
                      "query lists every available package, at most 200. offline searches the local cache only. Waits up to 60s " +
                      "for the registry, which may need a VPN or network access. A repeat within 5 minutes gets the same " +
-                     "reply, unless manifest.json or the installed packages changed.")]
+                     "list, marked cached_age_seconds, unless manifest.json or the installed packages changed.")]
         [ReadOnlyTool]
         public static async Task<object> PackageSearch(
             [ToolParam("Package name to search for. Omit to list all available packages.", Required = false)] string query = "",
@@ -192,8 +226,9 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var name = (query ?? string.Empty).Trim();
             var stamp = SearchStamp();
-            if (s_searches.TryGetValue((name, offline), out var known) && known.stamp == stamp && DateTime.UtcNow - known.at < SearchLifetime)
-                return known.reply;
+            var cached = RecallSearch(name, offline, stamp);
+            if (cached != null)
+                return cached;
 
             var asked = DateTime.UtcNow;
             var request = name.Length == 0 ? Client.SearchAll(offline) : Client.Search(name, offline);
@@ -210,9 +245,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("PACKAGE_REQUEST_FAILED",
                     new { query = name, message = request.Error?.message, error_code = request.Error?.errorCode.ToString() });
 
-            const int limit = 200;
             var packages = request.Result;
-            var listed = packages.Take(limit).Select(p => new
+            var listed = packages.Take(SearchListed).Select(p => (object)new
             {
                 name = p.name,
                 displayName = p.displayName,
@@ -220,15 +254,8 @@ namespace KitWright.Editor.Tools.Builtins
                 description = p.description != null && p.description.Length > 200 ? p.description.Substring(0, 200) : p.description
             }).ToArray();
 
-            // An online search refills the local metadata cache an offline one reads.
-            if (!offline)
-                foreach (var stale in s_searches.Keys.Where(key => key.offline).ToArray())
-                    s_searches.Remove(stale);
-
-            var reply = Response.Success($"{packages.Length} package(s) found.",
-                new { total = packages.Length, truncated = packages.Length > limit, packages = listed });
-            s_searches[(name, offline)] = (reply, stamp, asked);
-            return reply;
+            RememberSearch(name, offline, packages.Length, listed, stamp, asked);
+            return SearchReply(packages.Length, listed, null);
         }
 
         [Description("List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under " +

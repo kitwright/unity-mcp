@@ -40,6 +40,64 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        private static JToken Age(object reply) => JObject.FromObject(reply)["data"]["cached_age_seconds"];
+
+        private static void Remember(string query, bool offline, DateTime at) =>
+            PackageFunctions.RememberSearch(query, offline, 0, new object[0], "stamp", at);
+
+        private static bool Remembers(string query, bool offline) => PackageFunctions.RecallSearch(query, offline, "stamp") != null;
+
+        [Test]
+        public void ARememberedSearchSaysItsAge()
+        {
+            Remember("kw.age", false, DateTime.UtcNow.AddSeconds(-90));
+            var age = (int)Age(PackageFunctions.RecallSearch("kw.age", false, "stamp"));
+            Assert.That(age, Is.InRange(90, 100));
+            PackageFunctions.OnPackagesRegistered(null);
+        }
+
+        [Test]
+        public void ARegistrationOfPackagesAndAResolveForgetEverySearch()
+        {
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var type = typeof(PackageFunctions);
+            var fields = new[] { "lastRequest", "lastRequestWhat", "resolveRequestedUtc", "resolveCompletedUtc" };
+            var backup = Array.ConvertAll(fields, name => type.GetField(name, hidden).GetValue(null));
+            var resolve = PackageFunctions.Resolve;
+            var resolved = 0;
+            PackageFunctions.Resolve = () => resolved++;
+            try
+            {
+                Remember("kw.a", false, DateTime.UtcNow);
+                Assert.IsTrue(Remembers("kw.a", false));
+                PackageFunctions.OnPackagesRegistered(null);
+                Assert.IsFalse(Remembers("kw.a", false), "registeredPackages");
+
+                Remember("kw.a", false, DateTime.UtcNow);
+                PackageFunctions.PackageResolve();
+                Assert.AreEqual(1, resolved);
+                Assert.IsFalse(Remembers("kw.a", false), "package_resolve");
+            }
+            finally
+            {
+                PackageFunctions.Resolve = resolve;
+                for (var i = 0; i < fields.Length; i++)
+                    type.GetField(fields[i], hidden).SetValue(null, backup[i]);
+            }
+        }
+
+        [Test]
+        public void AnOnlineSearchForgetsTheOfflineOnes()
+        {
+            Remember("kw.local", true, DateTime.UtcNow);
+            Remember("kw.other", false, DateTime.UtcNow);
+            Assert.IsFalse(Remembers("kw.local", true));
+
+            Remember("kw.local", true, DateTime.UtcNow);
+            Assert.IsTrue(Remembers("kw.other", false), "an offline search refills nothing");
+            PackageFunctions.OnPackagesRegistered(null);
+        }
+
         [UnityTest]
         public IEnumerator ASearchIsRepeatedUntilThePackagesChangeOrItIsTooOld()
         {
@@ -59,17 +117,20 @@ namespace KitWright.Editor.Tests
                 yield return Search();
                 var first = task.Result;
                 Assert.IsTrue((bool)JObject.FromObject(first)["success"], JObject.FromObject(first).ToString());
+                Assert.IsNull(Age(first), "a reply from the Package Manager has no age");
                 yield return Search();
-                Assert.AreSame(first, task.Result);
+                Assert.AreEqual(0, (int)Age(task.Result));
+                var repeated = JObject.FromObject(task.Result);
+                ((JObject)repeated["data"]).Remove("cached_age_seconds");
+                Assert.AreEqual(JObject.FromObject(first).ToString(), repeated.ToString());
 
                 packages = "after";
                 yield return Search();
-                Assert.AreNotSame(first, task.Result);
+                Assert.IsNull(Age(task.Result));
 
-                var second = task.Result;
                 PackageFunctions.SearchLifetime = TimeSpan.Zero;
                 yield return Search();
-                Assert.AreNotSame(second, task.Result);
+                Assert.IsNull(Age(task.Result));
             }
             finally
             {

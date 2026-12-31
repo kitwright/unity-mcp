@@ -4,7 +4,7 @@
 
 ### Changed
 - `find_references` remembers each asset's dependencies until an asset is imported, moved or deleted, and reads a loaded scene's properties only when the scene uses the target (2,400 assets and 1,200 objects: 250 ms down to 10 ms on a repeat).
-- `package_search` answers as soon as the Package Manager does (it looked every 250 ms), and a repeat within 5 minutes gets the same reply without asking again, unless `manifest.json` or the installed packages changed.
+- `package_search` answers as soon as the Package Manager does (it looked every 250 ms), and a repeat within 5 minutes gets the same list without asking again, marked `cached_age_seconds`, unless `manifest.json` or the installed packages changed.
 - `list_tests` asks Unity for the test list once per script compile (75 ms down to 4 ms); `reflect_api` `search` is about 5 times faster.
 
 ### Fixed
