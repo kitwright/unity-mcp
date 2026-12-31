@@ -26,7 +26,8 @@ namespace KitWright.Editor.Tools.Helpers
             bool verifyScriptChanges = true,
             TimeSpan? startDetectionTimeout = null,
             bool compileOverPatches = false,
-            bool retryFailedCompile = true)
+            bool retryFailedCompile = true,
+            ScriptChangeState stateBefore = null)
         {
             var result = new EditorRefreshResult
             {
@@ -42,7 +43,8 @@ namespace KitWright.Editor.Tools.Helpers
 
             if (verifyScriptChanges && !escalationBlocked)
             {
-                result.ScriptStateBefore = CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: retryFailedCompile);
+                result.ScriptStateBefore = stateBefore ??
+                    CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: retryFailedCompile);
 
                 // Code that writes a script on every load would have a call that comes in again after each reload compile for ever.
                 if (result.ScriptStateBefore.HasPendingScriptChanges &&
@@ -255,7 +257,7 @@ namespace KitWright.Editor.Tools.Helpers
             Func<string, DateTime, bool> isPatched = null)
         {
             var state = new ScriptChangeState();
-            var knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var knownSources = projectScriptFiles == null ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var newestOutputTime = DateTime.MinValue;
 
             foreach (var artifact in artifacts ?? Enumerable.Empty<ScriptCompilationArtifact>())
@@ -274,16 +276,20 @@ namespace KitWright.Editor.Tools.Helpers
                 var outOfDateBefore = state.OutOfDateSourceCount;
                 var newestSource = DateTime.MinValue;
                 HashSet<string> compiledHashes = null;
-                foreach (var source in artifact.SourceFiles)
+                // The stats are nearly all a capture costs, and are independent: the thread pool takes them.
+                var writeTimes = new DateTime[artifact.SourceFiles.Length];
+                Parallel.For(0, writeTimes.Length, i => writeTimes[i] = GetSourceWriteTimeUtc(artifact.SourceFiles[i]));
+                for (var i = 0; i < writeTimes.Length; i++)
                 {
-                    knownSources.Add(source);
+                    var source = artifact.SourceFiles[i];
+                    knownSources?.Add(source);
 
                     // One stat per source: a missing one stats as 1601, which never reads as newer
                     // than an output that exists, so only a missing output needs the existence check.
                     if (!outputExists && !File.Exists(source))
                         continue;
 
-                    var writeTime = GetSourceWriteTimeUtc(source);
+                    var writeTime = writeTimes[i];
                     if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc ||
                         (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
                          isPatched?.Invoke(source, outputTime) != true))
@@ -303,6 +309,10 @@ namespace KitWright.Editor.Tools.Helpers
 
             foreach (var scriptPath in projectScriptFiles ?? Enumerable.Empty<string>())
             {
+                // Most are compiled ones spelled as their source is, which spares normalizing them.
+                if (scriptPath != null && knownSources.Contains(scriptPath))
+                    continue;
+
                 var normalizedScript = NormalizePath(scriptPath);
                 if (string.IsNullOrEmpty(normalizedScript) || knownSources.Contains(normalizedScript) || !File.Exists(normalizedScript))
                     continue;
@@ -438,9 +448,7 @@ namespace KitWright.Editor.Tools.Helpers
                     ? CompilationService.LastGoodCompileUtc
                     : CompilationService.FailedCompileUtc;
 
-                var projectScripts = scanForUnknownProjectScripts
-                    ? EnumerateProjectScriptFiles()
-                    : Enumerable.Empty<string>();
+                var projectScripts = scanForUnknownProjectScripts ? EnumerateProjectScriptFiles() : null;
 
                 return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
                     CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
@@ -468,15 +476,17 @@ namespace KitWright.Editor.Tools.Helpers
                 IEnumerable<string> files;
                 try
                 {
-                    files = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories).ToArray();
+                    // Listed under a full path the files come out full, so only their separators are left to normalize.
+                    files = Directory.EnumerateFiles(Path.GetFullPath(root), "*.cs", SearchOption.AllDirectories).ToArray();
                 }
                 catch
                 {
                     continue;
                 }
 
-                foreach (var file in files)
+                foreach (var listed in files)
                 {
+                    var file = listed.Replace('\\', '/');
                     if (IsUnityIgnoredScriptPath(file))
                         continue;
 
@@ -638,26 +648,9 @@ namespace KitWright.Editor.Tools.Helpers
             return normalizedPath.IndexOf("/Library/PackageCache/", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static bool IsUnityIgnoredScriptPath(string path)
-        {
-            var normalized = NormalizePath(path);
-            if (string.IsNullOrEmpty(normalized))
-                return false;
-
-            var parts = normalized.Split('/');
-            for (var i = 0; i < parts.Length - 1; i++)
-            {
-                var part = parts[i];
-                if (string.IsNullOrEmpty(part))
-                    continue;
-
-                if (part[0] == '.' || part.EndsWith("~", StringComparison.Ordinal))
-                    return true;
-            }
-
-            var fileName = parts.Length > 0 ? parts[parts.Length - 1] : string.Empty;
-            return !string.IsNullOrEmpty(fileName) && fileName[0] == '.';
-        }
+        // A folder or file that starts with a dot, or a folder that ends with a tilde. Takes a path with forward slashes.
+        internal static bool IsUnityIgnoredScriptPath(string path) =>
+            path.StartsWith(".", StringComparison.Ordinal) || path.Contains("/.") || path.Contains("~/");
 
         private static string GetProjectRoot()
         {

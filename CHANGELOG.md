@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
+
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
