@@ -404,6 +404,47 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // The write times are read on several threads; each must stay with its own source.
+        [Test]
+        public void AnalyzeScriptChangeState_ManySources_ReportsTheNewerOnesInSourceOrder()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                File.WriteAllText(output, "compiled");
+                File.SetLastWriteTimeUtc(output, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                var sources = Enumerable.Range(0, 300).Select(i => Path.Combine(temp, "S" + i + ".cs")).ToArray();
+                for (var i = 0; i < sources.Length; i++)
+                {
+                    File.WriteAllText(sources[i], "");
+                    File.SetLastWriteTimeUtc(sources[i], new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(i % 100 == 7 ? i : -5));
+                }
+
+                var state = EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    new[] { new ScriptCompilationArtifact(output, sources) }, null, TimeSpan.FromSeconds(1));
+
+                Assert.AreEqual(3, state.OutOfDateSourceCount);
+                CollectionAssert.AreEqual(
+                    new[] { "S7.cs", "S107.cs", "S207.cs" }, state.OutOfDateSourceExamples.Select(Path.GetFileName).ToArray());
+                Assert.AreEqual(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(207), state.NewestChangeUtc);
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [TestCase("C:/p/Assets/A.cs", false)]
+        [TestCase("C:/p/Assets/Odd~name/A~.cs", false)]
+        [TestCase("C:/p/Assets/A~", false)]
+        [TestCase("C:/p/Assets/Samples~/A.cs", true)]
+        [TestCase("C:/p/Assets/.hidden/A.cs", true)]
+        [TestCase("C:/p/Assets/.A.cs", true)]
+        [TestCase("C:/.p/Assets/A.cs", true)]
+        public void IsUnityIgnoredScriptPath_HiddenNamesAndTildeFolders(string path, bool ignored) =>
+            Assert.AreEqual(ignored, EditorRefreshPipeline.IsUnityIgnoredScriptPath(path));
+
         [Test]
         public void AnalyzeScriptChangeState_UpToDateSources_AreNotPending()
         {

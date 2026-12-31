@@ -155,10 +155,14 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static async Task<string> CompileAsync(int timeout_seconds, bool wait)
         {
+            // With no script pending the engine has nothing to say, and the refresh need not look for one again.
+            ScriptChangeState unchanged = null;
             if (Interop.KitWrightEngine.IsEnabled)
             {
-                var patched = await AwaitEnginePatchAsync(timeout_seconds, inPlayMode: false);
-                if (patched != null)
+                var edits = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
+                if (edits.NewestChangeUtc == null)
+                    unchanged = edits;
+                else if (await AwaitEnginePatchAsync(timeout_seconds, inPlayMode: false, edits) is string patched)
                     return patched;
             }
 
@@ -167,7 +171,8 @@ namespace KitWright.Editor.Tools.Builtins
             var refreshResult = await EditorRefreshPipeline.RefreshAndRequestCompilationAsync(
                     forceUpdate: true,
                     verifyScriptChanges: true,
-                    compileOverPatches: true);
+                    compileOverPatches: true,
+                    stateBefore: unchanged);
 
             if (refreshResult.KnownHotReloadDetected && !refreshResult.CompilationOrImportStarted)
             {
@@ -307,10 +312,17 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
+            ScriptChangeState unchanged = null;
             if (Interop.KitWrightEngine.IsEnabled)
-                await SettledVerdictsAsync(EditsSinceLastCompile(), TimeSpan.FromSeconds(wait_seconds));
+            {
+                var edits = EditsSinceLastCompile();
+                if (edits.NewestChangeUtc == null)
+                    unchanged = edits;
+                else
+                    await SettledVerdictsAsync(edits, TimeSpan.FromSeconds(wait_seconds));
+            }
 
-            return CurrentReport(compilationService, max_entries, include_warnings, cursor);
+            return CurrentReport(compilationService, max_entries, include_warnings, cursor, unchanged);
         }
 
         private static ScriptChangeState EditsSinceLastCompile() =>
@@ -321,9 +333,10 @@ namespace KitWright.Editor.Tools.Builtins
         /// edits since. A note says so when neither did. Waits for nothing.
         /// </summary>
         internal static string CurrentReport(
-            CompilationService compilationService, int maxEntries = 50, bool includeWarnings = false, int cursor = 0)
+            CompilationService compilationService, int maxEntries = 50, bool includeWarnings = false, int cursor = 0,
+            ScriptChangeState state = null)
         {
-            var state = EditsSinceLastCompile();
+            state = state ?? EditsSinceLastCompile();
             var report = compilationService.GetCompilationErrors(maxEntries, includeWarnings, cursor);
             var patched = state.NewestChangeUtc is DateTime edited && Interop.KitWrightEngine.IsEnabled &&
                           Interop.KitWrightEngine.OutcomesSince(edited) != null
@@ -412,9 +425,9 @@ namespace KitWright.Editor.Tools.Builtins
         /// the way to a matching state (the engine could not patch it, never saw it, or there is no script edit to
         /// patch), which the caller then runs.
         /// </summary>
-        private static async Task<string> AwaitEnginePatchAsync(int timeoutSeconds, bool inPlayMode)
+        private static async Task<string> AwaitEnginePatchAsync(int timeoutSeconds, bool inPlayMode, ScriptChangeState state = null)
         {
-            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
+            state = state ?? EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             var since = state.NewestChangeUtc;
             if (since == null)
             {
