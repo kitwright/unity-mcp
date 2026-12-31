@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- `find_references` remembers each asset's dependencies until an asset is imported, moved or deleted, and reads the properties only of the scene components that refer to the target (2,400 assets and 1,200 objects: 250 ms down to 25 ms on a repeat).
+- `package_search` answers as soon as the Package Manager does (it looked every 250 ms).
+- `list_tests` asks Unity for the test list once per script compile (75 ms down to 4 ms); `reflect_api` `search` is about 5 times faster.
+
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.

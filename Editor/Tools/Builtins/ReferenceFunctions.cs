@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Stopwatch = System.Diagnostics.Stopwatch;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
@@ -76,6 +77,7 @@ namespace KitWright.Editor.Tools.Builtins
                     var candidates = Array.FindAll(AssetDatabase.GetAllAssetPaths(),
                         x => !string.IsNullOrEmpty(x) && x.StartsWith("Assets/", StringComparison.Ordinal));
                     scanCandidates = candidates.Length;
+                    ForgetDependenciesOfEditedFiles();
                     foreach (var p in candidates)
                     {
                         if (p == target) continue;
@@ -96,7 +98,7 @@ namespace KitWright.Editor.Tools.Builtins
                         }
 
                         scanned++;
-                        var deps = AssetDatabase.GetDependencies(p, false);
+                        var deps = DirectDependencies(p);
                         if (Array.IndexOf(deps, target) >= 0)
                         {
                             referencedBy.Add(p);
@@ -295,6 +297,52 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
+        // GetDependencies for every asset was nearly all of a reverse scan's time. One change can alter the
+        // answer for assets that were not touched (a moved or newly imported dependency), so any change drops all.
+        private static readonly Dictionary<string, string[]> s_dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        private static uint s_dependencyVersion;
+        private static long s_assetFilesStamp;
+
+        // GetDependencies reads a YAML asset from disk, edits Unity has not imported included, and no version or
+        // callback reports those. The files' stamps do, for far less than asking about every asset again.
+        private static void ForgetDependenciesOfEditedFiles()
+        {
+            long stamp = 0;
+            try
+            {
+                foreach (var file in new DirectoryInfo("Assets").EnumerateFiles("*", SearchOption.AllDirectories))
+                    stamp = unchecked(stamp * 31 + file.LastWriteTimeUtc.Ticks + file.Length * 397 + file.FullName.GetHashCode());
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                s_dependencies.Clear();
+            }
+
+            if (stamp != s_assetFilesStamp) s_dependencies.Clear();
+            s_assetFilesStamp = stamp;
+        }
+
+        internal static string[] DirectDependencies(string path)
+        {
+            var version = AssetDatabase.GlobalArtifactDependencyVersion;
+            if (version != s_dependencyVersion)
+            {
+                s_dependencies.Clear();
+                s_dependencyVersion = version;
+            }
+
+            if (!s_dependencies.TryGetValue(path, out var deps))
+                s_dependencies[path] = deps = AssetDatabase.GetDependencies(path, false);
+            return deps;
+        }
+
+        // The version only moves on a Refresh; AssetDatabase calls that import, move or delete arrive here.
+        private sealed class DependencyCacheReset : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom) =>
+                s_dependencies.Clear();
+        }
+
         // Replaced by tests. Empty when the index is unavailable.
         internal static Func<string, IReadOnlyList<string>> SearchIndex = QuerySearchIndex;
 
@@ -357,14 +405,15 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var stopwatch = Stopwatch.StartNew();
             var targetPath = AssetDatabase.GetAssetPath(targetAsset);
-            var subAssets = AssetDatabase.LoadAllAssetsAtPath(targetPath);
-            var targetIds = new HashSet<string>();
-            foreach (var sub in subAssets)
+            // Hashed and compared by instance id.
+            var targets = new HashSet<Object>();
+            foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(targetPath))
             {
                 if (sub != null)
-                    targetIds.Add(ObjectIdCodec.GetSerializableId(sub));
+                    targets.Add(sub);
             }
 
+            var guid = AssetDatabase.AssetPathToGUID(targetPath);
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 if (truncated) return true;
@@ -386,8 +435,8 @@ namespace KitWright.Editor.Tools.Builtins
                         foreach (var comp in t.GetComponents<Component>())
                         {
                             if (truncated) return true;
-                            if (comp == null) continue;
-                            ScanComponentForAssetRef(comp, s.name, targetIds, findings, maxResults, ref truncated);
+                            if (comp == null || !MayReference(comp, guid, targets)) continue;
+                            ScanComponentForAssetRef(comp, s.name, targets, findings, maxResults, ref truncated);
                         }
                     }
                 }
@@ -395,8 +444,19 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
+        // A "no" for a fifth of the price of reading every property: the JSON names each referenced asset by
+        // guid. The three fields it leaves out are asked for directly.
+        private static bool MayReference(Component comp, string guid, HashSet<Object> targets)
+        {
+            if (targets.Contains(PrefabUtility.GetCorrespondingObjectFromSource(comp))) return true;
+            if (comp is MeshRenderer renderer && targets.Contains(renderer.enlightenVertexStream)) return true;
+            if (comp is MonoBehaviour behaviour && targets.Contains(MonoScript.FromMonoBehaviour(behaviour))) return true;
+            try { return EditorJsonUtility.ToJson(comp).Contains(guid); }
+            catch (Exception) { return true; }
+        }
+
         private static void ScanComponentForAssetRef(Component comp, string sceneName,
-            HashSet<string> targetIds, List<object> findings, int maxResults, ref bool truncated)
+            HashSet<Object> targets, List<object> findings, int maxResults, ref bool truncated)
         {
             try
             {
@@ -405,7 +465,7 @@ namespace KitWright.Editor.Tools.Builtins
                     foreach (var sp in ObjectReferences(so))
                     {
                         var value = sp.objectReferenceValue;
-                        if (value == null || !targetIds.Contains(ObjectIdCodec.GetSerializableId(value))) continue;
+                        if (value == null || !targets.Contains(value)) continue;
 
                         if (!AddFinding(findings, maxResults, ref truncated,
                                 new { scene = sceneName, object_path = ObjectsHelper.GetGameObjectPath(comp.gameObject), component = comp.GetType().Name, field = sp.propertyPath }))

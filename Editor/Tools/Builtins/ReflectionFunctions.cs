@@ -31,6 +31,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static Dictionary<string, List<Type>> s_byShortName;
         private static List<Type> s_publicTypes;
+        private static (Type type, string name, string fullName)[] s_searchRows;
         private static List<MethodInfo> s_extensionMethods;
         private static Dictionary<string, string> s_assemblyOrigin;
         private static readonly object s_lock = new object();
@@ -196,17 +197,18 @@ namespace KitWright.Editor.Tools.Builtins
 
             EnsureIndex();
 
+            // Mono builds Name and FullName anew on every read: three quarters of a search.
+            s_searchRows = s_searchRows ?? s_byShortName.Values.SelectMany(types => types)
+                .Select(type => (type, type.Name, type.FullName)).ToArray();
+
             var ranked = new List<(Type Type, int Rank)>();
 
-            foreach (var candidates in s_byShortName.Values)
+            foreach (var (type, name, fullName) in s_searchRows)
             {
-                foreach (var type in candidates)
-                {
-                    // Rank first: GetName() builds a new AssemblyName, and most types do not match.
-                    var rank = Rank(type, query);
-                    if (rank >= 0 && MatchesScope(type.Assembly.GetName().Name, scope))
-                        ranked.Add((type, rank));
-                }
+                // Rank first: GetName() builds a new AssemblyName, and most types do not match.
+                var rank = Rank(name, fullName, query);
+                if (rank >= 0 && MatchesScope(type.Assembly.GetName().Name, scope))
+                    ranked.Add((type, rank));
             }
 
             var results = ranked
@@ -235,17 +237,17 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        private static int Rank(Type type, string query)
+        private static int Rank(string name, string fullName, string query)
         {
-            if (string.Equals(type.Name, query, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(type.FullName, query, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(name, query, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fullName, query, StringComparison.OrdinalIgnoreCase))
                 return 0;
 
-            if (type.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
                 return 1;
 
-            if (type.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                (type.FullName?.IndexOf(query, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0)
+            if (name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                (fullName?.IndexOf(query, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0)
                 return 2;
 
             return -1;

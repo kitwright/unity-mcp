@@ -4,6 +4,7 @@ using System.IO;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json.Linq;
 using UnityEngine.TestTools;
@@ -136,6 +137,161 @@ namespace KitWright.Editor.Tests
                 $"Expected an asset at {path}. Tool said: {created}");
 
             Refused("create_asset", "type", "KwTypeNobodyDeclared", "path", Folder + "/kw_nope.asset");
+        }
+
+        [UnityTest]
+        public IEnumerator FindReferences_RemembersNoDependencyPastAnAssetChange()
+        {
+            var texture = Folder + "/texture.asset";
+            var user = Folder + "/user.mat";
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), texture);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")), user);
+            AssetDatabase.SaveAssets();
+            var material = AssetDatabase.LoadAssetAtPath<Material>(user);
+            void Matches(string after) =>
+                CollectionAssert.AreEqual(AssetDatabase.GetDependencies(user, false), ReferenceFunctions.DirectDependencies(user), after);
+            // The scan yields, so its task only completes across editor ticks.
+            Task<object> scan = null;
+            IEnumerator Scan(string target)
+            {
+                scan = ReferenceFunctions.FindReferences(target, include_scene: false, max_scan_seconds: 60);
+                while (!scan.IsCompleted) yield return null;
+            }
+            string[] Users() => JObject.FromObject(scan.Result)["data"]["referenced_by"].Values<string>().ToArray();
+
+            yield return Scan(texture);
+            CollectionAssert.IsEmpty(Users());
+            material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texture);
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+            Matches("SaveAssetIfDirty");
+            yield return Scan(texture);
+            CollectionAssert.Contains(Users(), user);
+
+            var moved = Folder + "/moved.asset";
+            AssetDatabase.MoveAsset(texture, moved);
+            Matches("MoveAsset of the dependency");
+            CollectionAssert.Contains(ReferenceFunctions.DirectDependencies(user), moved);
+
+            AssetDatabase.DeleteAsset(moved);
+            Matches("DeleteAsset of the dependency");
+
+            var first = Folder + "/first.asset";
+            var second = Folder + "/second.asset";
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), first);
+            AssetDatabase.CreateAsset(new Texture2D(2, 2), second);
+            material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(first);
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+            yield return Scan(second);
+            CollectionAssert.IsEmpty(Users());
+
+            File.WriteAllText(user, File.ReadAllText(user).Replace(AssetDatabase.AssetPathToGUID(first), AssetDatabase.AssetPathToGUID(second)));
+            yield return Scan(second);
+            CollectionAssert.Contains(Users(), user, "an edit on disk not yet imported");
+            Matches("an edit on disk not yet imported");
+            AssetDatabase.ImportAsset(user, ImportAssetOptions.ForceSynchronousImport);
+            Matches("ImportAsset");
+        }
+
+        // The scene scan reads properties only when Unity says the scene uses the target at all.
+        [Test]
+        public void FindReferences_SeesEverySortOfSceneUse()
+        {
+            var materialPath = Folder + "/used.mat";
+            var meshPath = Folder + "/used.asset";
+            var spritePath = Folder + "/used.png";
+            var unused = Folder + "/unused.mat";
+            var material = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(material, materialPath);
+            AssetDatabase.CreateAsset(new Material(material), unused);
+            var mesh = new Mesh();
+            AssetDatabase.CreateAsset(mesh, meshPath);
+            File.WriteAllBytes(spritePath, new Texture2D(4, 4).EncodeToPNG());
+            AssetDatabase.ImportAsset(spritePath, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(spritePath);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.SaveAndReimport();
+
+            var root = new GameObject("KwSceneUses", typeof(SpriteRenderer), typeof(UnityEngine.UI.Button), typeof(UnityEngine.UI.Image));
+            try
+            {
+                var child = new GameObject("child", typeof(MeshRenderer), typeof(MeshFilter));
+                child.transform.SetParent(root.transform);
+                child.SetActive(false);
+                child.GetComponent<MeshRenderer>().sharedMaterial = material;
+                child.GetComponent<MeshFilter>().sharedMesh = mesh;
+                root.GetComponent<SpriteRenderer>().sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
+                UnityEditor.Events.UnityEventTools.AddObjectPersistentListener(root.GetComponent<UnityEngine.UI.Button>().onClick,
+                    UnityEngine.Object.DestroyImmediate, mesh);
+
+                string[] Uses(string target) => JObject.FromObject(ReferenceFunctions.FindReferences(target, include_referenced_by: false).Result)
+                    ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
+
+                CollectionAssert.AreEquivalent(new[] { "MeshRenderer.m_Materials.Array.data[0]" }, Uses(materialPath));
+                CollectionAssert.Contains(Uses(meshPath), "MeshFilter.m_Mesh");
+                CollectionAssert.AreEquivalent(new[] { "SpriteRenderer.m_Sprite" }, Uses(spritePath));
+                var script = AssetDatabase.GetAssetPath(MonoScript.FromMonoBehaviour(root.GetComponent<UnityEngine.UI.Image>()));
+                CollectionAssert.Contains(Uses(script), "Image.m_Script");
+                CollectionAssert.IsEmpty(Uses(unused));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void FindReferences_SeesAnOverrideOnAVisualEffect()
+        {
+            var type = System.Type.GetType("UnityEngine.VFX.VisualEffect, UnityEngine.VFXModule");
+            if (type == null) Assert.Ignore("The VFX module is switched off in this project.");
+            var path = Folder + "/vfx.mat";
+            var material = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(material, path);
+            var go = new GameObject("KwVisualEffect", type);
+            try
+            {
+                using (var so = new SerializedObject(go.GetComponent(type)))
+                {
+                    var sheet = so.FindProperty("m_PropertySheet.m_NamedObject.m_Array");
+                    sheet.arraySize = 1;
+                    var entry = sheet.GetArrayElementAtIndex(0);
+                    entry.FindPropertyRelative("m_Name").stringValue = "mainTexture";
+                    entry.FindPropertyRelative("m_Overridden").boolValue = true;
+                    entry.FindPropertyRelative("m_Value").objectReferenceValue = material;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                var uses = JObject.FromObject(ReferenceFunctions.FindReferences(path, include_referenced_by: false).Result)
+                    ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
+                CollectionAssert.AreEquivalent(new[] { "VisualEffect.m_PropertySheet.m_NamedObject.m_Array.Array.data[0].m_Value" }, uses);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void FindReferences_SeesAPrefabThroughItsSceneInstance()
+        {
+            var path = Folder + "/used.prefab";
+            var source = new GameObject("KwSource", typeof(MeshFilter));
+            var prefab = PrefabUtility.SaveAsPrefabAsset(source, path);
+            UnityEngine.Object.DestroyImmediate(source);
+            var instance = PrefabUtility.InstantiatePrefab(prefab);
+            try
+            {
+                var uses = JObject.FromObject(ReferenceFunctions.FindReferences(path, include_referenced_by: false).Result)
+                    ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
+                CollectionAssert.Contains(uses, "MeshFilter.m_CorrespondingSourceObject");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(instance);
+            }
         }
 
         // Unity's index answers with what it last saw, so a test stands in for it with a wrong answer.

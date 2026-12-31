@@ -77,15 +77,25 @@ namespace KitWright.Editor.Tools.Builtins
                 new { total, truncated = total > tests.Count, tests });
         }
 
+        // Unity caches its test tree until scripts reload, which drops this too. What it does on every
+        // call is wait editor ticks and wrap the whole tree again.
+        private static readonly Dictionary<TestMode, ITestAdaptor> s_lists = new Dictionary<TestMode, ITestAdaptor>();
+
         private static async Task<ITestAdaptor> Retrieve(TestMode mode)
         {
+            if (s_lists.TryGetValue(mode, out var cached))
+                return cached;
+
             var api = ScriptableObject.CreateInstance<TestRunnerApi>();
             var done = new TaskCompletionSource<ITestAdaptor>();
             try
             {
                 api.RetrieveTestList(mode, root => done.TrySetResult(root));
                 var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(RetrieveTimeoutSeconds)));
-                return first == done.Task ? done.Task.Result : null;
+                if (first != done.Task)
+                    return null;
+
+                return s_lists[mode] = done.Task.Result;
             }
             finally
             {
