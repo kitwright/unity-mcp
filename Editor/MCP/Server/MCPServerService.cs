@@ -108,6 +108,7 @@ namespace KitWright.Editor.MCP.Server
             _toolExposureSetting = BuildToolExposureSetting();
             _transportSetting = BuildTransportSetting();
             InteractionLog = new MCPInteractionLog(_settings.ActivityLogCapacity);
+            AssemblyReloadEvents.beforeAssemblyReload += InteractionLog.PersistForReload;
             _settings.OnSettingsChanged += () => InteractionLog?.SetCapacity(_settings.ActivityLogCapacity);
             _settings.OnSettingsChanged += HandleSettingsChanged;
             DomainReloadHandler.Register(_stateController);
@@ -950,7 +951,9 @@ namespace KitWright.Editor.MCP.Server
             if (_disposed) return;
             _disposed = true;
             _settings.OnSettingsChanged -= HandleSettingsChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= InteractionLog.PersistForReload;
             StopSync();
+            InteractionLog.PersistForReload();
         }
 
         private void CheckForInterruptedExecution()
