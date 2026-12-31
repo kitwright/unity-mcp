@@ -278,7 +278,7 @@ namespace KitWright.Editor.Tests
         public void FindReferences_SeesAPrefabThroughItsSceneInstance()
         {
             var path = Folder + "/used.prefab";
-            var source = new GameObject("KwSource", typeof(BoxCollider));
+            var source = new GameObject("KwSource", typeof(MeshFilter));
             var prefab = PrefabUtility.SaveAsPrefabAsset(source, path);
             UnityEngine.Object.DestroyImmediate(source);
             var instance = PrefabUtility.InstantiatePrefab(prefab);
@@ -286,7 +286,7 @@ namespace KitWright.Editor.Tests
             {
                 var uses = JObject.FromObject(ReferenceFunctions.FindReferences(path, include_referenced_by: false).Result)
                     ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
-                CollectionAssert.Contains(uses, "BoxCollider.m_CorrespondingSourceObject");
+                CollectionAssert.Contains(uses, "MeshFilter.m_CorrespondingSourceObject");
             }
             finally
             {
