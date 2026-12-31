@@ -168,8 +168,9 @@ namespace KitWright.Editor.Tools.Builtins
             var name = (query ?? string.Empty).Trim();
             var request = name.Length == 0 ? Client.SearchAll(offline) : Client.Search(name, offline);
 
-            for (var i = 0; i < 240 && !request.IsCompleted; i++)
-                await Task.Delay(250);
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!request.IsCompleted && waited.Elapsed.TotalSeconds < 60)
+                await Task.Delay(20);
 
             if (!request.IsCompleted)
                 return Response.Error("PACKAGE_REQUEST_TIMEOUT", new { query = name },
