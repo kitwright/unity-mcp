@@ -15,8 +15,8 @@ namespace KitWright.Editor.Tools.Scripting
 {
     // Compiles in the editor with the Roslyn that ships in every Unity install (MonoBleedingEdge/lib/mono/4.5,
     // 3.7, netstandard2.0). It is reached through reflection, so the package carries no Roslyn of its own and
-    // never clashes with a package that does. Reusing the MetadataReference objects is what makes a warm
-    // compile ~20 ms against ~580 ms for spawning csc: Roslyn keeps each reference's parsed metadata.
+    // never clashes with a package that does. Each compilation is derived from the one before, which keeps the
+    // references bound: a warm compile takes a few ms against ~580 ms for spawning csc.
     // An error newer syntax could cause is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7
     // is C# 8 plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
     [InitializeOnLoad]
@@ -34,6 +34,14 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly HashSet<string> MutedWarnings = new HashSet<string> { "CS1701", "CS1702" };
         private static readonly object Gate = new object();
         private static readonly Dictionary<string, object> ReferenceCache = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        private const int MaxKeptImages = 64;
+
+        // Both belong to _boundPaths' references and are dropped with them.
+        private static readonly Dictionary<string, (byte[] Image, List<ScriptCompilationError> Warnings)> Images =
+            new Dictionary<string, (byte[], List<ScriptCompilationError>)>(StringComparer.Ordinal);
+        private static IList _boundReferences;
+        private static string[] _boundPaths;
+        private static Tuple<string[], string[]> _referencePaths;
 
         // Roslyn 3.7 accepts these and builds something else: it drops what the attributes do, and its preview records
         // compare by reference and print their type name. csc builds them as the language defines them.
@@ -136,17 +144,38 @@ namespace KitWright.Editor.Tools.Scripting
                 Builtins.ExecuteCodeSafetyPolicy.TryFindViolation(TypicalSnippet, true, out _, out _);
                 var typical = LoopGuardInjector.Inject(
                     Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(TypicalSnippet, "KitWrightWarmUp", false, out _));
-                var paths = RoslynCscScriptCompiler.GetReferencePaths(ScriptCompilerReferences.GetLoadedPaths(), monoLibRoot);
+                var paths = ReferencePaths(monoLibRoot);
                 bool Compiles(string code) =>
                     CompileLocked(code, directory, paths, load: false, CancellationToken.None).Status == ScriptCompilationStatus.Success;
 
                 lock (Gate)
                     _warm = Compiles(typical) || Compiles("internal static class KitWrightWarmUp {}");
+
+                // What the first compile error's hint spends most of its time on. Not awaited, and no index is
+                // built here: it would miss what loads before it is used.
+                Task.Run(() =>
+                {
+                    foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        try { assembly.GetTypes(); }
+                        catch (Exception) { }
+                    }
+                });
             });
         }
 
-        private static string[] ReferencePaths() => RoslynCscScriptCompiler.GetReferencePaths(
-            ScriptCompilerReferences.GetLoadedPaths(), RoslynCscScriptCompiler.ResolveMonoLibRoot());
+        // The same array for as long as the loaded assemblies are the same, which is what says they are still bound.
+        private static string[] ReferencePaths(string monoLibRoot = null)
+        {
+            var loaded = ScriptCompilerReferences.GetLoadedPaths();
+            var kept = _referencePaths;
+            if (kept?.Item1 == loaded)
+                return kept.Item2;
+
+            var paths = RoslynCscScriptCompiler.GetReferencePaths(loaded, monoLibRoot ?? RoslynCscScriptCompiler.ResolveMonoLibRoot());
+            _referencePaths = Tuple.Create(loaded, paths);
+            return paths;
+        }
 
         private static ScriptCompilationResult CompileLocked(string code, string roslynDirectory, string[] referencePaths, bool load,
             CancellationToken cancellation)
@@ -174,6 +203,7 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception ex)
             {
                 // One bad or timed-out compile (a reference file mid-write) says nothing about the next one.
+                _boundPaths = null;
                 var inner = Builtins.ScriptExecutionFunctions.UnwrapTargetInvocationException(ex);
                 return ScriptCompilationResult.HandOff(CompilerName, $"In-process compile failed ({inner.GetType().Name}: {inner.Message}); compiling with csc.");
             }
@@ -185,17 +215,32 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 _referencesStale = false;
                 ReferenceCache.Clear();
+                _boundPaths = null;
             }
 
-            var references = _api.NewReferenceList();
-            foreach (var path in referencePaths)
+            if (_boundPaths != referencePaths)
             {
-                if (!ReferenceCache.TryGetValue(path, out var reference))
-                    ReferenceCache[path] = reference = _api.CreateReference(path);
-                references.Add(reference);
+                _boundPaths = null;
+                _api.Unbind();
+                Images.Clear();
+                var references = _api.NewReferenceList();
+                foreach (var path in referencePaths)
+                {
+                    if (!ReferenceCache.TryGetValue(path, out var reference))
+                        ReferenceCache[path] = reference = _api.CreateReference(path);
+                    references.Add(reference);
+                }
+
+                _boundReferences = references;
+                _boundPaths = referencePaths;
             }
 
-            var emitted = _api.Compile(code ?? string.Empty, references, cancellation, out var diagnostics);
+            code = code ?? string.Empty;
+            // Loaded again from the bytes, it is a new assembly with its statics unset, as a new compile would be.
+            if (load && Images.TryGetValue(code, out var image))
+                return ScriptCompilationResult.Success(CompilerName, Assembly.Load(image.Image), image.Warnings);
+
+            var emitted = _api.Compile(code, _boundReferences, cancellation, out var diagnostics);
 
             var errors = new List<ScriptCompilationError>();
             var warnings = new List<ScriptCompilationError>();
@@ -218,7 +263,13 @@ namespace KitWright.Editor.Tools.Scripting
                     errors);
             }
 
-            return ScriptCompilationResult.Success(CompilerName, load ? Assembly.Load(emitted) : null, warnings);
+            if (!load)
+                return ScriptCompilationResult.Success(CompilerName, null, warnings);
+
+            if (Images.Count >= MaxKeptImages)
+                Images.Clear();
+            Images[code] = (emitted, warnings);
+            return ScriptCompilationResult.Success(CompilerName, Assembly.Load(emitted), warnings);
         }
 
         internal static string DefaultRoslynDirectory() => RoslynDirectoryIn(RoslynCscScriptCompiler.GetUnityToolRoots());
@@ -261,6 +312,12 @@ namespace KitWright.Editor.Tools.Scripting
             private MethodInfo _parse;
             private object _parseOptions;
             private MethodInfo _createReference;
+            private MethodInfo _getReference;
+            private MethodInfo _addSyntaxTrees;
+            private MethodInfo _removeSyntaxTrees;
+            private MethodInfo _emit;
+            // The last compilation without its tree, which still has the references bound.
+            private object _bound;
             private Type _referenceListType;
             private Type _syntaxTreeType;
             private object _compilationOptions;
@@ -300,6 +357,8 @@ namespace KitWright.Editor.Tools.Scripting
                 var referenceType = core.GetType("Microsoft.CodeAnalysis.MetadataReference", true);
                 api._createReference = referenceType.GetMethods().Single(m => m.Name == "CreateFromFile");
                 api._referenceListType = typeof(List<>).MakeGenericType(referenceType);
+                api._getReference = core.GetType("Microsoft.CodeAnalysis.AssemblyMetadata", true).GetMethods()
+                    .Single(m => m.Name == "GetReference" && m.GetParameters().Length == 5);
                 api._syntaxTreeType = core.GetType("Microsoft.CodeAnalysis.SyntaxTree", true);
 
                 var optionsType = csharp.GetType("Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions", true);
@@ -313,14 +372,30 @@ namespace KitWright.Editor.Tools.Scripting
                 {
                     Enum.Parse(core.GetType("Microsoft.CodeAnalysis.Emit.DebugInformationFormat", true), "Embedded")
                 });
-                api._create = csharp.GetType("Microsoft.CodeAnalysis.CSharp.CSharpCompilation", true).GetMethods()
-                    .Single(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                var compilationType = csharp.GetType("Microsoft.CodeAnalysis.CSharp.CSharpCompilation", true);
+                api._create = compilationType.GetMethods().Single(m => m.Name == "Create" && m.GetParameters().Length == 4);
+                api._addSyntaxTrees = compilationType.GetMethod("AddSyntaxTrees", new[] { api._syntaxTreeType.MakeArrayType() });
+                api._removeSyntaxTrees = compilationType.GetMethod("RemoveAllSyntaxTrees",
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+                api._emit = compilationType.GetMethods()
+                    .Where(m => m.Name == "Emit" && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType == typeof(Stream))
+                    .OrderByDescending(m => m.GetParameters().Length)
+                    .First();
                 return api;
             }
 
             public IList NewReferenceList() => (IList)Activator.CreateInstance(_referenceListType);
 
-            public object CreateReference(string path) => Invoke(_createReference, null, ("path", path));
+            // Without its file path: with one, every emit reads each reference again to list it in the embedded PDB,
+            // which nothing reads. The path stays the name errors give it.
+            public object CreateReference(string path)
+            {
+                var file = Invoke(_createReference, null, ("path", path));
+                var metadata = file.GetType().GetMethod("GetMetadata", Type.EmptyTypes).Invoke(file, null);
+                return Invoke(_getReference, metadata, ("display", path));
+            }
+
+            public void Unbind() => _bound = null;
 
             public byte[] Compile(string code, IList references, CancellationToken cancellation, out List<Diagnostic> diagnostics)
             {
@@ -329,18 +404,16 @@ namespace KitWright.Editor.Tools.Scripting
                     ("encoding", System.Text.Encoding.UTF8), ("cancellationToken", cancellation));
                 var trees = Array.CreateInstance(_syntaxTreeType, 1);
                 trees.SetValue(tree, 0);
-                var compilation = Invoke(_create, null,
-                    ("assemblyName", "Snippet"), ("syntaxTrees", trees), ("references", references), ("options", _compilationOptions));
-
-                var emit = compilation.GetType().GetMethods()
-                    .Where(m => m.Name == "Emit" && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType == typeof(Stream))
-                    .OrderByDescending(m => m.GetParameters().Length)
-                    .First();
+                var compilation = _bound != null
+                    ? _addSyntaxTrees.Invoke(_bound, new object[] { trees })
+                    : Invoke(_create, null,
+                        ("assemblyName", "Snippet"), ("syntaxTrees", trees), ("references", references), ("options", _compilationOptions));
 
                 using (var peStream = new MemoryStream())
                 {
-                    var result = Invoke(emit, compilation, ("peStream", peStream), ("options", _emitOptions),
+                    var result = Invoke(_emit, compilation, ("peStream", peStream), ("options", _emitOptions),
                         ("cancellationToken", cancellation));
+                    _bound = _removeSyntaxTrees.Invoke(compilation, null);
                     diagnostics = ReadDiagnostics((IEnumerable)result.GetType().GetProperty("Diagnostics").GetValue(result));
                     return (bool)result.GetType().GetProperty("Success").GetValue(result) ? peStream.ToArray() : null;
                 }
@@ -352,6 +425,11 @@ namespace KitWright.Editor.Tools.Scripting
                 foreach (var diagnostic in diagnostics)
                 {
                     var type = diagnostic.GetType();
+                    var severity = type.GetProperty("Severity").GetValue(diagnostic).ToString();
+                    // Every unused using is a hidden diagnostic, whose message nothing reads.
+                    if (severity != "Error" && severity != "Warning")
+                        continue;
+
                     var location = type.GetProperty("Location").GetValue(diagnostic);
                     var line = 0;
                     var column = 0;
@@ -365,7 +443,7 @@ namespace KitWright.Editor.Tools.Scripting
 
                     list.Add(new Diagnostic
                     {
-                        Severity = type.GetProperty("Severity").GetValue(diagnostic).ToString(),
+                        Severity = severity,
                         Error = new ScriptCompilationError
                         {
                             line = line,

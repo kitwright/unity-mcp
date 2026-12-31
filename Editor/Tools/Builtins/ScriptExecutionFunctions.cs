@@ -124,7 +124,8 @@ namespace KitWright.Editor.Tools.Builtins
             if (!warmUp.IsCompleted)
                 await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
 
-            var className = "TempScript_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            // Named by its text, so the same snippet is the same source and its compiled bytes are found again.
+            var className = "TempScript_" + Hash128.Compute(code ?? string.Empty).ToString().Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
                 code,
                 className,
@@ -339,11 +340,13 @@ namespace KitWright.Editor.Tools.Builtins
                      "Useful when you want a clean slate before a fresh experiment or before sharing a session recording.")]
         public static object ClearExecuteCodeHistory()
         {
-            var box = LoadHistory();
-            var before = box.entries.Count;
+            var index = ReadHistoryIndex();
+            var before = index.ids.Count;
+            foreach (var id in index.ids)
+                SessionState.EraseString(HistoryEntryKey(id));
             // lastId stays, so an id handed out before the clear is never given to a new entry.
-            box.entries.Clear();
-            SessionState.SetString(HistorySessionKey, ServerJson.Serialize(box));
+            index.ids.Clear();
+            SessionState.SetString(HistorySessionKey, ServerJson.Serialize(index));
             return Response.Success($"Cleared {before} history entr{(before == 1 ? "y" : "ies")}.",
                 new { cleared = before });
         }
@@ -370,7 +373,6 @@ namespace KitWright.Editor.Tools.Builtins
             public string code;
             public bool success;
             public string summary;
-            [NonSerialized] internal string json;
         }
 
         [Serializable]
@@ -380,6 +382,20 @@ namespace KitWright.Editor.Tools.Builtins
             public int lastId;
         }
 
+        // HistorySessionKey holds the ids and each entry has a key of its own: one string of all 50, up to 1.6 MB of
+        // code, was copied in and out of SessionState on every call.
+        [Serializable]
+        internal class HistoryIndex
+        {
+            public List<int> ids = new List<int>();
+            public int lastId;
+            // Only in what the version before wrote: all of it under the one key.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public List<HistoryEntry> entries;
+        }
+
+        private static string HistoryEntryKey(int id) => HistorySessionKey + "." + id.ToString(CultureInfo.InvariantCulture);
+
         // 2026-01-01 UTC. A new history starts numbering from the clock, so an id a client kept from
         // before an Editor restart (or from a history that could not be read back) matches nothing.
         private const long HistoryIdEpochSeconds = 1767225600L;
@@ -387,24 +403,57 @@ namespace KitWright.Editor.Tools.Builtins
         private static HistoryBox NewHistoryBox() =>
             new HistoryBox { lastId = (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - HistoryIdEpochSeconds) };
 
-        internal static HistoryBox LoadHistory()
+        private static HistoryIndex ReadHistoryIndex()
         {
             var raw = SessionState.GetString(HistorySessionKey, null);
-            if (string.IsNullOrEmpty(raw))
-                return NewHistoryBox();
-            try
+            if (!string.IsNullOrEmpty(raw))
             {
-                var box = ServerJson.Deserialize<HistoryBox>(raw) ?? NewHistoryBox();
-                // Entries written before ids existed all read as 0, which would make them share one id.
-                foreach (var entry in box.entries)
-                    if (entry.id <= 0)
-                        entry.id = ++box.lastId;
-                return box;
+                try
+                {
+                    var index = ServerJson.Deserialize<HistoryIndex>(raw);
+                    if (index?.entries != null)
+                    {
+                        foreach (var entry in index.entries)
+                        {
+                            // Entries written before ids existed all read as 0, which would make them share one id.
+                            if (entry.id <= 0)
+                                entry.id = ++index.lastId;
+                            SessionState.SetString(HistoryEntryKey(entry.id), ServerJson.Serialize(entry));
+                            index.ids.Add(entry.id);
+                        }
+
+                        index.entries = null;
+                    }
+
+                    if (index != null)
+                        return index;
+                }
+                catch
+                {
+                }
             }
-            catch
+
+            return new HistoryIndex { lastId = NewHistoryBox().lastId };
+        }
+
+        internal static HistoryBox LoadHistory()
+        {
+            var index = ReadHistoryIndex();
+            var box = new HistoryBox { lastId = index.lastId };
+            foreach (var id in index.ids)
             {
-                return NewHistoryBox();
+                try
+                {
+                    var entry = ServerJson.Deserialize<HistoryEntry>(SessionState.GetString(HistoryEntryKey(id), ""));
+                    if (entry != null)
+                        box.entries.Add(entry);
+                }
+                catch (JsonException)
+                {
+                }
             }
+
+            return box;
         }
 
         internal static HistoryEntry AddHistoryEntry(HistoryBox box, string code, bool success, string summary)
@@ -413,9 +462,8 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 id = ++box.lastId,
                 timestamp = DateTime.UtcNow.ToString("o"),
-                // SessionState holds the whole history as one string and rewrites it on every call,
-                // so a generated 200 KB snippet costs every later call. Too large to keep means too
-                // large to replay, which the replay tool already answers for an empty entry.
+                // SessionState holds up to 50 of these, so a generated 200 KB snippet is not kept. Too large to keep
+                // means too large to replay, which the replay tool already answers for an empty entry.
                 code = code != null && code.Length <= HistoryMaxCodeChars ? code : string.Empty,
                 success = success,
                 summary = Preview(summary, 200)
@@ -426,28 +474,21 @@ namespace KitWright.Editor.Tools.Builtins
             return entry;
         }
 
-        // Only a cache of SessionState, checked against it before use, so it needs no reset.
-        private static string _writtenHistory;
-        private static HistoryBox _writtenBox;
-
-        // An entry never changes once it is in the list, so each is serialized once.
-        internal static string SerializeHistory(HistoryBox box) =>
-            "{\"entries\":[" +
-            string.Join(",", box.entries.Select(entry => entry.json ?? (entry.json = ServerJson.Serialize(entry)))) +
-            "],\"lastId\":" + box.lastId.ToString(CultureInfo.InvariantCulture) + "}";
-
-        private static void AppendHistory(string code, bool success, string summary)
+        internal static void AppendHistory(string code, bool success, string summary)
         {
             try
             {
-                // Parsing and rewriting all 50 entries cost each call milliseconds, so what was written last is reused.
-                var box = SessionState.GetString(HistorySessionKey, null) == _writtenHistory && _writtenBox != null
-                    ? _writtenBox
-                    : LoadHistory();
-                AddHistoryEntry(box, code, success, summary);
-                _writtenHistory = SerializeHistory(box);
-                _writtenBox = box;
-                SessionState.SetString(HistorySessionKey, _writtenHistory);
+                var index = ReadHistoryIndex();
+                var box = new HistoryBox { lastId = index.lastId };
+                box.entries.AddRange(index.ids.Select(id => new HistoryEntry { id = id }));
+                var entry = AddHistoryEntry(box, code, success, summary);
+
+                SessionState.SetString(HistoryEntryKey(entry.id), ServerJson.Serialize(entry));
+                var ids = box.entries.Select(kept => kept.id).ToList();
+                foreach (var dropped in index.ids.Except(ids))
+                    SessionState.EraseString(HistoryEntryKey(dropped));
+                SessionState.SetString(HistorySessionKey,
+                    ServerJson.Serialize(new HistoryIndex { ids = ids, lastId = box.lastId }));
             }
             catch (Exception ex)
             {

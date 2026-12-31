@@ -83,15 +83,53 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("2", (string)answer["data"]["result"], answer.ToString());
         }
 
-        [Test]
-        public void HistoryWrittenPieceByPiece_IsWhatTheWholeBoxSerializesTo()
-        {
-            var box = new ScriptExecutionFunctions.HistoryBox { lastId = 7 };
-            ScriptExecutionFunctions.AddHistoryEntry(box, "return \"a\";", true, "OK");
-            ScriptExecutionFunctions.SerializeHistory(box);
-            ScriptExecutionFunctions.AddHistoryEntry(box, "b\n", false, "no");
+        private const string HistoryKey = "KitWright.MCP.ExecuteCode.History";
 
-            Assert.AreEqual(Newtonsoft.Json.JsonConvert.SerializeObject(box), ScriptExecutionFunctions.SerializeHistory(box));
+        [Test]
+        public void History_KeepsTheLatestFiftyAndDropsTheKeysOfTheRest()
+        {
+            var live = UnityEditor.SessionState.GetString(HistoryKey, string.Empty);
+            // What the version before wrote, one entry from before ids existed among it.
+            UnityEditor.SessionState.SetString(HistoryKey,
+                "{\"entries\":[{\"code\":\"old\",\"success\":true},{\"id\":900000001,\"code\":\"return \\\"a\\\";\"}],\"lastId\":900000001}");
+            try
+            {
+                Assert.AreEqual(new[] { 900000002, 900000001 }, ScriptExecutionFunctions.LoadHistory().entries.Select(e => e.id));
+
+                for (var i = 0; i < 50; i++)
+                    ScriptExecutionFunctions.AppendHistory("snippet " + i, true, "ok");
+
+                var box = ScriptExecutionFunctions.LoadHistory();
+                Assert.AreEqual(50, box.entries.Count);
+                Assert.AreEqual("snippet 0", box.entries[0].code);
+                Assert.AreEqual("snippet 49", box.entries[49].code);
+                Assert.AreEqual(box.lastId, box.entries[49].id);
+                Assert.IsEmpty(UnityEditor.SessionState.GetString(HistoryKey + ".900000001", string.Empty));
+
+                ScriptExecutionFunctions.ClearExecuteCodeHistory();
+                Assert.IsEmpty(ScriptExecutionFunctions.LoadHistory().entries);
+                Assert.IsEmpty(UnityEditor.SessionState.GetString(HistoryKey + "." + box.lastId, string.Empty));
+                Assert.AreEqual(box.lastId, ScriptExecutionFunctions.LoadHistory().lastId);
+            }
+            finally
+            {
+                ScriptExecutionFunctions.ClearExecuteCodeHistory();
+                UnityEditor.SessionState.SetString(HistoryKey, live);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASnippetRunAgain_StartsWithItsStaticsUnset()
+        {
+            const string code = "public static class Counter { static int n; public static object Run() => ++n; }";
+            for (var run = 0; run < 3; run++)
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual("1", answer["data"]["result"].ToString(), answer.ToString());
+            }
         }
 
         [Test]
