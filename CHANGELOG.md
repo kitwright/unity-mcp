@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- `execute_code` compiles several times faster (a one-line snippet: 12 ms to 2-5 ms) and allocates a fraction of the memory: references stay bound from one snippet to the next, the same snippet is not compiled twice (it still starts with its statics unset), and the history is written one entry at a time. A snippet's generated class is now named after its text rather than at random.
+
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.

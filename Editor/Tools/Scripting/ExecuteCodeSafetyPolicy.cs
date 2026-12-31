@@ -66,9 +66,12 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Regex AdjacentStringLiterals =
             new Regex("\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"\\s*\\+\\s*\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"", RegexOptions.Compiled);
 
+        // What every match of the above contains, and many times cheaper to look for.
+        private static readonly Regex AdjacentQuotes = new Regex("\"\\s*\\+\\s*\"");
+
         private static string CollapseAdjacentStringLiterals(string code)
         {
-            if (code.IndexOf('+') < 0)
+            if (!AdjacentQuotes.IsMatch(code))
                 return code;
 
             string previous;
