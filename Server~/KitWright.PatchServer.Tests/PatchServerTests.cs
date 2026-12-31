@@ -187,12 +187,21 @@ namespace KitWright.PatchServer.Tests
                 }
                 catch (Exception) { return null; }
             }
+            // A file just moved into place may still be held by a virus scanner.
+            static string Shared(string path)
+            {
+                for (var i = 0; ; i++)
+                {
+                    try { return File.ReadAllText(path); }
+                    catch (IOException) when (i < 200) { Thread.Sleep(5); }
+                }
+            }
             var seen = 0;
             List<(string Assembly, string Verdict, List<string> Read)> Outcomes()
             {
                 var found = Directory.GetFiles(At("Library/KitWright/HotReload"), "outcome-*.json").OrderBy(f => f, StringComparer.Ordinal).Skip(seen).Select(f =>
                 {
-                    using var doc = JsonDocument.Parse(File.ReadAllText(f));
+                    using var doc = JsonDocument.Parse(Shared(f));
                     var o = doc.RootElement;
                     return (o.GetProperty("assembly").GetString(), o.GetProperty("verdict").GetString(), o.GetProperty("read").EnumerateArray().Select(x => x.GetString()).ToList());
                 }).ToList();
