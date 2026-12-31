@@ -275,6 +275,27 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void FindReferences_ReadsTheJsonOfABulkyComponentTypeOnlyOnce()
+        {
+            var go = new GameObject("KwBulky", typeof(LineRenderer));
+            try
+            {
+                var line = go.GetComponent<LineRenderer>();
+                var guid = System.Guid.NewGuid().ToString("N");
+                bool MayReference() => ReferenceFunctions.MayReference(line, guid, new HashSet<Object>());
+
+                Assert.IsFalse(MayReference());
+                line.positionCount = 10000;
+                Assert.IsFalse(MayReference(), "the JSON was read, and does not hold the guid");
+                Assert.IsTrue(MayReference(), "left to the property walk, which skips the points");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void FindReferences_SeesAPrefabThroughItsSceneInstance()
         {
             var path = Folder + "/used.prefab";

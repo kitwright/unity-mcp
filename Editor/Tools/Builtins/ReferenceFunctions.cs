@@ -446,14 +446,26 @@ namespace KitWright.Editor.Tools.Builtins
 
         // A "no" for a fifth of the price of reading every property: the JSON names each referenced asset by
         // guid. The three fields it leaves out are asked for directly.
-        private static bool MayReference(Component comp, string guid, HashSet<Object> targets)
+        internal static bool MayReference(Component comp, string guid, HashSet<Object> targets)
         {
             if (targets.Contains(PrefabUtility.GetCorrespondingObjectFromSource(comp))) return true;
             if (comp is MeshRenderer renderer && targets.Contains(renderer.enlightenVertexStream)) return true;
             if (comp is MonoBehaviour behaviour && targets.Contains(MonoScript.FromMonoBehaviour(behaviour))) return true;
-            try { return EditorJsonUtility.ToJson(comp).Contains(guid); }
+            var type = comp.GetType();
+            if (s_bulkyTypes.Contains(type)) return true;
+            try
+            {
+                var json = EditorJsonUtility.ToJson(comp);
+                // A Tilemap's arrays do hold references, which the property walk reads one by one.
+                if (json.Length > BulkyJsonLength && type.Name != "Tilemap") s_bulkyTypes.Add(type);
+                return json.Contains(guid);
+            }
             catch (Exception) { return true; }
         }
+
+        // The property walk skips an array of plain numbers whole, where the JSON spells out a million of them.
+        private const int BulkyJsonLength = 100000;
+        private static readonly HashSet<Type> s_bulkyTypes = new HashSet<Type>();
 
         private static void ScanComponentForAssetRef(Component comp, string sceneName,
             HashSet<Object> targets, List<object> findings, int maxResults, ref bool truncated)
