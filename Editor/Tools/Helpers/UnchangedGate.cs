@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEditor.PackageManager;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 #if UNITY_EDITOR_WIN
 using KitWright.HotReload.Editor;
 #endif
@@ -19,21 +21,21 @@ namespace KitWright.Editor.Tools.Helpers
     /// Proof that no file changed since a full check, so the next one need not stat every script, walk the folders or
     /// refresh. NTFS queues a change record as part of the file operation, so a queue found empty now means nothing has
     /// changed up to now. Windows only; elsewhere, and in any doubt, <see cref="Stamp"/> is -1 and the full path runs.
-    /// Not seen, here or by the stat this replaces: a write through a memory mapping. Not seen here alone: a write whose
-    /// handle is still open, and one through a hard link made outside the project after the links were last looked for.
+    /// A proof is good for 30 s, which bounds what no record tells: a write whose handle is still open, a custom asset
+    /// dependency registered by code, and a write through a link that was never looked for (made while the watches were
+    /// closed, or from outside the project). A write through a memory mapping is not seen by the full check either.
     /// </summary>
     internal static class UnchangedGate
     {
-        // One small asset of this package: imported again to learn whether imports run at all.
-        private const string CanaryName = "/ThirdPartyNotices.txt";
+        private static readonly long MaxAge = 30 * Stopwatch.Frequency;
 
         private static long _stamp;
-        private static long _scriptsStamp = -1;
-        private static long _scannedStamp = -1;
-        private static long _importStamp = -1;
-        private static string _canary;
-        private static bool _importingCanary;
-        private static bool _canaryImported;
+        private static long _scriptsStamp = -1, _scannedStamp = -1, _importStamp = -1;
+        private static long _scriptsAt, _scannedAt, _importAt;
+        private static int _refreshes;
+
+        /// <summary>Test seam. Monotonic.</summary>
+        internal static Func<long> Clock = Stopwatch.GetTimestamp;
 
         static UnchangedGate()
         {
@@ -45,6 +47,7 @@ namespace KitWright.Editor.Tools.Helpers
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
 #if UNITY_EDITOR_WIN
+                Harvest();
                 _reloading = true;
 #endif
                 Close();
@@ -55,7 +58,9 @@ namespace KitWright.Editor.Tools.Helpers
         internal static long Stamp()
         {
 #if UNITY_EDITOR_WIN
-            if (_off || EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.scriptCompilationFailed)
+            // While a failed compile is on record the callers differ on whether its scripts are pending.
+            if (_off || EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.scriptCompilationFailed ||
+                Services.CompilationService.FailedCompileUtc != default)
                 return -1;
 
             try
@@ -74,7 +79,11 @@ namespace KitWright.Editor.Tools.Helpers
 #endif
         }
 
-        internal static bool ScriptsVouched(long stamp, bool scanned) => stamp >= 0 && stamp == (scanned ? _scannedStamp : _scriptsStamp);
+        /// <summary>Something that leaves no record may have changed what the next check would find.</summary>
+        internal static void Moved() => _stamp++;
+
+        internal static bool ScriptsVouched(long stamp, bool scanned) =>
+            scanned ? Holds(stamp, _scannedStamp, _scannedAt) : Holds(stamp, _scriptsStamp, _scriptsAt);
 
         /// <summary><paramref name="stamp"/> was taken before the check read anything: a change during it shows at the next look.</summary>
         internal static void VouchScripts(long stamp, bool scanned)
@@ -83,41 +92,34 @@ namespace KitWright.Editor.Tools.Helpers
                 return;
 
             _scriptsStamp = stamp;
-            if (scanned)
-                _scannedStamp = stamp;
+            _scriptsAt = Clock();
+            if (!scanned)
+                return;
+
+            _scannedStamp = stamp;
+            _scannedAt = _scriptsAt;
         }
 
-        internal static bool ImportVouched(long stamp) => stamp >= 0 && stamp == _importStamp;
+        internal static bool ImportVouched(long stamp) => Holds(stamp, _importStamp, _importAt);
 
-        /// <summary>After a refresh. One under StartAssetEditing imports nothing, StopAssetEditing does not make up for it,
-        /// and no API tells that state: a refresh is only vouched for when an import asked for now runs now.</summary>
-        internal static void VouchImport(long stamp)
+        private static bool Holds(long stamp, long vouched, long at) => stamp >= 0 && stamp == vouched && Clock() - at < MaxAge;
+
+        /// <summary>How many times Unity's own file showed up in a watched folder. Taken before a refresh, for <see cref="VouchImport"/>.</summary>
+        internal static int RefreshesSeen => _refreshes;
+
+        /// <summary>
+        /// After a refresh. One under StartAssetEditing does nothing, StopAssetEditing does not make up for it, and no API
+        /// tells that state. A refresh that is carried out writes ~UnityDirMonSyncFile~ into the watched folders before it
+        /// returns, so it is only vouched for when that record arrived.
+        /// </summary>
+        internal static void VouchImport(long stamp, int refreshesBefore)
         {
-            if (stamp < 0 || EditorApplication.isCompiling || EditorApplication.isUpdating)
+            // Reads what the refresh queued.
+            if (stamp < 0 || Stamp() < 0 || _refreshes == refreshesBefore)
                 return;
 
-            if (_canary == null)
-            {
-                var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UnchangedGate).Assembly);
-                _canary = package != null && File.Exists(package.resolvedPath + CanaryName) ? package.assetPath + CanaryName : "";
-            }
-
-            if (_canary.Length == 0)
-                return;
-
-            _canaryImported = false;
-            _importingCanary = true;
-            try
-            {
-                AssetDatabase.ImportAsset(_canary, ImportAssetOptions.ForceUpdate);
-            }
-            finally
-            {
-                _importingCanary = false;
-            }
-
-            if (_canaryImported)
-                _importStamp = stamp;
+            _importStamp = stamp;
+            _importAt = Clock();
         }
 
         /// <summary>Forgets every proof, and the watches with it.</summary>
@@ -137,28 +139,38 @@ namespace KitWright.Editor.Tools.Helpers
         private sealed class Imports : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(
-                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
-            {
-                if (_importingCanary && deletedAssets.Length == 0 && movedAssets.Length == 0 &&
-                    importedAssets.Length == 1 && importedAssets[0] == _canary)
-                    _canaryImported = true;
-                else
-                    _stamp++;
-            }
+                string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) => _stamp++;
         }
 
 #if UNITY_EDITOR_WIN
+        // Looking for links opens every file, so it is done once an Editor session and kept here across reloads:
+        // "linked", or the roots that were looked through and hold none. After that only what arrives is looked at.
+        private const string LinksKey = "KitWright.UnchangedGate.Links";
+        private const string Linked = "linked";
+
         private static List<WindowsFolderWatch> _watches;
         private static string[] _roots;
         private static List<(string path, DateTime written)> _tarballs;
         private static string _defines;
-        private static Task<bool> _links;
-        private static bool _lookForLinks;
+        private static readonly List<string> _arrived = new List<string>();
+        private static string[] _looking;
+        private static Task<bool?> _links;
         private static bool _off;
         private static volatile bool _reloading;
 
-        /// <summary>Test seam: the search for links that the gate waits for.</summary>
+        /// <summary>Test seams: the search for links that the gate waits for, and what the last one was given.</summary>
         internal static Task LinkSearch => _links;
+        internal static string[] LastLookedAt { get => _looking; set => _looking = value; }
+
+        /// <summary>Test seam: as in a new Editor session.</summary>
+        internal static void ForgetLinks()
+        {
+            SessionState.EraseString(LinksKey);
+            _arrived.Clear();
+            _links = null;
+            _off = false;
+            Close();
+        }
 
         private static long ReadStamp()
         {
@@ -190,31 +202,73 @@ namespace KitWright.Editor.Tools.Helpers
                 return -1;
             }
 
-            // Started after the records were read, so a link made later asks for another search.
-            if (_lookForLinks && (_links == null || _links.IsCompleted))
+            return LookForLinks() ? _stamp : -1;
+        }
+
+        // True once everything that arrived has been looked at and no link was found.
+        private static bool LookForLinks()
+        {
+            Harvest();
+            if (_links == null && _arrived.Count > 0 && !_off)
             {
-                _lookForLinks = false;
-                var roots = _roots;
-                _links = Task.Run(() => HasLinks(roots));
+                var paths = _looking = _arrived.ToArray();
+                _arrived.Clear();
+                _links = Task.Run(() => HasLinks(paths));
+                // A few new files are looked at in no time, which spares this call the full check.
+                _links.Wait(2);
+                Harvest();
             }
 
-            return !_lookForLinks && _links.Status == TaskStatus.RanToCompletion && !_links.Result ? _stamp : -1;
+            return !_off && _links == null && _arrived.Count == 0;
+        }
+
+        private static void Harvest()
+        {
+            if (_links == null || !_links.IsCompleted)
+                return;
+
+            var found = _links.Result;
+            _links = null;
+            if (found == false)
+            {
+                var clean = SessionState.GetString(LinksKey, "").Split('\n').Union(_looking.Intersect(_roots));
+                SessionState.SetString(LinksKey, string.Join("\n", clean));
+                return;
+            }
+
+            // A link: shut for the session. Could not look: shut until the next reload, which looks again.
+            SessionState.SetString(LinksKey, found == true ? Linked : "");
+            _off = true;
+            Close();
         }
 
         private static void Record(string root, string path, bool appearedOrVanished)
         {
-            // What Unity ignores changes nothing it imports or compiles; among it the file Unity writes into each
-            // watched folder on every refresh.
+            if (Path.GetFileName(path).StartsWith("~UnityDirMonSyncFile~", StringComparison.Ordinal))
+            {
+                _refreshes++;
+                return;
+            }
+
+            // What Unity ignores changes nothing it imports or compiles.
             if (path[path.Length - 1] == '~' || EditorRefreshPipeline.IsUnityIgnoredScriptPath(path.Substring(root.Length).Replace('\\', '/')))
                 return;
 
             _stamp++;
-            if (!_lookForLinks && (appearedOrVanished || Directory.Exists(path)))
-                _lookForLinks = true;
+            // A folder turned into a junction is reported as changed, nothing more.
+            if (appearedOrVanished || (Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+                _arrived.Add(path);
         }
 
         private static bool Open()
         {
+            var known = SessionState.GetString(LinksKey, "");
+            if (known == Linked)
+            {
+                _off = true;
+                return false;
+            }
+
             var project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
             var roots = new List<string>
             {
@@ -233,8 +287,8 @@ namespace KitWright.Editor.Tools.Helpers
                 {
                     // name@file:path, the path relative to Packages
                     var at = package.packageId.IndexOf("@file:", StringComparison.Ordinal);
-                    var tarball = Path.GetFullPath(Path.Combine(project, "Packages", package.packageId.Substring(at + 6)));
-                    if (at < 0 || !File.Exists(tarball))
+                    var tarball = at < 0 ? null : Path.GetFullPath(Path.Combine(project, "Packages", package.packageId.Substring(at + 6)));
+                    if (tarball == null || !File.Exists(tarball))
                     {
                         _off = true;
                         return false;
@@ -259,9 +313,10 @@ namespace KitWright.Editor.Tools.Helpers
             }
 
             _stamp++;
-            _links = null;
-            _lookForLinks = true;
             _defines = null;
+            var done = known.Split('\n');
+            _arrived.AddRange(_roots.Where(root =>
+                !done.Contains(root) && !_arrived.Contains(root) && (_links == null || !_looking.Contains(root))));
             return true;
         }
 
@@ -279,36 +334,56 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         // Nothing is reported from behind a junction or a symbolic link, nor for a write through a file's other name.
-        // One found, or anything that could not be looked at, keeps the gate shut. Off the main thread: it opens every file.
-        internal static bool HasLinks(string[] roots)
+        // True when one is at or below a path, null when something there could not be looked at. Off the main thread:
+        // it opens every file.
+        internal static bool? HasLinks(string[] paths)
         {
             try
             {
-                var folders = new Stack<DirectoryInfo>(roots.Select(root => new DirectoryInfo(root)));
-                if (folders.Any(folder => (folder.Attributes & FileAttributes.ReparsePoint) != 0))
-                    return true;
-
-                while (folders.Count > 0 && !_reloading)
+                var entries = new Stack<FileSystemInfo>();
+                foreach (var path in paths)
                 {
-                    foreach (var entry in folders.Pop().EnumerateFileSystemInfos())
+                    var entry = Directory.Exists(path) ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path);
+                    if (entry.Exists)
+                        entries.Push(entry);
+                }
+
+                while (entries.Count > 0 && !_reloading)
+                {
+                    var entry = entries.Pop();
+                    try
                     {
-                        if (entry.Name[0] == '.' || entry.Name[entry.Name.Length - 1] == '~')
-                            continue;
                         if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                             return true;
 
                         if (entry is DirectoryInfo folder)
-                            folders.Push(folder);
-                        else if (WindowsFolderWatch.NameCount(entry.FullName) != 1)
+                        {
+                            foreach (var child in folder.EnumerateFileSystemInfos())
+                            {
+                                if (child.Name[0] != '.' && child.Name[child.Name.Length - 1] != '~')
+                                    entries.Push(child);
+                            }
+
+                            continue;
+                        }
+
+                        var names = WindowsFolderWatch.NameCount(entry.FullName);
+                        if (names > 1)
                             return true;
+                        if (names == 0 && File.Exists(entry.FullName))
+                            return null;
+                    }
+                    // Gone since it was listed: that is a record of its own.
+                    catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException)
+                    {
                     }
                 }
 
-                return _reloading;
+                return _reloading ? (bool?)null : false;
             }
             catch
             {
-                return true;
+                return null;
             }
         }
 #endif

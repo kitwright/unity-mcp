@@ -65,14 +65,15 @@ namespace KitWright.Editor.Tools.Helpers
             if (!result.PlayModeActive && !patchEngineEnabled)
             {
                 var stamp = UnchangedGate.Stamp();
-                // Both: with scripts pending a refresh is worth repeating, and the answer names it.
-                if (!UnchangedGate.ImportVouched(stamp) || !UnchangedGate.ScriptsVouched(stamp, false))
+                // A forced refresh was asked for. Both proofs: with scripts pending a refresh is worth repeating, and the answer names it.
+                if (forceUpdate || !UnchangedGate.ImportVouched(stamp) || !UnchangedGate.ScriptsVouched(stamp, false))
                 {
+                    var refreshes = UnchangedGate.RefreshesSeen;
                     try
                     {
                         AssetDatabase.Refresh(forceUpdate ? ImportAssetOptions.ForceUpdate : ImportAssetOptions.Default);
                         result.PrimaryRefreshInvoked = true;
-                        UnchangedGate.VouchImport(stamp);
+                        UnchangedGate.VouchImport(stamp, refreshes);
                     }
                     catch (Exception ex)
                     {

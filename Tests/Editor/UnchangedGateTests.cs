@@ -2,14 +2,19 @@
 
 #if UNITY_EDITOR_WIN
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
+using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEngine;
+using UnityEngine.TestTools;
+using Debug = UnityEngine.Debug;
 
 namespace KitWright.Editor.Tests
 {
@@ -23,7 +28,7 @@ namespace KitWright.Editor.Tests
         {
             Directory.CreateDirectory(Folder);
             File.WriteAllText(Folder + "/kept.txt", "a");
-            UnchangedGate.Close();
+            UnchangedGate.ForgetLinks();
             _files.Clear();
         }
 
@@ -35,7 +40,8 @@ namespace KitWright.Editor.Tests
             if (Directory.Exists(Folder))
                 Directory.Delete(Folder, true);
             File.Delete(Folder + ".meta");
-            UnchangedGate.Close();
+            UnchangedGate.Clock = Stopwatch.GetTimestamp;
+            UnchangedGate.ForgetLinks();
         }
 
         // The stamp once the watches are open and the search for links is over.
@@ -171,10 +177,22 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(UnchangedGate.ScriptsVouched(Settled(), scanned: true), "and it stays unknown after watching again");
         }
 
-        [Test]
-        public void AJunctionInTheProjectKeepsTheGateShut()
+        private static string TempFolder() =>
+            Path.GetFullPath(Path.Combine(Path.GetTempPath(), "kw-gate-" + Guid.NewGuid().ToString("N")));
+
+        private static void AssertShutForTheSession()
         {
-            var target = Path.Combine(Path.GetTempPath(), "kw-gate-" + Guid.NewGuid().ToString("N"));
+            UnchangedGate.Stamp();
+            UnchangedGate.LinkSearch?.Wait(10000);
+            Assert.AreEqual(-1, UnchangedGate.Stamp(), "a write below the junction's target would not be reported");
+            UnchangedGate.Close();
+            Assert.AreEqual(-1, UnchangedGate.Stamp(), "and a domain reload does not forget it");
+        }
+
+        [Test]
+        public void AJunctionMadeInTheProjectShutsTheGate()
+        {
+            var target = TempFolder();
             Directory.CreateDirectory(target);
             var link = Path.GetFullPath(Folder + "/link");
             try
@@ -183,12 +201,7 @@ namespace KitWright.Editor.Tests
                 Run($"mklink /J \"{link}\" \"{target}\"");
                 Assert.IsTrue(Directory.Exists(link), "mklink failed");
 
-                UnchangedGate.Stamp();
-                UnchangedGate.LinkSearch.Wait(10000);
-                Assert.AreEqual(-1, UnchangedGate.Stamp(), "a write below the junction's target would not be reported");
-
-                Directory.Delete(link);
-                Settled();
+                AssertShutForTheSession();
             }
             finally
             {
@@ -196,6 +209,126 @@ namespace KitWright.Editor.Tests
                     Directory.Delete(link);
                 Directory.Delete(target, true);
             }
+        }
+
+        [Test]
+        public void AFolderMovedInWithAJunctionInsideShutsTheGate()
+        {
+            var outside = TempFolder();
+            var target = TempFolder();
+            Directory.CreateDirectory(Path.Combine(outside, "sub"));
+            Directory.CreateDirectory(target);
+            var moved = Path.GetFullPath(Folder + "/moved");
+            try
+            {
+                Run($"mklink /J \"{Path.Combine(outside, "sub", "link")}\" \"{target}\"");
+                Vouch();
+                Directory.Move(outside, moved);
+
+                AssertShutForTheSession();
+            }
+            finally
+            {
+                foreach (var folder in new[] { outside, moved })
+                {
+                    if (Directory.Exists(Path.Combine(folder, "sub", "link")))
+                        Directory.Delete(Path.Combine(folder, "sub", "link"));
+                    if (folder == outside && Directory.Exists(folder))
+                        Directory.Delete(folder, true);
+                }
+
+                Directory.Delete(target, true);
+            }
+        }
+
+        [Test]
+        public void TheProjectIsNotLookedThroughAgainAfterAReload()
+        {
+            Settled();
+            UnchangedGate.LastLookedAt = null;
+
+            // What a domain reload does to the watches.
+            UnchangedGate.Close();
+            Settled();
+
+            Assert.IsNull(UnchangedGate.LastLookedAt);
+        }
+
+        [Test]
+        public void ANewFolderIsLookedAtByItself()
+        {
+            Settled();
+
+            Directory.CreateDirectory(Folder + "/new");
+            Settled();
+
+            CollectionAssert.AreEqual(new[] { Path.GetFullPath(Folder + "/new") }, UnchangedGate.LastLookedAt);
+        }
+
+        [Test]
+        public void AProofIsGoodFor30Seconds()
+        {
+            Vouch();
+            var seen = UnchangedGate.RefreshesSeen;
+            var stamp = UnchangedGate.Stamp();
+            AssetDatabase.Refresh();
+            stamp = Settled();
+            UnchangedGate.VouchScripts(stamp, scanned: true);
+            UnchangedGate.VouchImport(stamp, seen);
+            Assert.IsTrue(UnchangedGate.ImportVouched(stamp));
+            var now = Stopwatch.GetTimestamp();
+
+            UnchangedGate.Clock = () => now + 31 * Stopwatch.Frequency;
+
+            Assert.IsFalse(UnchangedGate.ScriptsVouched(stamp, scanned: true));
+            Assert.IsFalse(UnchangedGate.ScriptsVouched(stamp, scanned: false));
+            Assert.IsFalse(UnchangedGate.ImportVouched(stamp));
+        }
+
+        [Test]
+        public void AForcedRefreshRunsEvenWhenNothingChanged()
+        {
+            AssetDatabase.Refresh();
+            Settled();
+            if (EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false).HasPendingScriptChanges)
+                Assert.Ignore("Scripts are pending in this project.");
+
+            // Twice: a folder written to a moment ago may be reported only once something lists it.
+            Refresh(true);
+            EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            var forced = Refresh(true);
+            EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
+            var plain = Refresh(false);
+
+            Assert.IsTrue(forced.PrimaryRefreshInvoked);
+            Assert.IsFalse(plain.PrimaryRefreshInvoked, "the forced one vouched for the import");
+            Assert.IsTrue(Refresh(true).PrimaryRefreshInvoked, "forced, so it runs although all of it is vouched for");
+        }
+
+        private static EditorRefreshResult Refresh(bool force) => EditorRefreshPipeline.RefreshAndRequestCompilationAsync(
+            forceUpdate: force, compileOverPatches: true, stateBefore: ScriptChangeState.Empty).Result;
+
+        [Test]
+        public void AMenuItemMovesTheStamp()
+        {
+            Vouch();
+            LogAssert.Expect(LogType.Error, new Regex("ExecuteMenuItem failed"));
+
+            MenuItemFunctions.ExecuteMenuItem("Window/KitWright no such item");
+
+            AssertSeen();
+        }
+
+        [UnityTest]
+        public IEnumerator ASnippetThatRegistersACustomDependencyMovesTheStamp()
+        {
+            Vouch();
+
+            var task = ScriptExecutionFunctions.ExecuteCode("// RegisterCustomDependency\nreturn 1;", skip_refresh: true);
+            while (!task.IsCompleted)
+                yield return null;
+
+            AssertSeen();
         }
 
         [Test]
@@ -209,14 +342,15 @@ namespace KitWright.Editor.Tests
             {
                 var file = Path.Combine(root, "sub", "a.cs");
                 File.WriteAllText(file, "a");
-                Assert.IsFalse(UnchangedGate.HasLinks(new[] { root }));
+                Assert.AreEqual(false, UnchangedGate.HasLinks(new[] { root }));
 
                 Run($"mklink /H \"{Path.Combine(other, "a.cs")}\" \"{file}\"");
-                Assert.IsTrue(UnchangedGate.HasLinks(new[] { root }), "hard link");
+                Assert.AreEqual(true, UnchangedGate.HasLinks(new[] { root }), "hard link");
+                Assert.AreEqual(true, UnchangedGate.HasLinks(new[] { file }), "hard link, asked about the file");
                 File.Delete(Path.Combine(other, "a.cs"));
 
                 Run($"mklink /J \"{Path.Combine(root, "sub", "link")}\" \"{other}\"");
-                Assert.IsTrue(UnchangedGate.HasLinks(new[] { root }), "junction");
+                Assert.AreEqual(true, UnchangedGate.HasLinks(new[] { root }), "junction");
                 Directory.Delete(Path.Combine(root, "sub", "link"));
             }
             finally
@@ -231,24 +365,32 @@ namespace KitWright.Editor.Tests
         [TestCase(null)]
         public void AShareIsNotWatched(string finalPath) => Assert.IsFalse(UnchangedGate.IsOnLocalNtfs(finalPath));
 
-        [Test]
-        public void ARefreshUnderStartAssetEditingIsNotVouchedFor()
+        [TestCase(1)]
+        [TestCase(2)]
+        public void ARefreshUnderStartAssetEditingIsNotVouchedFor(int depth)
         {
             var stamp = Settled();
-            AssetDatabase.StartAssetEditing();
+            var seen = UnchangedGate.RefreshesSeen;
+            for (var i = 0; i < depth; i++)
+                AssetDatabase.StartAssetEditing();
             try
             {
-                UnchangedGate.VouchImport(stamp);
-                Assert.IsFalse(UnchangedGate.ImportVouched(stamp), "nothing imports now");
+                AssetDatabase.Refresh();
+                UnchangedGate.VouchImport(stamp, seen);
+                Assert.IsFalse(UnchangedGate.ImportVouched(stamp), "nothing was refreshed");
             }
             finally
             {
-                AssetDatabase.StopAssetEditing();
+                for (var i = 0; i < depth; i++)
+                    AssetDatabase.StopAssetEditing();
             }
 
+            AssetDatabase.Refresh();
             stamp = Settled();
-            UnchangedGate.VouchImport(stamp);
-            Assert.IsTrue(UnchangedGate.ImportVouched(UnchangedGate.Stamp()), "and the import that proves it changes nothing watched");
+            seen = UnchangedGate.RefreshesSeen;
+            AssetDatabase.Refresh();
+            UnchangedGate.VouchImport(stamp, seen);
+            Assert.IsTrue(UnchangedGate.ImportVouched(UnchangedGate.Stamp()), "Unity's own file tells a refresh that ran");
         }
 
         [Test]
@@ -258,6 +400,8 @@ namespace KitWright.Editor.Tests
             var first = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             if (first.HasPendingScriptChanges)
                 Assert.Ignore("Scripts are pending in this project.");
+            // Twice, as above: listing the project's scripts is what brings such a late report.
+            EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             Assert.IsTrue(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true));
 
             var script = Folder + "/KwGateNewScript.cs";

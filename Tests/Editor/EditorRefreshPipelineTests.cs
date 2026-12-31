@@ -322,6 +322,7 @@ namespace KitWright.Editor.Tests
             {
                 typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden).Invoke(null, new object[] { null });
                 messages.AddRange(found);
+                UnchangedGate.Moved(); // the events a real compile raises
                 typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden).Invoke(null, new object[] { null });
             }
 
@@ -357,6 +358,7 @@ namespace KitWright.Editor.Tests
 
                 EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
                 cache.SetValue(null, new[] { new ScriptCompilationArtifact(output, new[] { script }) });
+                UnchangedGate.Moved(); // and the event that comes with another projection
                 body(script);
             }
             finally
