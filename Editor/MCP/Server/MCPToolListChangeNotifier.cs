@@ -188,8 +188,8 @@ namespace KitWright.Editor.MCP.Server
         {
             // The whole definition, not the name: a client keeps calling by the schema it listed.
             var tools = new List<string>();
-            foreach (var tool in toolExporter.ExportTools())
-                tools.Add(JsonCodec.Serialize(tool));
+            foreach (var tool in toolExporter.ExportToolsJson())
+                tools.Add(tool.Text);
             tools.Sort(StringComparer.Ordinal);
 
             using (var sha = System.Security.Cryptography.SHA1.Create())

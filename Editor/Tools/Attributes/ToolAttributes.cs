@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace KitWright.Editor.Tools
@@ -18,8 +19,11 @@ namespace KitWright.Editor.Tools
             Category = category;
         }
 
-        internal static string CategoryOf(MethodInfo method) =>
-            (method.GetCustomAttribute<ToolProviderAttribute>() ?? method.DeclaringType?.GetCustomAttribute<ToolProviderAttribute>())?.Category;
+        // Asked for every tool on every tools/list under extended, and attributes cannot change while the domain lives.
+        private static readonly ConcurrentDictionary<MethodInfo, string> Categories = new ConcurrentDictionary<MethodInfo, string>();
+
+        internal static string CategoryOf(MethodInfo method) => Categories.GetOrAdd(method, m =>
+            (m.GetCustomAttribute<ToolProviderAttribute>() ?? m.DeclaringType?.GetCustomAttribute<ToolProviderAttribute>())?.Category);
     }
 
     /// The package id a tool needs at runtime, on the provider class or on a single method.

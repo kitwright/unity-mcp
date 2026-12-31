@@ -1,8 +1,10 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text;
+using KitWright.Editor.Api.Models;
 using KitWright.Editor.Tools;
 using KitWright.Editor.Settings;
 
@@ -49,59 +51,95 @@ namespace KitWright.Editor.MCP.Server
 
         public List<Dictionary<string, object>> ExportTools()
         {
-            var mcpTools = new List<Dictionary<string, object>>();
-            var tools = ToolSchemaBuilder.BuildAll();
+            var listed = Listed(out var compact);
+            var mcpTools = new List<Dictionary<string, object>>(listed.Count);
+            foreach (var entry in listed)
+                mcpTools.Add(ToMcp(entry.Tool, compact));
+            return mcpTools;
+        }
+
+        // A reflected definition is fixed while the domain lives, so its JSON is written once. A manual tool's
+        // owner can edit its definition at any time, so that one is written again on every call.
+        private static readonly ConcurrentDictionary<(ToolDefinition, bool), RawJson> ReflectedJson =
+            new ConcurrentDictionary<(ToolDefinition, bool), RawJson>();
+
+        /// <summary><see cref="ExportTools"/> as JSON, for tools/list.</summary>
+        public List<RawJson> ExportToolsJson()
+        {
+            var listed = Listed(out var compact);
+            var tools = new List<RawJson>(listed.Count);
+            foreach (var entry in listed)
+            {
+                tools.Add(entry.Fixed
+                    ? ReflectedJson.GetOrAdd((entry.Tool, compact),
+                        key => new RawJson(JsonCodec.Serialize(ToMcp(key.Item1, key.Item2))))
+                    : new RawJson(JsonCodec.Serialize(ToMcp(entry.Tool, compact))));
+            }
+
+            return tools;
+        }
+
+        // Which tools, in what order. Settings, registrations and installed packages are read on every call.
+        private List<(ToolDefinition Tool, int Rank, bool Fixed)> Listed(out bool compact)
+        {
             var profile = MCPToolExportPolicy.Parse(_settings?.MCPToolExportProfile);
             var profileKey = MCPToolExportPolicy.ToSettingValue(profile);
             var profileConfigured = _settings?.IsProfileConfigured(profileKey) ?? false;
             var profileTools = _settings?.GetProfileTools(profileKey);
-            var compact = _settings?.MCPCompactSchemaEnabled ?? false;
+            compact = _settings?.MCPCompactSchemaEnabled ?? false;
 
-            tools.Sort((left, right) =>
+            PluginDebugLogger.Log($"[KitWright MCP Server] Exporting tools with profile '{profileKey}'");
+
+            var listed = new List<(ToolDefinition Tool, int Rank, bool Fixed)>();
+
+            void Take(ToolDefinition tool, bool isFixed)
             {
-                var leftRank = MCPToolExportPolicy.GetSortRank(left.name, profile);
-                var rightRank = MCPToolExportPolicy.GetSortRank(right.name, profile);
-                var compareRank = leftRank.CompareTo(rightRank);
-                return compareRank != 0
-                    ? compareRank
-                    : string.Compare(left.name, right.name, StringComparison.OrdinalIgnoreCase);
-            });
-
-            PluginDebugLogger.Log($"[KitWright MCP Server] Exporting tools with profile '{MCPToolExportPolicy.ToSettingValue(profile)}'");
-
-            foreach (var tool in tools)
-            {
-                if (!MCPToolExportPolicy.IsToolAllowed(
-                        tool.name,
-                        profile,
-                        profileConfigured,
-                        profileTools))
-                    continue;
-
-                var description = compact ? FirstSentence(tool.description) : tool.description;
-
-                var mcpTool = new Dictionary<string, object>
-                {
-                    ["name"] = tool.name,
-                    ["description"] = MCPToolExportPolicy.BuildDescriptionPrefix(tool.name) + description,
-                    ["inputSchema"] = ConvertParametersToJsonSchema(tool.parameters, compact)
-                };
-
-                // readOnlyHint lets clients skip an approval prompt for tools that cannot change the
-                // project. Only the true case is emitted: the MCP default for an absent hint is
-                // "not read-only", which is already the safe answer for everything else.
-                if (tool.readOnly)
-                    mcpTool["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = true };
-                else if (RepeatSafeTools.Contains(tool.name))
-                    mcpTool["annotations"] = new Dictionary<string, object> { ["idempotentHint"] = true };
-
-                if (AlwaysLoadTools.Contains(tool.name))
-                    mcpTool["_meta"] = new Dictionary<string, object> { ["anthropic/alwaysLoad"] = true };
-
-                mcpTools.Add(mcpTool);
+                if (MCPToolExportPolicy.IsToolAllowed(tool.name, profile, profileConfigured, profileTools))
+                    listed.Add((tool, MCPToolExportPolicy.GetSortRank(tool.name, profile), isFixed));
             }
 
-            return mcpTools;
+            foreach (var tool in ToolSchemaBuilder.BuildReflected())
+                Take(tool, true);
+            foreach (var manual in ToolRegistry.ManualTools)
+            {
+                if (ToolRegistry.IsEnabled(manual.Key))
+                    Take(manual.Value.Definition, false);
+            }
+
+            listed.Sort((left, right) =>
+            {
+                var compareRank = left.Rank.CompareTo(right.Rank);
+                return compareRank != 0
+                    ? compareRank
+                    : string.Compare(left.Tool.name, right.Tool.name, StringComparison.OrdinalIgnoreCase);
+            });
+
+            return listed;
+        }
+
+        private static Dictionary<string, object> ToMcp(ToolDefinition tool, bool compact)
+        {
+            var description = compact ? FirstSentence(tool.description) : tool.description;
+
+            var mcpTool = new Dictionary<string, object>
+            {
+                ["name"] = tool.name,
+                ["description"] = MCPToolExportPolicy.BuildDescriptionPrefix(tool.name) + description,
+                ["inputSchema"] = ConvertParametersToJsonSchema(tool.parameters, compact)
+            };
+
+            // readOnlyHint lets clients skip an approval prompt for tools that cannot change the
+            // project. Only the true case is emitted: the MCP default for an absent hint is
+            // "not read-only", which is already the safe answer for everything else.
+            if (tool.readOnly)
+                mcpTool["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = true };
+            else if (RepeatSafeTools.Contains(tool.name))
+                mcpTool["annotations"] = new Dictionary<string, object> { ["idempotentHint"] = true };
+
+            if (AlwaysLoadTools.Contains(tool.name))
+                mcpTool["_meta"] = new Dictionary<string, object> { ["anthropic/alwaysLoad"] = true };
+
+            return mcpTool;
         }
 
         // The initialize `instructions`: besides the tool names, all a client that defers tool schemas
@@ -199,7 +237,7 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        private Dictionary<string, object> ConvertParametersToJsonSchema(
+        private static Dictionary<string, object> ConvertParametersToJsonSchema(
             KitWright.Editor.Api.Models.ToolParametersDef parameters,
             bool compact)
         {
