@@ -78,9 +78,13 @@ namespace KitWright.Editor.MCP.Server
             // EnsureRunning below enters through Task.Run precisely so that return has no blocked thread to wait for.
             LastError = null;
             var mono = ResolveMono(monoPathOverride);
-            var brokerExe = string.IsNullOrEmpty(mono)
-                ? null
-                : await Task.Run(() => EnsureBrokerExe(paths, mono)).ConfigureAwait(true);
+            // After a reload the broker is normally still up, and asking it here spares the editor thread the ~10 ms
+            // SpawnBroker would block on the same question. A silent one is left to SpawnBroker and its patient probes.
+            var (answering, brokerExe) = await Task.Run(() =>
+                IsAnsweringOn(port, paths) ? (true, (string)null)
+                : (false, string.IsNullOrEmpty(mono) ? null : EnsureBrokerExe(paths, mono))).ConfigureAwait(true);
+            if (answering)
+                return true;
 
             var outcome = SpawnBroker(port, mono, brokerExe, paths, out var process, out var token);
             if (outcome != BrokerSpawn.Spawned)
@@ -121,6 +125,15 @@ namespace KitWright.Editor.MCP.Server
             // is the one part that needs editor APIs.
             var mono = ResolveMono(monoPathOverride);
             return Task.Run(() => EnsureRunningAsync(port, mono, paths)).GetAwaiter().GetResult();
+        }
+
+        private static bool IsAnsweringOn(int port, MCPBrokerRuntimePaths paths)
+        {
+            lock (Gate)
+            {
+                return TryReadState(paths.PidFilePath, out var state) && state.Port == port &&
+                       TryProbeBroker(port, state.Token, out var health) && health.Pid == state.Pid;
+            }
         }
 
         private enum BrokerSpawn { AlreadyRunning, Spawned, Failed }
