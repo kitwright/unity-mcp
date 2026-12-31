@@ -413,18 +413,14 @@ namespace KitWright.Editor.Tools.Builtins
                     targets.Add(sub);
             }
 
+            var guid = AssetDatabase.AssetPathToGUID(targetPath);
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 if (truncated) return true;
                 var s = SceneManager.GetSceneAt(i);
                 if (!s.IsValid() || !s.isLoaded) continue;
 
-                var roots = s.GetRootGameObjects();
-                // Unity answers "does anything here use it" 20x faster than reading every property. It misses
-                // an object overridden in a VisualEffect's property sheet, so those are always read. What else
-                // it misses (m_PrefabInstance, enlightenVertexStream) never names an asset in a scene file.
-                var used = Array.Exists(EditorUtility.CollectDependencies(roots), targets.Contains);
-                foreach (var root in roots)
+                foreach (var root in s.GetRootGameObjects())
                 {
                     if (truncated) return true;
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -439,14 +435,24 @@ namespace KitWright.Editor.Tools.Builtins
                         foreach (var comp in t.GetComponents<Component>())
                         {
                             if (truncated) return true;
-                            // By name: the VFX module may be switched off in a project.
-                            if (comp == null || !used && comp.GetType().FullName != "UnityEngine.VFX.VisualEffect") continue;
+                            if (comp == null || !MayReference(comp, guid, targets)) continue;
                             ScanComponentForAssetRef(comp, s.name, targets, findings, maxResults, ref truncated);
                         }
                     }
                 }
             }
             return true;
+        }
+
+        // A "no" for a fifth of the price of reading every property: the JSON names each referenced asset by
+        // guid. The three fields it leaves out are asked for directly.
+        private static bool MayReference(Component comp, string guid, HashSet<Object> targets)
+        {
+            if (targets.Contains(PrefabUtility.GetCorrespondingObjectFromSource(comp))) return true;
+            if (comp is MeshRenderer renderer && targets.Contains(renderer.enlightenVertexStream)) return true;
+            if (comp is MonoBehaviour behaviour && targets.Contains(MonoScript.FromMonoBehaviour(behaviour))) return true;
+            try { return EditorJsonUtility.ToJson(comp).Contains(guid); }
+            catch (Exception) { return true; }
         }
 
         private static void ScanComponentForAssetRef(Component comp, string sceneName,

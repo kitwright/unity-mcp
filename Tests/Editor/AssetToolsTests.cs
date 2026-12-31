@@ -274,6 +274,26 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void FindReferences_SeesAPrefabThroughItsSceneInstance()
+        {
+            var path = Folder + "/used.prefab";
+            var source = new GameObject("KwSource", typeof(BoxCollider));
+            var prefab = PrefabUtility.SaveAsPrefabAsset(source, path);
+            UnityEngine.Object.DestroyImmediate(source);
+            var instance = PrefabUtility.InstantiatePrefab(prefab);
+            try
+            {
+                var uses = JObject.FromObject(ReferenceFunctions.FindReferences(path, include_referenced_by: false).Result)
+                    ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
+                CollectionAssert.Contains(uses, "BoxCollider.m_CorrespondingSourceObject");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(instance);
+            }
+        }
+
         // Unity's index answers with what it last saw, so a test stands in for it with a wrong answer.
         [UnityTest]
         public IEnumerator FindReferences_ScansEvenWhenTheIndexAnswers_AndUsesItOnlyPastTheScanLimit()
