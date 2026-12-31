@@ -96,7 +96,7 @@ namespace KitWright.Editor.Tools.Builtins
                         }
 
                         scanned++;
-                        var deps = AssetDatabase.GetDependencies(p, false);
+                        var deps = DirectDependencies(p);
                         if (Array.IndexOf(deps, target) >= 0)
                         {
                             referencedBy.Add(p);
@@ -295,6 +295,32 @@ namespace KitWright.Editor.Tools.Builtins
 
         // -------- Helpers --------
 
+        // GetDependencies for every asset was nearly all of a reverse scan's time. One change can alter the
+        // answer for assets that were not touched (a moved or newly imported dependency), so any change drops all.
+        private static readonly Dictionary<string, string[]> s_dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        private static uint s_dependencyVersion;
+
+        internal static string[] DirectDependencies(string path)
+        {
+            var version = AssetDatabase.GlobalArtifactDependencyVersion;
+            if (version != s_dependencyVersion)
+            {
+                s_dependencies.Clear();
+                s_dependencyVersion = version;
+            }
+
+            if (!s_dependencies.TryGetValue(path, out var deps))
+                s_dependencies[path] = deps = AssetDatabase.GetDependencies(path, false);
+            return deps;
+        }
+
+        // The version only moves on a Refresh; AssetDatabase calls that import, move or delete arrive here.
+        private sealed class DependencyCacheReset : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom) =>
+                s_dependencies.Clear();
+        }
+
         // Replaced by tests. Empty when the index is unavailable.
         internal static Func<string, IReadOnlyList<string>> SearchIndex = QuerySearchIndex;
 
@@ -357,12 +383,12 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var stopwatch = Stopwatch.StartNew();
             var targetPath = AssetDatabase.GetAssetPath(targetAsset);
-            var subAssets = AssetDatabase.LoadAllAssetsAtPath(targetPath);
-            var targetIds = new HashSet<string>();
-            foreach (var sub in subAssets)
+            // Hashed and compared by instance id.
+            var targets = new HashSet<Object>();
+            foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(targetPath))
             {
                 if (sub != null)
-                    targetIds.Add(ObjectIdCodec.GetSerializableId(sub));
+                    targets.Add(sub);
             }
 
             for (int i = 0; i < SceneManager.sceneCount; i++)
@@ -371,7 +397,11 @@ namespace KitWright.Editor.Tools.Builtins
                 var s = SceneManager.GetSceneAt(i);
                 if (!s.IsValid() || !s.isLoaded) continue;
 
-                foreach (var root in s.GetRootGameObjects())
+                var roots = s.GetRootGameObjects();
+                // Unity answers "does anything here use it" 20x faster than reading every property. It skips
+                // only m_PrefabInstance, which points at a scene object and so never at the target.
+                var used = Array.Exists(EditorUtility.CollectDependencies(roots), targets.Contains);
+                foreach (var root in roots)
                 {
                     if (truncated) return true;
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -383,11 +413,12 @@ namespace KitWright.Editor.Tools.Builtins
                             return false;
                         }
                         objectsScanned++;
+                        if (!used) continue;
                         foreach (var comp in t.GetComponents<Component>())
                         {
                             if (truncated) return true;
                             if (comp == null) continue;
-                            ScanComponentForAssetRef(comp, s.name, targetIds, findings, maxResults, ref truncated);
+                            ScanComponentForAssetRef(comp, s.name, targets, findings, maxResults, ref truncated);
                         }
                     }
                 }
@@ -396,7 +427,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static void ScanComponentForAssetRef(Component comp, string sceneName,
-            HashSet<string> targetIds, List<object> findings, int maxResults, ref bool truncated)
+            HashSet<Object> targets, List<object> findings, int maxResults, ref bool truncated)
         {
             try
             {
@@ -405,7 +436,7 @@ namespace KitWright.Editor.Tools.Builtins
                     foreach (var sp in ObjectReferences(so))
                     {
                         var value = sp.objectReferenceValue;
-                        if (value == null || !targetIds.Contains(ObjectIdCodec.GetSerializableId(value))) continue;
+                        if (value == null || !targets.Contains(value)) continue;
 
                         if (!AddFinding(findings, maxResults, ref truncated,
                                 new { scene = sceneName, object_path = ObjectsHelper.GetGameObjectPath(comp.gameObject), component = comp.GetType().Name, field = sp.propertyPath }))
