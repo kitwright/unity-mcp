@@ -9,6 +9,16 @@ using System.Text;
 
 namespace KitWright.Editor.MCP.Server
 {
+    /// <summary>JSON written already, which <see cref="JsonCodec.Serialize"/> copies as it is.</summary>
+    internal sealed class RawJson
+    {
+        public readonly string Text;
+
+        public RawJson(string text) => Text = text;
+
+        public override string ToString() => Text;
+    }
+
     /// <summary>
     /// Simple JSON serializer/deserializer for MCP server.
     /// Handles dictionaries, lists, and basic types.
@@ -17,49 +27,66 @@ namespace KitWright.Editor.MCP.Server
     {
         public static string Serialize(object obj)
         {
-            return Serialize(obj, 0);
+            var sb = new StringBuilder();
+            Write(sb, obj, 0);
+            return sb.ToString();
         }
 
-        private static string Serialize(object obj, int depth)
+        // One builder for the whole tree: a string per node, copied into its parent's, cost milliseconds on a tool list.
+        private static void Write(StringBuilder sb, object obj, int depth)
         {
-            // Serialize recurses through nested containers; without this a deep or cyclic graph
+            // Write recurses through nested containers; without this a deep or cyclic graph
             // overflows the stack, which is uncatchable and takes the editor down. Deserialize
             // already caps at the same depth.
             if (depth > MaxDepth)
                 throw new Exception("JSON nesting too deep");
 
             if (obj == null)
-                return "null";
-
-            if (obj is string str)
-                return "\"" + EscapeString(str) + "\"";
-
-            if (obj is bool b)
-                return b ? "true" : "false";
-
-            if (obj is float || obj is double)
+            {
+                sb.Append("null");
+            }
+            else if (obj is string str)
+            {
+                WriteString(sb, str);
+            }
+            else if (obj is RawJson raw)
+            {
+                sb.Append(raw.Text);
+            }
+            else if (obj is bool b)
+            {
+                sb.Append(b ? "true" : "false");
+            }
+            else if (obj is float || obj is double)
             {
                 // JSON has no Infinity/NaN literal; Convert.ToString emits one, which is invalid JSON.
                 // Match JSON.stringify and drop non-finite floats to null.
                 var number = Convert.ToDouble(obj, CultureInfo.InvariantCulture);
-                return double.IsNaN(number) || double.IsInfinity(number)
+                sb.Append(double.IsNaN(number) || double.IsInfinity(number)
                     ? "null"
-                    : Convert.ToString(obj, CultureInfo.InvariantCulture);
+                    : Convert.ToString(obj, CultureInfo.InvariantCulture));
             }
-            if (obj is int || obj is long || obj is uint || obj is ulong ||
-                obj is byte || obj is sbyte || obj is short || obj is ushort || obj is decimal)
-                return Convert.ToString(obj, CultureInfo.InvariantCulture);
-
-            if (obj is IDictionary dict)
-                return SerializeDictionary(dict, depth);
-
-            if (obj is IList list)
-                return SerializeList(list, depth);
-
-            if (IsAnonymousType(obj.GetType()))
-                return SerializeAnonymous(obj, depth);
-
-            return "\"" + EscapeString(obj.ToString()) + "\"";
+            else if (obj is int || obj is long || obj is uint || obj is ulong ||
+                     obj is byte || obj is sbyte || obj is short || obj is ushort || obj is decimal)
+            {
+                sb.Append(Convert.ToString(obj, CultureInfo.InvariantCulture));
+            }
+            else if (obj is IDictionary dict)
+            {
+                WriteDictionary(sb, dict, depth);
+            }
+            else if (obj is IList list)
+            {
+                WriteList(sb, list, depth);
+            }
+            else if (IsAnonymousType(obj.GetType()))
+            {
+                WriteAnonymous(sb, obj, depth);
+            }
+            else
+            {
+                WriteString(sb, obj.ToString());
+            }
         }
 
         // Without this an anonymous type falls through to ToString() and reaches the wire as the
@@ -70,61 +97,53 @@ namespace KitWright.Editor.MCP.Server
                    type.Name.IndexOf("AnonymousType", StringComparison.Ordinal) >= 0;
         }
 
-        private static string SerializeAnonymous(object obj, int depth)
+        private static void WriteAnonymous(StringBuilder sb, object obj, int depth)
         {
-            var sb = new StringBuilder();
-            sb.Append("{");
+            sb.Append('{');
 
             bool first = true;
             foreach (var property in obj.GetType().GetProperties())
             {
-                if (!first) sb.Append(",");
+                if (!first) sb.Append(',');
                 first = false;
-                sb.Append("\"");
-                sb.Append(EscapeString(property.Name));
-                sb.Append("\":");
-                sb.Append(Serialize(property.GetValue(obj), depth + 1));
+                WriteString(sb, property.Name);
+                sb.Append(':');
+                Write(sb, property.GetValue(obj), depth + 1);
             }
 
-            sb.Append("}");
-            return sb.ToString();
+            sb.Append('}');
         }
 
-        private static string SerializeDictionary(IDictionary dict, int depth)
+        private static void WriteDictionary(StringBuilder sb, IDictionary dict, int depth)
         {
-            var sb = new StringBuilder();
-            sb.Append("{");
+            sb.Append('{');
 
             bool first = true;
             foreach (DictionaryEntry entry in dict)
             {
-                if (!first) sb.Append(",");
+                if (!first) sb.Append(',');
                 first = false;
-                sb.Append("\"");
-                sb.Append(EscapeString(entry.Key.ToString()));
-                sb.Append("\":");
-                sb.Append(Serialize(entry.Value, depth + 1));
+                WriteString(sb, entry.Key.ToString());
+                sb.Append(':');
+                Write(sb, entry.Value, depth + 1);
             }
 
-            sb.Append("}");
-            return sb.ToString();
+            sb.Append('}');
         }
 
-        private static string SerializeList(IList list, int depth)
+        private static void WriteList(StringBuilder sb, IList list, int depth)
         {
-            var sb = new StringBuilder();
-            sb.Append("[");
+            sb.Append('[');
 
             bool first = true;
             foreach (var item in list)
             {
-                if (!first) sb.Append(",");
+                if (!first) sb.Append(',');
                 first = false;
-                sb.Append(Serialize(item, depth + 1));
+                Write(sb, item, depth + 1);
             }
 
-            sb.Append("]");
-            return sb.ToString();
+            sb.Append(']');
         }
 
         private const int MaxDepth = 64;
@@ -422,28 +441,38 @@ namespace KitWright.Editor.MCP.Server
             return end;
         }
 
-        private static string EscapeString(string str)
+        private static void WriteString(StringBuilder sb, string str)
         {
-            if (str == null) return "";
-            var sb = new StringBuilder();
-            foreach (char c in str)
+            sb.Append('"');
+            if (str != null)
             {
-                switch (c)
+                // Runs of plain text go in whole: appending a tool list one character at a time took milliseconds.
+                var start = 0;
+                for (var i = 0; i < str.Length; i++)
                 {
-                    case '"': sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case '\b': sb.Append("\\b"); break;
-                    case '\f': sb.Append("\\f"); break;
-                    case '\n': sb.Append("\\n"); break;
-                    case '\r': sb.Append("\\r"); break;
-                    case '\t': sb.Append("\\t"); break;
-                    default:
-                        if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
-                        else sb.Append(c);
-                        break;
+                    var c = str[i];
+                    if (c >= ' ' && c != '"' && c != '\\')
+                        continue;
+
+                    sb.Append(str, start, i - start);
+                    start = i + 1;
+                    switch (c)
+                    {
+                        case '"': sb.Append("\\\""); break;
+                        case '\\': sb.Append("\\\\"); break;
+                        case '\b': sb.Append("\\b"); break;
+                        case '\f': sb.Append("\\f"); break;
+                        case '\n': sb.Append("\\n"); break;
+                        case '\r': sb.Append("\\r"); break;
+                        case '\t': sb.Append("\\t"); break;
+                        default: sb.Append("\\u").Append(((int)c).ToString("x4")); break;
+                    }
                 }
+
+                sb.Append(str, start, str.Length - start);
             }
-            return sb.ToString();
+
+            sb.Append('"');
         }
 
         private static string UnescapeString(string str)

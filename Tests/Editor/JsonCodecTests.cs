@@ -10,6 +10,13 @@ namespace KitWright.Editor.Tests
     public sealed class JsonCodecTests
     {
         [Test]
+        public void Serialize_EscapesBetweenPlainRunsAndCopiesRawJson()
+        {
+            Assert.AreEqual("\"a\\\"b\\\\c\\n\\u0001é\"", JsonCodec.Serialize("a\"b\\c\n\u0001é"));
+            Assert.AreEqual("[{\"x\":1},\"\"]", JsonCodec.Serialize(new object[] { new RawJson("{\"x\":1}"), "" }));
+        }
+
+        [Test]
         public void Serialize_WritesAnonymousTypesAsObjectsNotAsQuotedBlobs()
         {
             var json = JsonCodec.Serialize(new { jsonrpc = "2.0", id = 7, done = true });
