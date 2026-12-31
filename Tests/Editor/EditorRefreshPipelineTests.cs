@@ -23,6 +23,10 @@ namespace KitWright.Editor.Tests
 {
     public sealed class EditorRefreshPipelineTests
     {
+        // These watch the full check work, which the gate would answer for.
+        [SetUp]
+        public void ForgetThatNothingChanged() => UnchangedGate.Close();
+
         [Test]
         public void AnalyzeScriptChangeState_SourceNewerThanAssembly_IsPending()
         {
@@ -738,6 +742,7 @@ namespace KitWright.Editor.Tests
 
             fire();
             Assert.IsNull(cache.GetValue(null), $"{trigger} must drop the cached projection.");
+            UnchangedGate.Close();
 
             EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
             Assert.AreNotSame(before, cache.GetValue(null), $"The capture after {trigger} must rebuild it.");

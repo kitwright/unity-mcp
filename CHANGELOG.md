@@ -4,6 +4,7 @@
 
 ### Changed
 - Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
+- On Windows, those calls skip the check and the asset refresh when nothing in `Assets`, `Packages`, `ProjectSettings` or a local package has changed since the last full one. A project with a junction, a symbolic link or a hard link, or on a network or non-NTFS drive, is checked in full as before. Noticed later than before: a write whose file is still held open (when it is closed), and an `AssetDatabase.RegisterCustomDependency` call with no file change (with the next change).
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
