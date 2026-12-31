@@ -118,6 +118,31 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // The references stay bound from one snippet to the next, so an assembly loaded in between has to rebind them.
+        [UnityTest]
+        public IEnumerator ASnippetSeesAnAssemblyLoadedAfterTheOneBefore()
+        {
+            var name = "KwLate_" + Guid.NewGuid().ToString("N");
+            var code = "return typeof(" + name + ").Name;";
+
+            var before = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+            yield return WaitForTask(before);
+            Assert.IsFalse((bool)JObject.FromObject(before.Result)["success"]);
+
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), name)).FullName;
+            var builder = AppDomain.CurrentDomain.DefineDynamicAssembly(
+                new AssemblyName(name), System.Reflection.Emit.AssemblyBuilderAccess.Save, directory);
+            builder.DefineDynamicModule(name, name + ".dll")
+                .DefineType(name, System.Reflection.TypeAttributes.Public).CreateType();
+            builder.Save(name + ".dll");
+            Assembly.LoadFrom(Path.Combine(directory, name + ".dll"));
+
+            var after = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+            yield return WaitForTask(after);
+            var answer = JObject.FromObject(after.Result);
+            Assert.AreEqual(name, (string)answer["data"]["result"], answer.ToString());
+        }
+
         [UnityTest]
         public IEnumerator ASnippetRunAgain_StartsWithItsStaticsUnset()
         {
