@@ -279,8 +279,8 @@ namespace KitWright.HotReload.Editor
         private static void Poll()
         {
             Volatile.Write(ref lastPollTicks, Stopwatch.GetTimestamp());
-            // Asking for the next outcome by name takes microseconds, so a patch does not wait for the tick below.
-            if (NextOutcomeExists()) ProcessOutcomes(true);
+            // The background thread saw the next outcome: a patch does not wait for the tick below.
+            if (outcomeSeen) { outcomeSeen = false; ProcessOutcomes(true); }
             if (EditorApplication.timeSinceStartup < nextPoll) return;
             nextPoll = EditorApplication.timeSinceStartup + PollSeconds;
             ProcessOutcomes(true);
@@ -294,16 +294,9 @@ namespace KitWright.HotReload.Editor
             RecompileIfWanted();
         }
 
-        // One object, so that the two threads that ask never pair a number with another one's path.
-        private static Tuple<int, string> nextOutcome;
+        private static volatile bool outcomeSeen;
 
-        private static bool NextOutcomeExists()
-        {
-            var next = nextOutcome;
-            var seq = lastSeq + 1;
-            if (next?.Item1 != seq) nextOutcome = next = Tuple.Create(seq, Path.Combine(OutDir, $"outcome-{seq:D6}.json"));
-            return File.Exists(next.Item2);
-        }
+        private static bool NextOutcomeExists() => File.Exists(Path.Combine(OutDir, $"outcome-{lastSeq + 1:D6}.json"));
 
         // An unfocused Editor runs update a few times a second; this asks it for one now. Null when this Unity has no such method.
         private static readonly Action signalTick = (Action)typeof(EditorApplication)
@@ -384,7 +377,7 @@ namespace KitWright.HotReload.Editor
                 {
                     if (!MainThreadAsleep())
                     {
-                        if (NextOutcomeExists()) signalTick?.Invoke();
+                        if (NextOutcomeExists()) { outcomeSeen = true; signalTick?.Invoke(); }
                     }
                     else if (HasNewOutcome()) ProcessOutcomes(false);
                 }
