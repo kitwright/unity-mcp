@@ -538,6 +538,19 @@ namespace KitWright.PatchServer
             IndexTypes(updated);
         }
 
+        // The first source that has a method body, with a statement added: an unchanged file makes no patch, and so would
+        // leave half of the path cold. A null edit when no source has one.
+        public (string Path, string Edit) WarmUpEdit()
+        {
+            foreach (var path in Rsp.Sources.Select(Rsp.Resolve))
+            {
+                if (!treesByPath.TryGetValue(path, out var tree)) continue;
+                var body = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Body != null)?.Body;
+                if (body != null) return (path, tree.GetText().ToString().Insert(body.OpenBraceToken.Span.End, "global::System.GC.KeepAlive(null);"));
+            }
+            return (Rsp.Resolve(Rsp.Sources[0]), null);
+        }
+
         // csc adds the default version resource; Compilation.Emit only does when asked.
         public string CurrentText(string fullPath) =>
             treesByPath.TryGetValue(fullPath, out var tree) ? tree.GetText().ToString() : null;

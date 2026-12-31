@@ -24,7 +24,7 @@ namespace KitWright.PatchServer.Tests
             foreach (var test in new Action[]
                      {
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
-                         QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
+                         QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
                          ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
                          RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
@@ -100,6 +100,53 @@ namespace KitWright.PatchServer.Tests
             writer.Join();
             True(sw.ElapsedMilliseconds < 5000, $"returned after {sw.ElapsedMilliseconds} ms");
         }
+
+        private static void WhatWasBuiltFromHalfASaveIsNotSent() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var file = Path.Combine(dir, "A.cs");
+            var other = Path.Combine(dir, "B.cs");
+            File.WriteAllText(file, "class A { }");
+            var read = new Dictionary<string, string> { [file] = "class A { }" };
+
+            server.Changed(file);
+            True(server.Unchanged(read), "a second event for the same text is the same save");
+
+            File.WriteAllText(file, "class A { int x; }");
+            server.Changed(file);
+            True(!server.Unchanged(read), "the file holds more than what was built");
+
+            File.WriteAllText(file, "class A { }");
+            server.Changed(other);
+            True(!server.Unchanged(read), "another file of the save came in");
+
+            File.Delete(file);
+            True(!server.Unchanged(read), "the file is gone");
+        });
+
+        private static void ASaveThatGoesOnAfterTheReadHoldsTheOutcome() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var file = Path.Combine(dir, "A.cs");
+            File.WriteAllText(file, "class A { }");
+            var read = new Dictionary<string, string> { [file] = "class A { }" };
+
+            server.burstStart = Stopwatch.GetTimestamp();
+            server.Changed(file);
+            var seen = server.BeginRead();
+            True(server.Settled(read, seen), "nothing came after the event that was read");
+
+            server.Changed(file);
+            seen = server.BeginRead();
+            File.WriteAllText(file, "class A { int x; }");
+            server.Changed(file);
+            True(!server.Settled(read, seen), "the save went on after the read");
+
+            seen = server.BeginRead();
+            Thread.Sleep(80);
+            server.Changed(file);
+            True(server.Settled(read, seen), "a later save, after the quiet time, is the next edit");
+        });
 
         private static void ReferrersIsSafeAcrossThreads() => InTempDir(dir =>
         {

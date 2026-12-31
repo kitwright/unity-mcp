@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Hot reload: a patch is ready sooner. The server starts building 10 ms after a save instead of waiting for 50 ms of quiet first (nothing is sent until the files are known to hold what was built), and it rehearses a real edit while idle, so the first patch of a session is nearly as quick as the next ones.
+
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
