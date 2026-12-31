@@ -30,7 +30,6 @@ namespace KitWright.Editor.Tests
             // arbitrary code or a script edit, same reason
             // batch_execute left this list when CoreProfileCoversWhatTheShippedSkillsCall started
             // naming it; running it in a test is still off the table for the reason above.
-            "clear_execute_code_history",
             // minutes of work
             "bake_lightmaps",
             // pins rendering, or drives the real editor GUI
