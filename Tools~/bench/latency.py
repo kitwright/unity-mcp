@@ -48,7 +48,10 @@ class Client:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         started = time.perf_counter()
-        connection = http.client.HTTPConnection(self.host, self.port, timeout=300)
+        connection = http.client.HTTPConnection(self.host, self.port)
+        # Blocking connect: with a timeout already set, Windows returns from it a timer tick late (~16 ms).
+        connection.connect()
+        connection.sock.settimeout(300)
         connection.request("POST", self.path, body=json.dumps(message).encode(), headers=headers)
         response = connection.getresponse()
         body = response.read()
