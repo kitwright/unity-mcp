@@ -56,15 +56,19 @@ namespace KitWright.Editor.WebLink
 
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += Stop;
-            if (Enabled)
-                EditorApplication.update += StartOnFirstTick;
+            // The setting is keyed by the project pin, whose first SHA-256 of a domain takes ~5 ms: hashed here off
+            // the editor thread, and read at the first tick.
+            var projectRoot = ApplicationPaths.ProjectRoot;
+            _ = Task.Run(() => ProjectIdentity.FromProjectPath(projectRoot));
+            EditorApplication.update += StartOnFirstTick;
         }
 
         // Not delayCall: it waits for a GUI tick, which an Editor behind the browser may never get.
         private static void StartOnFirstTick()
         {
             EditorApplication.update -= StartOnFirstTick;
-            Start();
+            if (Enabled)
+                Start();
         }
 
         // Per project: the person connects the page to the project whose Editor opened it.
