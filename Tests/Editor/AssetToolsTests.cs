@@ -242,6 +242,38 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void FindReferences_SeesAnOverrideOnAVisualEffect()
+        {
+            var type = System.Type.GetType("UnityEngine.VFX.VisualEffect, UnityEngine.VFXModule");
+            if (type == null) Assert.Ignore("The VFX module is switched off in this project.");
+            var path = Folder + "/vfx.mat";
+            var material = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(material, path);
+            var go = new GameObject("KwVisualEffect", type);
+            try
+            {
+                using (var so = new SerializedObject(go.GetComponent(type)))
+                {
+                    var sheet = so.FindProperty("m_PropertySheet.m_NamedObject.m_Array");
+                    sheet.arraySize = 1;
+                    var entry = sheet.GetArrayElementAtIndex(0);
+                    entry.FindPropertyRelative("m_Name").stringValue = "mainTexture";
+                    entry.FindPropertyRelative("m_Overridden").boolValue = true;
+                    entry.FindPropertyRelative("m_Value").objectReferenceValue = material;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                var uses = JObject.FromObject(ReferenceFunctions.FindReferences(path, include_referenced_by: false).Result)
+                    ["data"]["referenced_by_scene"].Select(u => $"{u["component"]}.{u["field"]}").ToArray();
+                CollectionAssert.AreEquivalent(new[] { "VisualEffect.m_PropertySheet.m_NamedObject.m_Array.Array.data[0].m_Value" }, uses);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         // Unity's index answers with what it last saw, so a test stands in for it with a wrong answer.
         [UnityTest]
         public IEnumerator FindReferences_ScansEvenWhenTheIndexAnswers_AndUsesItOnlyPastTheScanLimit()

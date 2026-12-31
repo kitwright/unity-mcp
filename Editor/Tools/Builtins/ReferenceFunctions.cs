@@ -420,8 +420,9 @@ namespace KitWright.Editor.Tools.Builtins
                 if (!s.IsValid() || !s.isLoaded) continue;
 
                 var roots = s.GetRootGameObjects();
-                // Unity answers "does anything here use it" 20x faster than reading every property. It skips
-                // only m_PrefabInstance, which points at a scene object and so never at the target.
+                // Unity answers "does anything here use it" 20x faster than reading every property. It misses
+                // an object overridden in a VisualEffect's property sheet, so those are always read. What else
+                // it misses (m_PrefabInstance, enlightenVertexStream) never names an asset in a scene file.
                 var used = Array.Exists(EditorUtility.CollectDependencies(roots), targets.Contains);
                 foreach (var root in roots)
                 {
@@ -435,11 +436,11 @@ namespace KitWright.Editor.Tools.Builtins
                             return false;
                         }
                         objectsScanned++;
-                        if (!used) continue;
                         foreach (var comp in t.GetComponents<Component>())
                         {
                             if (truncated) return true;
-                            if (comp == null) continue;
+                            // By name: the VFX module may be switched off in a project.
+                            if (comp == null || !used && comp.GetType().FullName != "UnityEngine.VFX.VisualEffect") continue;
                             ScanComponentForAssetRef(comp, s.name, targets, findings, maxResults, ref truncated);
                         }
                     }
