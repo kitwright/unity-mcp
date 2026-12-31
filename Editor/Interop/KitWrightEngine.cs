@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
@@ -129,6 +130,23 @@ namespace KitWright.Editor.Interop
             }
 
             return false;
+        }
+
+        // Whether the last thing the server read of each script is what the disk holds now, by write time and length.
+        // False for a script rewritten with the same text or without a baseline, and for a server that says nothing of it.
+        internal static bool HasRead(JArray outcomes, IEnumerable<string> sources)
+        {
+            var read = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in (outcomes ?? new JArray()).SelectMany(o => o["read"] as JArray ?? new JArray()).Select(e => (string)e))
+                read["/" + entry.Substring(entry.LastIndexOf('\t') + 1)] = entry;
+            return read.Count > 0 && sources.All(source =>
+            {
+                var path = "/" + source.Replace('\\', '/');
+                var entry = read.FirstOrDefault(r => path.EndsWith(r.Key, StringComparison.OrdinalIgnoreCase));
+                var file = new FileInfo(source);
+                return entry.Value != null && file.Exists &&
+                       entry.Value.StartsWith($"{file.LastWriteTimeUtc.Ticks}\t{file.Length}\t", StringComparison.Ordinal);
+            });
         }
 
         // The engine writes {"items":[{verdict, details[], created_at, ...}]}.

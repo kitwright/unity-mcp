@@ -768,6 +768,7 @@ namespace KitWright.Editor.Tools.Helpers
         private const int MaxExamples = 5;
         private readonly List<string> _outOfDateSourceExamples = new List<string>();
         private readonly List<string> _unknownProjectScriptExamples = new List<string>();
+        private readonly List<(string Path, DateTime? Written)> _pending = new List<(string, DateTime?)>();
 
         public static readonly ScriptChangeState Empty = new ScriptChangeState { IsEmpty = true };
 
@@ -788,9 +789,14 @@ namespace KitWright.Editor.Tools.Helpers
         public IEnumerable<string> AssembliesEditedSince(DateTime utc) =>
             NewestPendingSource.Where(a => a.Value >= utc).Select(a => a.Key);
 
+        /// <summary>The pending scripts written at or after <paramref name="utc"/>, and the newest one however old.</summary>
+        public IEnumerable<string> SavedSince(DateTime utc) =>
+            _pending.Where(p => !(p.Written < utc) || p.Written == NewestChangeUtc).Select(p => p.Path);
+
         public void AddOutOfDateSource(string path, DateTime? writeTimeUtc = null)
         {
             IsEmpty = false;
+            _pending.Add((path, writeTimeUtc));
             OutOfDateSourceCount++;
             AddExample(_outOfDateSourceExamples, path);
             NoteWriteTime(writeTimeUtc);
@@ -799,6 +805,7 @@ namespace KitWright.Editor.Tools.Helpers
         public void AddUnknownProjectScript(string path, DateTime? writeTimeUtc = null)
         {
             IsEmpty = false;
+            _pending.Add((path, writeTimeUtc));
             UnknownProjectScriptCount++;
             AddExample(_unknownProjectScriptExamples, path);
             NoteWriteTime(writeTimeUtc);

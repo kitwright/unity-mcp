@@ -147,7 +147,8 @@ namespace KitWright.HotReload.Editor
             EditorApplication.update += Poll;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             var mine = ++generation;
-            new Thread(() => BackgroundLoop(mine)) { IsBackground = true }.Start();
+            var written = OutcomeWritten();
+            new Thread(() => BackgroundLoop(mine, written)) { IsBackground = true }.Start();
         }
 
         /// <summary>
@@ -371,14 +372,14 @@ namespace KitWright.HotReload.Editor
 
         // An unfocused Editor sits for tens of seconds after every reload without running a single update, and no
         // message wakes it, so the patch is applied from here while the main thread is not running anything.
-        private static void BackgroundLoop(int mine)
+        private static void BackgroundLoop(int mine, WaitHandle written)
         {
             try { PatchApplier.Warm(); }
             catch (Exception) { }
             string lastError = null;
             while (!reloading && mine == generation)
             {
-                Thread.Sleep(15);
+                written.WaitOne(50);
                 try
                 {
                     if (!MainThreadAsleep())
@@ -396,6 +397,12 @@ namespace KitWright.HotReload.Editor
                 }
             }
         }
+
+        // Set by the server with each outcome. Where two processes cannot name an event nobody sets it, and the wait is a
+        // sleep: a patch then waits up to 50 ms for the thread to see it.
+        private static EventWaitHandle OutcomeWritten() => Application.platform == RuntimePlatform.WindowsEditor
+            ? new EventWaitHandle(false, EventResetMode.AutoReset, "KitWrightHotReload-" + Process.GetCurrentProcess().Id)
+            : new EventWaitHandle(false, EventResetMode.AutoReset);
 
         private static bool MainThreadAsleep() => Stopwatch.GetTimestamp() - Volatile.Read(ref lastPollTicks) > Stopwatch.Frequency / 2;
 

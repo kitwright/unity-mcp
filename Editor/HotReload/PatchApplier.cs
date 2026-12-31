@@ -44,6 +44,8 @@ namespace KitWright.HotReload.Editor
         public string patch;
         public string holder;
         public string[] files = new string[0];
+        // "write time\tlength\tfile" of each of this assembly's files, as the server read it.
+        public string[] read = new string[0];
         public string[] members = new string[0];
         public string[] partial = new string[0];
         public string[] details = new string[0];

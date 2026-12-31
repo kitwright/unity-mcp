@@ -555,6 +555,13 @@ namespace KitWright.PatchServer
         public string CurrentText(string fullPath) =>
             treesByPath.TryGetValue(fullPath, out var tree) ? tree.GetText().ToString() : null;
 
+        // Takes out a file that was never there for good, unlike a deletion.
+        public void Unadd(string fullPath)
+        {
+            SetSource(fullPath, null);
+            deleted.Remove(fullPath);
+        }
+
         // null text removes the file; an unknown path adds it.
         public void SetSource(string fullPath, string text)
         {

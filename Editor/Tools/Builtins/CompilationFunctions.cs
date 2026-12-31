@@ -417,6 +417,7 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         private static readonly TimeSpan EngineIdleGrace = TimeSpan.FromSeconds(2);
+        private const int VerdictPollMs = 15;
         // The newest edit a call already waited out, so that a snippet right behind request_recompile does not again.
         private static DateTime _settledEdit;
 
@@ -448,15 +449,15 @@ namespace KitWright.Editor.Tools.Builtins
                 // The server finished its batch and recorded nothing: it never saw this edit.
                 if (outcomes != null || (DateTime.UtcNow - start > EngineIdleGrace && Interop.KitWrightEngine.ServerIdle()))
                     break;
-                await Task.Delay(100);
+                await Task.Delay(VerdictPollMs);
             }
 
             if (outcomes != null)
             {
                 // A batch touching several assemblies records one verdict each.
                 while (!Interop.KitWrightEngine.ServerIdle() && DateTime.UtcNow < deadline)
-                    await Task.Delay(100);
-                await Task.Delay(300);
+                    await Task.Delay(VerdictPollMs);
+                await SettleAsync(state);
                 _settledEdit = since.Value;
                 var oldest = state.StaleAssemblies.Values.Append(since.Value).Min();
                 outcomes = Interop.KitWrightEngine.Current(
@@ -493,6 +494,20 @@ namespace KitWright.Editor.Tools.Builtins
                         : null;
             }
         }
+
+        // The server may look idle while the event of a file saved beside this one has not reached it: it gets 300 ms,
+        // unless it has answered for every script saved lately as that now stands on disk. Older ones have had their time.
+        private static async Task SettleAsync(ScriptChangeState state)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(300);
+            while (DateTime.UtcNow < until && !IsSettled(state))
+                await Task.Delay(VerdictPollMs);
+        }
+
+        private static bool IsSettled(ScriptChangeState state) =>
+            Interop.KitWrightEngine.ServerIdle() && Interop.KitWrightEngine.HasRead(
+                Interop.KitWrightEngine.OutcomesSince(state.NewestChangeUtc.Value.AddMinutes(-10)),
+                state.SavedSince(DateTime.UtcNow.AddSeconds(-10)));
 
         // A file rewritten with the same text stays pending with no verdict for good, so only edits made near the newest count.
         private static IEnumerable<string> EditedLately(ScriptChangeState state) =>
@@ -534,13 +549,13 @@ namespace KitWright.Editor.Tools.Builtins
                         return (null, null);
                     if (DateTime.UtcNow >= deadline)
                         return (null, "The patch of the script saved last was not ready after 15 s, so this ran without that edit.");
-                    await Task.Delay(100);
+                    await Task.Delay(VerdictPollMs);
                     outcomes = Interop.KitWrightEngine.OutcomesSince(since);
                 }
 
                 if (!Recent())
                     break;
-                await Task.Delay(300);
+                await SettleAsync(state);
             } while (!Interop.KitWrightEngine.ServerIdle());
             _settledEdit = since;
 
