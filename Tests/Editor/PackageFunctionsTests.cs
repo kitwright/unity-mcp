@@ -1,11 +1,14 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections;
 using System.IO;
 using System.Reflection;
+using System.Threading.Tasks;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -34,6 +37,44 @@ namespace KitWright.Editor.Tests
             {
                 for (var i = 0; i < fields.Length; i++)
                     type.GetField(fields[i], hidden).SetValue(null, backup[i]);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASearchIsRepeatedUntilThePackagesChangeOrItIsTooOld()
+        {
+            var stamp = PackageFunctions.SearchStamp;
+            var lifetime = PackageFunctions.SearchLifetime;
+            var packages = "before";
+            PackageFunctions.SearchStamp = () => packages;
+            try
+            {
+                Task<object> task = null;
+                IEnumerator Search()
+                {
+                    task = PackageFunctions.PackageSearch("com.unity.test-framework", true);
+                    while (!task.IsCompleted) yield return null;
+                }
+
+                yield return Search();
+                var first = task.Result;
+                Assert.IsTrue((bool)JObject.FromObject(first)["success"], JObject.FromObject(first).ToString());
+                yield return Search();
+                Assert.AreSame(first, task.Result);
+
+                packages = "after";
+                yield return Search();
+                Assert.AreNotSame(first, task.Result);
+
+                var second = task.Result;
+                PackageFunctions.SearchLifetime = TimeSpan.Zero;
+                yield return Search();
+                Assert.AreNotSame(second, task.Result);
+            }
+            finally
+            {
+                PackageFunctions.SearchStamp = stamp;
+                PackageFunctions.SearchLifetime = lifetime;
             }
         }
 

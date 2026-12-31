@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
@@ -95,6 +96,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static void TrackResolveCompletion() =>
             Events.registeredPackages += _ =>
             {
+                s_searches.Clear();
                 if (resolveRequestedUtc != null)
                     resolveCompletedUtc = DateTime.UtcNow;
             };
@@ -110,6 +112,7 @@ namespace KitWright.Editor.Tools.Builtins
             lastRequest = null;
             lastRequestWhat = "resolve";
 
+            s_searches.Clear();
             Client.Resolve();
             return Response.Success("Started resolving the packages. Poll package_status.", new { requestedUtc = resolveRequestedUtc.Value.ToString("o") });
         }
@@ -157,19 +160,47 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
+        // A registry can publish at any moment and nothing here sees it, so a reply is repeated only this long.
+        // What changes on this machine is in the stamp or clears the cache.
+        internal static TimeSpan SearchLifetime = TimeSpan.FromMinutes(5);
+        private static readonly Dictionary<(string query, bool offline), (object reply, string stamp, DateTime at)> s_searches =
+            new Dictionary<(string query, bool offline), (object reply, string stamp, DateTime at)>();
+
+        // Replaced by tests.
+        internal static Func<string> SearchStamp = PackageFilesStamp;
+
+        private static string PackageFilesStamp()
+        {
+            var packages = System.IO.Path.Combine(ApplicationPaths.ProjectRoot, "Packages");
+            // Where the registries' credentials live.
+            var config = Environment.GetEnvironmentVariable("UPM_USER_CONFIG_FILE");
+            if (string.IsNullOrEmpty(config))
+                config = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".upmconfig.toml");
+
+            return string.Join("|", new[] { System.IO.Path.Combine(packages, "manifest.json"), System.IO.Path.Combine(packages, "packages-lock.json"), config }
+                .Select(file => System.IO.File.GetLastWriteTimeUtc(file).Ticks));
+        }
+
         [Description("Search the package registry. A package name (e.g. 'com.unity.timeline') returns that package; an empty " +
                      "query lists every available package, at most 200. offline searches the local cache only. Waits up to 60s " +
-                     "for the registry, which may need a VPN or network access.")]
+                     "for the registry, which may need a VPN or network access. A repeat within 5 minutes gets the same " +
+                     "reply, unless manifest.json or the installed packages changed.")]
         [ReadOnlyTool]
         public static async Task<object> PackageSearch(
             [ToolParam("Package name to search for. Omit to list all available packages.", Required = false)] string query = "",
             [ToolParam("Search the local cache only. Default false.", Required = false)] bool offline = false)
         {
             var name = (query ?? string.Empty).Trim();
+            var stamp = SearchStamp();
+            if (s_searches.TryGetValue((name, offline), out var known) && known.stamp == stamp && DateTime.UtcNow - known.at < SearchLifetime)
+                return known.reply;
+
+            var asked = DateTime.UtcNow;
             var request = name.Length == 0 ? Client.SearchAll(offline) : Client.Search(name, offline);
 
-            for (var i = 0; i < 240 && !request.IsCompleted; i++)
-                await Task.Delay(250);
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!request.IsCompleted && waited.Elapsed.TotalSeconds < 60)
+                await Task.Delay(20);
 
             if (!request.IsCompleted)
                 return Response.Error("PACKAGE_REQUEST_TIMEOUT", new { query = name },
@@ -189,8 +220,15 @@ namespace KitWright.Editor.Tools.Builtins
                 description = p.description != null && p.description.Length > 200 ? p.description.Substring(0, 200) : p.description
             }).ToArray();
 
-            return Response.Success($"{packages.Length} package(s) found.",
+            // An online search refills the local metadata cache an offline one reads.
+            if (!offline)
+                foreach (var stale in s_searches.Keys.Where(key => key.offline).ToArray())
+                    s_searches.Remove(stale);
+
+            var reply = Response.Success($"{packages.Length} package(s) found.",
                 new { total = packages.Length, truncated = packages.Length > limit, packages = listed });
+            s_searches[(name, offline)] = (reply, stamp, asked);
+            return reply;
         }
 
         [Description("List direct dependencies: Packages/manifest.json in full, plus embedded packages (folders under " +
