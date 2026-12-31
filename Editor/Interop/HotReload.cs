@@ -38,23 +38,34 @@ namespace KitWright.Editor.Interop
         // Values of SingularityGroup.HotReload.Editor.EntryType.
         private static readonly string[] EntryTypeNames = { "Parent", "Child", "Standalone", "Foldout" };
 
-        /// <summary>Plugin assemblies are present, so it detours the refresh/compile pipeline.</summary>
-        public static bool IsLoaded
+        // Naming every assembly costs a millisecond a call. One cannot be unloaded from a domain, so a yes stays.
+        private static volatile bool _isLoaded;
+
+        static HotReload()
         {
-            get
+            // Subscribed before the look, so one loaded in between is not missed.
+            AppDomain.CurrentDomain.AssemblyLoad += (_, loaded) =>
             {
-                try
-                {
-                    return AppDomain.CurrentDomain.GetAssemblies().Any(a =>
-                    {
-                        var name = a.GetName().Name;
-                        return name != null && name.StartsWith(AssemblyPrefix, StringComparison.OrdinalIgnoreCase);
-                    });
-                }
-                catch
-                {
-                    return false;
-                }
+                if (IsPlugin(loaded.LoadedAssembly))
+                    _isLoaded = true;
+            };
+            if (AppDomain.CurrentDomain.GetAssemblies().Any(IsPlugin))
+                _isLoaded = true;
+        }
+
+        /// <summary>Plugin assemblies are present, so it detours the refresh/compile pipeline.</summary>
+        public static bool IsLoaded => _isLoaded;
+
+        private static bool IsPlugin(Assembly assembly)
+        {
+            try
+            {
+                var name = assembly.GetName().Name;
+                return name != null && name.StartsWith(AssemblyPrefix, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -66,7 +77,7 @@ namespace KitWright.Editor.Interop
         /// normally. Falls back to the old guess only when the field cannot be read.
         /// </summary>
         public static bool IsSuppressingCompilation =>
-            ResolveSuppression(IsLoaded, TryGetDetourInstalled(), TryGetServerHealthy());
+            IsLoaded && ResolveSuppression(true, TryGetDetourInstalled(), TryGetServerHealthy());
 
         internal static bool ResolveSuppression(bool loaded, bool? detourInstalled, bool? serverHealthy) =>
             loaded && (detourInstalled ?? (serverHealthy ?? true));
