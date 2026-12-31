@@ -125,6 +125,27 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // The server start runs Warm on a pool thread, where anything main-thread-only on its way would throw.
+        [Test]
+        public void TheListCanBeBuiltAheadOnAPoolThread()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kw-exporter-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(root);
+            try
+            {
+                var settings = new KitWright.Editor.Settings.SettingsController(root) { MCPToolExportProfile = "full" };
+                var exporter = new MCPToolExporter(settings);
+
+                Assert.DoesNotThrow(() => System.Threading.Tasks.Task.Run(exporter.Warm).Wait());
+
+                Assert.AreEqual(JsonCodec.Serialize(exporter.ExportTools()), JsonCodec.Serialize(exporter.ExportToolsJson()));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(root, true);
+            }
+        }
+
         [Test]
         public void CompactDescriptionsDoNotStopAtAnAbbreviation()
         {
