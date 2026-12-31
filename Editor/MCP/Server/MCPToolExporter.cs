@@ -71,16 +71,27 @@ namespace KitWright.Editor.MCP.Server
             foreach (var entry in listed)
             {
                 tools.Add(entry.Fixed
-                    ? ReflectedJson.GetOrAdd((entry.Tool, compact),
-                        key => new RawJson(JsonCodec.Serialize(ToMcp(key.Item1, key.Item2))))
+                    ? Json(entry.Tool, compact)
                     : new RawJson(JsonCodec.Serialize(ToMcp(entry.Tool, compact))));
             }
 
             return tools;
         }
 
+        /// <summary>Builds the reflected part of <see cref="ExportToolsJson"/> ahead of its use, from any thread.
+        /// Manual tools are left out: a plugin may be registering one right now.</summary>
+        public void Warm()
+        {
+            foreach (var entry in Listed(out var compact, manual: false))
+                Json(entry.Tool, compact);
+        }
+
+        private static RawJson Json(ToolDefinition reflected, bool compact) =>
+            ReflectedJson.GetOrAdd((reflected, compact),
+                key => new RawJson(JsonCodec.Serialize(ToMcp(key.Item1, key.Item2))));
+
         // Which tools, in what order. Settings, registrations and installed packages are read on every call.
-        private List<(ToolDefinition Tool, int Rank, bool Fixed)> Listed(out bool compact)
+        private List<(ToolDefinition Tool, int Rank, bool Fixed)> Listed(out bool compact, bool manual = true)
         {
             var profile = MCPToolExportPolicy.Parse(_settings?.MCPToolExportProfile);
             var profileKey = MCPToolExportPolicy.ToSettingValue(profile);
@@ -100,10 +111,13 @@ namespace KitWright.Editor.MCP.Server
 
             foreach (var tool in ToolSchemaBuilder.BuildReflected())
                 Take(tool, true);
-            foreach (var manual in ToolRegistry.ManualTools)
+            if (manual)
             {
-                if (ToolRegistry.IsEnabled(manual.Key))
-                    Take(manual.Value.Definition, false);
+                foreach (var tool in ToolRegistry.ManualTools)
+                {
+                    if (ToolRegistry.IsEnabled(tool.Key))
+                        Take(tool.Value.Definition, false);
+                }
             }
 
             listed.Sort((left, right) =>

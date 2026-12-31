@@ -68,7 +68,10 @@ namespace KitWright.Editor.Tools
             var illegal = parameters.properties.Keys.FirstOrDefault(key => !PropertyKey.IsMatch(key));
             if (illegal != null)
             {
-                if (Warned.Add(functionName))
+                bool first;
+                lock (Warned)
+                    first = Warned.Add(functionName);
+                if (first)
                     UnityEngine.Debug.LogWarning($"[KitWright] Tool '{functionName}' is not listed: its parameter '{illegal}' " +
                                                  "must be at most 64 characters of a-z, A-Z, 0-9, '_', '.' or '-'. Rename it.");
                 return null;

@@ -265,8 +265,7 @@ namespace KitWright.Editor.Tools
 
         public static MethodInfo GetMethod(string snakeCaseName)
         {
-            if (_methodCache == null) ScanAssemblies();
-            _methodCache.TryGetValue(snakeCaseName, out var method);
+            MethodCache.TryGetValue(snakeCaseName, out var method);
             return method;
         }
 

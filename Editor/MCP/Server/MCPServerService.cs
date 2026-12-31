@@ -165,6 +165,11 @@ namespace KitWright.Editor.MCP.Server
             var assigned = false;
             try
             {
+                // The type scan and the schemas the notifier below hashes, built while the editor thread is elsewhere:
+                // after a reload the await for the broker returns only at the first tick, most of a second later.
+                var warmExporter = new MCPToolExporter(_settings);
+                _ = Task.Run(warmExporter.Warm);
+
                 // Sweep a listener a hot patch leaked before probing, or the probe reads our own
                 // orphan as "in use by another process" and falls forward to base+1 for nothing.
                 if (HttpMCPTransport.IsOrphanReclaimArmed())
