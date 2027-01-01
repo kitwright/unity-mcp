@@ -10,6 +10,8 @@
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
+- Hot reload: a call that waited more than 2 s for a patch could report "no verdict" and run on the old code although the server had just answered; it now waits until that answer is taken in. The same for a script saved while the patch server was busy with something else (a baseline after a compile, the rehearsal): the server said "ready" until it got to the file, and now says "busy" as soon as it sees it. And a state file that could not be read because the server was replacing it counted as no server at all, which ended the wait the same way.
+- Hot reload: an idle Editor on Windows no longer wakes its background thread 20 times a second, only when the server has a patch for it (and once a second as a backstop).
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
 
 ## [1.2.1] - 2026-12-28

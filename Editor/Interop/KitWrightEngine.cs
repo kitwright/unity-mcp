@@ -156,13 +156,14 @@ namespace KitWright.Editor.Interop
             outcomes.Select(o => (string)o["verdict"]).ToList(),
             outcomes.SelectMany(o => (o["details"] as JArray ?? new JArray()).Select(d => (string)d)).Take(20).ToList());
 
-        /// <summary>False while the patch server builds baselines or compiles a batch of edits.</summary>
-        internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState());
+        /// <summary>False while the patch server builds baselines or compiles a batch of edits, and until its answer is taken in.</summary>
+        // In this order: the server writes its outcomes before it says "ready".
+        internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState()) && !HotReloadEngine.OutcomePending();
 
         /// <summary>Whether a patch server is there to answer for an edit.</summary>
         internal static bool ServerRuns() => !string.IsNullOrEmpty(HotReloadEngine.ServerState());
 
-        // The server rewrites its state file in place, so a read that meets the write sees it empty or cut short.
+        // An older server rewrote its state file in place, so a read that met the write saw it empty or cut short.
         internal static bool IsIdle(string serverJson)
         {
             if (string.IsNullOrEmpty(serverJson))

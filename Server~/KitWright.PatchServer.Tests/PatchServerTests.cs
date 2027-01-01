@@ -26,7 +26,7 @@ namespace KitWright.PatchServer.Tests
             foreach (var test in new Action[]
                      {
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
-                         QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, EveryOutcomeSaysWhatItReadOfItsFiles, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
+                         QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, ASaveSeenWhileTheLoopIsElsewhereReadsBusy, EveryOutcomeSaysWhatItReadOfItsFiles, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
                          ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
                          RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
@@ -148,6 +148,27 @@ namespace KitWright.PatchServer.Tests
             Thread.Sleep(80);
             server.Changed(file);
             True(server.Settled(read, seen), "a later save, after the quiet time, is the next edit");
+        });
+
+        private static void ASaveSeenWhileTheLoopIsElsewhereReadsBusy() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var json = Path.Combine(dir, "Library", "KitWright", "HotReload", "server.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(json));
+            string State()
+            {
+                try { using var doc = JsonDocument.Parse(File.ReadAllText(json)); return doc.RootElement.GetProperty("state").GetString(); }
+                catch (IOException) { return null; }
+            }
+
+            server.WriteStatus("ready");
+            server.Changed(Path.Combine(dir, "A.cs"));
+            var sw = Stopwatch.StartNew();
+            while (State() != "busy" && sw.ElapsedMilliseconds < 2000) Thread.Sleep(5);
+            True(State() == "busy", "the save was seen and nothing has taken it up");
+
+            server.WriteStatus("ready");
+            True(State() == "busy", "the file is still unanswered");
         });
 
         // The served thing, on a project of two assemblies: what the Editor settles a wait by.

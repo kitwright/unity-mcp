@@ -147,8 +147,10 @@ namespace KitWright.HotReload.Editor
             EditorApplication.update += Poll;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             var mine = ++generation;
-            var written = OutcomeWritten();
-            new Thread(() => BackgroundLoop(mine, written)) { IsBackground = true }.Start();
+            var wake = written = OutcomeWritten();
+            // Where the server can signal, the clock only backs the signal up.
+            var idleMs = Application.platform == RuntimePlatform.WindowsEditor ? 1000 : 50;
+            new Thread(() => BackgroundLoop(mine, wake, idleMs)) { IsBackground = true }.Start();
         }
 
         /// <summary>
@@ -216,14 +218,15 @@ namespace KitWright.HotReload.Editor
         private static DateTime ParseUtc(string iso) =>
             DateTime.Parse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
 
-        // The server rewrites this file; a read that meets the write is as good as no file for a caller that asks again.
-        public static string ServerState()
+        public static string ServerState() => ReadServerState(Path.Combine(OutDir, "server.json"));
+
+        // The server replaces this file; Windows can refuse a read that meets the swap. Taken for "no server", that read ends a
+        // wait for a patch still being built. No File.Exists first: it says false for a file it may not open.
+        internal static string ReadServerState(string path)
         {
-            var path = Path.Combine(OutDir, "server.json");
-            string json;
-            try { json = File.Exists(path) ? File.ReadAllText(path) : null; }
-            catch (IOException) { return null; }
-            return OnlyIfServerAlive(json);
+            try { return OnlyIfServerAlive(File.ReadAllText(path)); }
+            catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException) { return null; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return "{\"state\":\"busy\"}"; }
         }
 
         // A server that died mid-build leaves "busy" behind, and whoever waits for "ready" would wait for nothing.
@@ -296,7 +299,19 @@ namespace KitWright.HotReload.Editor
 
         private static volatile bool outcomeSeen;
 
-        private static bool NextOutcomeExists() => File.Exists(Path.Combine(OutDir, $"outcome-{lastSeq + 1:D6}.json"));
+        internal static string NextOutcomePath() => Path.Combine(OutDir, $"outcome-{lastSeq + 1:D6}.json");
+
+        private static bool NextOutcomeExists() => File.Exists(NextOutcomePath());
+
+        // Whether the server has written an outcome that is not in the history yet.
+        public static bool OutcomePending()
+        {
+            if (!running) return false;
+            // lastSeq moves on before the outcome is handled.
+            if (!Monitor.TryEnter(applyLock)) return true;
+            try { return NextOutcomeExists(); }
+            finally { Monitor.Exit(applyLock); }
+        }
 
         // An unfocused Editor runs update a few times a second; this asks it for one now. Null when this Unity has no such method.
         private static readonly Action signalTick = (Action)typeof(EditorApplication)
@@ -365,14 +380,15 @@ namespace KitWright.HotReload.Editor
 
         // An unfocused Editor sits for tens of seconds after every reload without running a single update, and no
         // message wakes it, so the patch is applied from here while the main thread is not running anything.
-        private static void BackgroundLoop(int mine, WaitHandle written)
+        private static void BackgroundLoop(int mine, WaitHandle written, int idleMs)
         {
             try { PatchApplier.Warm(); }
             catch (Exception) { }
             string lastError = null;
             while (!reloading && mine == generation)
             {
-                written.WaitOne(50);
+                // An outcome still there is looked after every 50 ms: the main thread may go to sleep before taking it in.
+                written.WaitOne(NextOutcomeExists() ? 50 : idleMs);
                 try
                 {
                     if (!MainThreadAsleep())
@@ -393,6 +409,8 @@ namespace KitWright.HotReload.Editor
 
         // Set by the server with each outcome. Where two processes cannot name an event nobody sets it, and the wait is a
         // sleep: a patch then waits up to 50 ms for the thread to see it.
+        private static EventWaitHandle written;
+
         private static EventWaitHandle OutcomeWritten() => Application.platform == RuntimePlatform.WindowsEditor
             ? new EventWaitHandle(false, EventResetMode.AutoReset, "KitWrightHotReload-" + Process.GetCurrentProcess().Id)
             : new EventWaitHandle(false, EventResetMode.AutoReset);
@@ -460,6 +478,7 @@ namespace KitWright.HotReload.Editor
         private static void BeforeReload()
         {
             reloading = true;
+            written?.Set();
             PersistState();
         }
 

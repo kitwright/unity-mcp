@@ -768,7 +768,7 @@ namespace KitWright.Editor.Tools.Helpers
         private const int MaxExamples = 5;
         private readonly List<string> _outOfDateSourceExamples = new List<string>();
         private readonly List<string> _unknownProjectScriptExamples = new List<string>();
-        private readonly List<(string Path, DateTime? Written)> _pending = new List<(string, DateTime?)>();
+        private readonly List<string> _pending = new List<string>();
 
         public static readonly ScriptChangeState Empty = new ScriptChangeState { IsEmpty = true };
 
@@ -789,14 +789,13 @@ namespace KitWright.Editor.Tools.Helpers
         public IEnumerable<string> AssembliesEditedSince(DateTime utc) =>
             NewestPendingSource.Where(a => a.Value >= utc).Select(a => a.Key);
 
-        /// <summary>The pending scripts written at or after <paramref name="utc"/>, and the newest one however old.</summary>
-        public IEnumerable<string> SavedSince(DateTime utc) =>
-            _pending.Where(p => !(p.Written < utc) || p.Written == NewestChangeUtc).Select(p => p.Path);
+        /// <summary>Every pending script: an old write time (cp -p, unzip) does not say it was saved long ago.</summary>
+        public IReadOnlyList<string> PendingScripts => _pending;
 
         public void AddOutOfDateSource(string path, DateTime? writeTimeUtc = null)
         {
             IsEmpty = false;
-            _pending.Add((path, writeTimeUtc));
+            _pending.Add(path);
             OutOfDateSourceCount++;
             AddExample(_outOfDateSourceExamples, path);
             NoteWriteTime(writeTimeUtc);
@@ -805,7 +804,7 @@ namespace KitWright.Editor.Tools.Helpers
         public void AddUnknownProjectScript(string path, DateTime? writeTimeUtc = null)
         {
             IsEmpty = false;
-            _pending.Add((path, writeTimeUtc));
+            _pending.Add(path);
             UnknownProjectScriptCount++;
             AddExample(_unknownProjectScriptExamples, path);
             NoteWriteTime(writeTimeUtc);

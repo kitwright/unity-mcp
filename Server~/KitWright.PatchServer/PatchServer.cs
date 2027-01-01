@@ -380,6 +380,9 @@ namespace KitWright.PatchServer
             Interlocked.CompareExchange(ref nextEvent, now, 0);
             foreach (var path in paths) changes.Enqueue(path);
             wake.Set();
+            // The loop may be seconds into a baseline or the warm-up, and "ready" would say this file is answered for.
+            // Off this thread: a late next event would look like a finished save to Settled.
+            ThreadPool.QueueUserWorkItem(_ => MarkBusy());
         }
 
         private void RescanAll()
@@ -1114,28 +1117,54 @@ namespace KitWright.PatchServer
         }
 
         private string unwrittenStatus;
+        private readonly object statusGate = new object();
+        private string statedState;
+        private Dictionary<string, string> statedAssemblies = new Dictionary<string, string>();
 
-        private void WriteStatus(string state)
+        internal void WriteStatus(string state)
+        {
+            var built = assemblies.Values.ToDictionary(w => w.Name, w => w.BaselineStamp);
+            lock (statusGate)
+            {
+                statedAssemblies = built;
+                // "ready" tells the Editor that no saved file is left to answer for.
+                if (state == "ready" && !changes.IsEmpty) state = "busy";
+                unwrittenStatus = PutStatus(state) ? null : state;
+            }
+        }
+
+        private void MarkBusy()
+        {
+            try
+            {
+                lock (statusGate)
+                    if (statedState == "ready" && !changes.IsEmpty) PutStatus("busy");
+            }
+            // Unhandled on a pool thread it would take the server down; the loop says "busy" itself when it gets there.
+            catch (Exception e) { Log("could not mark busy: " + e.Message); }
+        }
+
+        // Under statusGate. False when server.json could not be replaced.
+        private bool PutStatus(string state)
         {
             var path = Path.Combine(outDir, "server.json");
             var status = new Dictionary<string, object>
             {
                 ["state"] = state, ["pid"] = Environment.ProcessId, ["at"] = DateTime.UtcNow.ToString("O"),
-                ["assemblies"] = assemblies.Values.ToDictionary(w => w.Name, w => w.BaselineStamp),
+                ["assemblies"] = statedAssemblies,
             };
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(status));
             // The Editor may be reading server.json right now; Windows then refuses the swap.
             for (var i = 0; ; i++)
             {
-                try { File.Move(path + ".tmp", path, overwrite: true); unwrittenStatus = null; return; }
+                try { File.Move(path + ".tmp", path, overwrite: true); statedState = state; return true; }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
                     // Left at "busy" nobody would ever see it ready, so the loop tries again.
                     if (i == 9)
                     {
                         if (unwrittenStatus != state) Log("could not update server.json: " + e.Message);
-                        unwrittenStatus = state;
-                        return;
+                        return false;
                     }
                     Thread.Sleep(20);
                 }

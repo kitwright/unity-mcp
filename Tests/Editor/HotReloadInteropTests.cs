@@ -176,15 +176,14 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void ScriptChangeState_ListsTheScriptsSavedLatelyAndAlwaysTheNewest()
+        public void ScriptChangeState_ListsEveryPendingScriptWhateverItsWriteTime()
         {
             var state = new ScriptChangeState();
             state.AddOutOfDateSource("Assets/Old.cs", Edit.AddMinutes(-1));
             state.AddOutOfDateSource("Assets/NoTime.cs", null);
             state.AddUnknownProjectScript("Assets/New.cs", Edit);
 
-            CollectionAssert.AreEquivalent(new[] { "Assets/NoTime.cs", "Assets/New.cs" }, state.SavedSince(Edit.AddSeconds(-10)));
-            CollectionAssert.AreEquivalent(new[] { "Assets/NoTime.cs", "Assets/New.cs" }, state.SavedSince(Edit.AddHours(1)));
+            CollectionAssert.AreEquivalent(new[] { "Assets/Old.cs", "Assets/NoTime.cs", "Assets/New.cs" }, state.PendingScripts);
         }
 
         // Canary: the detour flag is a private field of a third-party package, so a plugin update

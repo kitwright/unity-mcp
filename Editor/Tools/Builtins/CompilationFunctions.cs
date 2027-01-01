@@ -496,7 +496,8 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         // The server may look idle while the event of a file saved beside this one has not reached it: it gets 300 ms,
-        // unless it has answered for every script saved lately as that now stands on disk. Older ones have had their time.
+        // unless it has answered for every pending script as that now stands on disk. A script saved again with the same
+        // text gets no answer and stays pending, so it keeps the 300 ms.
         private static async Task SettleAsync(ScriptChangeState state)
         {
             var until = DateTime.UtcNow.AddMilliseconds(300);
@@ -506,8 +507,7 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static bool IsSettled(ScriptChangeState state) =>
             Interop.KitWrightEngine.ServerIdle() && Interop.KitWrightEngine.HasRead(
-                Interop.KitWrightEngine.OutcomesSince(state.NewestChangeUtc.Value.AddMinutes(-10)),
-                state.SavedSince(DateTime.UtcNow.AddSeconds(-10)));
+                Interop.KitWrightEngine.OutcomesSince(DateTime.MinValue), state.PendingScripts);
 
         // A file rewritten with the same text stays pending with no verdict for good, so only edits made near the newest count.
         private static IEnumerable<string> EditedLately(ScriptChangeState state) =>
