@@ -595,6 +595,20 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PostReloadRestart_GivesUpAfterFiveMinutesOfTryingNotOfSleeping()
+        {
+            DateTime windowStart = default, lastFailure = default;
+            var first = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            for (var second = 0; second < 300; second += 10)
+                Assert.IsFalse(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddSeconds(second), ref windowStart, ref lastFailure));
+            Assert.IsTrue(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddSeconds(300), ref windowStart, ref lastFailure));
+
+            Assert.IsFalse(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddHours(8), ref windowStart, ref lastFailure),
+                "A machine that slept has not been trying all that time.");
+        }
+
+        [Test]
         public void PendingCompletion_IsDeferredWhileCompiling()
         {
             CompilationService.IsCompilingOverride = true;
