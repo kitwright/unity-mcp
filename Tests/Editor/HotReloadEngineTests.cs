@@ -7,9 +7,11 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using KitWright.HotReload.Editor;
 using NUnit.Framework;
+using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
@@ -99,10 +101,104 @@ namespace KitWright.Editor.Tests
         {
             Assume.That(HotReloadEngine.Enabled && KitWright.Editor.Interop.KitWrightEngine.ServerIdle(), "needs the engine on and its server at rest");
             var next = HotReloadEngine.NextOutcomePath();
-            // Empty, so that nothing can take it in.
-            File.WriteAllText(next, "");
-            try { Assert.IsFalse(KitWright.Editor.Interop.KitWrightEngine.ServerIdle()); }
+            try
+            {
+                // Held, so that nothing can take it in.
+                using (new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    Assert.IsFalse(KitWright.Editor.Interop.KitWrightEngine.ServerIdle());
+            }
             finally { File.Delete(next); }
+        }
+
+        // It threw on every pass, so no later outcome was ever taken in.
+        [TestCase("{\"seq\":1,\"verdict\":\"appl")]
+        [TestCase("")]
+        public void AnOutcomeThatCannotBeReadIsSkippedOnce(string content)
+        {
+            Assume.That(HotReloadEngine.Enabled && KitWright.Editor.Interop.KitWrightEngine.ServerIdle(), "needs the engine on and its server at rest");
+            var lastSeq = typeof(HotReloadEngine).GetField("lastSeq", BindingFlags.NonPublic | BindingFlags.Static);
+            var process = typeof(HotReloadEngine).GetMethod("ProcessOutcomes", BindingFlags.NonPublic | BindingFlags.Static);
+            var before = lastSeq.GetValue(null);
+            var broken = HotReloadEngine.NextOutcomePath();
+            LogAssert.Expect(UnityEngine.LogType.Warning, new Regex("Skipped " + Path.GetFileName(broken)));
+            File.WriteAllText(broken, content);
+            try
+            {
+                process.Invoke(null, new object[] { true });
+                process.Invoke(null, new object[] { true });
+                Assert.AreNotEqual(broken, HotReloadEngine.NextOutcomePath());
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                File.Delete(broken);
+                lastSeq.SetValue(null, before);
+            }
+        }
+
+        [TestCase(true, "inlined", "inlined")]
+        [TestCase(true, "compile_error", "compile_error")]
+        [TestCase(false, "applied", "same")]
+        public void ASaveOfTheSameTextSaysNothingNewAndKeepsWhatWasFoundOut(bool needsRecompile, string last, string expected)
+        {
+            var history = (System.Collections.IList)typeof(HotReloadEngine).GetField("history", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
+            object Make(string verdict)
+            {
+                var o = UnityEngine.JsonUtility.FromJson("{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\"}", outcomeType);
+                outcomeType.GetField("verdict").SetValue(o, verdict);
+                return o;
+            }
+            var saved = history.Cast<object>().ToArray();
+            try
+            {
+                var earlier = Make(last);
+                outcomeType.GetField("needs_recompile").SetValue(earlier, needsRecompile && last != "compile_error");
+                history.Add(earlier);
+                var same = Make(HotReloadEngine.SameText);
+
+                typeof(HotReloadEngine).GetMethod("Handle", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new[] { same });
+
+                Assert.AreEqual(expected, outcomeType.GetField("verdict").GetValue(same));
+                Assert.AreSame(same, history[history.Count - 1]);
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                history.Clear();
+                foreach (var o in saved) history.Add(o);
+            }
+        }
+
+        // Detouring thousands of methods held the main thread for longer than compiling them.
+        [Test]
+        public void APatchTooLargeToBeQuickerThanACompileIsLeftToUnity()
+        {
+            Assume.That(!UnityEngine.Application.isPlaying && UnityEditor.EditorPrefs.GetBool("KitWright.HotReload.AutoRecompile", true));
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var history = (System.Collections.IList)typeof(HotReloadEngine).GetField("history", hidden).GetValue(null);
+            var wanted = typeof(HotReloadEngine).GetField("recompileWanted", hidden);
+            var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
+            var outcome = UnityEngine.JsonUtility.FromJson(
+                "{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\",\"verdict\":\"applied\",\"patch\":\"no-such.dll\",\"created_at\":\"" +
+                System.DateTime.UtcNow.ToString("O") + "\",\"detours\":[" + string.Join(",", Enumerable.Repeat("{}", 1501)) + "]}", outcomeType);
+            var saved = history.Cast<object>().ToArray();
+            var before = wanted.GetValue(null);
+            try
+            {
+                LogAssert.Expect(UnityEngine.LogType.Warning, new Regex("1501 methods changed"));
+
+                typeof(HotReloadEngine).GetMethod("Handle", hidden).Invoke(null, new[] { outcome });
+
+                Assert.AreEqual("not_applied", outcomeType.GetField("verdict").GetValue(outcome));
+                Assert.IsTrue((bool)wanted.GetValue(null));
+            }
+            finally
+            {
+                wanted.SetValue(null, before);
+                history.Clear();
+                foreach (var o in saved) history.Add(o);
+            }
         }
 
         // Read while the server swaps the file, it counted as no server: idle, and the wait gave up on a patch being built.

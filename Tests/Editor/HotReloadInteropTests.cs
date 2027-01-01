@@ -260,6 +260,19 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(repaired), "the last patch of an assembly holds all its edits");
         }
 
+        [Test]
+        public void EngineOutcomes_ASaveOfTheSameTextAnswersWithoutAVerdictOfItsOwn()
+        {
+            var nothingStale = new Dictionary<string, DateTime>();
+            var alone = KitWrightEngine.Current(Outcomes(("A", "same", 1)), Edit, nothingStale);
+
+            Assert.AreEqual(KitWrightEngine.PatchResult.Patched, KitWrightEngine.Classify(alone, new[] { "A" }));
+            CollectionAssert.IsEmpty(KitWrightEngine.Summarize(alone).Verdicts);
+
+            var after = KitWrightEngine.Current(Outcomes(("A", "partial", 1), ("A", "same", 2)), Edit, nothingStale);
+            CollectionAssert.AreEqual(new[] { "partial" }, KitWrightEngine.Summarize(after).Verdicts);
+        }
+
         // The server never sees a file: package: its pending script must not ride on another assembly's patch.
         [Test]
         public void EngineOutcomes_APendingAssemblyWithNoVerdictIsNotPatched()
@@ -285,6 +298,25 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/Fish.cs"));
             Assert.AreEqual(expected, KitWrightEngine.IsPatched(outcomes, "c:/project/assets/game/fish.cs"));
             Assert.IsFalse(KitWrightEngine.IsPatched(outcomes, "C:/Project/Assets/Game/BigFish.cs"));
+        }
+
+        [Test]
+        public void PatchedCheck_ReadsTheHistoryOncePerBuildTime()
+        {
+            var reads = new System.Collections.Generic.List<DateTime>();
+            var outcomes = new JArray(new JObject { ["verdict"] = "applied", ["files"] = new JArray("Assets/Game/Fish.cs") });
+            var patched = KitWrightEngine.PatchedCheck(builtUtc =>
+            {
+                reads.Add(builtUtc);
+                return outcomes;
+            });
+            var first = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            Assert.IsTrue(patched("C:/Project/Assets/Game/Fish.cs", first));
+            Assert.IsFalse(patched("C:/Project/Assets/Game/BigFish.cs", first));
+            Assert.IsTrue(patched("C:/Project/Assets/Game/Fish.cs", first.AddHours(1)));
+
+            CollectionAssert.AreEqual(new[] { first, first.AddHours(1) }, reads);
         }
 
         [Test]

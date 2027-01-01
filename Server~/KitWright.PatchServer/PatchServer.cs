@@ -40,6 +40,10 @@ namespace KitWright.PatchServer
         internal long burstStart;
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private int seq;
+        // Set by an internal error: what Edited holds may never have been answered for, so a repeat stays unanswered.
+        private bool faulted;
+        // Write time and length of each file as last dealt with: Windows reports one write more than once.
+        private readonly Dictionary<string, string> answered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private int prunedAt;
         private volatile bool rescan;
         private TextWriter log;
@@ -205,7 +209,7 @@ namespace KitWright.PatchServer
                     // Held: the status stays "busy", and the same paths are in the queue again.
                     if (!Process(paths)) return true;
                 }
-                catch (Exception e) { Log("process failed: " + e); WriteOutcome(new Dictionary<string, object> { ["verdict"] = "not_applied", ["message"] = "Patch server error: " + e.Message, ["details"] = new[] { e.ToString() } }); }
+                catch (Exception e) { faulted = true; Log("process failed: " + e); WriteOutcome(new Dictionary<string, object> { ["verdict"] = "not_applied", ["message"] = "Patch server error: " + e.Message, ["details"] = new[] { e.ToString() } }); }
                 burstStart = 0;
                 if (changes.IsEmpty) WriteStatus("ready");
                 return false;
@@ -411,7 +415,7 @@ namespace KitWright.PatchServer
                     var verdict = Text("verdict");
                     outcomes.Add((file, Text("assembly"),
                         // As HotReloadEngine.ReapplyAfterReload reads them: a failure decides only when it takes a patch back.
-                        Text("mode") == "corrected" || (verdict != "compile_error" && verdict != "not_applied"),
+                        Text("mode") == "corrected" || (verdict != "compile_error" && verdict != "not_applied" && verdict != "same"),
                         Text("patch") is string patch ? Path.GetFullPath(patch) : null,
                         o.TryGetProperty("requires", out var r) ? r.EnumerateArray().Select(x => x.GetString()).Select(x => Path.GetFullPath(x.Substring(x.IndexOf('\t') + 1))).ToList() : new List<string>()));
                 }
@@ -648,6 +652,7 @@ namespace KitWright.PatchServer
             var undo = new Stack<Action>();
             var read = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var unbuiltAssemblies = new HashSet<string>();
+            var unchanged = new List<(Watched Owner, string Path)>();
             var settled = false;
             var lastSeen = BeginRead();
             bool Settle() => settled || (settled = Settled(read, lastSeen));
@@ -688,10 +693,15 @@ namespace KitWright.PatchServer
                         continue;
                     }
                 }
-                if (owner.Edited.TryGetValue(full, out var previous) && previous == text) continue;
                 // A file saved after Unity's compile but before the baseline was read is already the baseline's text: Unity
-                // still has to compile it.
-                if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full)) continue;
+                // still has to compile it, so a stale one is not "unchanged".
+                if (owner.Edited.TryGetValue(full, out var previous)
+                        ? previous == text
+                        : text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full))
+                {
+                    if (stamp == null || !answered.TryGetValue(full, out var known) || known != stamps[full]) unchanged.Add((owner, full));
+                    continue;
+                }
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
                 var had = owner.Edited.ContainsKey(full);
                 var (changed, before, edits, unverified) = (owner, owner.Build.CurrentText(full), owner.EditStamp, CancelVerification(owner));
@@ -718,7 +728,24 @@ namespace KitWright.PatchServer
                     ["message"] = $"{name} has no baseline yet, so this edit cannot be patched; Unity will compile it",
                     ["details"] = new[] { "The patch server builds the baselines of package assemblies in the background, and edits made before then (or after a baseline failed, see server.log) go through Unity's compile." },
                 });
-            if (touched.Count == 0) return true;
+            // The text already answered for, saved again: without a stamp of it the Editor waits for an answer for good.
+            if (!faulted && unchanged.Count > 0)
+            {
+                if (!Settle()) return Hold();
+                foreach (var group in unchanged.GroupBy(u => u.Owner).Where(g => !touched.Contains(g.Key)))
+                    WriteOutcome(new Dictionary<string, object>
+                    {
+                        ["verdict"] = "same", ["assembly"] = group.Key.Name, ["message"] = "The same text saved again",
+                        ["files"] = group.Select(u => Path.GetRelativePath(root, u.Path).Replace('\\', '/')).ToList(),
+                        ["read"] = group.Where(u => stamps.ContainsKey(u.Path)).Select(u => stamps[u.Path]).ToList(),
+                    });
+            }
+            bool Done()
+            {
+                foreach (var pair in stamps) answered[pair.Key] = pair.Value;
+                return true;
+            }
+            if (touched.Count == 0) return Done();
             files = files.Distinct().ToList();
 
             // An assembly that depends on an edited one is built after it: its patch may call what the other one gained.
@@ -762,7 +789,7 @@ namespace KitWright.PatchServer
                 if (note != null) Log($"slim fallback in {w.Name}: {note}");
                 if (!Settle()) return Hold();
                 // Only its own files: another assembly's are answered for by that one's outcome.
-                var its = stamps.Where(s => w.Edited.ContainsKey(s.Key)).Select(s => s.Value).ToList();
+                var its = stamps.Where(s => w.Edited.ContainsKey(s.Key) || unchanged.Contains((w, s.Key))).Select(s => s.Value).ToList();
                 if (result == null)
                 {
                     WriteFailure(w, files, errors, mode, its);
@@ -773,7 +800,7 @@ namespace KitWright.PatchServer
                 WriteResult(w, result, files, mode, sw.ElapsedMilliseconds, its);
                 if (mode == "slim" && w.EditedFiles().Count > 0) ScheduleVerification(w, result.Summary(), carried);
             }
-            return true;
+            return Done();
         }
 
         // The Editor takes a fast patch back only for a "corrected" failure, and reports a verdict only while its baseline

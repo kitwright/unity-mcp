@@ -31,6 +31,9 @@ namespace KitWright.HotReload.Editor
         private const string ServerStartKey = "KitWright.HotReload.ServerStart";
         private const double PollSeconds = 0.1;
         private const long SlowMs = 3000;
+        // Detouring more takes longer than Unity's own compile and reload, and freezes the Editor meanwhile: 1,000 methods
+        // took 3.5 s, 2,000 took 10 s and 6,000 took 43 s, where the compile and reload took 7 s.
+        private const int MaxDetours = 1500;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
 
         // One file per Editor process, not an EditorPrefs list: an Editor keeps returning the string it last read or wrote there.
@@ -258,7 +261,7 @@ namespace KitWright.HotReload.Editor
         public static string Status()
         {
             Outcome last;
-            lock (historyLock) last = history.LastOrDefault();
+            lock (historyLock) last = history.LastOrDefault(o => o.verdict != SameText);
             var json = ServerState();
             var server = string.IsNullOrEmpty(json) ? "" : JsonUtility.FromJson<ServerInfo>(json).state ?? "";
             var current = last != null && last.baseline == BaselineStamp(last.assembly);
@@ -442,13 +445,24 @@ namespace KitWright.HotReload.Editor
             {
                 foreach (var (seq, path) in OutcomeFiles().Where(f => f.seq > lastSeq))
                 {
-                    Outcome outcome;
+                    Outcome outcome = null;
                     try { outcome = JsonUtility.FromJson<Outcome>(File.ReadAllText(path)); }
                     catch (IOException) { return; }
-                    // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the job system.
-                    if (!onMainThread && (outcome.static_inits.Length > 0 || EditsBurstCode(outcome)))
+                    catch (ArgumentException) { }
+                    if (outcome == null)
+                    {
+                        // The server moves a whole file into place, so this one never reads better and would hold up every later one.
+                        lastSeq = seq;
+                        stateDirty = true;
+                        Debug.LogWarning($"[KitWright Hot Reload] Skipped {Path.GetFileName(path)}, which cannot be read; call request_recompile to be sure the running code matches the files.");
+                        continue;
+                    }
+                    // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the
+                    // job system, and asking whether a compile is the quicker way.
+                    if (!onMainThread && (outcome.static_inits.Length > 0 || outcome.detours.Length > MaxDetours || EditsBurstCode(outcome)))
                     {
                         deferredSeq = seq;
+                        signalTick?.Invoke();
                         return;
                     }
                     lastSeq = seq;
@@ -482,8 +496,38 @@ namespace KitWright.HotReload.Editor
             PersistState();
         }
 
+        // The server's answer to a save of the text it already answered for: kept for its `read`, and otherwise silent.
+        public const string SameText = "same";
+
+        // Nothing new to patch, so what the Editor found out about the assembly's last patch still holds.
+        private static void TakeOver(Outcome same)
+        {
+            Outcome last;
+            lock (historyLock) last = history.LastOrDefault(o => o.verdict != SameText && o.assembly == same.assembly);
+            if (last == null || last.baseline != BaselineStamp(last.assembly) || (!last.needs_recompile && last.verdict != "compile_error")) return;
+            (same.verdict, same.message, same.details, same.partial, same.mode, same.baseline, same.needs_recompile) =
+                (last.verdict, last.message, last.details, last.partial, last.mode, last.baseline, last.needs_recompile);
+        }
+
+        // The silent ones are capped apart: saving unchanged files must not push real verdicts out.
+        private static void Remember(Outcome outcome)
+        {
+            bool Like(Outcome o) => (o.verdict == SameText) == (outcome.verdict == SameText);
+            lock (historyLock)
+            {
+                history.Add(outcome);
+                if (history.Count(Like) > 50) history.RemoveAt(history.FindIndex(Like));
+            }
+        }
+
         private static void Handle(Outcome outcome)
         {
+            if (outcome.verdict == SameText)
+            {
+                TakeOver(outcome);
+                Remember(outcome);
+                return;
+            }
             var started = Stopwatch.GetTimestamp();
             outcome.delay_ms = (long)(DateTime.UtcNow - ParseUtc(outcome.created_at)).TotalMilliseconds;
             reapplied.TryGetValue(outcome.assembly ?? "", out var done);
@@ -495,6 +539,13 @@ namespace KitWright.HotReload.Editor
                 {
                     outcome.verdict = "not_applied";
                     outcome.message = "The patch was built against another compile of " + outcome.assembly;
+                }
+                // Play Mode keeps its session, and so has no compile to take the patch's place.
+                else if (outcome.detours.Length > MaxDetours && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                         EditorPrefs.GetBool(AutoRecompileKey, true))
+                {
+                    outcome.verdict = "not_applied";
+                    outcome.message = $"{outcome.detours.Length} methods changed, which Unity compiles quicker than they can be patched";
                 }
                 else if (Debugger.IsAttached)
                 {
@@ -534,11 +585,7 @@ namespace KitWright.HotReload.Editor
                 Debug.LogWarning($"[KitWright Hot Reload] Slow patch #{outcome.seq}: it waited {outcome.delay_ms / 1000.0:F1} s for the Editor and took {outcome.apply_ms / 1000.0:F1} s to apply.");
             if (string.IsNullOrEmpty(outcome.message)) outcome.message = Describe(outcome);
             outcome.needs_recompile = NeedsRecompile(outcome);
-            lock (historyLock)
-            {
-                history.Add(outcome);
-                if (history.Count > 50) history.RemoveAt(0);
-            }
+            Remember(outcome);
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
             if (outcome.needs_recompile) RequestRecompile();

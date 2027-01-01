@@ -468,7 +468,7 @@ namespace KitWright.Editor.Tools.Helpers
                 var projectScripts = scanForUnknownProjectScripts ? EnumerateProjectScriptFiles() : null;
 
                 var state = AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
-                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
+                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.PatchedCheck());
                 // A script excused for its text counts again once a patch runs for it, which changes no file.
                 if (isPending == null && !state.HasPendingScriptChanges &&
                     !(state.ExcusedByText && Interop.KitWrightEngine.IsEnabled))

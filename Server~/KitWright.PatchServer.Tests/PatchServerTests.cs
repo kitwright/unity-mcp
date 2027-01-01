@@ -34,7 +34,7 @@ namespace KitWright.PatchServer.Tests
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
                          SlimPatchesTheFilesThatCopiedAValue, SlimPatchesAnOverrideOfAnUneditedBase,
                          SlimPatchesAValueAgainInAFileThatCameBack, ADeletedTypeStillNamedIsUsed, SlimLeavesAnUnnamedCallToTheWholeAssembly,
-                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline, APostProcessedDllIsTheLoadedOne,
+                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline, APostProcessedDllIsTheLoadedOne, OptingOutOfPowerThrottlingTakes,
                      })
             {
                 try { test(); Console.WriteLine("ok   " + test.Method.Name); }
@@ -278,16 +278,27 @@ namespace KitWright.PatchServer.Tests
                 var again = Answers();
                 Same(new[] { Stamp(a) }, again.Single().Read);
 
-                // Taken back before anything was sent: as silent as if it had never been saved.
+                // Taken back before anything was sent: nothing to patch.
                 Save(a, A(5));
                 Thread.Sleep(25);
                 Save(a, A(4));
-                Same(new string[0], Answers().Select(o => o.Verdict));
+                Same(new[] { "same" }, Answers().Select(o => o.Verdict));
 
-                // The same text again has no outcome, so the Editor finds no stamp for what is on disk.
+                // The same text again: nothing to patch, but the Editor still needs the stamp of what is on disk.
                 Thread.Sleep(20);
                 Save(a, A(4));
+                var same = Answers().Single();
+                Same(new[] { "Assembly-CSharp", "same" }, new[] { same.Assembly, same.Verdict });
+                Same(new[] { Stamp(a) }, same.Read);
+
+                // Windows reports one write more than once, some of them late: nothing of the file changed, so nothing is said.
+                File.SetLastWriteTimeUtc(At(a), File.GetLastWriteTimeUtc(At(a)));
                 Same(new string[0], Answers().Select(o => o.Verdict));
+
+                // A file that never changed since the compile, written again.
+                Thread.Sleep(20);
+                Save(b, B(2));
+                Same(new[] { "same" }, Answers().Select(o => o.Verdict));
 
                 Save(c, "public class C { }");
                 True(Answers().Single().Read.Contains(Stamp(c)), "an added file is not answered for");
@@ -305,6 +316,13 @@ namespace KitWright.PatchServer.Tests
                 server.Join(10000);
             }
         });
+
+        private static void OptingOutOfPowerThrottlingTakes()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            PowerThrottling.OptOut();
+            True(PowerThrottling.IsOptedOut(), "still under the Windows default");
+        }
 
         private static void ReferrersIsSafeAcrossThreads() => InTempDir(dir =>
         {
