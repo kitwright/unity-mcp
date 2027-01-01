@@ -600,12 +600,17 @@ namespace KitWright.Editor.Tests
             DateTime windowStart = default, lastFailure = default;
             var first = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            for (var second = 0; second < 300; second += 10)
-                Assert.IsFalse(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddSeconds(second), ref windowStart, ref lastFailure));
-            Assert.IsTrue(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddSeconds(300), ref windowStart, ref lastFailure));
+            bool Closed(double began, double ended) =>
+                MCPServerDomainReloadHandler.RetryWindowClosed(first.AddSeconds(began), first.AddSeconds(ended), ref windowStart, ref lastFailure);
 
-            Assert.IsFalse(MCPServerDomainReloadHandler.RetryWindowClosed(first.AddHours(8), ref windowStart, ref lastFailure),
-                "A machine that slept has not been trying all that time.");
+            for (var second = 0; second < 300; second += 10)
+                Assert.IsFalse(Closed(second, second));
+            Assert.IsTrue(Closed(300, 300));
+
+            Assert.IsFalse(Closed(28800, 28800), "A machine that slept has not been trying all that time.");
+            Assert.IsFalse(Closed(28800, 28920));
+            Assert.IsFalse(Closed(28920, 29040));
+            Assert.IsTrue(Closed(29040, 29160), "A start that takes two minutes to fail is trying all that time.");
         }
 
         [Test]

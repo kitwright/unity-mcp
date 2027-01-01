@@ -640,7 +640,7 @@ namespace KitWright.PatchServer
             foreach (var (removed, type, overridden) in removedStubs)
             {
                 var returnsVoid = removed.ReturnType.FullName == "System.Void";
-                var stub = new MethodDefinition($"{type.FullName.Replace('.', '_').Replace('/', '_')}__{removed.Name}__removed", MethodAttributes.Public | MethodAttributes.Static, returnsVoid ? p.TypeSystem.Void : p.ImportReference(removed.ReturnType));
+                var stub = new MethodDefinition($"{type.FullName.Replace('.', '_').Replace('/', '_')}__{removed.Name}__removed{holder.Methods.Count}", MethodAttributes.Public | MethodAttributes.Static, returnsVoid ? p.TypeSystem.Void : p.ImportReference(removed.ReturnType));
                 stub.Parameters.Add(new ParameterDefinition("this", ParameterAttributes.None, External(type)));
                 foreach (var param in removed.Parameters) stub.Parameters.Add(CopyParameter(param, p.ImportReference(param.ParameterType)));
                 var il = stub.Body.GetILProcessor();

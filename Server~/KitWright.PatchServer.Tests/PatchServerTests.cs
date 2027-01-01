@@ -599,6 +599,9 @@ namespace KitWright.PatchServer.Tests
 
             string Derived(string v) => shared + "public class Host : Base { " + v + " }";
             True(Edit(Derived("public sealed override int V() => 2;"), Derived("")).Detours.Count == 1, "a removed sealed override still runs");
+            const string two = "public class Two { public virtual int V(int a) => 1; public virtual int V(string a) => 1; } ";
+            var overloads = Edit(two + "public class Host : Two { public override int V(int a) => 2; public override int V(string a) => 2; }", two + "public class Host : Two { }").Detours;
+            True(overloads.Count == 2 && overloads[0].HolderMethod != overloads[1].HolderMethod, "two removed overloads share a stub name, which fails the patch");
             True(Edit(Derived("public override int V() => 2;"), Derived("public new int V() => 2;")).Verdict == "not_applied", "an override turned into a new method");
             True(Edit(Derived("public new int V() => 2;"), Derived("public override int V() => 2;")).Verdict == "not_applied", "a new method turned into an override");
         }
@@ -627,7 +630,7 @@ namespace KitWright.PatchServer.Tests
             foreach (var removed in new[] { Edit(Pair(update, update), Pair(update, "")), Edit(Pair("", update), Pair(update, "")) })
             {
                 using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(removed.Dll));
-                var stub = patch.GetType(removed.HolderType).Methods.Single(m => m.Name.EndsWith("__removed", StringComparison.Ordinal));
+                var stub = patch.GetType(removed.HolderType).Methods.Single(m => m.Name.Contains("__removed", StringComparison.Ordinal));
                 True(removed.Verdict == "applied" && stub.Body.Instructions.Any(i => i.Operand is Mono.Cecil.MethodReference to && to.FullName.Contains("Top") && to.Name.Contains("Update")), "the base class's message does not run");
             }
 

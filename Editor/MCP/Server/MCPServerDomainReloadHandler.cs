@@ -160,6 +160,7 @@ namespace KitWright.Editor.MCP.Server
 
             _restartInProgress = true;
             var running = false;
+            var began = DateTime.UtcNow;
 
             try
             {
@@ -186,7 +187,7 @@ namespace KitWright.Editor.MCP.Server
 
             if (!running)
             {
-                if (!RetryWindowClosed(DateTime.UtcNow, ref _windowStart, ref _lastFailure))
+                if (!RetryWindowClosed(began, DateTime.UtcNow, ref _windowStart, ref _lastFailure))
                     return;
                 Debug.LogError("[KitWright MCP Server] Failed to restart after domain reload.");
             }
@@ -206,10 +207,10 @@ namespace KitWright.Editor.MCP.Server
         /// <summary>Whether a start that just failed was the last try: <see cref="RestartRetryWindow"/> of failures in a
         /// row. Time between two of them in which nothing ran, a sleeping machine or a blocked editor thread, is not trying,
         /// so it opens a new window instead of using up this one.</summary>
-        internal static bool RetryWindowClosed(DateTime now, ref DateTime windowStart, ref DateTime lastFailure)
+        internal static bool RetryWindowClosed(DateTime began, DateTime now, ref DateTime windowStart, ref DateTime lastFailure)
         {
-            if (now - lastFailure > TimeSpan.FromMinutes(1))
-                windowStart = now;
+            if (began - lastFailure > TimeSpan.FromMinutes(1))
+                windowStart = began;
             lastFailure = now;
             return now - windowStart >= RestartRetryWindow;
         }

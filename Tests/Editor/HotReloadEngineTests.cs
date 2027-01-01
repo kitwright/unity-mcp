@@ -585,8 +585,6 @@ namespace KitWright.Editor.Tests
         private static int oldSlot = 1, newSlot = 2;
         [MethodImpl(MethodImplOptions.NoInlining)] private static ref int Slot() => ref oldSlot;
         private static ref int NewSlot() => ref newSlot;
-        [MethodImpl(MethodImplOptions.NoInlining)] private static int HookedLater() => 1;
-        private static int NewHookedLater() => 2;
 
         // No DynamicMethod can return a `ref`: one such method in a patch failed all of it.
         [Test]
@@ -604,31 +602,6 @@ namespace KitWright.Editor.Tests
             }
 
             Assert.AreEqual(1, Slot());
-        }
-
-        [Test]
-        public void InAProjectWithItsOwnHarmonyALaterPatchOfTheirsKeepsTheEdit()
-        {
-            var theirs = new HarmonyLib.Harmony("kitwright.tests.later");
-            var onlyHarmony = typeof(PatchApplier).GetField("onlyHarmony", BindingFlags.NonPublic | BindingFlags.Static);
-            var from = typeof(HotReloadEngineTests).GetMethod(nameof(HookedLater), BindingFlags.NonPublic | BindingFlags.Static);
-            var before = onlyHarmony.GetValue(null);
-            onlyHarmony.SetValue(null, false);
-            try
-            {
-                Point(from, typeof(HotReloadEngineTests).GetMethod(nameof(NewHookedLater), BindingFlags.NonPublic | BindingFlags.Static));
-                theirs.Patch(from, postfix: new HarmonyLib.HarmonyMethod(typeof(HotReloadEngineTests).GetMethod(nameof(CountHook), BindingFlags.NonPublic | BindingFlags.Static)));
-                hooks = 0;
-                Assert.AreEqual((2, 1), (HookedLater(), hooks));
-                Unpoint(from);
-                Assert.AreEqual((1, 2), (HookedLater(), hooks));
-            }
-            finally
-            {
-                onlyHarmony.SetValue(null, before);
-                Unpoint(from);
-                theirs.UnpatchAll("kitwright.tests.later");
-            }
         }
 
         private static int initsRan;

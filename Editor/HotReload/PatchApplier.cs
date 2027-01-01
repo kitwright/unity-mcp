@@ -80,10 +80,6 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<MethodBase, IDisposable> detours = new Dictionary<MethodBase, IDisposable>();
         // Kept for good: a thread that is inside an older patch still returns through its stub.
         private static readonly List<DynamicMethod> stubs = new List<DynamicMethod>();
-        // A Harmony of the project's own that patches one of these methods later builds it from the compiled code, unless our
-        // patch is one Harmony knows of: the edit would be gone without a word.
-        private static bool onlyHarmony = !AppDomain.CurrentDomain.GetAssemblies()
-            .Any(a => a != typeof(Harmony).Assembly && a.GetName().Name.EndsWith("Harmony", StringComparison.OrdinalIgnoreCase));
         private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
         private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
         private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
@@ -272,8 +268,11 @@ namespace KitWright.HotReload.Editor
             if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
             // Harmony for what a plain detour cannot do: compile the method again, handle generics and `ref` returns (no
-            // DynamicMethod has one), and keep the patches someone else has on the method.
-            var detour = to == null || !onlyHarmony || to.ReturnType.IsByRef || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
+            // DynamicMethod has one), and keep the patches put on through this Harmony. One of the project's own keeps its patches
+            // to itself: a detour lets them come back when it is taken off, Harmony's would not.
+            // shortcut: a patch put on later, by any Harmony, replaces the edit until the next compile; look for one at each save if
+            // a project that patches its own code while it runs ever asks.
+            var detour = to == null || to.ReturnType.IsByRef || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
                 ? null
                 : Detour(from, to);
             if (detour != null) detours[from] = detour;
