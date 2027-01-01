@@ -20,6 +20,8 @@
 - With many scripts newer than their assembly (a branch switched in Play Mode), the same checks no longer read the whole patch history once for each of them: 308 such scripts took 0.8 s per call.
 
 ### Fixed
+- A project with a Harmony dll of its own did not compile (`CS0433: The type 'Harmony' exists in both`) as soon as an editor script used it. `KitWright.Harmony.dll` is no longer referenced by the project's scripts on its own; an assembly definition that wants it has to name it.
+- Hot reload: taking out two overloads of a method in one save no longer fails the patch.
 - Hot reload: a script saved again with the same text made the calls that wait for its patch sit for 2 s and report "no verdict", that call and every later one, although the right code was running. The server now answers such a save too, and nothing is logged for it.
 - Hot reload: a patch server answer that cannot be read is skipped with a warning, instead of holding up every later patch.
 - On Windows, scripts compile about 2.5 times faster, and a recompile no longer stalls the Editor on a busy machine. The server takes Unity's C# compile server and the Editor's `Unity.ILPP.Runner` out of Windows power throttling, as it does the Editor itself. Left to Windows they run on the efficiency cores: a one-assembly compile took 2.3 s and takes 0.85 s, and Unity's own check that the runner is there took up to a minute and takes at most 0.2 s.
