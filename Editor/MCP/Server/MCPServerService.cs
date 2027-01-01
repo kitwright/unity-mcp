@@ -253,6 +253,9 @@ namespace KitWright.Editor.MCP.Server
                     MCPClientConfigAutoRewrite.Schedule(Port);
                     ExternalSyncRecoveryTracker.TryCompletePendingRecovery();
                     CheckForInterruptedExecution();
+                    // The type index, which the domain's first component call would wait ~230 ms for. Only now: built
+                    // during the reload it holds Mono's loader lock and makes the reload that much longer.
+                    _ = Task.Run(ReflectionFunctions.WarmIndex);
                     return true;
                 }
 
