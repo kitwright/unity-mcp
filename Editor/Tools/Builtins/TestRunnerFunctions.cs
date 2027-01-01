@@ -45,8 +45,8 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             // Awaited before the job check, so nothing else can start a run between that check and Execute.
-            var staleCode = Interop.KitWrightEngine.IsEnabled
-                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync()
+            var staleCode = Interop.KitWrightEngine.IsEnabled && !EditorApplication.isPlayingOrWillChangePlaymode
+                ? await CompilationFunctions.WaitForCodeBeforeRunAsync()
                 : null;
 
             var active = LoadJob();

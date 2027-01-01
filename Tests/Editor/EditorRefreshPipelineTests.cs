@@ -100,6 +100,69 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void AnalyzeScriptChangeState_ScriptSavedWhileUnityCompiled_IsPendingThoughOlderThanTheAssembly()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                var source = Path.Combine(temp, "Example.cs");
+                var started = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                File.WriteAllText(output, "compiled");
+                File.SetLastWriteTimeUtc(output, started.AddSeconds(10));
+                File.WriteAllText(source, "class Example {}");
+                WritePdb(output, source);
+
+                int PendingWith(string text, int seconds)
+                {
+                    File.WriteAllText(source, text);
+                    File.SetLastWriteTimeUtc(source, started.AddSeconds(seconds));
+                    return EditorRefreshPipeline.AnalyzeScriptChangeState(
+                        new[] { new ScriptCompilationArtifact(output, new[] { source }) },
+                        Array.Empty<string>(), TimeSpan.FromSeconds(1), compiledUtc: started).OutOfDateSourceCount;
+                }
+
+                Assert.AreEqual(0, PendingWith("class Example {}", 5), "the compiler read this text");
+                Assert.AreEqual(1, PendingWith("class Example { int late; }", 6));
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [Test]
+        public void AnalyzeScriptChangeState_ScriptUnityNeverImported_IsPendingWhateverItsTime()
+        {
+            var temp = CreateTempDirectory();
+            try
+            {
+                var output = Path.Combine(temp, "Assembly-CSharp.dll");
+                var added = Path.Combine(temp, "Added.cs");
+                var built = new DateTime(2026, 1, 1, 0, 0, 10, DateTimeKind.Utc);
+                File.WriteAllText(output, "compiled");
+                File.WriteAllText(added, "class Added {}");
+                File.SetLastWriteTimeUtc(output, built);
+                File.SetLastWriteTimeUtc(added, built.AddSeconds(-5));
+
+                ScriptChangeState Unknown(bool unseen) => EditorRefreshPipeline.AnalyzeScriptChangeState(
+                    new[] { new ScriptCompilationArtifact(output, Array.Empty<string>()) },
+                    new[] { added }, TimeSpan.FromSeconds(1), isUnseen: _ => unseen);
+
+                Assert.AreEqual(1, Unknown(unseen: true).UnknownProjectScriptCount);
+                Assert.AreEqual(0, Unknown(unseen: false).UnknownProjectScriptCount, "one Unity imported and left out belongs to no assembly");
+
+                File.SetLastWriteTimeUtc(added, built.AddSeconds(5));
+                Assert.IsTrue(Unknown(unseen: true).HasUnseenScript);
+                Assert.IsFalse(Unknown(unseen: false).HasUnseenScript, "no compile takes it in, so none may be asked for because of it");
+            }
+            finally
+            {
+                DeleteTempDirectory(temp);
+            }
+        }
+
+        [Test]
         public void AnalyzeScriptChangeState_AnUndoneEditIsPendingWhileItsPatchStillRuns()
         {
             var temp = CreateTempDirectory();

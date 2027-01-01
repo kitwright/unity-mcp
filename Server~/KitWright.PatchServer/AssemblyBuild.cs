@@ -87,14 +87,15 @@ namespace KitWright.PatchServer
         public string SlimName => Rsp.AssemblyName + ".kwslim";
 
         // Every assembly of a project references the same few dozen dlls; one copy of each in memory, not one per assembly.
-        private static readonly ConcurrentDictionary<string, (long Stamp, MetadataReference Reference)> SharedReferences =
-            new ConcurrentDictionary<string, (long, MetadataReference)>(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, ((long, long) Stamp, MetadataReference Reference)> SharedReferences =
+            new ConcurrentDictionary<string, ((long, long), MetadataReference)>(StringComparer.OrdinalIgnoreCase);
 
         public AssemblyBuild(Rsp rsp) => Rsp = rsp;
 
-        private static MetadataReference SharedReference(string path)
+        internal static MetadataReference SharedReference(string path)
         {
-            var stamp = File.GetLastWriteTimeUtc(path).Ticks;
+            var file = new FileInfo(path);
+            var stamp = (file.LastWriteTimeUtc.Ticks, file.Length);
             if (SharedReferences.TryGetValue(path, out var hit) && hit.Stamp == stamp) return hit.Reference;
             var created = MetadataReference.CreateFromFile(path);
             SharedReferences[path] = (stamp, created);
@@ -420,22 +421,34 @@ namespace KitWright.PatchServer
             return Mvid(image.Pe) == Mvid(written) ? image : null;
         }
 
+        private static readonly TimeSpan LongestCompile = TimeSpan.FromMinutes(5);
+
         // The sources whose saved text a dll does not hold. Undoing an edit or switching branches and back leaves a file newer than
         // the dll with the text it was compiled from: Unity compiles nothing then, so the time alone would refuse every edit for good.
+        // And a file saved while the compiler ran is older than the dll without being in it; one the debug info does not name
+        // (an older compiler leaves out a file with no code) is taken by its time.
         public static List<string> NotIn(string dll, IEnumerable<string> sources)
         {
             var written = File.GetLastWriteTimeUtc(dll);
-            var newer = sources.Where(f => File.GetLastWriteTimeUtc(f) > written).ToList();
             var pdb = Path.ChangeExtension(dll, ".pdb");
-            if (newer.Count == 0 || !File.Exists(pdb)) return newer;
+            if (!File.Exists(pdb)) return sources.Where(f => File.GetLastWriteTimeUtc(f) > written).ToList();
+            var late = sources.Where(f => File.GetLastWriteTimeUtc(f) > written - LongestCompile).ToList();
+            if (late.Count == 0) return late;
             var compiled = new HashSet<string>();
+            var named = new HashSet<string>();
             using (var provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb)))
             {
                 var reader = provider.GetMetadataReader();
-                foreach (var handle in reader.Documents) compiled.Add(Path.GetFileName(reader.GetString(reader.GetDocument(handle).Name)) + Convert.ToHexString(reader.GetBlobBytes(reader.GetDocument(handle).Hash)));
+                foreach (var handle in reader.Documents)
+                {
+                    var name = Path.GetFileName(reader.GetString(reader.GetDocument(handle).Name));
+                    named.Add(name);
+                    compiled.Add(name + Convert.ToHexString(reader.GetBlobBytes(reader.GetDocument(handle).Hash)));
+                }
             }
-            return newer.Where(f =>
+            return late.Where(f =>
             {
+                if (!named.Contains(Path.GetFileName(f))) return File.GetLastWriteTimeUtc(f) > written;
                 var bytes = File.ReadAllBytes(f);
                 return !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA1.HashData(bytes))) && !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA256.HashData(bytes)));
             }).ToList();
@@ -592,6 +605,9 @@ namespace KitWright.PatchServer
         }
 
         public EmitResult Emit(Stream pe, Stream pdb) => EmitFrom(TakeGenerated(), pe, pdb);
+
+        // What a snippet is compiled against: with what the generators last made of it, or a member they wrote reads as missing.
+        public Compilation Source => Compilation.AddSyntaxTrees(generatedTrees);
 
         private Compilation TakeGenerated()
         {

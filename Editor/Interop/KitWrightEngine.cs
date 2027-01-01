@@ -187,6 +187,14 @@ namespace KitWright.Editor.Interop
         // In this order: the server writes its outcomes before it says "ready".
         internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState()) && !HotReloadEngine.OutcomePending();
 
+        internal static string SnippetServer() => IsEnabled ? HotReloadEngine.SnippetServer() : null;
+
+        internal static int ScriptListStamp() => AssetChanges.ScriptListStamp();
+
+        internal static bool IsUnseen(string script) => AssetChanges.IsUnseen(script);
+
+        internal static bool CompileNow(bool unseenScript) => HotReloadEngine.CompileNow(unseenScript);
+
         /// <summary>Whether a patch server is there to answer for an edit.</summary>
         internal static bool ServerRuns() => !string.IsNullOrEmpty(HotReloadEngine.ServerState());
 

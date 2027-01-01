@@ -113,6 +113,7 @@ namespace KitWright.Editor.Tools.Scripting
         {
             return Compile(code, new IScriptCompiler[]
             {
+                new PatchServerScriptCompiler(),
                 new RoslynServerScriptCompiler(),
                 new InProcessRoslynScriptCompiler(),
                 new RoslynCscScriptCompiler(),

@@ -373,7 +373,7 @@ namespace KitWright.Editor.Tools.Builtins
         {
             // The patch engine compiles edits itself, so Unity's flag never learns that one is broken.
             var stale = !EditorApplication.isPlayingOrWillChangePlaymode && Interop.KitWrightEngine.IsEnabled
-                ? await CompilationFunctions.WaitForPatchBeforeSnippetAsync(scanForNewScripts: true)
+                ? await CompilationFunctions.WaitForCodeBeforeRunAsync()
                 : null;
 
             // The flag describes the last finished compile, so it means nothing while a newer one runs.

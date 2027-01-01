@@ -42,6 +42,8 @@ namespace KitWright.Editor.Tools.Scripting
         // One not heard from yet still has its Roslyn to load.
         private const int AnsweredRequestMilliseconds = 1500;
         internal static int RequestMilliseconds = 5000;
+        // The patch server is worth more than one snippet: given up on long before it is taken for hung.
+        private const int PatchServerHangs = 30000;
         // Tests only: a dotnet that is not there, and references of their own.
         internal static string HostOverride;
         internal static Func<string[]> ReferencesOverride;
@@ -67,6 +69,13 @@ namespace KitWright.Editor.Tools.Scripting
         private static string _disabled;
         private static DateTime _retryAt;
         private static DateTime _answeredAt;
+        private static Server _patchServer;
+        private static string _patchServerState;
+        private static Task _askingPatchServer;
+
+        /// <summary>Why the last snippet was compiled without the patches that are in; null when it was not.</summary>
+        internal static string MissedPatches { get; private set; }
+        private static DateTime _askPatchServerAt;
 
         // Main-thread only to read, taken once per domain.
         private static readonly string[] Defines = EditorUserBuildSettings.activeScriptCompilationDefines;
@@ -112,6 +121,9 @@ namespace KitWright.Editor.Tools.Scripting
         {
             if (_confirming != null && !_confirming.Wait(ResumeWaitMilliseconds))
                 Kill(_server);
+            // One the patch server did not answer in time is read for as long as it may take.
+            if (_askingPatchServer != null && !_askingPatchServer.IsCompleted && !_askingPatchServer.Wait(ResumeWaitMilliseconds))
+                Kill(_patchServer);
         }
 
         /// <summary>
@@ -153,24 +165,16 @@ namespace KitWright.Editor.Tools.Scripting
                 return ScriptCompilationResult.Success(CompilerName, Assembly.Load(kept.Image), kept.Warnings);
 
             var server = _server;
-            Answer answer;
             var limit = DateTime.UtcNow - _answeredAt < TimeSpan.FromMinutes(10)
                 ? Math.Min(AnsweredRequestMilliseconds, RequestMilliseconds)
                 : RequestMilliseconds;
             // A request in work is no hang: 2,000 lines take the process over a second, about 10 ms a kilobyte.
             limit += code.Length / 1000 * 50;
-            try
+            var answer = Ask(server, code, paths, limit, limit, out var silence);
+            if (answer == null)
             {
-                var request = Task.Run(() => Send(server, CompileRequest, code, paths, limit, limit));
-                if (!request.Wait(limit))
-                    throw new TimeoutException("no answer");
-                answer = request.Result;
-            }
-            catch (Exception ex)
-            {
-                var cause = ex is AggregateException aggregate ? aggregate.InnerException : ex;
                 Drop(server);
-                return ScriptCompilationResult.HandOff(CompilerName, $"The compile process did not answer ({cause.GetType().Name}: {cause.Message}).");
+                return ScriptCompilationResult.HandOff(CompilerName, $"The compile process did not answer ({silence}).");
             }
 
             _starts = 0;
@@ -178,19 +182,113 @@ namespace KitWright.Editor.Tools.Scripting
             if (answer.Failure != null)
                 return ScriptCompilationResult.HandOff(CompilerName, "The compile process failed: " + answer.Failure);
             if (answer.Image == null)
-            {
-                // csc stops at a wrong declaration. In-process Roslyn goes on, and where all of its errors can be
-                // trusted its full list is the answer.
-                if (!answer.Errors.All(error => InProcessRoslynScriptCompiler.IsConclusive(error, code)))
-                    answer.Errors.RemoveAll(answer.PastDeclarations.Contains);
-                return ScriptCompilationResult.CompilationFailed(CompilerName, answer.Errors,
-                    "The compile process reported compilation errors.");
-            }
+                return Failed(answer, code);
 
             if (Images.Count >= MaxKeptImages)
                 Images.Clear();
             Images[code] = (answer.Image, answer.Warnings);
             return ScriptCompilationResult.Success(CompilerName, Assembly.Load(answer.Image), answer.Warnings);
+        }
+
+        private static Answer Ask(Server server, string code, string[] paths, int limit, int hangs, out string silence)
+        {
+            silence = null;
+            try
+            {
+                var request = Task.Run(() => Send(server, CompileRequest, code, paths, limit, hangs));
+                if (server == _patchServer)
+                    _askingPatchServer = request;
+                if (request.Wait(limit))
+                    return request.Result;
+                silence = "no answer";
+            }
+            catch (Exception ex)
+            {
+                var cause = ex is AggregateException aggregate ? aggregate.InnerException : ex;
+                silence = $"{cause.GetType().Name}: {cause.Message}";
+            }
+
+            return null;
+        }
+
+        private static ScriptCompilationResult Failed(Answer answer, string code)
+        {
+            // csc stops at a wrong declaration. In-process Roslyn goes on, and where all of its errors can be
+            // trusted its full list is the answer.
+            if (!answer.Errors.All(error => InProcessRoslynScriptCompiler.IsConclusive(error, code)))
+                answer.Errors.RemoveAll(answer.PastDeclarations.Contains);
+            return ScriptCompilationResult.CompilationFailed(CompilerName, answer.Errors, "The compile process reported compilation errors.");
+        }
+
+        // The same by the patch server, which has the source that runs while patches are in: a dll lacks the members they
+        // added and has the constants from before. Its errors stand, since the dll still has what the edits took out.
+        internal static ScriptCompilationResult CompileAgainstPatches(string code)
+        {
+            MissedPatches = null;
+            var state = Interop.KitWrightEngine.SnippetServer();
+            if (state == null)
+                return ScriptCompilationResult.HandOff(CompilerName, "No patch is in.");
+            if (DateTime.UtcNow < _askPatchServerAt)
+                return WithoutPatches("The patch server did not answer lately.");
+
+            if (_patchServerState != state)
+            {
+                var parts = state.Split('|');
+                _patchServer = new Server
+                {
+                    Process = Process.GetProcessById(int.Parse(parts[0], CultureInfo.InvariantCulture)),
+                    Pipe = parts[1],
+                    Key = Convert.FromBase64String(parts[2])
+                };
+                _patchServerState = state;
+            }
+
+            var answer = Ask(_patchServer, code, References(), RequestMilliseconds + code.Length / 1000 * 50, PatchServerHangs, out var silence);
+            if (answer == null)
+            {
+                _askPatchServerAt = DateTime.UtcNow.AddMinutes(1);
+                return WithoutPatches($"The patch server did not answer ({silence}).");
+            }
+
+            const string unreachable = nameof(NotSupportedException) + ": ";
+            if (answer.Failure?.StartsWith(unreachable, StringComparison.Ordinal) == true)
+            {
+                HotReload.Editor.HotReloadEngine.RequestRecompile();
+                return ScriptCompilationResult.CompilationFailed(CompilerName, new List<ScriptCompilationError>
+                {
+                    new ScriptCompilationError
+                    {
+                        code = "KW0001",
+                        text = answer.Failure.Substring(unreachable.Length) + ". A snippet reaches it only once Unity has compiled the edit: " +
+                               "call request_recompile (after Play Mode), then this again."
+                    }
+                });
+            }
+
+            if (answer.Failure != null)
+                return WithoutPatches("The patch server failed: " + answer.Failure);
+            if (answer.Image == null)
+                return Failed(answer, code);
+
+            // The server can be one patch ahead of this side.
+            var assembly = Assembly.Load(answer.Image);
+            var loaded = new HashSet<string>(AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name));
+            var missing = assembly.GetReferencedAssemblies().FirstOrDefault(a => IsPatch(a.Name) && !loaded.Contains(a.Name));
+            return missing == null
+                ? ScriptCompilationResult.Success(CompilerName, assembly, answer.Warnings)
+                : WithoutPatches(missing.Name + " is not in yet.");
+        }
+
+        private static ScriptCompilationResult WithoutPatches(string reason)
+        {
+            MissedPatches = reason;
+            return ScriptCompilationResult.HandOff(CompilerName, reason);
+        }
+
+        private static bool IsPatch(string assembly)
+        {
+            var end = assembly.LastIndexOf(".kw", StringComparison.Ordinal);
+            return end > 0 && int.TryParse(assembly.Substring(end + 3), out _);
         }
 
         private static string[] References() => ReferencesOverride?.Invoke() ?? InProcessRoslynScriptCompiler.ReferencePaths(MonoLibRoot);
@@ -489,5 +587,13 @@ namespace KitWright.Editor.Tools.Scripting
             _starts = 0;
             _answeredAt = default;
         }
+    }
+
+    internal sealed class PatchServerScriptCompiler : IScriptCompiler
+    {
+        public string Name => RoslynServerScriptCompiler.CompilerName;
+
+        public ScriptCompilationResult Compile(string code) =>
+            RoslynServerScriptCompiler.CompileAgainstPatches(code ?? string.Empty);
     }
 }

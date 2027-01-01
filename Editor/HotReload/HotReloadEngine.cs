@@ -29,6 +29,7 @@ namespace KitWright.HotReload.Editor
         private const string SavedAutoRefreshKey = "KitWright.HotReload.SavedAutoRefresh";
         private const string RecompileWantedKey = "KitWright.HotReload.RecompileWanted";
         private const string ServerStartKey = "KitWright.HotReload.ServerStart";
+        private const string SnippetPipeKey = "KitWright.HotReload.SnippetPipe";
         private const double PollSeconds = 0.1;
         private const long SlowMs = 3000;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
@@ -212,6 +213,19 @@ namespace KitWright.HotReload.Editor
             return hits.Count == 0 ? null : JsonUtility.ToJson(new HistoryData { items = hits });
         }
 
+        /// <summary>
+        /// The patch server's "pid|pipe|key", to compile a snippet against the source that runs; null while every assembly
+        /// runs as its dll has it, as far as this side knows.
+        /// </summary>
+        public static string SnippetServer()
+        {
+            lock (historyLock)
+                if (!history.Any(o => o.verdict != SameText && !string.IsNullOrEmpty(o.baseline) && o.baseline == BaselineStamp(o.assembly))) return null;
+            var pid = SessionState.GetInt(ServerPidKey, 0);
+            var pipe = SessionState.GetString(SnippetPipeKey, "");
+            return pipe.Length > 0 && IsAlive(pid) ? pid.ToString(CultureInfo.InvariantCulture) + "|" + pipe : null;
+        }
+
         private static DateTime ParseUtc(string iso) =>
             DateTime.Parse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
 
@@ -355,6 +369,19 @@ namespace KitWright.HotReload.Editor
         {
             Volatile.Write(ref recompileDueTicks, Stopwatch.GetTimestamp() + Stopwatch.Frequency);
             recompileWanted = true;
+        }
+
+        /// <summary>
+        /// Has Unity compile now what is due a second after the last edit, or a script it has not seen yet.
+        /// False when nothing is due, or nothing may be compiled now.
+        /// </summary>
+        internal static bool CompileNow(bool unseenScript)
+        {
+            if (unseenScript) recompileWanted = true;
+            if (!recompileWanted) return false;
+            Volatile.Write(ref recompileDueTicks, 0);
+            RecompileIfWanted();
+            return !recompileWanted;
         }
 
         // A change the engine cannot patch leaves the loaded code behind the file, and the server then refuses every
@@ -537,7 +564,7 @@ namespace KitWright.HotReload.Editor
             Remember(outcome);
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
-            if (outcome.needs_recompile) RequestRecompile();
+            if (outcome.needs_recompile || outcome.files.Any(AssetChanges.IsUnseen)) RequestRecompile();
             try { OutcomeRecorded?.Invoke(outcome.verdict, ActivityText(outcome), outcome.created_at); }
             catch (Exception) { }
         }
@@ -663,6 +690,13 @@ namespace KitWright.HotReload.Editor
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root,
             };
+            var key = new byte[32];
+            using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) random.GetBytes(key);
+            // Short: on macOS the pipe is a socket whose path may not pass 104 characters.
+            var pipe = $"kw-edit-{Process.GetCurrentProcess().Id}-{Guid.NewGuid().ToString("N").Substring(0, 8)}";
+            info.EnvironmentVariables["KW_SNIPPET_PIPE"] = pipe;
+            info.EnvironmentVariables["KW_SNIPPET_KEY"] = Convert.ToBase64String(key);
+            SessionState.SetString(SnippetPipeKey, pipe + "|" + Convert.ToBase64String(key));
             SessionState.SetString(ServerStartKey, DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture));
             Process process = null;
             // The static constructor comes through here: thrown on, this would fail every tool that asks whether hot reload is on.

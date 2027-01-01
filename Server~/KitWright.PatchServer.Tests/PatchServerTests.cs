@@ -29,7 +29,7 @@ namespace KitWright.PatchServer.Tests
                          QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, ASaveSeenWhileTheLoopIsElsewhereReadsBusy, EveryOutcomeSaysWhatItReadOfItsFiles, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
                          ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, ANewNativeImportKeepsItsFunctionAndItsMarshalling, AMessageIsMatchedWithTheBaseClasses,
-                         RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
+                         RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, ASnippetReachesWhatAPatchAdded, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
                          DebugInfoOfLambdasSurvivesToo, SlimCallsAnEditedExtensionMethod, SlimReachesANewMemberThroughAnUneditedType,
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
                          SlimPatchesTheFilesThatCopiedAValue, SlimPatchesAnOverrideOfAnUneditedBase,
@@ -309,6 +309,30 @@ namespace KitWright.PatchServer.Tests
                 Same(new[] { "applied", "compile_error" }, broken.Select(o => o.Verdict));
                 True(broken[0].Read.Contains(Stamp(a)), "the good file is not answered for");
                 Same(new[] { Stamp(b) }, broken[1].Read);
+
+                // Saved while Unity compiled: answered for against the old code, older than the dll, and not in it.
+                void UnityCompiles(string assembly, string file, string text)
+                {
+                    var source = CSharpSyntaxTree.ParseText(SourceText.From(text, new System.Text.UTF8Encoding(false)), path: At(file));
+                    using var pe = new MemoryStream();
+                    using var pdb = new MemoryStream();
+                    True(Compilation("", assembly).RemoveAllSyntaxTrees().AddSyntaxTrees(source).Emit(pe, pdb, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb)).Success, text);
+                    File.WriteAllBytes(At($"Library/ScriptAssemblies/{assembly}.pdb"), pdb.ToArray());
+                    File.WriteAllBytes(At($"Library/ScriptAssemblies/{assembly}.dll"), pe.ToArray());
+                }
+                Save(b, B(3));
+                Answers();
+                UnityCompiles("Second", b, B(2));
+                var late = Answers().Single();
+                Same(new[] { "Second", "not_applied" }, new[] { late.Assembly, late.Verdict });
+                Same(new[] { Stamp(b) }, late.Read);
+
+                // The same with a file that Unity had not seen when it began: C.cs is in no response file.
+                UnityCompiles("Assembly-CSharp", a, A(6));
+                True(Answers().Single().Read.Contains(Stamp(c)), "the new file went with the old baseline");
+
+                UnityCompiles("Second", b, B(3));
+                Same(new string[0], Answers().Select(o => o.Verdict));
             }
             finally
             {
@@ -589,6 +613,10 @@ namespace KitWright.PatchServer.Tests
             Reports("AddEnumMember: Kind", "public enum Kind { A = 1 }", "public enum Kind : long { A = 1 }");
             Reports("AddThreadStatic: Host::T", "public class Host { }", "public class Host { [System.ThreadStatic] static int T; public static int Get() => T; }");
             Reports("RemoveMethodWithAttributes: Host::Old", "public class Host { [System.Obsolete] public void Old() { } }", "public class Host { }");
+            const string editor = "namespace UnityEditor { public class MenuItem : System.Attribute { } public class AssetPostprocessor { } public interface IPreprocessBuild { } } ";
+            foreach (var found in new[] { "class New { [UnityEditor.MenuItem] static void Go() { } }", "[UnityEditor.MenuItem] class New { }", "class New : UnityEditor.AssetPostprocessor { }", "class New : UnityEditor.IPreprocessBuild { }" })
+                Reports("AddDiscoveredType: New", editor, editor + found);
+            Same(Array.Empty<string>(), Edit(editor, editor + "[System.Serializable] class New : System.IDisposable { [System.Obsolete] public void Dispose() { } }").Partial);
             const string shared = "public interface IHas { int M(); } public class Base { public virtual int V() => 1; } ";
             Reports("RemoveOverride: Host::IHas.M", shared + "public class Host : IHas { int IHas.M() => 2; public int M() => 1; }", shared + "public class Host : IHas { public int M() => 1; }");
 
@@ -807,6 +835,91 @@ namespace KitWright.PatchServer.Tests
             True(Sub("public int B() => 2;").Verdict == "not_applied", "an implementation nobody calls is said to run");
         }
 
+        // Runs each snippet for real, beside the baseline and the patch and not the edited assembly. No detour is in.
+        private static void ASnippetReachesWhatAPatchAdded()
+        {
+            const string was = "namespace N { public class Host { public int A; public static int Old() => 1; public class In { } } public struct Pair { public int X; } public class Box<T> { public T V; } public enum Mode { On } }";
+            const string now = "namespace N { public class Host { public int A; public static int Old() => 1; public class In { public int Six() => 6; public class Deep { public int N = 7; } }"
+                + " public Host() { } public Host(int a) { A = a; } public int Two() => A + 2; public static int Twice(int n, int times = 2) => n * times; public static T Same<T>(T v) => v; public int Prop { get; set; }"
+                + " public int Field; public static string Name = null; public volatile int Flag; public int Flags() { Flag = 4; return Flag; } public const int Max = 9; public event System.Action Done; public void Fire() => Done(); public virtual string Say() => \"host\"; public class New { public int N = 5; public static T Id<T>(T v) => v; } public int this[int i] => i + A; public static Fresh Make() => new Fresh(); public static ref int Slot(int[] of) => ref of[1]; }"
+                + " public struct Pair { public int X; public Pair(int x) { X = x + 1; } public int More() => ++X; public static Pair operator +(Pair a, Pair b) => new Pair(a.X + b.X); } public class Box<T> { public T V; public string Kind() => typeof(T).Name + V; public static U To<U>(T v, U u) => u; }"
+                + " public enum Mode { On, Off } public class Fresh { public int Eight() => 8; public int Flags(Host h) { h.Flag = 2; return h.Flag + 1; } public Fresh Next; } public class Gen<T> { public T V; public class Sub { public string S() => typeof(T).Name; } } public static class Ext { public static int Plus(this Host h, int n) => h.A + n; } public interface INew { int I(); } }";
+            var store = Compile(File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile()), "../../Editor/HotReload/FieldStore.cs")) + " namespace UnityEngine { public static class Debug { public static void LogWarning(object o) { } } }", "KitWright.HotReload.Editor");
+            var baseline = Compile(was, "Sample");
+            var patch = PatchBuilder.Build(baseline, Compile(now, "Sample"), "Sample", 1, null);
+            True(patch.Dll != null, patch.Verdict + ": " + string.Join("; ", patch.Unsupported));
+            var source = Compilation(now, "Sample");
+
+            object Run(string code)
+            {
+                var image = Snippet(code, source, patch, new Dictionary<string, EarlierType>());
+                var context = new System.Runtime.Loader.AssemblyLoadContext("snippet", isCollectible: true);
+                foreach (var dll in new[] { store.Pe, baseline.Pe, OnThisRuntime(patch.Dll) }) context.LoadFromStream(new MemoryStream(dll));
+                return context.LoadFromStream(new MemoryStream(image)).GetType("S").GetMethod("Run").Invoke(null, null);
+            }
+
+            foreach (var (expected, code) in new (object, string)[]
+                     {
+                         (3, "return new Host { A = 1 }.Two();"), (12, "return new Host(10).Two();"), (10, "return Host.Twice(5);"), ("x", "return Host.Same(\"x\");"),
+                         (4, "var h = new Host(); h.Prop = 3; h.Prop++; return h.Prop;"), (7, "var h = new Host(); h.Field = 6; h.Field += 1; return h.Field;"),
+                         (3, "var h = new Host(); h.Flag = 3; return h.Flag;"), (4, "return new Host().Flags();"), (3, "return new Fresh().Flags(new Host());"), (5, "var h = new Host(); int.TryParse(\"5\", out h.Field); return h.Field;"),
+                         ("n", "Host.Name = \"n\"; return Host.Name;"), (9, "return Host.Max;"), (1, "var n = 0; var h = new Host(); h.Done += () => n++; h.Fire(); return n;"),
+                         ("host", "return new Host().Say();"), (5, "return new Host.New().N;"), (2, "return Host.New.Id(2);"), (6, "return new Host.In().Six();"), (7, "return new Host.In.Deep().N;"),
+                         (5, "return new Host(2)[3];"), (8, "return Host.Make().Eight();"), (8, "return new Fresh { Next = new Fresh() }.Next.Eight();"), (4, "var a = new[] { 1, 2 }; Host.Slot(a) = 4; return a[1];"),
+                         (5, "var p = new Pair(3); p.More(); return p.X;"), (5, "return new Pair(4).X;"), (6, "return (new Pair(1) + new Pair(2)).X;"),
+                         ("Int323", "return new Box<int> { V = 3 }.Kind();"), ("Stringq", "return new Box<string> { V = \"q\" }.Kind();"), ('c', "return Box<int>.To(1, 'c');"),
+                         ("Off", "return Mode.Off == (Mode)1 ? \"Off\" : \"\";"), ("String", "return new Gen<string>.Sub().S();"), (2, "return new Gen<Fresh[]> { V = new Fresh[2] }.V.Length;"),
+                         (6, "return new Host(4).Plus(2);"), (12, "System.Func<int> f = new Host(10).Two; return f();"), (6, "System.Func<int, int, int> f = Host.Twice; return f(2, 3);"),
+                         (3, "return new[] { 1, 2 }.Select(n => new Host(n).Two()).Count(n => n > 3) + 2;"), (11, "return new Mine().I();"), (12, "return new Mine().Say(12);"), (typeof(int), "return new List<Fresh>().Count.GetType();"),
+                         ("N.Fresh", "return typeof(Fresh).FullName;"), (40, "var s = 0; for (var i = 0; i < 2; i++) { " + string.Concat(Enumerable.Repeat("new Host(1).Two(); ", 30)) + " s += 20; } return s;"),
+                     })
+            {
+                object got;
+                try { got = Run(code); }
+                catch (Exception e) { got = (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message; }
+                True(Equals(got, expected), $"{code} gave {got}");
+            }
+
+            foreach (var code in new[] { "System.Func<int> f = new Pair().More; return f();", "System.Linq.Expressions.Expression<System.Func<int>> e = () => new Host().Two(); return e;", "return new Sub().Say();" })
+            {
+                try { Run(code); }
+                catch (NotSupportedException) { continue; }
+                throw new Exception("not refused: " + code);
+            }
+
+            // Renamed: the loaded type has the field under its old name.
+            baseline = Compile("namespace N { public class Host { public int A; } }", "Sample");
+            source = Compilation("namespace N { public class Host { public int B; } }", "Sample");
+            patch = PatchBuilder.Build(baseline, Compile("namespace N { public class Host { public int B; } }", "Sample"), "Sample", 1, null);
+            True(patch.Dll == null || Equals(Run("var h = new Host(); h.B = 2; return h.B;"), 2), "a renamed field is not found");
+        }
+
+        // The class a patch makes bare objects with is in Mono's core library, and here in another.
+        private static byte[] OnThisRuntime(byte[] dll)
+        {
+            using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(dll));
+            var formatters = new Mono.Cecil.AssemblyNameReference("System.Runtime.Serialization.Formatters", new Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(formatters);
+            foreach (var t in module.GetTypeReferences().Where(t => t.Name == "FormatterServices")) t.Scope = formatters;
+            var output = new MemoryStream();
+            module.Write(output);
+            return output.ToArray();
+        }
+
+        private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = null) => path;
+
+        private static byte[] Snippet(string code, CSharpCompilation source, PatchResult patch, Dictionary<string, EarlierType> earlier)
+        {
+            var extra = source.SyntaxTrees[0].ToString().Contains("INew") ? " public class Mine : INew { public int I() => 11; public virtual int Say(int n) => n; } public class Sub : Host { public override string Say() => \"sub\"; }" : "";
+            if (!code.Contains("Sub().Say")) extra = extra.Replace(" public class Sub : Host { public override string Say() => \"sub\"; }", "");
+            var edited = new EditedAssembly(source, patch.Dll == null ? null : patch, earlier);
+            var compilation = Compilation("using System.Collections.Generic; using System.Linq; using N; public static class S { public static object Run() { " + code + " } }" + extra, "Snippet").AddReferences(edited.Source);
+            using var pe = new MemoryStream();
+            var emitted = compilation.Emit(pe, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded));
+            True(emitted.Success, code + ": " + string.Join("; ", emitted.Diagnostics));
+            return PatchBuilder.Reach(pe.ToArray(), new Dictionary<string, EditedAssembly> { ["Sample"] = edited });
+        }
+
         private static void SlimPatchesTheCallersOfANewOverload() => SlimPatches(
             new[] { "public class Host { public static int M(long x) => 1; }", "public class Use { public int Get() => Host.M(5); }" },
             "public class Host { public static int M(long x) => 1; public static int M(int x) => 2; }", "Use::Get");
@@ -965,6 +1078,8 @@ namespace KitWright.PatchServer.Tests
                 File.WriteAllBytes(Path.ChangeExtension(file, ".pdb"), image.Pdb);
             }
             var unity = Compile(use + " " + other);
+            // Its debug info names one file with both texts, so only the time says that these two are in it.
+            for (var i = 0; i < 2; i++) File.SetLastWriteTimeUtc(At(dir, i), DateTime.UtcNow.AddHours(-1));
 
             Write(built, unity);
             Write(loaded, Compile(use + " " + other));
@@ -983,12 +1098,16 @@ namespace KitWright.PatchServer.Tests
 
             // Saved again with the text it was compiled from.
             Write(built, Baseline(dir, new[] { use, other }).baseline);
+            File.WriteAllText(At(dir, 0), use, System.Text.Encoding.UTF8);
             File.WriteAllText(At(dir, 1), other, System.Text.Encoding.UTF8);
             File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
             Same(Array.Empty<string>(), AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
             File.WriteAllText(At(dir, 1), other + " ");
-            File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
-            Same(new[] { At(dir, 1) }, AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
+            foreach (var seconds in new[] { 5, -5 }) // the second: saved after the compiler had read it
+            {
+                File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(seconds));
+                Same(new[] { At(dir, 1) }, AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
+            }
         });
 
         private static void APostProcessedDllIsTheLoadedOne()
@@ -1072,14 +1191,17 @@ namespace KitWright.PatchServer.Tests
 
         private static Image Compile(string source, string name = "Sample", params Image[] references)
         {
-            var compilation = CSharpCompilation.Create(name, new[] { CSharpSyntaxTree.ParseText(SourceText.From(source, System.Text.Encoding.UTF8), path: "Sample.cs") },
-                references.Select(r => MetadataReference.CreateFromImage(r.Pe)).Concat(new[] { typeof(object).Assembly, typeof(System.Linq.Expressions.Expression).Assembly, System.Reflection.Assembly.Load("System.Runtime") }.Select(x => MetadataReference.CreateFromFile(x.Location))), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var compilation = Compilation(source, name, references);
             using var pe = new MemoryStream();
             using var pdb = new MemoryStream();
             var emitted = compilation.Emit(pe, pdb, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));
             True(emitted.Success, string.Join("; ", emitted.Diagnostics));
             return new Image { Pe = pe.ToArray(), Pdb = pdb.ToArray() };
         }
+
+        private static CSharpCompilation Compilation(string source, string name, params Image[] references) =>
+            CSharpCompilation.Create(name, new[] { CSharpSyntaxTree.ParseText(SourceText.From(source, System.Text.Encoding.UTF8), path: "Sample.cs") },
+                references.Select(r => MetadataReference.CreateFromImage(r.Pe)).Concat(new[] { typeof(object).Assembly, typeof(System.Linq.Enumerable).Assembly, typeof(System.Linq.Expressions.Expression).Assembly, System.Reflection.Assembly.Load("System.Runtime") }.Select(x => MetadataReference.CreateFromFile(x.Location))), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         private static void Outcome(string dir, int n, string assembly, string verdict = "applied", bool patch = false, int requires = 0, string mode = "slim")
         {

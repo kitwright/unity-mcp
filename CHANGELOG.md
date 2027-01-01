@@ -20,6 +20,8 @@
 - Hot reload: two more kinds of edit are patched instead of compiled. A new `[DllImport]` method is part of the patch. An edit that gives a lambda another captured variable, or adds, removes or moves lambdas around an edited one, no longer asks Unity to compile: what runs from then on runs the edit, and a delegate made before it keeps its old code (the answer says so). It used to guess which lambda such a delegate meant, and could send it into another one.
 - On Windows, player builds are faster: for the length of a build, the programs Unity starts for it (il2cpp, clang, the linkers, Java) are taken out of Windows power throttling too. A clean Android IL2CPP build went from 3.9 to 2.5 minutes.
 - With many scripts newer than their assembly (a branch switched in Play Mode), the same checks no longer read the whole patch history once for each of them: 308 such scripts took 0.8 s per call.
+- `execute_code` compiles against the code that runs, patches included. A snippet could not use a method, field or type added since the last Unity compile ("does not contain a definition", for as long as no compile came), and was compiled with the old value of an edited constant and the old signature of an edited method. What a patch cannot give a snippet (a delegate made from a new method of a struct) is refused with `KW0001`, which says to compile first.
+- A call never runs on code older than the files when a compile can help it: `execute_code` has Unity compile first when an edit could not be patched at all, and `run_tests` and `enter_play_mode` whenever a compile is due, so a new test is in the run and no reload cuts it short. The call answers after the reload.
 
 ### Fixed
 - A project with a Harmony dll of its own did not compile (`CS0433: The type 'Harmony' exists in both`) as soon as an editor script used it. `KitWright.Harmony.dll` is no longer referenced by the project's scripts on its own; an assembly definition that wants it has to name it.
@@ -34,6 +36,11 @@
 - Hot reload, Windows: a watched folder that is deleted and comes back (a branch switch) is watched again.
 - Hot reload: a patch is put in on the main thread only, which is woken for it. Put in from a background thread while the Editor was unfocused, a patch of a class whose static constructor calls Unity failed with "can only be called from the main thread" and left that class broken until the next reload.
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
+- Hot reload: `execute_code` right after a new script file was saved no longer fails with "The name ... does not exist".
+- Hot reload: an edit saved while Unity was compiling is no longer lost. It was older than the new assembly without being in it, so nothing patched or compiled it until the next edit of that file.
+- Hot reload: a new class with a menu item, a test, a load hook or an import callback, added to an existing script, is compiled by Unity after the patch. It was reported as applied, and Unity never found it.
+- Hot reload: a new `volatile` field no longer fails the patch with "Invalid IL code".
+- `execute_code` no longer suggests the very member the compiler just called missing, when that member was removed from a script since the last compile.
 
 ## [1.2.1] - 2026-12-28
 

@@ -260,6 +260,10 @@ namespace KitWright.PatchServer
         public string PatchAssembly;
         public Version PatchVersion;
         public readonly Dictionary<string, string> NewMethodHolders = new Dictionary<string, string>();
+        // The same by a key that a call on a closed generic type or method has too, for the snippets that call one.
+        public readonly Dictionary<string, string> OpenHolders = new Dictionary<string, string>();
+        // A renamed field keeps its loaded slot: `Type::new name` and the name of the slot.
+        public readonly Dictionary<string, string> Renamed = new Dictionary<string, string>();
         // The new types this patch declares (not the ones it takes from an earlier patch), by full name, with a hash of each.
         public readonly Dictionary<string, string> NewTypes = new Dictionary<string, string>();
         // The earlier patch assemblies whose types this patch's code uses, with the file of each: the Editor loads them first.
@@ -290,7 +294,7 @@ namespace KitWright.PatchServer
     // (an instance method takes `this` first, `ref T` for a struct); every reference to something that already
     // exists points back at the original assembly, so state, statics and identity stay the original ones and a
     // call to another edited method goes through its detour. Added fields live in FieldStore.
-    internal sealed class PatchBuilder
+    internal sealed partial class PatchBuilder
     {
         public const string RuntimeAssembly = "KitWright.HotReload.Editor";
 
@@ -529,6 +533,7 @@ namespace KitWright.PatchServer
                 result.Members.Add("new type " + t.FullName);
                 // Unity has no script asset for it until it imports the file, so AddComponent and CreateInstance fail.
                 if (t.DeclaringType == null && IsUnityObject(t)) result.Partial.Add($"AddScriptType: {t.FullName}");
+                else if (IsLookedUp(t)) result.Partial.Add($"AddDiscoveredType: {t.FullName}");
             }
 
             FlagUnreachableDependencies(newTypes);
@@ -602,10 +607,12 @@ namespace KitWright.PatchServer
             // An interface's dispatcher may call a class's.
             foreach (var pair in overridesOf.OrderBy(pair => pair.Key.DeclaringType.IsInterface)) dispatchers[pair.Key] = CreateDispatcher(pair.Key, pair.Value);
             foreach (var m in changed.Concat(newMethods).Concat(staticCtorsToRun)) CopyBody(m, holders[m]);
-            foreach (var m in newMethods.Where(m => !m.IsConstructor || !m.IsStatic)) result.NewMethodHolders[m.FullName] = CodeOf(m).Name;
+            foreach (var m in newMethods.Where(m => !m.IsConstructor || !m.IsStatic)) result.OpenHolders[OpenKey(m)] = result.NewMethodHolders[m.FullName] = CodeOf(m).Name;
+            // The detours of an edited generic method cover the types it is used with; a snippet may close it over another.
+            foreach (var m in changed.Where(m => holders[m].HasGenericParameters && !m.IsVirtual && !m.IsConstructor)) result.OpenHolders[OpenKey(m)] = holders[m].Name;
             // A type an earlier patch declared calls that patch's copy of the body as its base.
             foreach (var m in newSlots.Where(holders.ContainsKey)) result.NewMethodHolders["base:" + m.FullName] = holders[m].Name;
-            foreach (var pair in factories) result.NewMethodHolders["new:" + pair.Key.FullName] = pair.Value.Name;
+            foreach (var pair in factories) result.OpenHolders["new:" + OpenKey(pair.Key)] = result.NewMethodHolders["new:" + pair.Key.FullName] = pair.Value.Name;
             foreach (var m in staticCtorsToRun) AddStaticInits(m);
             foreach (var (f, init) in initializers) result.FieldInitializers.Add(FieldKey(f) + "\t" + holders[init].Name);
             foreach (var m in bridged) result.UnityMessages.Add($"{m.DeclaringType.FullName}\t{m.Name}\t{CodeOf(m).Name}");
@@ -869,6 +876,7 @@ namespace KitWright.PatchServer
             var added = tp.Fields.Where(f => !fields.ContainsKey(f) && !f.HasConstant && !f.Name.StartsWith(DelegateCache, StringComparison.Ordinal)).ToList();
             if (gone.Count == 1 && added.Count == 1 && gone[0].FieldType.FullName == added[0].FieldType.FullName && gone[0].IsStatic == added[0].IsStatic)
                 fields[added[0]] = gone[0];
+            foreach (var pair in fields.Where(x => x.Key.Name != x.Value.Name)) result.Renamed[tp.FullName + "::" + pair.Key.Name] = pair.Value.Name;
             foreach (var pair in fields) fieldMap[pair.Key] = pair.Value;
             foreach (var f in tp.Fields)
             {
@@ -1726,6 +1734,15 @@ namespace KitWright.PatchServer
             _ => type.IsPrimitive || type.FullName == "System.String" || !type.FullName.StartsWith("System.", StringComparison.Ordinal),
         };
 
+        // Menus, import callbacks, tests and load hooks are found by listing the types of the assemblies Unity compiled.
+        // shortcut: a type the project itself finds by its own base class or interface reads as applied; matters once it scans for those.
+        private static bool IsLookedUp(TypeDefinition t)
+        {
+            static bool Found(CustomAttribute ca) => IsUserAttribute(ca) && !ca.AttributeType.Namespace.StartsWith("System", StringComparison.Ordinal);
+            static bool OfEditor(TypeReference x) => x != null && x.Namespace.StartsWith("UnityEditor", StringComparison.Ordinal);
+            return t.CustomAttributes.Any(Found) || t.Methods.Any(m => m.CustomAttributes.Any(Found)) || OfEditor(t.BaseType) || t.Interfaces.Any(i => OfEditor(i.InterfaceType));
+        }
+
         private bool IsUnityObject(TypeDefinition t)
         {
             while (t?.BaseType != null && t.BaseType.FullName != "System.Object")
@@ -2104,11 +2121,16 @@ namespace KitWright.PatchServer
         private static string MemberKey(MemberReference m) => m switch
         {
             GenericInstanceMethod g => MemberKey(g.ElementMethod) + "<" + string.Join(",", g.GenericArguments.Select(TypeKey)) + ">",
-            MethodReference mr => TypeKey(mr.ReturnType) + " " + TypeKey(mr.DeclaringType) + "::" + mr.Name + "("
-                + string.Join(",", mr.Parameters.Select(p => TypeKey(p.ParameterType))) + ")" + mr.GenericParameters.Count,
+            MethodReference mr => MethodKey(mr, TypeKey(mr.DeclaringType)),
             FieldReference fr => TypeKey(fr.FieldType) + " " + TypeKey(fr.DeclaringType) + "::" + fr.Name,
             _ => m.FullName,
         };
+
+        private static string MethodKey(MethodReference m, string declaring) =>
+            TypeKey(m.ReturnType) + " " + declaring + "::" + m.Name + "(" + string.Join(",", m.Parameters.Select(p => TypeKey(p.ParameterType))) + ")" + m.GenericParameters.Count;
+
+        private static string OpenKey(MethodReference m) =>
+            MethodKey(m is GenericInstanceMethod g ? g.ElementMethod : m, m.DeclaringType.GetElementType().FullName);
 
         private MethodDefinition CreateHolderSignature(MethodDefinition m)
         {
@@ -2551,6 +2573,7 @@ namespace KitWright.PatchServer
                     var fd = fr as FieldDefinition ?? (fr.DeclaringType is GenericInstanceType ? fr.Resolve() : null);
                     if ((fd != null && newFields.Contains(fd)) || IsDependencyField(fr))
                     {
+                        DropVolatile(il.LastOrDefault());
                         il.AddRange(FieldStoreAccess(d, fd ?? fr, fr.DeclaringType as GenericInstanceType));
                         continue;
                     }
@@ -2649,6 +2672,12 @@ namespace KitWright.PatchServer
             yield return Instruction.Create(OpCodes.Call, call);
         }
 
+        // The prefix goes with a field access only, and the store's dictionary is behind a lock.
+        private static void DropVolatile(Instruction before)
+        {
+            if (before?.OpCode == OpCodes.Volatile) before.OpCode = OpCodes.Nop;
+        }
+
         private TypeReference SystemType() => new TypeReference("System", "Type", p, p.TypeSystem.CoreLibrary);
 
         private MethodReference FieldStoreMethod(string name, TypeReference fieldType)
@@ -2676,7 +2705,7 @@ namespace KitWright.PatchServer
             }
             m.Parameters.Add(new ParameterDefinition(p.TypeSystem.String));
             var inst = new GenericInstanceMethod(m);
-            inst.GenericArguments.Add(fieldType);
+            inst.GenericArguments.Add(fieldType is RequiredModifierType ofVolatile ? ofVolatile.ElementType : fieldType);
             return inst;
         }
 
@@ -2716,6 +2745,7 @@ namespace KitWright.PatchServer
                     switch (ins.Operand)
                     {
                         case FieldDefinition fd when newFields.Contains(fd):
+                            DropVolatile(ins.Previous);
                             var replacement = FieldStoreAccess(Instruction.Create(ins.OpCode, fd), fd).ToList();
                             ins.OpCode = replacement[0].OpCode;
                             ins.Operand = replacement[0].Operand;
@@ -2976,7 +3006,7 @@ namespace KitWright.PatchServer
             return call;
         }
 
-        private MethodReference CloseLike(MethodReference call, MethodDefinition holderMethod)
+        private MethodReference CloseLike(MethodReference call, MethodReference holderMethod)
         {
             // The holder's type parameters are the type's, then the method's: close it over the same arguments in that order.
             var arguments = new List<TypeReference>();

@@ -13,6 +13,7 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<string, string> Why = new Dictionary<string, string>
         {
             ["AddScriptType"] = "Unity attaches a script when it loads it, so a new component class reaches objects only after a compile",
+            ["AddDiscoveredType"] = "Unity finds menus, import callbacks, tests and load hooks by listing the types it compiled, and the new type is not among them",
             ["AddFieldInitializer"] = "the initializer cannot be replayed for objects that already exist (it branches or uses a lambda or a local), so they keep the default",
             ["AddEnumMember"] = "the loaded enum has no such member; only the patched code knows it",
             ["AddThreadStatic"] = "every thread shares the added field until Unity compiles",

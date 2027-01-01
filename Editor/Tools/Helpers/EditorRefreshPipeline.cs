@@ -261,7 +261,8 @@ namespace KitWright.Editor.Tools.Helpers
             Dictionary<string, DateTime> beeOutputTimes = null,
             Func<string, bool> isPending = null,
             DateTime compiledUtc = default,
-            Func<string, DateTime, bool> isPatched = null)
+            Func<string, DateTime, bool> isPatched = null,
+            Func<string, bool> isUnseen = null)
         {
             var state = new ScriptChangeState();
             var knownSources = projectScriptFiles == null ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -296,8 +297,10 @@ namespace KitWright.Editor.Tools.Helpers
                     if (!outputExists && !File.Exists(source))
                         continue;
 
+                    // Saved while Unity compiled, it can be older than the dll without being in it.
                     var writeTime = writeTimes[i];
-                    if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc)
+                    if (writeTime < compiledUtc ||
+                        ((compiledUtc == default || builtElsewhere) && outputExists && writeTime - outputTime <= timestampTolerance))
                         continue;
 
                     if (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
@@ -330,8 +333,10 @@ namespace KitWright.Editor.Tools.Helpers
                     continue;
 
                 var writeTime = File.GetLastWriteTimeUtc(normalizedScript);
-                if ((newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance) &&
-                    (isPending == null || isPending(normalizedScript)))
+                var newer = newestOutputTime == DateTime.MinValue || writeTime - newestOutputTime > timestampTolerance;
+                var unseen = isUnseen?.Invoke(normalizedScript) == true;
+                state.HasUnseenScript |= unseen;
+                if (unseen || (newer && (isPending == null || isPending(normalizedScript))))
                     state.AddUnknownProjectScript(normalizedScript, writeTime);
             }
 
@@ -398,7 +403,7 @@ namespace KitWright.Editor.Tools.Helpers
             return result.LatestScriptState.HasPendingScriptChanges;
         }
 
-        private static async Task<bool> WaitForEditorBusyAsync(TimeSpan timeout)
+        internal static async Task<bool> WaitForEditorBusyAsync(TimeSpan timeout)
         {
             if (EditorApplication.isCompiling || EditorApplication.isUpdating)
                 return true;
@@ -468,7 +473,8 @@ namespace KitWright.Editor.Tools.Helpers
                 var projectScripts = scanForUnknownProjectScripts ? EnumerateProjectScriptFiles() : null;
 
                 var state = AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
-                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.PatchedCheck());
+                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.PatchedCheck(),
+                    Interop.KitWrightEngine.IsEnabled ? Interop.KitWrightEngine.IsUnseen : (Func<string, bool>)null);
                 // A script excused for its text counts again once a patch runs for it, which changes no file.
                 if (isPending == null && !state.HasPendingScriptChanges &&
                     !(state.ExcusedByText && Interop.KitWrightEngine.IsEnabled))
@@ -801,6 +807,8 @@ namespace KitWright.Editor.Tools.Helpers
         public int OutOfDateSourceCount { get; private set; }
         public IReadOnlyList<string> OutOfDateSourceExamples => _outOfDateSourceExamples;
         public int UnknownProjectScriptCount { get; private set; }
+        /// <summary>One of them has never been imported; the others belong to no assembly Unity compiles.</summary>
+        public bool HasUnseenScript { get; set; }
         public bool HasPendingScriptChanges =>
             OutOfDateSourceCount > 0 || UnknownProjectScriptCount > 0 || !string.IsNullOrEmpty(AnalysisError);
         /// <summary>When the newest pending script was written; null when none is pending or its time is unknown.</summary>

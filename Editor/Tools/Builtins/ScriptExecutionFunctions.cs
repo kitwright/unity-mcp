@@ -115,7 +115,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (!skip_refresh && Interop.KitWrightEngine.IsEnabled)
-                staleCode = await CompilationFunctions.WaitForPatchBeforeSnippetAsync();
+                staleCode = await CompilationFunctions.WaitForCodeBeforeSnippetAsync();
             staleCode = WithCompileFailure(staleCode,
                 EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
 
@@ -151,6 +151,9 @@ namespace KitWright.Editor.Tools.Builtins
                 if (result is PendingRun pending)
                     result = await FinishAsync(pending, TaskLimitFor(timeout_seconds, clock.Elapsed), loopBudget, cancellation);
                 AppendHistory(code, IsSuccess(result), SummarizeResult(result));
+                if (RoslynServerScriptCompiler.MissedPatches != null)
+                    staleCode = staleCode ?? "The snippet was compiled against the last Unity compile, not the script edits patched since: it has the old " +
+                        "value of an edited constant, and a new member is unknown to it. " + RoslynServerScriptCompiler.MissedPatches;
                 if (reloaded != null)
                     result = WithField(result, "reloaded_scenes", new JArray(reloaded));
                 return staleCode == null ? result : WithStaleCode(result, staleCode);

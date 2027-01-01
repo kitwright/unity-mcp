@@ -48,6 +48,20 @@ namespace KitWright.HotReload.Editor
         // and writing again, slowly, would otherwise cost the asset its .meta and every reference to it.
         private static readonly Dictionary<string, long> missing = new Dictionary<string, long>();
         private static volatile bool lostEvents;
+        private static int scriptListStamp = 1;
+
+        /// <summary>
+        /// A number that changes once a script may have come or gone: up to this moment on Windows, elsewhere up to the
+        /// last event the system has passed on. Main thread.
+        /// </summary>
+        internal static int ScriptListStamp()
+        {
+            if (!started) Start();
+#if UNITY_EDITOR_WIN
+            if (ReadWatches()) lostEvents = true;
+#endif
+            return Volatile.Read(ref scriptListStamp);
+        }
 
         public static void Poll()
         {
@@ -110,6 +124,7 @@ namespace KitWright.HotReload.Editor
                 }
                 catch (Win32Exception) { } // Something still holds it: tried again on the next call.
             }
+            if (lost) scriptListStamp++;
             return lost;
         }
 #endif
@@ -164,13 +179,14 @@ namespace KitWright.HotReload.Editor
             {
 #if UNITY_EDITOR_WIN
                 watchers.Add(new WindowsFolderWatch(dir));
+                scriptListStamp++;
 #else
                 var watcher = new FileSystemWatcher(dir)
                 {
                     IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
                     NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size,
                 };
-                watcher.Error += (_, __) => lostEvents = true;
+                watcher.Error += (_, __) => { lostEvents = true; Interlocked.Increment(ref scriptListStamp); };
                 var watched = dir;
                 watcher.Changed += (_, e) => Record(watched, e.FullPath, false);
                 watcher.Created += (_, e) => Record(watched, e.FullPath, true);
@@ -190,7 +206,11 @@ namespace KitWright.HotReload.Editor
         {
             if (IsHidden(root, fullPath)) return;
             lastEvent[fullPath] = Stopwatch.GetTimestamp();
-            if (listChanged && fullPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) scriptListChanged[fullPath] = true;
+            if (!listChanged) return;
+            var isScript = fullPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+            if (isScript) scriptListChanged[fullPath] = true;
+            // A folder renamed is one event for all that is in it.
+            if (isScript || Path.GetExtension(fullPath).Length == 0) Interlocked.Increment(ref scriptListStamp);
         }
 
         // Unity ignores a folder or file that starts with a dot or ends with a tilde, and editors leave such temp files.
@@ -246,6 +266,14 @@ namespace KitWright.HotReload.Editor
             {
                 Debug.LogWarning($"[KitWright Hot Reload] Could not refresh {asset}: {e.Message}");
             }
+        }
+
+        /// <summary>A script on disk that Unity has not imported, so no compile of it has it. Main thread.</summary>
+        internal static bool IsUnseen(string path)
+        {
+            if (!started) Start();
+            var fullPath = Path.GetFullPath(path);
+            return File.Exists(fullPath) && DiffersFromUnity(fullPath);
         }
 
         // Some editors save by writing a temp file and renaming it over the script, which looks like a new file.

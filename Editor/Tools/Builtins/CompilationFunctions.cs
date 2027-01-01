@@ -517,16 +517,77 @@ namespace KitWright.Editor.Tools.Builtins
             state.AssembliesEditedSince(state.NewestChangeUtc.Value.AddMinutes(-10));
 
         private static readonly TimeSpan SnippetPatchWait = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan CompileWait = TimeSpan.FromSeconds(120);
+        // The script list last found to hold no file that Unity has not compiled.
+        private static int _knownScriptList;
 
         /// <summary>
-        /// For a snippet about to run while the KitWright patch engine is on: waits for the patch of an edit just saved,
-        /// and returns what the snippet will not see. Null when the running code matches the files.
+        /// For a snippet about to run while the KitWright patch engine is on: waits for the patch of an edit just saved, or
+        /// for Unity's compile when the edit could not be patched at all, and returns what the snippet will not see. Null
+        /// when the running code matches the files. The reload after a compile ends the call, and the broker sends it in again.
         /// </summary>
-        internal static async Task<string> WaitForPatchBeforeSnippetAsync(bool scanForNewScripts = false)
+        internal static async Task<string> WaitForCodeBeforeSnippetAsync()
         {
-            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForNewScripts);
+            var callKey = RequestCancellation.EntryCallKey;
+            var (stale, unpatched) = await SettledCodeAsync();
+            return unpatched && await CompileNowAsync(callKey) ? (await SettledCodeAsync()).Stale : stale;
+        }
+
+        /// <summary>
+        /// The same for what goes on after the call, a test run or Play Mode. A compile the engine is about to ask for would
+        /// cut a run short or wait for the end of Play Mode, and only what Unity compiled is in its lists of tests, components
+        /// and menus, so that compile comes first whatever the patches hold.
+        /// </summary>
+        internal static async Task<string> WaitForCodeBeforeRunAsync()
+        {
+            var callKey = RequestCancellation.EntryCallKey;
+            DomainReloadHandler.SetWaiting(callKey, true);
+            var (stale, _) = await SettledCodeAsync();
+            if (stale?.StartsWith(DoesNotCompile, StringComparison.Ordinal) != true && await CompileNowAsync(callKey))
+                stale = (await SettledCodeAsync()).Stale;
+            DomainReloadHandler.SetWaiting(callKey, false);
+            return stale;
+        }
+
+        private static async Task<(string Stale, bool Unpatched)> SettledCodeAsync()
+        {
+            var state = CaptureEdits();
             var (outcomes, missing) = await SettledVerdictsAsync(state, SnippetPatchWait);
-            return missing ?? (outcomes == null ? null : DescribeStaleCode(outcomes, EditedLately(state)));
+            if (CompilationService.IsActuallyCompiling && !await CompileEndedAsync())
+                return ("Unity was still compiling after 120 s, so this ran on the code from before that compile.", false);
+            return (missing ?? (outcomes == null ? null : DescribeStaleCode(outcomes, EditedLately(state))),
+                outcomes != null && outcomes.Any(outcome => (string)outcome["verdict"] == "not_applied"));
+        }
+
+        // False when there was nothing to compile, or Unity may not now. Nor without a key: no one sends that call in again
+        // after the reload, and in a batch the commands behind it would go with it.
+        private static async Task<bool> CompileNowAsync(string callKey) =>
+            callKey != null && DomainReloadHandler.MayCompileAgain(callKey) &&
+            Interop.KitWrightEngine.CompileNow(CaptureEdits().HasUnseenScript) &&
+            await EditorRefreshPipeline.WaitForEditorBusyAsync(TimeSpan.FromSeconds(2)) &&
+            await CompileEndedAsync();
+
+        private static async Task<bool> CompileEndedAsync()
+        {
+            try
+            {
+                await EditorRefreshPipeline.WaitForEditorReadyAsync(CompileWait);
+                return true;
+            }
+            catch (TimeoutException)
+            {
+                return false;
+            }
+        }
+
+        // Listing every script is only worth it when one may have come or gone.
+        private static ScriptChangeState CaptureEdits()
+        {
+            var list = Interop.KitWrightEngine.ScriptListStamp();
+            var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: list != _knownScriptList);
+            if (!state.HasUnseenScript && state.AnalysisError == null)
+                _knownScriptList = list;
+            return state;
         }
 
         /// <summary>

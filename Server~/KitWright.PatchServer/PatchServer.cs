@@ -48,6 +48,30 @@ namespace KitWright.PatchServer
         private volatile bool rescan;
         private TextWriter log;
 
+        // The assemblies whose running code is ahead of their dll. Replaced as a whole, never changed: the threads that compile snippets read it.
+        private volatile IReadOnlyDictionary<string, EditedAssembly> edited = new Dictionary<string, EditedAssembly>();
+
+        private void SetEdited(string assembly, EditedAssembly now)
+        {
+            var next = edited.Where(e => e.Key != assembly).ToDictionary(e => e.Key, e => e.Value);
+            if (now != null) next[assembly] = now;
+            edited = next;
+        }
+
+        // The Editor names a pipe when it starts the server, and asks on it for the snippets it runs while patches are in.
+        private void ListenForSnippets()
+        {
+            var pipe = Environment.GetEnvironmentVariable("KW_SNIPPET_PIPE");
+            if (string.IsNullOrEmpty(pipe)) return;
+            var key = Convert.FromBase64String(Environment.GetEnvironmentVariable("KW_SNIPPET_KEY") ?? "");
+            new Thread(() =>
+            {
+                // Without it those snippets fail as they do without a patch server, which is no reason to stop patching.
+                try { SnippetServer.Listen(pipe, key, () => edited); }
+                catch (Exception e) { Log("no snippets: " + e.Message); }
+            }) { IsBackground = true }.Start();
+        }
+
         private sealed class Watched
         {
             public string Name;
@@ -119,6 +143,7 @@ namespace KitWright.PatchServer
             PruneOutcomes(outDir, KeptOutcomes);
             prunedAt = seq;
             WriteStatus("starting");
+            ListenForSnippets();
 
             using var sources = Watch("Assets");
             using var embeddedPackages = Watch("Packages");
@@ -161,6 +186,8 @@ namespace KitWright.PatchServer
         {
             if (!compiled.IsEmpty)
             {
+                // What was answered so far is about the code from before this compile.
+                WriteStatus("busy");
                 Thread.Sleep(1000);
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (compiled.TryDequeue(out var n)) names.Add(n);
@@ -572,6 +599,7 @@ namespace KitWright.PatchServer
         // False when the baseline could not be built, so that it is worth trying again.
         private bool RebaseOrThrow(string name)
         {
+            SetEdited(name, null);
             var sw = Stopwatch.StartNew();
             var rspPath = Rsp.FindEditorRsp(root, name);
             if (rspPath == null) { assemblies.Remove(name); return true; }
@@ -583,8 +611,12 @@ namespace KitWright.PatchServer
             var image = build.UnityBaseline() ?? Emit(build, out errors);
             if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
             var dll = Path.Combine(root, "Library", "ScriptAssemblies", name + ".dll");
+            var stale = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>();
             if (assemblies.TryGetValue(name, out var previous))
             {
+                // Saved while Unity compiled and not in the dll: what was answered for them went with the old code.
+                foreach (var file in stale.Concat(previous.Edited.Keys.Except(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase)))
+                    changes.Enqueue(file);
                 previous.Replaced = true;
                 CancelVerification(previous);
             }
@@ -594,7 +626,7 @@ namespace KitWright.PatchServer
                 BaselineStamp = File.Exists(dll) ? File.GetLastWriteTimeUtc(dll).Ticks.ToString() : "",
                 Sources = new HashSet<string>(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase),
                 // A source edited after Unity wrote the dll is not in the loaded code; a patch against it would be wrong.
-                Stale = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>(),
+                Stale = stale,
             };
             // The first baseline of a server may be a restart inside an Editor session that still holds those patches.
             if (previous != null) foreach (var f in Directory.GetFiles(outDir, "patch-*").Where(f => IsPatchOf(name, f))) TryDelete(f);
@@ -740,6 +772,8 @@ namespace KitWright.PatchServer
                         ["read"] = group.Where(u => stamps.ContainsKey(u.Path)).Select(u => stamps[u.Path]).ToList(),
                     });
             }
+            // Only its own files: another assembly's are answered for by that one's outcome.
+            List<string> Read(Watched w) => stamps.Where(s => w.Edited.ContainsKey(s.Key) || unchanged.Contains((w, s.Key))).Select(s => s.Value).ToList();
             bool Done()
             {
                 foreach (var pair in stamps) answered[pair.Key] = pair.Value;
@@ -759,7 +793,7 @@ namespace KitWright.PatchServer
                     {
                         ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp,
                         ["message"] = $"{w.Name} was compiled before {w.Stale.Count} of its files were last saved; recompile it in Unity first",
-                        ["details"] = w.Stale.Take(10).Select(f => Path.GetRelativePath(root, f)).ToList(),
+                        ["details"] = w.Stale.Take(10).Select(f => Path.GetRelativePath(root, f)).ToList(), ["read"] = Read(w),
                     });
                     continue;
                 }
@@ -788,16 +822,14 @@ namespace KitWright.PatchServer
                 }
                 if (note != null) Log($"slim fallback in {w.Name}: {note}");
                 if (!Settle()) return Hold();
-                // Only its own files: another assembly's are answered for by that one's outcome.
-                var its = stamps.Where(s => w.Edited.ContainsKey(s.Key) || unchanged.Contains((w, s.Key))).Select(s => s.Value).ToList();
                 if (result == null)
                 {
-                    WriteFailure(w, files, errors, mode, its);
+                    WriteFailure(w, files, errors, mode, Read(w));
                     continue;
                 }
 
                 w.LastFiles = files;
-                WriteResult(w, result, files, mode, sw.ElapsedMilliseconds, its);
+                WriteResult(w, result, files, mode, sw.ElapsedMilliseconds, Read(w));
                 if (mode == "slim" && w.EditedFiles().Count > 0) ScheduleVerification(w, result.Summary(), carried);
             }
             return Done();
@@ -807,6 +839,7 @@ namespace KitWright.PatchServer
         // is the loaded one, so a failure carries both like any other outcome.
         private void WriteFailure(Watched w, List<string> files, List<string> errors, string mode, List<string> read = null)
         {
+            if (mode == "corrected") SetEdited(w.Name, null);
             // The errors may come from the other assembly's new members, which this one is still compiled against the old of.
             var dependency = EditedDependency(w);
             WriteOutcome(dependency != null
@@ -853,6 +886,11 @@ namespace KitWright.PatchServer
                 outcome["new_methods"] = result.NewMethodHolders.Select(pair => pair.Key + "\t" + pair.Value).ToList();
                 outcome["detours"] = result.Detours.Select(d => new Dictionary<string, object> { ["token"] = d.Token, ["original"] = d.Original, ["holder"] = d.HolderMethod, ["instantiations"] = d.Instantiations, ["callers"] = d.Callers, ["reads"] = d.Reads }).ToList();
             }
+            // Before the outcome: the Editor runs the next snippet as soon as it has that. A failure leaves the patch before it in
+            // the Editor, unless it corrects that one. An edit without a patch counts too: a constant is copied into the snippet.
+            if (result.Verdict == "applied" || result.Verdict == "partial" || result.Verdict == "no_change")
+                SetEdited(w.Name, w.HasEdits ? new EditedAssembly(w.Build.Source, result.Dll == null ? null : result, w.EarlierTypes) : null);
+            else if (mode == "corrected") SetEdited(w.Name, null);
             WriteOutcome(outcome);
             Log($"#{n} {w.Name} {result.Verdict} in {ms} ms ({mode}): {string.Join("; ", result.Members.Concat(result.Unsupported).Concat(result.Partial).Take(8))}");
         }
