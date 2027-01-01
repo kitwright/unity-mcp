@@ -43,6 +43,7 @@ namespace KitWright.PatchServer
         private static int Dispatch(string[] args)
         {
             RoslynLoader.Install();
+            if (args.Length >= 3 && args[0] == "compile") return SnippetServer.Run(args[1], int.Parse(args[2]));
             if (args.Length >= 2 && args[0] == "serve")
                 return new PatchServer(args[1]).Run(args.Length > 2 ? int.Parse(args[2]) : 0);
             if (args.Length >= 2 && args[0] == "slim")
