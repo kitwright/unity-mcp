@@ -136,6 +136,20 @@ namespace KitWright.Editor.Tests
                 profileTools: new[] { unavailable }));
         }
 
+        // Invalidate builds the gate off the main thread, so a read right behind it has to wait for that build.
+        [Test]
+        public void TheGateAnswersRightAfterInvalidate()
+        {
+            var installed = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages().Select(p => p.name).ToArray();
+            var expected = ToolPackageGate.Compute(ToolRegistry.MethodCache.Keys, installed);
+
+            ToolPackageGate.Invalidate();
+
+            foreach (var tool in ToolRegistry.MethodCache.Keys)
+                Assert.AreEqual(expected.TryGetValue(tool, out var package) ? package : null,
+                    ToolPackageGate.MissingPackageFor(tool), tool);
+        }
+
         private static string Required(IDictionary<string, string> missing, string tool)
         {
             Assert.Contains(tool, AllToolNames, tool + " should be registered");
