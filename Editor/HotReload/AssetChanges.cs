@@ -322,6 +322,15 @@ namespace KitWright.HotReload.Editor
             return Information(path, info) ? (int)info[10] : 0;
         }
 
+        /// <summary>A fixed drive formatted NTFS, by its root "C:\". DriveInfo costs milliseconds a call in the Editor.</summary>
+        public static bool IsFixedNtfs(string root)
+        {
+            const uint Fixed = 3, Names = 261;
+            var format = stackalloc char[(int)Names];
+            return GetDriveTypeW(root) == Fixed && GetVolumeInformationW(root, null, 0, null, null, null, format, Names) &&
+                   new string(format) == "NTFS";
+        }
+
         // BY_HANDLE_FILE_INFORMATION: thirteen 32-bit fields, the volume at 7, the link count at 10, the file's id at 11 and 12.
         private const int InfoWords = 13;
 
@@ -424,6 +433,12 @@ namespace KitWright.HotReload.Editor
             buffer = null;
             pending = null;
         }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint GetDriveTypeW(string root);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool GetVolumeInformationW(string root, char* label, uint labelSize, uint* serial, uint* longestName, uint* flags, char* format, uint formatSize);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);

@@ -379,8 +379,7 @@ namespace KitWright.Editor.Tools.Helpers
             if (finalPath == null || finalPath.Length < 7 || !finalPath.StartsWith(@"\\?\", StringComparison.Ordinal) || finalPath[5] != ':')
                 return false;
 
-            var drive = new DriveInfo(finalPath.Substring(4, 1));
-            return drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS";
+            return WindowsFolderWatch.IsFixedNtfs(finalPath.Substring(4, 3));
         }
 
         // Nothing is reported from behind a junction or a symbolic link, nor for a write through a file's other name.

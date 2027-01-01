@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Builtins;
@@ -445,6 +446,14 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(root, true);
                 Directory.Delete(other, true);
             }
+        }
+
+        [Test]
+        public void ADriveIsJudgedAsDriveInfoJudgesIt()
+        {
+            foreach (var drive in DriveInfo.GetDrives().Where(drive => drive.IsReady))
+                Assert.AreEqual(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS",
+                    UnchangedGate.IsOnLocalNtfs(@"\\?\" + drive.Name), drive.Name);
         }
 
         [TestCase(@"\\?\UNC\server\share\project")]
