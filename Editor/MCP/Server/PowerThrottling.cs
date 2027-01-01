@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -8,6 +9,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEditor.Compilation;
 using UnityEngine;
 
@@ -89,14 +92,16 @@ namespace KitWright.Editor.MCP.Server
         private static readonly string[] Compilers = { "dotnet.exe", "Unity.ILPP.Runner.exe" };
 
         private static volatile bool _compiling;
+        private static volatile bool _building;
+        private static string _unity;
 
         internal static void OptOutCompilers()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 return;
 
-            var unity = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
-            Task.Run(() => OptOut(unity, Compilers));
+            _unity = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
+            Task.Run(() => OptOut(_unity, Compilers));
             CompilationPipeline.compilationFinished += _ => _compiling = false;
             CompilationPipeline.compilationStarted += _ =>
             {
@@ -108,20 +113,43 @@ namespace KitWright.Editor.MCP.Server
                 Task.Run(() =>
                 {
                     for (; _compiling; Thread.Sleep(200))
-                        OptOut(unity, Compilers);
+                        OptOut(_unity, Compilers);
                 });
             };
         }
 
+        // A player build runs some 450 short-lived programs (il2cpp, clang, the linkers, Java), none with a window: an Android
+        // IL2CPP build took 3.9 minutes and takes 2.5 opted out.
+        private sealed class DuringBuilds : IPreprocessBuildWithReport
+        {
+            public int callbackOrder => int.MinValue;
+
+            public void OnPreprocessBuild(BuildReport report)
+            {
+                if (_unity == null || _building)
+                    return;
+
+                _building = true;
+                // The build holds the main thread, so this runs once it is over, however it ended.
+                EditorApplication.delayCall += () => _building = false;
+                Task.Run(() =>
+                {
+                    for (var seen = new HashSet<int>(); _building; Thread.Sleep(50))
+                        OptOut(_unity, null, seen);
+                });
+            }
+        }
+
+        // No names: every program of the folder. `seen` holds the ids of earlier calls, which are not looked at again.
         // Not Process.GetProcessesByName: under Mono that opens every process on the machine, ~170 ms with 640 running.
-        internal static void OptOut(string folder, params string[] names)
+        internal static void OptOut(string folder, string[] names, HashSet<int> seen = null)
         {
             var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);
             var entry = new ProcessEntry { Size = Marshal.SizeOf<ProcessEntry>() };
             var path = new StringBuilder(1024);
             for (var more = FirstProcess(snapshot, ref entry); more; more = NextProcess(snapshot, ref entry))
             {
-                if (!names.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                if ((names != null && !names.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) || seen?.Add(entry.Id) == false)
                     continue;
 
                 var process = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, entry.Id);

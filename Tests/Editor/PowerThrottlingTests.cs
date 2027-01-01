@@ -30,11 +30,11 @@ namespace KitWright.Editor
             using var ping = Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false });
             try
             {
-                PowerThrottling.OptOut(Environment.SystemDirectory, "other.exe");
-                PowerThrottling.OptOut(Application.dataPath, "ping.exe");
+                PowerThrottling.OptOut(Environment.SystemDirectory, new[] { "other.exe" });
+                PowerThrottling.OptOut(Application.dataPath, null);
                 Assert.IsFalse(PowerThrottling.IsOptedOut(ping.Id));
 
-                PowerThrottling.OptOut(Environment.SystemDirectory, "ping.exe");
+                PowerThrottling.OptOut(Environment.SystemDirectory, new[] { "ping.exe" });
                 Assert.IsTrue(PowerThrottling.IsOptedOut(ping.Id));
             }
             finally

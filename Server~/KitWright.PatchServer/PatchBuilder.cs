@@ -459,7 +459,7 @@ namespace KitWright.PatchServer
         private static readonly Regex LambdaNumber = new Regex(@"(>b__|>g__[^|]*\|)[\d_]+", RegexOptions.Compiled);
 
         private readonly Dictionary<TypeDefinition, Dictionary<MethodDefinition, MethodDefinition>> matchedMethods = new Dictionary<TypeDefinition, Dictionary<MethodDefinition, MethodDefinition>>();
-        private readonly HashSet<string> guessedLambdas = new HashSet<string>(), rehomedLambdas = new HashSet<string>();
+        private readonly HashSet<string> rehomedLambdas = new HashSet<string>();
 
         private Dictionary<MethodDefinition, MethodDefinition> MatchMethods(TypeDefinition tp, TypeDefinition ta)
         {
@@ -488,10 +488,9 @@ namespace KitWright.PatchServer
                 }
                 Pair((m, x) => Index(m) == Index(x) && SameCode(x, m));
                 Pair((m, x) => SameCode(x, m));
-                // An edited lambda next to an added or removed one: which of them is the edited one is a guess.
-                if (now.Count > 0 && old.Count > 0 && !(sameCount && now.Select(Index).SequenceEqual(old.Select(Index))))
-                    guessedLambdas.Add(Normalize(now[0].FullName));
-                Pair((m, x) => Index(m) == Index(x));
+                // An edited lambda next to an added or removed one: which of them is the edited one is a guess, and a wrong one
+                // sends a delegate made before the edit into another lambda. Both are new then, and that delegate keeps its code.
+                if (sameCount && now.Select(Index).SequenceEqual(old.Select(Index))) Pair((m, x) => Index(m) == Index(x));
             }
             return map;
         }
@@ -515,7 +514,6 @@ namespace KitWright.PatchServer
                 existing.Add(tp);
                 CompareType(ta, tp, changed);
             }
-            foreach (var lambda in guessedLambdas) result.Partial.Add("EditLambda: " + lambda);
             foreach (var lambda in rehomedLambdas) result.Partial.Add("EditLambdaCapture: " + lambda);
             ResolveAddedOverrides(changed);
             ResolveMessagesOfBaseClasses();
@@ -725,7 +723,8 @@ namespace KitWright.PatchServer
         // An async or iterator state machine that gained a field (a new await or local) or retyped one (<>u__2 now holds another
         // awaiter) has no slot for it in the loaded type, and one whose resume points changed would resume in the wrong place, so
         // the edited one is a new type: calls made after the patch run it, those already in flight finish on the old code.
-        // Likewise a closure that gained a captured variable, and what keeps such a closure in a field.
+        // Likewise a closure that captures another variable (taking it for a renamed one would hand a delegate made before the
+        // edit the wrong value), and what keeps such a closure in a field.
         private void UnpairGrownStateMachines()
         {
             bool HasNoSlot(TypeDefinition tp, TypeDefinition ta) => tp.Fields.Any(f => !f.IsStatic
@@ -736,11 +735,10 @@ namespace KitWright.PatchServer
             {
                 // A local function that is never made a delegate has a struct, which lives only as long as the call.
                 var (tp, ta) = (pair.Key, pair.Value);
-                if (tp.IsValueType == ta.IsValueType && !(tp.IsValueType ? HasNoSlot(tp, ta)
-                        : tp.Fields.Count(f => !f.IsStatic) > ta.Fields.Count(f => !f.IsStatic) || tp.Fields.Any(f => HoldsGrown(f.FieldType)))) return false;
+                if (tp.IsValueType == ta.IsValueType && !HasNoSlot(tp, ta)) return false;
                 typeMap.Remove(tp);
                 grownStateMachines.Add(tp);
-                if (!ta.IsValueType) result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
+                if (!ta.IsValueType) rehomedLambdas.Add(Normalize(tp.FullName));
                 return true;
             }) > 0) { }
 
@@ -889,8 +887,6 @@ namespace KitWright.PatchServer
                 newFields.Add(f);
                 result.Members.Add($"new field {tp.FullName}.{f.Name}");
                 if (f.CustomAttributes.Any(ca => ca.AttributeType.FullName == "System.ThreadStaticAttribute")) result.Partial.Add($"AddThreadStatic: {tp.FullName}::{f.Name}");
-                // A delegate made before the patch holds a closure object without the new variable: its code reads it empty.
-                if (tp.Name.Contains("<>c__DisplayClass")) result.Partial.Add($"AddLambdaCapture: {Normalize(tp.FullName)}");
             }
 
             // The loaded method keeps its calling convention, so the edited one is a new method; every caller changed with it.
@@ -911,7 +907,7 @@ namespace KitWright.PatchServer
                         }
                         result.Partial.Add($"AddOverride: {m.FullName}");
                     }
-                    if (!m.HasBody)
+                    if (!m.HasBody && !(m.IsPInvokeImpl && !tp.HasGenericParameters && !m.Parameters.Any(x => x.MarshalInfo is CustomMarshalInfo)))
                     {
                         result.Unsupported.Add($"Adding {m.FullName} without a body is not supported");
                         continue;
@@ -961,6 +957,8 @@ namespace KitWright.PatchServer
                     result.Unsupported.Add($"Changing whether {m.FullName} overrides the base method is not supported");
                     continue;
                 }
+                // Which native function it calls is in neither the body nor an attribute.
+                if (m.IsPInvokeImpl && ma.IsPInvokeImpl && Import(m) != Import(ma)) result.Partial.Add($"EditAttributes: {m.FullName}");
                 if (!m.HasBody) continue;
                 if (!ma.HasBody)
                 {
@@ -1028,6 +1026,8 @@ namespace KitWright.PatchServer
             foreach (var prop in tp.Properties)
                 if (ta.Properties.FirstOrDefault(x => x.FullName == prop.FullName) is { } was) CompareAttributes(was, prop, $"{tp.FullName}::{prop.Name}");
         }
+
+        private static string Import(MethodDefinition m) => $"{m.PInvokeInfo.Module.Name}/{m.PInvokeInfo.EntryPoint}/{m.PInvokeInfo.Attributes}/{m.ImplAttributes}";
 
         private bool AddOverride(MethodDefinition m, TypeDefinition tp)
         {
@@ -2060,9 +2060,9 @@ namespace KitWright.PatchServer
             var now = makes.Select(x => LoadedLambda(x.Lambda)).ToList();
             if (was.Select(x => DefinitionOf(x.Lambda)).SequenceEqual(now)) return false;
             // A lambda that uses other variables than before is a method of another class: the loaded one stays as it is.
-            if (makes.Any(x => LoadedLambda(x.Lambda) == null && !HoldsGrown(x.Lambda.DeclaringType)) && was.Any(x => x.Delegate && !now.Contains(DefinitionOf(x.Lambda))))
+            if ((makes.Any(x => LoadedLambda(x.Lambda) == null && !HoldsGrown(x.Lambda.DeclaringType)) && was.Any(x => x.Delegate && !now.Contains(DefinitionOf(x.Lambda))))
+                || (was.Count == now.Count && !now.Contains(null)))
                 rehomedLambdas.Add(Normalize(m.FullName));
-            else if (was.Count == now.Count && !now.Contains(null)) guessedLambdas.Add(Normalize(m.FullName));
             return true;
         }
 
@@ -2146,6 +2146,14 @@ namespace KitWright.PatchServer
             foreach (var param in m.Parameters)
                 h.Parameters.Add(CopyParameter(param, Retarget(param.ParameterType)));
             currentGenerics = null;
+            if (m.IsPInvokeImpl)
+            {
+                h.Attributes |= MethodAttributes.PInvokeImpl;
+                h.ImplAttributes = m.ImplAttributes;
+                h.PInvokeInfo = m.PInvokeInfo;
+                h.MethodReturnType.MarshalInfo = m.MethodReturnType.MarshalInfo;
+                for (var i = 0; i < m.Parameters.Count; i++) h.Parameters[i].MarshalInfo = m.Parameters[i].MarshalInfo;
+            }
             return h;
         }
 
@@ -2502,6 +2510,7 @@ namespace KitWright.PatchServer
 
         private void CopyBody(MethodDefinition m, MethodDefinition h)
         {
+            if (m.IsPInvokeImpl) return;
             currentGenerics = holderGenerics[m];
             var src = m.Body;
             var body = h.Body;

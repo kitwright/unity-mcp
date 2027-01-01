@@ -482,7 +482,7 @@ namespace KitWright.Editor.Tools.Builtins
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
                         "The KitWright patch engine patched the change: the running code matches the file. Unity did not recompile." +
-                        (verdicts.Contains("partial") ? " Async calls and coroutines that were already running finish on the old code; new ones run the edit." : ""),
+                        (verdicts.Contains("partial") ? " Async calls and coroutines already running, and some lambdas already handed out, keep the old code; new ones run the edit." : ""),
                         new { verdicts, changed_at = changedAt },
                         "The engine imports other assets edited outside the Editor (prefabs, shaders, textures) about 0.3 s after the last save, and asks Unity to recompile for a new or removed script, an asmdef or a plugin. " +
                         "Scenes are not imported: Assets > Refresh imports them, and compiles the scripts over the patch.");

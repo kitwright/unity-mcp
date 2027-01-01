@@ -28,7 +28,7 @@ namespace KitWright.PatchServer.Tests
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
                          QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, ASaveSeenWhileTheLoopIsElsewhereReadsBusy, EveryOutcomeSaysWhatItReadOfItsFiles, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
-                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
+                         ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, ANewNativeImportKeepsItsFunctionAndItsMarshalling, AMessageIsMatchedWithTheBaseClasses,
                          RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
                          DebugInfoOfLambdasSurvivesToo, SlimCallsAnEditedExtensionMethod, SlimReachesANewMemberThroughAnUneditedType,
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
@@ -485,7 +485,8 @@ namespace KitWright.PatchServer.Tests
             var added = Edit(before, Lambdas("System.Func<int> a = () => 1;\nSystem.Func<int> b = () => 2; Kept = b; return a() + b();"));
             True(added.Verdict == "applied" && added.Detours.All(d => !d.Original.Contains(">b__")), "the loaded lambda gets the code of the new one");
             True(Edit(before, Lambdas("System.Func<int> b = () => 3; Kept = b; return b();")) is { Verdict: "applied" } edited && edited.Detours.Any(d => d.Original.Contains(">b__")), "the edited lambda is not patched");
-            True(Edit(before, Lambdas("System.Func<int> a = () => 1; System.Func<int> b = () => 3; Kept = b; return a() + b();")).Partial.Single().StartsWith("EditLambda: "), "a guess is not reported");
+            True(Edit(before, Lambdas("System.Func<int> a = () => 1; System.Func<int> b = () => 3; Kept = b; return a() + b();")) is var guess && guess.Partial.Single().StartsWith("EditLambdaCapture: ")
+                && guess.Detours.Single().Original.Contains("::Run"), "a delegate made before may run another lambda");
 
             // An anonymous type with other names is another type.
             string Anonymous(string code) => $"public class Host {{ public string Run() => ({code}).ToString(); }}";
@@ -611,7 +612,22 @@ namespace KitWright.PatchServer.Tests
             void Refused(string before, string after) => True(Edit(before, after) is { Verdict: "not_applied" } result && result.Unsupported.Count == 1, "applied: " + after);
             Refused("public interface I { int M(); }", "public interface I { int M() => 5; }");
             Refused("public abstract class Host { public abstract int M(); }", "public abstract class Host { public virtual int M() => 3; }");
-            Refused("public class Host { }", "public class Host { [System.Runtime.InteropServices.DllImport(\"none\")] static extern void F(); }");
+            Refused("public class Host { }", "public class Host { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)] static extern void F(); }");
+        }
+
+        private static void ANewNativeImportKeepsItsFunctionAndItsMarshalling()
+        {
+            string Host(string members) => "using System.Runtime.InteropServices; public class Host { " + members + " }";
+            const string import = "[DllImport(\"native\", EntryPoint = \"Real\", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.I1)] static extern bool F([MarshalAs(UnmanagedType.LPStr)] string a, ref int b);";
+
+            var added = Edit(Host("public bool Run() => false;"), Host(import + " public bool Run() { var b = 1; return F(\"x\", ref b); }"));
+            Same(new[] { "applied" }, new[] { added.Verdict });
+            using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(added.Dll));
+            var copy = patch.GetType(added.HolderType).Methods.Single(m => m.IsPInvokeImpl);
+            True(copy.PInvokeInfo.Module.Name == "native" && copy.PInvokeInfo.EntryPoint == "Real" && copy.PInvokeInfo.IsCharSetUnicode && copy.IsPreserveSig, "another native function");
+            True(copy.MethodReturnType.MarshalInfo.NativeType == Mono.Cecil.NativeType.I1 && copy.Parameters[0].MarshalInfo.NativeType == Mono.Cecil.NativeType.LPStr, "the marshalling is lost");
+
+            True(Edit(Host(import), Host(import.Replace("Real", "Other"))).Partial.Single().StartsWith("EditAttributes: "), "an import of another function reads as no change");
         }
 
         private static void AMessageIsMatchedWithTheBaseClasses()
@@ -748,9 +764,10 @@ namespace KitWright.PatchServer.Tests
             string Generic(string code) => "public class Host { public static string Run<T>() { int a, b = 5; Init(); return F(); " + code + " } }";
             True(Edit(Generic("void Init() { a = 1; } string F() => \"\" + a;"), Generic("void Init() { a = 1; b = 2; } string F() => \"\" + a + b;")).Detours.Any(d => d.Original.Contains("Host::Run")), "a method that only hands the closure on makes the old one");
             const string loop = "int t = 0; for (int i = 0; i < 2; i++) { int j = i; System.Func<int> f = () => ";
-            Same(new[] { "AddLambdaCapture", "AddLambdaCapture" }, Reports("int", loop + "j + a; t += f(); } return t + b;", loop + "j + a + b; t += f(); } return t;"));
+            Same(new[] { "EditLambdaCapture", "EditLambdaCapture" }, Reports("int", loop + "j + a; t += f(); } return t + b;", loop + "j + a + b; t += f(); } return t;"));
             const string steps = "System.Collections.Generic.IEnumerable<int>";
-            Same(new[] { "AddLambdaCapture", "EditCoroutine" }, Reports(steps, "System.Func<int> f = () => a; yield return b; yield return f();", "System.Func<int> f = () => a + b; yield return b; yield return f();"));
+            Same(new[] { "EditLambdaCapture" }, Reports("int", "System.Func<int> f = () => a; return f() + b;", "System.Func<int> f = () => b; return f() + a;"));
+            Same(new[] { "EditCoroutine", "EditLambdaCapture" }, Reports(steps, "System.Func<int> f = () => a; yield return b; yield return f();", "System.Func<int> f = () => a + b; yield return b; yield return f();"));
         }
 
         private static void AConstantCopiedIntoAnotherAssemblyIsReported()
