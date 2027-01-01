@@ -19,7 +19,6 @@ namespace KitWright.Editor.Tools.Scripting
     // references bound: a warm compile takes a few ms against ~580 ms for spawning csc.
     // An error newer syntax could cause is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7
     // is C# 8 plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
-    [InitializeOnLoad]
     internal sealed class InProcessRoslynScriptCompiler : IScriptCompiler
     {
         private const string UsedThisSessionKey = "KitWright.InProcessRoslyn.Used";
@@ -84,7 +83,10 @@ namespace KitWright.Editor.Tools.Scripting
 
         public string Name => CompilerName;
 
-        static InProcessRoslynScriptCompiler()
+        // Not the static constructor: the compile process's background check can be the first to touch this class, and
+        // SessionState throws off the main thread, which left every execute_code failing until the next reload.
+        [InitializeOnLoadMethod]
+        private static void OnLoad()
         {
             // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that compiles here
             // warms it in the background, alongside the rest of the reload; with the compile process serving it, or one that

@@ -123,8 +123,8 @@ namespace KitWright.Editor.Tests
             File.WriteAllText(broken, content);
             try
             {
-                process.Invoke(null, new object[] { true });
-                process.Invoke(null, new object[] { true });
+                process.Invoke(null, null);
+                process.Invoke(null, null);
                 Assert.AreNotEqual(broken, HotReloadEngine.NextOutcomePath());
                 LogAssert.NoUnexpectedReceived();
             }

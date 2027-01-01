@@ -46,16 +46,10 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<ObjectId, double> lastValidated = new Dictionary<ObjectId, double>();
         private static double nextRefresh;
 
-        // A patch can be applied from the background thread while the main thread ticks.
-        private static readonly object gate = new object();
-
         public static void Register(string assembly, Type type, string message, MethodInfo holder)
         {
-            lock (gate)
-            {
-                if (!byAssembly.TryGetValue(assembly, out var list)) byAssembly[assembly] = list = new List<Entry>();
-                list.Add(new Entry { Type = type, Message = message, Holder = holder, Pending = message == ValidateMessage && !validated.Contains(type) });
-            }
+            if (!byAssembly.TryGetValue(assembly, out var list)) byAssembly[assembly] = list = new List<Entry>();
+            list.Add(new Entry { Type = type, Message = message, Holder = holder, Pending = message == ValidateMessage && !validated.Contains(type) });
         }
 
         // Subscribed once per domain, on the main thread, whether or not a message is registered yet.
@@ -68,14 +62,13 @@ namespace KitWright.HotReload.Editor
         // Every patch is relative to the baseline, so the newest one brings the whole list.
         public static void Clear(string assembly)
         {
-            lock (gate) byAssembly.Remove(assembly);
+            byAssembly.Remove(assembly);
         }
 
         private static void Tick()
         {
             if (EditorApplication.isCompiling) return;
-            Entry[] all;
-            lock (gate) all = byAssembly.Values.SelectMany(l => l).ToArray();
+            var all = byAssembly.Values.SelectMany(l => l).ToArray();
             if (all.Length == 0) return;
             foreach (var entry in all.Where(e => e.Pending)) ValidateExisting(entry, all);
 
@@ -123,7 +116,7 @@ namespace KitWright.HotReload.Editor
         private static void ValidateExisting(Entry entry, Entry[] all)
         {
             entry.Pending = false;
-            lock (gate) validated.Add(entry.Type);
+            validated.Add(entry.Type);
             Object[] found;
             try { found = Resources.FindObjectsOfTypeAll(entry.Type); }
             catch (Exception e)
@@ -142,8 +135,7 @@ namespace KitWright.HotReload.Editor
 
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
         {
-            Entry[] entries;
-            lock (gate) entries = byAssembly.Values.SelectMany(l => l).Where(e => e.Message == ValidateMessage && e.Failures < MaxFailures).ToArray();
+            var entries = byAssembly.Values.SelectMany(l => l).Where(e => e.Message == ValidateMessage && e.Failures < MaxFailures).ToArray();
             if (entries.Length == 0) return;
             for (var i = 0; i < stream.length; i++)
             {

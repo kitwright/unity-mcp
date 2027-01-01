@@ -48,9 +48,7 @@ namespace KitWright.HotReload.Editor
         private static readonly object applyLock = new object();
         private static readonly object historyLock = new object();
         private static double nextPoll;
-        private static long lastPollTicks;
         private static int lastSeq;
-        private static volatile int deferredSeq;
         private static volatile bool stateDirty;
         private static volatile bool reloading;
         private static volatile bool recompileWanted;
@@ -107,7 +105,7 @@ namespace KitWright.HotReload.Editor
         private static bool EditsBurstCode(Outcome outcome) =>
             outcome.partial.Any(p => p.StartsWith("EditBurstCompiled:", StringComparison.Ordinal));
 
-        /// <summary>Raised for every verdict with (verdict, a one-line description, UTC time of the edit); from whichever thread applied it.</summary>
+        /// <summary>Raised for every verdict with (verdict, a one-line description, UTC time of the edit).</summary>
         public static event Action<string, string, string> OutcomeRecorded;
 
         static HotReloadEngine()
@@ -168,7 +166,6 @@ namespace KitWright.HotReload.Editor
                 if (whyOff != null) return whyOff;
                 // What was saved while the engine was off is Unity's to compile, not the server's to patch.
                 lastSeq = LatestSeqOnDisk();
-                deferredSeq = 0;
                 SessionState.SetInt(LastSeqKey, lastSeq);
                 reloading = false;
                 Run();
@@ -281,17 +278,12 @@ namespace KitWright.HotReload.Editor
 
         private static void Poll()
         {
-            Volatile.Write(ref lastPollTicks, Stopwatch.GetTimestamp());
             // The background thread saw the next outcome: a patch does not wait for the tick below.
-            if (outcomeSeen) { outcomeSeen = false; ProcessOutcomes(true); }
+            if (outcomeSeen) { outcomeSeen = false; ProcessOutcomes(); }
             if (EditorApplication.timeSinceStartup < nextPoll) return;
             nextPoll = EditorApplication.timeSinceStartup + PollSeconds;
-            ProcessOutcomes(true);
-            if (stateDirty && Monitor.TryEnter(applyLock))
-            {
-                try { PersistState(); }
-                finally { Monitor.Exit(applyLock); }
-            }
+            ProcessOutcomes();
+            if (stateDirty) PersistState();
             KeepServerAlive();
             AssetChanges.Poll();
             RecompileIfWanted();
@@ -378,32 +370,16 @@ namespace KitWright.HotReload.Editor
             AssetDatabase.Refresh();
         }
 
-        // An unfocused Editor sits for tens of seconds after every reload without running a single update, and no
-        // message wakes it, so the patch is applied from here while the main thread is not running anything.
+        // An unfocused Editor updates a few times a second, or not at all for a while: each outcome asks for an update at once.
         private static void BackgroundLoop(int mine, WaitHandle written, int idleMs)
         {
             try { PatchApplier.Warm(); }
             catch (Exception) { }
-            string lastError = null;
             while (!reloading && mine == generation)
             {
-                // An outcome still there is looked after every 50 ms: the main thread may go to sleep before taking it in.
+                // An outcome still there is signalled again every 50 ms: the main thread may go to sleep before taking it in.
                 written.WaitOne(NextOutcomeExists() ? 50 : idleMs);
-                try
-                {
-                    if (!MainThreadAsleep())
-                    {
-                        if (NextOutcomeExists()) { outcomeSeen = true; signalTick?.Invoke(); }
-                    }
-                    else if (HasNewOutcome()) ProcessOutcomes(false);
-                }
-                catch (Exception e)
-                {
-                    // One failure would repeat every 50 ms.
-                    if (e.Message != lastError) Debug.LogWarning("[KitWright Hot Reload] Background patching failed, retrying: " + e);
-                    lastError = e.Message;
-                    Thread.Sleep(1000);
-                }
+                if (NextOutcomeExists()) { outcomeSeen = true; signalTick?.Invoke(); }
             }
         }
 
@@ -415,11 +391,6 @@ namespace KitWright.HotReload.Editor
             ? new EventWaitHandle(false, EventResetMode.AutoReset, "KitWrightHotReload-" + Process.GetCurrentProcess().Id)
             : new EventWaitHandle(false, EventResetMode.AutoReset);
 
-        private static bool MainThreadAsleep() => Stopwatch.GetTimestamp() - Volatile.Read(ref lastPollTicks) > Stopwatch.Frequency / 2;
-
-        // The files themselves, not the directory's write time, which can lag behind a new file.
-        private static bool HasNewOutcome() => WorthListing() && OutcomeFiles().Any(f => f.seq > lastSeq && f.seq > deferredSeq);
-
         private static long nextListingTicks;
 
         // Listing a hundred files takes over a millisecond, ten times a second for as long as the Editor is open. The next numbers
@@ -428,17 +399,17 @@ namespace KitWright.HotReload.Editor
         {
             if (Enumerable.Range(lastSeq + 1, 3).Any(seq => File.Exists(Path.Combine(OutDir, $"outcome-{seq:D6}.json")))) return true;
             var now = Stopwatch.GetTimestamp();
-            if (now < Volatile.Read(ref nextListingTicks)) return false;
-            Volatile.Write(ref nextListingTicks, now + Stopwatch.Frequency);
+            if (now < nextListingTicks) return false;
+            nextListingTicks = now + Stopwatch.Frequency;
             return true;
         }
 
-        private static void ProcessOutcomes(bool onMainThread)
+        // Never from another thread: putting a patch in compiles the edited method, which runs the static initializers of the types
+        // it uses. One that calls a Unity API of the main thread throws anywhere else, and its class is then broken until the next reload.
+        private static void ProcessOutcomes()
         {
-            if (onMainThread && !WorthListing()) return;
-            // A cold patch takes seconds in the background thread; the main thread must not freeze waiting for it.
-            if (!Monitor.TryEnter(applyLock, onMainThread ? 0 : Timeout.Infinite)) return;
-            try
+            if (!WorthListing()) return;
+            lock (applyLock)
             {
                 foreach (var (seq, path) in OutcomeFiles().Where(f => f.seq > lastSeq))
                 {
@@ -454,25 +425,13 @@ namespace KitWright.HotReload.Editor
                         Debug.LogWarning($"[KitWright Hot Reload] Skipped {Path.GetFileName(path)}, which cannot be read; call request_recompile to be sure the running code matches the files.");
                         continue;
                     }
-                    // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the job system.
-                    if (!onMainThread && (outcome.static_inits.Length > 0 || EditsBurstCode(outcome)))
-                    {
-                        deferredSeq = seq;
-                        return;
-                    }
                     lastSeq = seq;
                     Handle(outcome);
                     stateDirty = true;
                 }
             }
-            finally
-            {
-                Monitor.Exit(applyLock);
-            }
         }
 
-        // SessionState is the main thread's, so a patch applied from the background is written down by Poll or
-        // just before a reload.
         private static void PersistState()
         {
             lock (applyLock)

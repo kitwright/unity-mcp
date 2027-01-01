@@ -448,6 +448,16 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(process.WaitForExit(10000), "the old process was left running");
         }
 
+        // After a reload the check of the process can be the first to touch the in-process compiler, off the main thread.
+        // A constructor that throws there leaves the class, and execute_code with it, broken until the next reload.
+        [Test]
+        public void TheInProcessCompilerMayBeTouchedFirstFromTheBackground()
+        {
+            var type = typeof(RoslynServerScriptCompiler).Assembly.GetType("KitWright.Editor.Tools.Scripting.InProcessRoslynScriptCompiler");
+
+            Assert.DoesNotThrow(() => Task.Run(() => type.TypeInitializer.Invoke(null, null)).Wait());
+        }
+
         [UnityTest]
         public IEnumerator WithoutDotnetSnippetsCompileAsBefore()
         {
