@@ -34,6 +34,10 @@ These are the properties a report can hold us to:
   Unity version, the active scene's name and whether the Editor is playing, paused or compiling, and it
   saves a prefab with its PNG pictures under `Assets/SpriteLens`. It calls no MCP tool, runs no code and
   returns no file. The MCP port refuses every web page, that one included, whether the link is on or off.
+- **Compile process.** `execute_code` compiles in a child process of the Editor, reached over a named pipe open to the
+  current user only, never the network. It compiles and nothing else: checking, loading and running stay in the
+  Editor. Each answer is signed with a key the Editor passed in the child's environment, so the Editor never loads
+  what another process put on that pipe name.
 - **Project containment.** File-touching tools route through `PathSafety`, which resolves the target and
   rejects anything outside the project root with `PATH_OUTSIDE_PROJECT`. By design, `import_asset` reads
   its source from any absolute path, a build writes to the output folder it is given, and the memory

@@ -83,15 +83,78 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("2", (string)answer["data"]["result"], answer.ToString());
         }
 
-        [Test]
-        public void HistoryWrittenPieceByPiece_IsWhatTheWholeBoxSerializesTo()
-        {
-            var box = new ScriptExecutionFunctions.HistoryBox { lastId = 7 };
-            ScriptExecutionFunctions.AddHistoryEntry(box, "return \"a\";", true, "OK");
-            ScriptExecutionFunctions.SerializeHistory(box);
-            ScriptExecutionFunctions.AddHistoryEntry(box, "b\n", false, "no");
+        private const string HistoryKey = "KitWright.MCP.ExecuteCode.History";
 
-            Assert.AreEqual(Newtonsoft.Json.JsonConvert.SerializeObject(box), ScriptExecutionFunctions.SerializeHistory(box));
+        [Test]
+        public void History_KeepsTheLatestFiftyAndDropsTheKeysOfTheRest()
+        {
+            var live = UnityEditor.SessionState.GetString(HistoryKey, string.Empty);
+            // What the version before wrote, one entry from before ids existed among it.
+            UnityEditor.SessionState.SetString(HistoryKey,
+                "{\"entries\":[{\"code\":\"old\",\"success\":true},{\"id\":900000001,\"code\":\"return \\\"a\\\";\"}],\"lastId\":900000001}");
+            try
+            {
+                Assert.AreEqual(new[] { 900000002, 900000001 }, ScriptExecutionFunctions.LoadHistory().entries.Select(e => e.id));
+
+                for (var i = 0; i < 50; i++)
+                    ScriptExecutionFunctions.AppendHistory("snippet " + i, true, "ok");
+
+                var box = ScriptExecutionFunctions.LoadHistory();
+                Assert.AreEqual(50, box.entries.Count);
+                Assert.AreEqual("snippet 0", box.entries[0].code);
+                Assert.AreEqual("snippet 49", box.entries[49].code);
+                Assert.AreEqual(box.lastId, box.entries[49].id);
+                Assert.IsEmpty(UnityEditor.SessionState.GetString(HistoryKey + ".900000001", string.Empty));
+
+                ScriptExecutionFunctions.ClearExecuteCodeHistory();
+                Assert.IsEmpty(ScriptExecutionFunctions.LoadHistory().entries);
+                Assert.IsEmpty(UnityEditor.SessionState.GetString(HistoryKey + "." + box.lastId, string.Empty));
+                Assert.AreEqual(box.lastId, ScriptExecutionFunctions.LoadHistory().lastId);
+            }
+            finally
+            {
+                ScriptExecutionFunctions.ClearExecuteCodeHistory();
+                UnityEditor.SessionState.SetString(HistoryKey, live);
+            }
+        }
+
+        // The references stay bound from one snippet to the next, so an assembly loaded in between has to rebind them.
+        [UnityTest]
+        public IEnumerator ASnippetSeesAnAssemblyLoadedAfterTheOneBefore()
+        {
+            var name = "KwLate_" + Guid.NewGuid().ToString("N");
+            var code = "return typeof(" + name + ").Name;";
+
+            var before = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+            yield return WaitForTask(before);
+            Assert.IsFalse((bool)JObject.FromObject(before.Result)["success"]);
+
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), name)).FullName;
+            var builder = AppDomain.CurrentDomain.DefineDynamicAssembly(
+                new AssemblyName(name), System.Reflection.Emit.AssemblyBuilderAccess.Save, directory);
+            builder.DefineDynamicModule(name, name + ".dll")
+                .DefineType(name, System.Reflection.TypeAttributes.Public).CreateType();
+            builder.Save(name + ".dll");
+            Assembly.LoadFrom(Path.Combine(directory, name + ".dll"));
+
+            var after = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+            yield return WaitForTask(after);
+            var answer = JObject.FromObject(after.Result);
+            Assert.AreEqual(name, (string)answer["data"]["result"], answer.ToString());
+        }
+
+        [UnityTest]
+        public IEnumerator ASnippetRunAgain_StartsWithItsStaticsUnset()
+        {
+            const string code = "public static class Counter { static int n; public static object Run() => ++n; }";
+            for (var run = 0; run < 3; run++)
+            {
+                var task = ScriptExecutionFunctions.ExecuteCode(code, skip_refresh: true);
+                yield return WaitForTask(task);
+
+                var answer = JObject.FromObject(task.Result);
+                Assert.AreEqual("1", answer["data"]["result"].ToString(), answer.ToString());
+            }
         }
 
         [Test]

@@ -156,8 +156,10 @@ namespace KitWright.Editor.Tests
         public void InProcessRoslyn_SyntaxItDoesNotKnow_CompilesWithCsc()
         {
             // A file-scoped namespace is C# 10 syntax and needs no BCL type, so only the compiler version decides.
+            // Without the compile process, which would take it before in-process saw it.
             var result = ScriptCompilerPipeline.Compile(
-                "namespace NewerSyntax; public class NewerSyntaxRun { public static object Run() => 4; }");
+                "namespace NewerSyntax; public class NewerSyntaxRun { public static object Run() => 4; }",
+                new IScriptCompiler[] { new InProcessRoslynScriptCompiler(), new RoslynCscScriptCompiler() });
 
             var errors = result.Errors?.Select(e => e.code + " " + e.text).ToArray() ?? new string[0];
             // Unity 6000.6's csc parses a file-scoped namespace as the block form ("{ expected").
