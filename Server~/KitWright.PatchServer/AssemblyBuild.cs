@@ -407,14 +407,14 @@ namespace KitWright.PatchServer
         }
 
         // What Unity's own compiler wrote for these sources, so that the baseline need not be emitted a second time. Null when
-        // that dll is not the loaded one (another MVID than ScriptAssemblies) or a source was saved after it.
-        public Image UnityBaseline()
+        // that dll is not the loaded one (another MVID than ScriptAssemblies) or a source was saved after it, `restored` aside.
+        public Image UnityBaseline(ICollection<string> restored = null)
         {
             var dll = Rsp.Resolve(Rsp.Out);
             var pdb = Path.ChangeExtension(dll, ".pdb");
             var loaded = Path.Combine(Rsp.ProjectRoot, "Library", "ScriptAssemblies", Rsp.AssemblyName + ".dll");
             if (!File.Exists(dll) || !File.Exists(pdb) || !File.Exists(loaded)) return null;
-            if (NotIn(dll, Rsp.Sources.Select(Rsp.Resolve)).Count > 0) return null;
+            if (NotIn(dll, Rsp.Sources.Select(Rsp.Resolve)).Any(f => restored?.Contains(f) != true)) return null;
             var image = new Image { Pe = File.ReadAllBytes(dll), Pdb = File.ReadAllBytes(pdb) };
             var written = File.ReadAllBytes(loaded);
             if (!written.AsSpan().SequenceEqual(image.Pe)) image.Loaded = written;
@@ -434,25 +434,38 @@ namespace KitWright.PatchServer
             if (!File.Exists(pdb)) return sources.Where(f => File.GetLastWriteTimeUtc(f) > written).ToList();
             var late = sources.Where(f => File.GetLastWriteTimeUtc(f) > written - LongestCompile).ToList();
             if (late.Count == 0) return late;
-            var compiled = new HashSet<string>();
-            var named = new HashSet<string>();
-            using (var provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb)))
-            {
-                var reader = provider.GetMetadataReader();
-                foreach (var handle in reader.Documents)
-                {
-                    var name = Path.GetFileName(reader.GetString(reader.GetDocument(handle).Name));
-                    named.Add(name);
-                    compiled.Add(name + Convert.ToHexString(reader.GetBlobBytes(reader.GetDocument(handle).Hash)));
-                }
-            }
-            return late.Where(f =>
-            {
-                if (!named.Contains(Path.GetFileName(f))) return File.GetLastWriteTimeUtc(f) > written;
-                var bytes = File.ReadAllBytes(f);
-                return !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA1.HashData(bytes))) && !compiled.Contains(Path.GetFileName(f) + Convert.ToHexString(SHA256.HashData(bytes)));
-            }).ToList();
+            var compiled = Compiled(pdb);
+            return late.Where(f => compiled.Contains(Path.GetFileName(f)) ? !IsIn(compiled, f, File.ReadAllBytes(f)) : File.GetLastWriteTimeUtc(f) > written).ToList();
         }
+
+        // The one of these texts that the dll was compiled from; null when it is none of them.
+        public static string TextIn(string dll, string source, IEnumerable<string> texts)
+        {
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            if (!File.Exists(pdb)) return null;
+            var compiled = Compiled(pdb);
+            return texts.FirstOrDefault(t => t != null && Encoding.UTF8.GetBytes(t) is var bytes
+                && (IsIn(compiled, source, bytes) || IsIn(compiled, source, Encoding.UTF8.GetPreamble().Concat(bytes).ToArray())));
+        }
+
+        // Each source's file name, and that name with the hash of the text that was compiled.
+        private static HashSet<string> Compiled(string pdb)
+        {
+            var compiled = new HashSet<string>();
+            using var provider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb));
+            var reader = provider.GetMetadataReader();
+            foreach (var handle in reader.Documents)
+            {
+                var name = Path.GetFileName(reader.GetString(reader.GetDocument(handle).Name));
+                compiled.Add(name);
+                compiled.Add(name + Convert.ToHexString(reader.GetBlobBytes(reader.GetDocument(handle).Hash)));
+            }
+            return compiled;
+        }
+
+        private static bool IsIn(HashSet<string> compiled, string source, byte[] bytes) =>
+            compiled.Contains(Path.GetFileName(source) + Convert.ToHexString(SHA1.HashData(bytes)))
+            || compiled.Contains(Path.GetFileName(source) + Convert.ToHexString(SHA256.HashData(bytes)));
 
         private static Guid Mvid(byte[] image)
         {

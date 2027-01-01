@@ -83,6 +83,8 @@ namespace KitWright.PatchServer
             public readonly Dictionary<string, string> Edited = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             // What each edited file held when the baseline was built, so an edit put back does not count as one.
             public readonly Dictionary<string, string> Original = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // The latest texts each edited file had since then: a compile took one of them, and not always the last.
+            public readonly Dictionary<string, List<string>> Texts = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
             public bool HasEdits => Edited.Any(e => e.Value != (Original.TryGetValue(e.Key, out var text) ? text : null));
 
@@ -606,16 +608,28 @@ namespace KitWright.PatchServer
             var rsp = Rsp.Read(root, rspPath);
             var build = new AssemblyBuild(rsp);
             build.Load();
-            build.RunGenerators();
-            List<string> errors = null;
-            var image = build.UnityBaseline() ?? Emit(build, out errors);
-            if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
             var dll = Path.Combine(root, "Library", "ScriptAssemblies", name + ".dll");
-            var stale = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>();
+            var late = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>();
+            var restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (assemblies.TryGetValue(name, out var previous))
             {
-                // Saved while Unity compiled and not in the dll: what was answered for them went with the old code.
-                foreach (var file in stale.Concat(previous.Edited.Keys.Except(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase)))
+                // With the text the dll does hold, a file saved while Unity compiled is an edit like any other, not a reason to compile again.
+                foreach (var file in late)
+                {
+                    var texts = previous.Texts.TryGetValue(file, out var earlier) ? earlier : new List<string>();
+                    if (!(AssemblyBuild.TextIn(dll, file, texts.Append(previous.Build.CurrentText(file))) is { } text)) continue;
+                    build.SetSource(file, text);
+                    restored.Add(file);
+                }
+            }
+            build.RunGenerators();
+            List<string> errors = null;
+            var image = build.UnityBaseline(restored) ?? Emit(build, out errors);
+            if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
+            if (previous != null)
+            {
+                // Not in the dll: what was answered for them went with the old code.
+                foreach (var file in late.Concat(previous.Edited.Keys.Except(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase)))
                     changes.Enqueue(file);
                 previous.Replaced = true;
                 CancelVerification(previous);
@@ -626,7 +640,7 @@ namespace KitWright.PatchServer
                 BaselineStamp = File.Exists(dll) ? File.GetLastWriteTimeUtc(dll).Ticks.ToString() : "",
                 Sources = new HashSet<string>(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase),
                 // A source edited after Unity wrote the dll is not in the loaded code; a patch against it would be wrong.
-                Stale = stale,
+                Stale = late.Where(f => !restored.Contains(f)).ToList(),
             };
             // The first baseline of a server may be a restart inside an Editor session that still holds those patches.
             if (previous != null) foreach (var f in Directory.GetFiles(outDir, "patch-*").Where(f => IsPatchOf(name, f))) TryDelete(f);
@@ -735,6 +749,9 @@ namespace KitWright.PatchServer
                     continue;
                 }
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
+                if (!owner.Texts.TryGetValue(full, out var texts)) owner.Texts[full] = texts = new List<string>();
+                texts.Add(owner.Build.CurrentText(full));
+                if (texts.Count > 8) texts.RemoveAt(0);
                 var had = owner.Edited.ContainsKey(full);
                 var (changed, before, edits, unverified) = (owner, owner.Build.CurrentText(full), owner.EditStamp, CancelVerification(owner));
                 undo.Push(() =>

@@ -1,6 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using KitWright.Editor.MCP.Server;
 using NUnit.Framework;
@@ -34,7 +35,9 @@ namespace KitWright.Editor
                 PowerThrottling.OptOut(Application.dataPath, null);
                 Assert.IsFalse(PowerThrottling.IsOptedOut(ping.Id));
 
-                PowerThrottling.OptOut(Environment.SystemDirectory, new[] { "ping.exe" });
+                // The id of a program that ended goes to the next one.
+                var others = new HashSet<(int, string)> { (ping.Id, "ended.exe") };
+                PowerThrottling.OptOut(Environment.SystemDirectory, new[] { "ping.exe" }, others);
                 Assert.IsTrue(PowerThrottling.IsOptedOut(ping.Id));
             }
             finally

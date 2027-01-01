@@ -310,7 +310,8 @@ namespace KitWright.PatchServer.Tests
                 True(broken[0].Read.Contains(Stamp(a)), "the good file is not answered for");
                 Same(new[] { Stamp(b) }, broken[1].Read);
 
-                // Saved while Unity compiled: answered for against the old code, older than the dll, and not in it.
+                // Saved while Unity compiled: answered for against the old code, older than the dll, and not in it. What the dll
+                // holds is known when the file had that text before, whichever one it was.
                 void UnityCompiles(string assembly, string file, string text)
                 {
                     var source = CSharpSyntaxTree.ParseText(SourceText.From(text, new System.Text.UTF8Encoding(false)), path: At(file));
@@ -324,6 +325,10 @@ namespace KitWright.PatchServer.Tests
                 Answers();
                 UnityCompiles("Second", b, B(2));
                 var late = Answers().Single();
+                Same(new[] { "Second", "applied" }, new[] { late.Assembly, late.Verdict });
+                Same(new[] { Stamp(b) }, late.Read);
+                UnityCompiles("Second", b, B(7));
+                late = Answers().Single();
                 Same(new[] { "Second", "not_applied" }, new[] { late.Assembly, late.Verdict });
                 Same(new[] { Stamp(b) }, late.Read);
 

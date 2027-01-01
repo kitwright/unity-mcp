@@ -119,7 +119,7 @@ namespace KitWright.Editor.MCP.Server
         }
 
         // A player build runs some 450 short-lived programs (il2cpp, clang, the linkers, Java), none with a window: an Android
-        // IL2CPP build took 3.9 minutes and takes 2.5 opted out.
+        // IL2CPP build took 3.9 minutes and takes 2.7 opted out.
         private sealed class DuringBuilds : IPreprocessBuildWithReport
         {
             public int callbackOrder => int.MinValue;
@@ -134,22 +134,23 @@ namespace KitWright.Editor.MCP.Server
                 EditorApplication.delayCall += () => _building = false;
                 Task.Run(() =>
                 {
-                    for (var seen = new HashSet<int>(); _building; Thread.Sleep(50))
-                        OptOut(_unity, null, seen);
+                    for (var others = new HashSet<(int, string)>(); _building; Thread.Sleep(50))
+                        OptOut(_unity, null, others);
                 });
             }
         }
 
-        // No names: every program of the folder. `seen` holds the ids of earlier calls, which are not looked at again.
+        // No names: every program of the folder. `others` holds the programs of elsewhere, which are not looked at again: with the
+        // name, as Windows gives the id of a program that ended to the next one.
         // Not Process.GetProcessesByName: under Mono that opens every process on the machine, ~170 ms with 640 running.
-        internal static void OptOut(string folder, string[] names, HashSet<int> seen = null)
+        internal static void OptOut(string folder, string[] names, HashSet<(int, string)> others = null)
         {
             var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);
             var entry = new ProcessEntry { Size = Marshal.SizeOf<ProcessEntry>() };
             var path = new StringBuilder(1024);
             for (var more = FirstProcess(snapshot, ref entry); more; more = NextProcess(snapshot, ref entry))
             {
-                if ((names != null && !names.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) || seen?.Add(entry.Id) == false)
+                if ((names != null && !names.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) || others?.Contains((entry.Id, entry.Name)) == true)
                     continue;
 
                 var process = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, entry.Id);
@@ -157,9 +158,13 @@ namespace KitWright.Editor.MCP.Server
                     continue;
 
                 var length = path.Capacity;
-                if (QueryFullProcessImageName(process, 0, path, ref length) &&
-                    path.ToString().StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-                    OptOut(process);
+                if (QueryFullProcessImageName(process, 0, path, ref length))
+                {
+                    if (path.ToString().StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                        OptOut(process);
+                    else
+                        others?.Add((entry.Id, entry.Name));
+                }
                 CloseHandle(process);
             }
 
