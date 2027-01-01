@@ -38,23 +38,12 @@ namespace KitWright.Editor.Interop
         // Values of SingularityGroup.HotReload.Editor.EntryType.
         private static readonly string[] EntryTypeNames = { "Parent", "Child", "Standalone", "Foldout" };
 
-        // Naming every assembly costs a millisecond a call. One cannot be unloaded from a domain, so a yes stays.
-        private static volatile bool _isLoaded;
-
-        static HotReload()
-        {
-            // Subscribed before the look, so one loaded in between is not missed.
-            AppDomain.CurrentDomain.AssemblyLoad += (_, loaded) =>
-            {
-                if (IsPlugin(loaded.LoadedAssembly))
-                    _isLoaded = true;
-            };
-            if (AppDomain.CurrentDomain.GetAssemblies().Any(IsPlugin))
-                _isLoaded = true;
-        }
-
-        /// <summary>Plugin assemblies are present, so it detours the refresh/compile pipeline.</summary>
-        public static bool IsLoaded => _isLoaded;
+        /// <summary>
+        /// Plugin assemblies are present, so it detours the refresh/compile pipeline. Naming every assembly costs a
+        /// millisecond, and Unity loads the project's before any code runs, so one look a domain will do. Not AssemblyLoad: Mono
+        /// raises it under its loader lock, and a handler that needs a class another thread initializes hangs both.
+        /// </summary>
+        public static bool IsLoaded { get; } = AppDomain.CurrentDomain.GetAssemblies().Any(IsPlugin);
 
         private static bool IsPlugin(Assembly assembly)
         {
