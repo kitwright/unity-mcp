@@ -37,7 +37,9 @@ namespace KitWright.Editor.Tools.Scripting
         private const int MaxStarts = 3;
         private const int MaxKeptImages = 64;
 
-        // A snippet compiles in well under a second; one that takes this long means the process hangs.
+        // A warm process compiles a snippet in well under 0.3 s, so one that answered lately and now takes this long hangs.
+        // One not heard from yet still has its Roslyn to load.
+        private const int AnsweredRequestMilliseconds = 1500;
         internal static int RequestMilliseconds = 5000;
         // Tests only: a dotnet that is not there, and references of their own.
         internal static string HostOverride;
@@ -61,6 +63,7 @@ namespace KitWright.Editor.Tools.Scripting
         private static Task _resuming;
         private static int _starts;
         private static string _disabled;
+        private static DateTime _answeredAt;
 
         // Main-thread only to read, taken once per domain.
         private static readonly string[] Defines = EditorUserBuildSettings.activeScriptCompilationDefines;
@@ -140,10 +143,13 @@ namespace KitWright.Editor.Tools.Scripting
 
             var server = _server;
             Answer answer;
+            var limit = DateTime.UtcNow - _answeredAt < TimeSpan.FromMinutes(10)
+                ? Math.Min(AnsweredRequestMilliseconds, RequestMilliseconds)
+                : RequestMilliseconds;
             try
             {
-                var request = Task.Run(() => Send(server, CompileRequest, code, paths, RequestMilliseconds));
-                if (!request.Wait(RequestMilliseconds))
+                var request = Task.Run(() => Send(server, CompileRequest, code, paths, limit));
+                if (!request.Wait(limit))
                     throw new TimeoutException("no answer");
                 answer = request.Result;
             }
@@ -155,6 +161,7 @@ namespace KitWright.Editor.Tools.Scripting
             }
 
             _starts = 0;
+            _answeredAt = DateTime.UtcNow;
             if (answer.Failure != null)
                 return ScriptCompilationResult.HandOff(CompilerName, "The compile process failed: " + answer.Failure);
             if (answer.Image == null)
@@ -276,6 +283,7 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception) { }
             if (_server == server)
                 _server = null;
+            _answeredAt = default;
             SessionState.EraseBool(AnsweredKey);
         }
 
@@ -327,6 +335,7 @@ namespace KitWright.Editor.Tools.Scripting
                 var code = LoopGuardInjector.Inject(Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(
                     InProcessRoslynScriptCompiler.TypicalSnippet, "KitWrightWarmUp", false, out _));
                 Send(server, CompileRequest, LoopGuardInjector.GuardRecursion(code), References(), StartMilliseconds);
+                _answeredAt = DateTime.UtcNow;
             }
             catch (Exception ex)
             {
@@ -432,6 +441,7 @@ namespace KitWright.Editor.Tools.Scripting
             _resuming = null;
             _disabled = null;
             _starts = 0;
+            _answeredAt = default;
         }
     }
 }

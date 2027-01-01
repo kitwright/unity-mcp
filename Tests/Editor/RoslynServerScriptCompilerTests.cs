@@ -179,6 +179,8 @@ namespace KitWright.Editor.Tests
 
             Assert.IsTrue(result.IsHandOff, result.Message);
             Assert.IsTrue(process.WaitForExit(10000), "a process that did not answer was left running");
+            // The other attempts of the same call must not wait for it again, or start another.
+            Assert.IsTrue(Compile("public static class S { public static object Run() => 54321; }").IsHandOff);
             Assert.IsFalse(RoslynServerScriptCompiler.IsRunning);
         }
 
