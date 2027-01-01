@@ -145,7 +145,7 @@ namespace KitWright.Editor.Tests
             var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
             object Make(string verdict)
             {
-                var o = UnityEngine.JsonUtility.FromJson("{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\"}", outcomeType);
+                var o = UnityEngine.JsonUtility.FromJson("{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\",\"detours\":[{}]}", outcomeType);
                 outcomeType.GetField("verdict").SetValue(o, verdict);
                 return o;
             }
@@ -161,41 +161,11 @@ namespace KitWright.Editor.Tests
 
                 Assert.AreEqual(expected, outcomeType.GetField("verdict").GetValue(same));
                 Assert.AreSame(same, history[history.Count - 1]);
+                Assert.IsEmpty((System.Array)outcomeType.GetField("detours").GetValue(same));
                 LogAssert.NoUnexpectedReceived();
             }
             finally
             {
-                history.Clear();
-                foreach (var o in saved) history.Add(o);
-            }
-        }
-
-        // Detouring thousands of methods held the main thread for longer than compiling them.
-        [Test]
-        public void APatchTooLargeToBeQuickerThanACompileIsLeftToUnity()
-        {
-            Assume.That(!UnityEngine.Application.isPlaying && UnityEditor.EditorPrefs.GetBool("KitWright.HotReload.AutoRecompile", true));
-            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
-            var history = (System.Collections.IList)typeof(HotReloadEngine).GetField("history", hidden).GetValue(null);
-            var wanted = typeof(HotReloadEngine).GetField("recompileWanted", hidden);
-            var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
-            var outcome = UnityEngine.JsonUtility.FromJson(
-                "{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\",\"verdict\":\"applied\",\"patch\":\"no-such.dll\",\"created_at\":\"" +
-                System.DateTime.UtcNow.ToString("O") + "\",\"detours\":[" + string.Join(",", Enumerable.Repeat("{}", 1501)) + "]}", outcomeType);
-            var saved = history.Cast<object>().ToArray();
-            var before = wanted.GetValue(null);
-            try
-            {
-                LogAssert.Expect(UnityEngine.LogType.Warning, new Regex("1501 methods changed"));
-
-                typeof(HotReloadEngine).GetMethod("Handle", hidden).Invoke(null, new[] { outcome });
-
-                Assert.AreEqual("not_applied", outcomeType.GetField("verdict").GetValue(outcome));
-                Assert.IsTrue((bool)wanted.GetValue(null));
-            }
-            finally
-            {
-                wanted.SetValue(null, before);
                 history.Clear();
                 foreach (var o in saved) history.Add(o);
             }
@@ -466,6 +436,93 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(FieldStore.Get<bool>(probe, "Kw::on:System.Boolean"));
         }
 
+        private struct Big { public long A, B, C; }
+
+        private struct Counter
+        {
+            public int N;
+            [MethodImpl(MethodImplOptions.NoInlining)] public int Bump(int by) => 0;
+            [MethodImpl(MethodImplOptions.NoInlining)] public Big Wide() => default;
+        }
+
+        private class Shapes
+        {
+            public int X = 7;
+            [MethodImpl(MethodImplOptions.NoInlining)] public Big Make(int a) => default;
+            [MethodImpl(MethodImplOptions.NoInlining)] public double Mix(float a, double b, int c, int d, int e, float f) => 0;
+            [MethodImpl(MethodImplOptions.NoInlining)] public static int Hooked() => 1;
+        }
+
+        private static class NewBodies
+        {
+            public static Big Make(Shapes self, int a) => new Big { A = a, B = self.X, C = a + self.X };
+            public static double Mix(Shapes self, float a, double b, int c, int d, int e, float f) => self.X + a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000;
+            public static int Bump(ref Counter self, int by) => self.N += by;
+            public static Big Wide(ref Counter self) => new Big { A = self.N, B = 2, C = 3 };
+            public static int Hooked() => 2;
+        }
+
+        private static int hooks;
+        private static void CountHook() => hooks++;
+
+        private static void Point(MethodBase from, MethodInfo to) =>
+            typeof(PatchApplier).GetMethod("Point", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { from, to });
+
+        private static void Unpoint(MethodBase from)
+        {
+            typeof(PatchApplier).GetMethod("Restore", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { from });
+        }
+
+        // A method patched through Harmony was compiled a second time first, slower with every one already patched.
+        [Test]
+        public void APatchedMethodIsDetouredStraightToItsNewBody()
+        {
+            var names = new[] { "Make", "Mix", "Bump", "Wide" };
+            var froms = new MethodBase[] { typeof(Shapes).GetMethod("Make"), typeof(Shapes).GetMethod("Mix"), typeof(Counter).GetMethod("Bump"), typeof(Counter).GetMethod("Wide") };
+            try
+            {
+                for (var i = 0; i < names.Length; i++) Point(froms[i], typeof(NewBodies).GetMethod(names[i]));
+
+                Assert.IsNull(HarmonyLib.Harmony.GetPatchInfo(froms[0]));
+                var shapes = new Shapes();
+                var made = shapes.Make(5);
+                Assert.AreEqual((5L, 7L, 12L), (made.A, made.B, made.C));
+                Assert.AreEqual(7 + 1 + 20 + 300 + 4000 + 50000 + 600000, shapes.Mix(1, 2, 3, 4, 5, 6));
+                var counter = new Counter { N = 40 };
+                Assert.AreEqual(42, counter.Bump(2));
+                Assert.AreEqual(42, counter.N);
+                Assert.AreEqual(42L, counter.Wide().A);
+            }
+            finally
+            {
+                foreach (var from in froms) Unpoint(from);
+            }
+
+            Assert.AreEqual(0, new Shapes().Make(5).A);
+            Assert.AreEqual(0, new Counter().Bump(2));
+        }
+
+        [Test]
+        public void AMethodSomeoneElsePatchedKeepsTheirPatch()
+        {
+            var theirs = new HarmonyLib.Harmony("kitwright.tests.theirs");
+            var from = typeof(Shapes).GetMethod("Hooked");
+            try
+            {
+                theirs.Patch(from, postfix: new HarmonyLib.HarmonyMethod(typeof(HotReloadEngineTests).GetMethod(nameof(CountHook), BindingFlags.NonPublic | BindingFlags.Static)));
+                Point(from, typeof(NewBodies).GetMethod("Hooked"));
+                hooks = 0;
+
+                Assert.AreEqual(2, Shapes.Hooked());
+                Assert.AreEqual(1, hooks);
+            }
+            finally
+            {
+                Unpoint(from);
+                theirs.UnpatchAll("kitwright.tests.theirs");
+            }
+        }
+
         private static class Patched
         {
             [MethodImpl(MethodImplOptions.NoInlining)] public static int One() => 1;
@@ -523,6 +580,38 @@ namespace KitWright.Editor.Tests
             {
                 PatchApplier.Revert(PatchedAssembly);
             }
+        }
+
+        private static int initsRan;
+        private static class Counting { public static readonly int Value = ++initsRan; }
+        private static class Throwing { public static readonly int Value = int.Parse("x"); }
+        [MethodImpl(MethodImplOptions.NoInlining)] private static int ReadsNothing() => 1;
+        private static int ReadsCounting() => Counting.Value;
+        private static int ReadsThrowing() => Throwing.Value;
+
+        // Compiling code runs the static initializers of the types it touches: on a save that made their objects, or
+        // failed the whole patch, before anybody had called the method.
+        [Test]
+        public void APatchRunsNoStaticInitializerBeforeTheNewCodeIsCalled()
+        {
+            MethodInfo Own(string name) => typeof(HotReloadEngineTests).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+            var from = Own(nameof(ReadsNothing));
+            try
+            {
+                Point(from, Own(nameof(ReadsCounting)));
+                Assert.AreEqual(0, initsRan);
+                Assert.AreEqual(1, ReadsNothing());
+                Assert.AreEqual(1, initsRan);
+
+                Point(from, Own(nameof(ReadsThrowing)));
+                Assert.Throws<TypeInitializationException>(() => ReadsNothing());
+            }
+            finally
+            {
+                Unpoint(from);
+            }
+
+            Assert.AreEqual(1, ReadsNothing());
         }
 
         [TestCase(false)]
