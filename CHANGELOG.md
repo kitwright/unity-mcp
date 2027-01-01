@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- Loading KitWright after a script compile holds the editor thread about 40 ms less: which tools lack their optional package is worked out in the background, and the first question about it waits.
 - `find_references` remembers each asset's dependencies until an asset is imported, moved or deleted, and reads the properties only of the scene components that refer to the target (2,400 assets and 1,200 objects: 250 ms down to 25 ms on a repeat).
 - `package_search` answers as soon as the Package Manager does (it looked every 250 ms).
 - `list_tests` asks Unity for the test list once per script compile (85 ms down to 6 ms); `reflect_api` `search` is about 5 times faster.

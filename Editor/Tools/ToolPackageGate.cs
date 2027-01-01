@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using UnityEditor;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
@@ -19,18 +20,17 @@ namespace KitWright.Editor.Tools
     /// PACKAGE_NOT_INSTALLED, naming <see cref="MissingPackageFor"/>.
     internal static class ToolPackageGate
     {
-        // Built on the main thread; tools/list can read it from the server's thread, which only
-        // ever sees a finished dictionary.
-        private static Dictionary<string, string> _missing = new Dictionary<string, string>();
+        // A reader waits for the build, so no thread ever sees a half-made or an older answer.
+        private static volatile Task<Dictionary<string, string>> _missing = Task.FromResult(new Dictionary<string, string>());
 
         public static bool IsUnavailable(string toolName)
         {
-            return toolName != null && _missing.ContainsKey(toolName);
+            return toolName != null && _missing.Result.ContainsKey(toolName);
         }
 
         public static string MissingPackageFor(string toolName)
         {
-            return toolName != null && _missing.TryGetValue(toolName, out var package) ? package : null;
+            return toolName != null && _missing.Result.TryGetValue(toolName, out var package) ? package : null;
         }
 
         /// Runs on load and after every domain reload; call it directly once a package is installed
@@ -42,7 +42,16 @@ namespace KitWright.Editor.Tools
                 PackageInfo.GetAllRegisteredPackages().Select(package => package.name),
                 StringComparer.OrdinalIgnoreCase);
 
-            _missing = Compute(ToolRegistry.MethodCache.Keys, installed);
+            // Off the main thread: the first scan of the tool registry is most of this, and every reload paid it.
+            _missing = Task.Run(() =>
+            {
+                try { return Compute(ToolRegistry.MethodCache.Keys, installed); }
+                catch (Exception ex)
+                {
+                    UnityEngine.Debug.LogException(ex);
+                    return new Dictionary<string, string>();
+                }
+            });
         }
 
         internal static Dictionary<string, string> Compute(
