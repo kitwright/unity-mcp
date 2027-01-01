@@ -5,7 +5,8 @@
 ### Changed
 - `find_references` remembers each asset's dependencies until an asset is imported, moved or deleted, and reads the properties only of the scene components that refer to the target (2,400 assets and 1,200 objects: 250 ms down to 25 ms on a repeat).
 - `package_search` answers as soon as the Package Manager does (it looked every 250 ms).
-- `list_tests` asks Unity for the test list once per script compile (75 ms down to 4 ms); `reflect_api` `search` is about 5 times faster.
+- `list_tests` asks Unity for the test list once per script compile (85 ms down to 6 ms); `reflect_api` `search` is about 5 times faster.
+- Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged. Starting the server, which a domain reload does, holds the editor thread for less time: the instance registry entry, the tool list, the check for a running broker and the Web Link project pin are done on background threads. The type index that the first component call after a reload needs is built in the background once the server is up, so a call made a second or more later is about 190 ms faster.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".

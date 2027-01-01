@@ -2,7 +2,12 @@
 
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
+using KitWright.Editor.Services;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
@@ -118,6 +123,59 @@ namespace KitWright.Editor.Tests
             MCPInstanceRegistry.Publish(8765, ProjectA, "Alpha", "identity-a");
 
             Assert.AreEqual(1, Directory.GetFiles(missing, "*.json").Length);
+        }
+
+        // The server publishes off the editor thread, so a stop can arrive before the file is written.
+        [Test]
+        public void StoppingWhileTheEntryIsStillBeingPublishedLeavesNone()
+        {
+            WithPublishingServer(
+                () =>
+                {
+                    Thread.Sleep(200);
+                    MCPInstanceRegistry.Publish(8765, ApplicationPaths.ProjectRoot, "Alpha", "identity-a");
+                },
+                (server, publishing) =>
+                {
+                    server.StopSync();
+
+                    Assert.IsTrue(publishing.Wait(5000));
+                    Assert.IsEmpty(Entries());
+                });
+        }
+
+        [Test]
+        public void StoppingAfterAPublishThatThrewStillStops()
+        {
+            var notADirectory = Path.Combine(_root, "a-file");
+            File.WriteAllText(notADirectory, string.Empty);
+            MCPInstanceRegistry.RootOverride = notADirectory;
+
+            WithPublishingServer(
+                () => MCPInstanceRegistry.Publish(8765, ApplicationPaths.ProjectRoot, "Alpha", "identity-a"),
+                (server, publishing) =>
+                {
+                    server.StopSync();
+
+                    Assert.IsFalse(server.IsRunning);
+                });
+        }
+
+        // A service in the state a start leaves it in: running, its publish on a pool thread.
+        private static void WithPublishingServer(System.Action publish, System.Action<MCPServerService, Task> test)
+        {
+            var services = new ServiceCollection();
+            services.RegisterServices();
+            using (var provider = services.BuildServiceProvider())
+            {
+                var server = (MCPServerService)provider.GetService(typeof(MCPServerService));
+                const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(MCPServerService).GetField("_isRunning", Private).SetValue(server, true);
+                var publishing = Task.Run(publish);
+                typeof(MCPServerService).GetField("_publishing", Private).SetValue(server, publishing);
+
+                test(server, publishing);
+            }
         }
     }
 }

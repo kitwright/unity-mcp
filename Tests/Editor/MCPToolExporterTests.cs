@@ -73,6 +73,79 @@ namespace KitWright.Editor.Tests
             finally { ToolRegistry.Unregister(name); }
         }
 
+        // tools/list reuses the JSON of a reflected tool, so everything that can change the list must show at once.
+        [Test]
+        public void TheListedJsonFollowsEveryChangeAtOnce()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kw-exporter-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(root);
+            var name = "kw_list_probe_" + System.Guid.NewGuid().ToString("N");
+            try
+            {
+                var settings = new KitWright.Editor.Settings.SettingsController(root);
+                var exporter = new MCPToolExporter(settings);
+
+                string Listed()
+                {
+                    var json = JsonCodec.Serialize(exporter.ExportToolsJson());
+                    Assert.AreEqual(JsonCodec.Serialize(exporter.ExportTools()), json);
+                    return json;
+                }
+
+                foreach (var profile in MCPToolExportPolicy.AllProfiles)
+                {
+                    settings.MCPToolExportProfile = profile;
+                    Listed();
+                }
+
+                settings.MCPToolExportProfile = "full";
+                var full = Listed();
+                settings.MCPCompactSchemaEnabled = true;
+                Assert.Less(Listed().Length, full.Length);
+                settings.MCPCompactSchemaEnabled = false;
+                Assert.AreEqual(full, Listed());
+
+                settings.SetProfileTools("full", new[] { "get_hierarchy" });
+                StringAssert.DoesNotContain("\"get_selection\"", Listed());
+                settings.SetProfileTools("full", null);
+                Assert.AreEqual(full, Listed());
+
+                var definition = new KitWright.Editor.Api.Models.ToolDefinition { name = name, description = "Before." };
+                ToolRegistry.Register(name, definition, _ => string.Empty);
+                StringAssert.Contains("Before.", Listed());
+                definition.description = "After.";
+                StringAssert.Contains("After.", Listed());
+                ToolRegistry.Unregister(name);
+                Assert.AreEqual(full, Listed());
+            }
+            finally
+            {
+                ToolRegistry.Unregister(name);
+                System.IO.Directory.Delete(root, true);
+            }
+        }
+
+        // The server start runs Warm on a pool thread, where anything main-thread-only on its way would throw.
+        [Test]
+        public void TheListCanBeBuiltAheadOnAPoolThread()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kw-exporter-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(root);
+            try
+            {
+                var settings = new KitWright.Editor.Settings.SettingsController(root) { MCPToolExportProfile = "full" };
+                var exporter = new MCPToolExporter(settings);
+
+                Assert.DoesNotThrow(() => System.Threading.Tasks.Task.Run(exporter.Warm).Wait());
+
+                Assert.AreEqual(JsonCodec.Serialize(exporter.ExportTools()), JsonCodec.Serialize(exporter.ExportToolsJson()));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(root, true);
+            }
+        }
+
         [Test]
         public void CompactDescriptionsDoNotStopAtAnAbbreviation()
         {

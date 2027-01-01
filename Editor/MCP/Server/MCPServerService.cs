@@ -39,6 +39,7 @@ namespace KitWright.Editor.MCP.Server
         private MCPRequestHandler _requestHandler;
         private MCPResourceProvider _resourceProvider;
         private Task<bool> _startTask;
+        private Task _publishing;
         private CancellationTokenSource _startCts;
         private int _lifecycleVersion;
         private bool _isRunning;
@@ -108,6 +109,7 @@ namespace KitWright.Editor.MCP.Server
             _toolExposureSetting = BuildToolExposureSetting();
             _transportSetting = BuildTransportSetting();
             InteractionLog = new MCPInteractionLog(_settings.ActivityLogCapacity);
+            AssemblyReloadEvents.beforeAssemblyReload += InteractionLog.PersistForReload;
             _settings.OnSettingsChanged += () => InteractionLog?.SetCapacity(_settings.ActivityLogCapacity);
             _settings.OnSettingsChanged += HandleSettingsChanged;
             DomainReloadHandler.Register(_stateController);
@@ -163,6 +165,11 @@ namespace KitWright.Editor.MCP.Server
             var assigned = false;
             try
             {
+                // The type scan and the schemas the notifier below hashes, built while the editor thread is elsewhere:
+                // after a reload the await for the broker returns only at the first tick, most of a second later.
+                var warmExporter = new MCPToolExporter(_settings);
+                _ = Task.Run(warmExporter.Warm);
+
                 // Sweep a listener a hot patch leaked before probing, or the probe reads our own
                 // orphan as "in use by another process" and falls forward to base+1 for nothing.
                 if (HttpMCPTransport.IsOrphanReclaimArmed())
@@ -239,10 +246,16 @@ namespace KitWright.Editor.MCP.Server
                         PluginDebugLogger.Log($"[KitWright] MCP Server started on http://127.0.0.1:{Port}/ If this tool saves you time, please consider giving it a Star on GitHub: https://github.com/kitwright/unity-mcp");
                     }
                     PowerThrottling.OptOut();
-                    MCPInstanceRegistry.Publish(Port, ApplicationPaths.ProjectRoot, projectName, projectIdentity);
+                    // Off the editor thread: the domain's first Newtonsoft serialization is compiled here, ~80 ms.
+                    var port = Port;
+                    var projectRoot = ApplicationPaths.ProjectRoot;
+                    _publishing = Task.Run(() => MCPInstanceRegistry.Publish(port, projectRoot, projectName, projectIdentity));
                     MCPClientConfigAutoRewrite.Schedule(Port);
                     ExternalSyncRecoveryTracker.TryCompletePendingRecovery();
                     CheckForInterruptedExecution();
+                    // The type index, which the domain's first component call would wait ~230 ms for. Only now: built
+                    // during the reload it holds Mono's loader lock and makes the reload that much longer.
+                    _ = Task.Run(ReflectionFunctions.WarmIndex);
                     return true;
                 }
 
@@ -376,6 +389,9 @@ namespace KitWright.Editor.MCP.Server
             }
 
             DisposeTransportState(transportToDispose, resourceProviderToDispose);
+
+            // A publish still running would write the entry back after the remove.
+            _publishing?.Wait();
 
             if (hadState)
                 MCPInstanceRegistry.Remove(ApplicationPaths.ProjectRoot);
@@ -701,12 +717,11 @@ namespace KitWright.Editor.MCP.Server
         {
             if (_settings.MCPBrokerModeEnabled)
             {
-                var brokerReady = await MCPBrokerProcessManager
-                    .EnsureRunningAsync(startupPort, _settings.MCPBrokerMonoPath)
+                var broker = await MCPBrokerProcessManager
+                    .ConnectAsync(startupPort, _settings.MCPBrokerMonoPath)
                     .ConfigureAwait(true);
 
-                if (brokerReady &&
-                    MCPBrokerProcessManager.TryGetConnectionInfo(startupPort, out var broker))
+                if (broker != null)
                 {
                     var transport = new MCPBrokerClientTransport(startupPort, broker.Token, ServerToken.Get());
                     transport.OnBrokerLost += () => _threadHelper.ExecuteOnEditorThreadAsync(() => RestartAfterLosingTheBroker(transport));
@@ -950,7 +965,9 @@ namespace KitWright.Editor.MCP.Server
             if (_disposed) return;
             _disposed = true;
             _settings.OnSettingsChanged -= HandleSettingsChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= InteractionLog.PersistForReload;
             StopSync();
+            InteractionLog.PersistForReload();
         }
 
         private void CheckForInterruptedExecution()

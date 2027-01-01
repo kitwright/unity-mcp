@@ -43,6 +43,33 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void TheLogIsSavedForAReload_NotOnEveryCall()
+        {
+            var liveLog = SessionState.GetString(MCPInteractionLog.SessionStateKey, null);
+            SessionState.EraseString(MCPInteractionLog.SessionStateKey);
+            try
+            {
+                var log = new MCPInteractionLog(60);
+                log.Add("get_selection", MCPToolCallStatus.Success, "first");
+                Assert.IsEmpty(SessionState.GetString(MCPInteractionLog.SessionStateKey, string.Empty));
+
+                log.PersistForReload();
+                Assert.AreEqual("first", new MCPInteractionLog(60).GetEntries().Single().ResultSummary);
+
+                // A call logged while the server stops has no later chance.
+                log.Add("get_selection", MCPToolCallStatus.Success, "during the reload");
+                Assert.AreEqual("during the reload", new MCPInteractionLog(60).GetEntries()[0].ResultSummary);
+            }
+            finally
+            {
+                if (liveLog != null)
+                    SessionState.SetString(MCPInteractionLog.SessionStateKey, liveLog);
+                else
+                    SessionState.EraseString(MCPInteractionLog.SessionStateKey);
+            }
+        }
+
+        [Test]
         public void AnEvictedEntry_TakesItsImageWithIt()
         {
             // The key is the live editor's activity log: it is set aside so this log starts empty and

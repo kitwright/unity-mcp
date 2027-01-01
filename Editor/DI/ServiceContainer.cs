@@ -49,6 +49,7 @@ namespace KitWright.Editor.DI
         private readonly Dictionary<Type, object> _singletonInstances = new Dictionary<Type, object>();
         private readonly List<IDisposable> _disposables = new List<IDisposable>();
         private readonly object _lock = new object();
+        private bool _disposed;
 
         public ServiceProvider(List<ServiceDescriptor> descriptors)
         {
@@ -69,6 +70,9 @@ namespace KitWright.Editor.DI
             {
                 if (_singletonInstances.TryGetValue(descriptor.ServiceType, out var existing))
                     return existing;
+
+                if (_disposed)
+                    return null;
 
                 var instance = CreateInstance(descriptor);
                 if (instance != null)
@@ -117,15 +121,18 @@ namespace KitWright.Editor.DI
 
         public void Dispose()
         {
+            IDisposable[] disposables;
             lock (_lock)
             {
-                for (var i = _disposables.Count - 1; i >= 0; i--)
-                {
-                    var disposable = _disposables[i];
-                    try { disposable.Dispose(); } catch { }
-                }
+                _disposed = true;
+                disposables = _disposables.ToArray();
                 _disposables.Clear();
-                _singletonInstances.Clear();
+            }
+
+            // Outside the lock: a Dispose may wait for a thread that is asking this container for a service.
+            for (var i = disposables.Length - 1; i >= 0; i--)
+            {
+                try { disposables[i].Dispose(); } catch { }
             }
         }
     }

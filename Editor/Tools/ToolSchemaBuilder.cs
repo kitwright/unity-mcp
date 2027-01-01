@@ -1,5 +1,6 @@
 // Copyright (C) KitWright. Licensed under MIT.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -18,23 +19,16 @@ namespace KitWright.Editor.Tools
         // Model APIs refuse a whole request, every other tool with it, over one property key outside this.
         private static readonly Regex PropertyKey = new Regex(@"^[a-zA-Z0-9_.-]{1,64}\z");
 
-        // The list is rebuilt on every tools/list; a reload is what can change the answer.
+        // Two threads can build the same tool at once; a reload is what can change the answer.
         private static readonly HashSet<string> Warned = new HashSet<string>();
+
+        // Reflection answers the same while the domain lives; a tools/list that rebuilt every schema took 10-30 ms.
+        private static readonly ConcurrentDictionary<MethodInfo, ToolDefinition> Reflected =
+            new ConcurrentDictionary<MethodInfo, ToolDefinition>();
 
         public static List<ToolDefinition> BuildAll()
         {
-            var definitions = new List<ToolDefinition>();
-
-            // Add reflection-discovered tools (skip disabled ones)
-            foreach (var kvp in ToolRegistry.MethodCache)
-            {
-                if (!ToolRegistry.IsEnabled(kvp.Key))
-                    continue;
-
-                var def = BuildFromMethod(kvp.Key, kvp.Value);
-                if (def != null)
-                    definitions.Add(def);
-            }
+            var definitions = BuildReflected();
 
             // Add manually registered tools (skip disabled ones)
             foreach (var kvp in ToolRegistry.ManualTools)
@@ -48,6 +42,24 @@ namespace KitWright.Editor.Tools
             return definitions;
         }
 
+        /// <summary>The reflection-discovered tools. Each definition is shared by every caller, so read it only.</summary>
+        internal static List<ToolDefinition> BuildReflected()
+        {
+            var definitions = new List<ToolDefinition>();
+
+            foreach (var kvp in ToolRegistry.MethodCache)
+            {
+                if (!ToolRegistry.IsEnabled(kvp.Key))
+                    continue;
+
+                var def = Reflected.GetOrAdd(kvp.Value, method => BuildFromMethod(kvp.Key, method));
+                if (def != null)
+                    definitions.Add(def);
+            }
+
+            return definitions;
+        }
+
         public static ToolDefinition BuildFromMethod(string functionName, MethodInfo method)
         {
             var description = GetMethodDescription(method);
@@ -56,7 +68,10 @@ namespace KitWright.Editor.Tools
             var illegal = parameters.properties.Keys.FirstOrDefault(key => !PropertyKey.IsMatch(key));
             if (illegal != null)
             {
-                if (Warned.Add(functionName))
+                bool first;
+                lock (Warned)
+                    first = Warned.Add(functionName);
+                if (first)
                     UnityEngine.Debug.LogWarning($"[KitWright] Tool '{functionName}' is not listed: its parameter '{illegal}' " +
                                                  "must be at most 64 characters of a-z, A-Z, 0-9, '_', '.' or '-'. Rename it.");
                 return null;

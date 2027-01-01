@@ -29,8 +29,11 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static readonly string[] SearchScopes = { "unity", "packages", "project", "all" };
 
-        private static Dictionary<string, List<Type>> s_byShortName;
-        private static List<Type> s_publicTypes;
+        private static readonly Dictionary<string, List<Type>> s_byShortName =
+            new Dictionary<string, List<Type>>(StringComparer.Ordinal);
+        private static readonly List<Type> s_publicTypes = new List<Type>();
+        private static readonly HashSet<Assembly> s_indexed = new HashSet<Assembly>();
+        private static volatile bool s_indexReady;
         private static (Type type, string name, string fullName)[] s_searchRows;
         private static List<MethodInfo> s_extensionMethods;
         private static Dictionary<string, string> s_assemblyOrigin;
@@ -443,40 +446,57 @@ namespace KitWright.Editor.Tools.Builtins
             return loose.Count > 0 ? loose : null;
         }
 
+        /// <summary>Builds the index ahead of the first lookup, from any thread.</summary>
+        internal static void WarmIndex()
+        {
+            lock (s_lock)
+            {
+                // A later server start must not add to the lists a lookup may be reading.
+                if (!s_indexReady)
+                    IndexLoadedAssemblies(warmUp: true);
+            }
+        }
+
         private static void EnsureIndex()
         {
-            if (s_byShortName != null)
+            if (s_indexReady)
                 return;
 
             lock (s_lock)
             {
-                if (s_byShortName != null)
+                if (s_indexReady)
                     return;
 
-                var byShortName = new Dictionary<string, List<Type>>(StringComparer.Ordinal);
-                var publicTypes = new List<Type>();
+                // Takes what loaded since the warm-up too: the index holds what it would have, built only now.
+                IndexLoadedAssemblies(warmUp: false);
+                s_indexReady = true;
+            }
+        }
 
-                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        // Caller holds s_lock.
+        private static void IndexLoadedAssemblies(bool warmUp)
+        {
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                // A dynamic one may still be given types.
+                if ((warmUp && assembly.IsDynamic) || !s_indexed.Add(assembly))
+                    continue;
+
+                foreach (var type in SafeGetTypes(assembly))
                 {
-                    foreach (var type in SafeGetTypes(assembly))
+                    // Nested public types report IsPublic false; without IsNestedPublic every
+                    // enum declared inside a class (Camera.GateFitMode and friends) is invisible.
+                    if (type == null || !(type.IsPublic || type.IsNestedPublic))
+                        continue;
+
+                    if (!s_byShortName.TryGetValue(type.Name, out var list))
                     {
-                        // Nested public types report IsPublic false; without IsNestedPublic every
-                        // enum declared inside a class (Camera.GateFitMode and friends) is invisible.
-                        if (type == null || !(type.IsPublic || type.IsNestedPublic))
-                            continue;
-
-                        if (!byShortName.TryGetValue(type.Name, out var list))
-                        {
-                            list = new List<Type>();
-                            byShortName[type.Name] = list;
-                        }
-                        list.Add(type);
-                        publicTypes.Add(type);
+                        list = new List<Type>();
+                        s_byShortName[type.Name] = list;
                     }
+                    list.Add(type);
+                    s_publicTypes.Add(type);
                 }
-
-                s_publicTypes = publicTypes;
-                s_byShortName = byShortName;
             }
         }
 

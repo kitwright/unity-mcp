@@ -42,6 +42,8 @@ namespace KitWright.Editor.MCP.Server
         private MCPLogEntry[] _buffer;
         private int _head;
         private int _count;
+        private bool _unsaved;
+        private bool _reloading;
         private readonly object _lock = new object();
 
         public event Action<MCPLogEntry> OnEntryAdded;
@@ -93,6 +95,15 @@ namespace KitWright.Editor.MCP.Server
             public List<SerializedEntry> Entries = new List<SerializedEntry>();
         }
 
+        // The log only has to outlive a domain reload, and writing all of it to SessionState on every call cost
+        // more than most tools. Call this as a reload or the service's end approaches; later entries save at once.
+        public void PersistForReload()
+        {
+            _reloading = true;
+            if (_unsaved)
+                SaveToSession();
+        }
+
         public void Add(string toolName, MCPToolCallStatus status, string resultSummary, DateTime? timestamp = null)
         {
             var isImage = Base64Of(resultSummary) != null;
@@ -131,7 +142,9 @@ namespace KitWright.Editor.MCP.Server
             }
 
             DeleteOwnedImage(evictedImage);
-            SaveToSession();
+            _unsaved = true;
+            if (_reloading)
+                SaveToSession();
             OnEntryAdded?.Invoke(entry);
         }
 
@@ -210,6 +223,7 @@ namespace KitWright.Editor.MCP.Server
                 _count = 0;
             }
 
+            _unsaved = false;
             SessionState.EraseString(SessionStateKey);
 
             try
@@ -338,6 +352,7 @@ namespace KitWright.Editor.MCP.Server
             }
 
             SessionState.SetString(SessionStateKey, JsonUtility.ToJson(log));
+            _unsaved = false;
         }
 
         private void LoadFromSession()

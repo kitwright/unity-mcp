@@ -184,7 +184,7 @@ namespace KitWright.Editor.MCP.Server
 
         private MCPResponse HandleToolsList(MCPRequest request)
         {
-            var tools = _toolExporter.ExportTools();
+            var tools = _toolExporter.ExportToolsJson();
             PluginDebugLogger.Log($"[KitWright MCP Server] Returning {tools.Count} tools");
 
             return new MCPResponse

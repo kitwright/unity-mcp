@@ -1,6 +1,11 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Threading.Tasks;
 using KitWright.Editor.Tools.Builtins;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -54,6 +59,29 @@ namespace KitWright.Editor.Tests
         {
             var result = ReflectionFunctions.ReflectApi(name, member, search, scope, includeNonPublic);
             return JObject.Parse(JsonConvert.SerializeObject(result));
+        }
+
+        // The server start builds the index off the editor thread; the first lookup must still see all that loaded since.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheFirstLookupAlsoSeesWhatLoadedAfterTheWarmUp(bool assemblyWasThere)
+        {
+            const BindingFlags Private = BindingFlags.Static | BindingFlags.NonPublic;
+            object Index(string field) => typeof(ReflectionFunctions).GetField(field, Private).GetValue(null);
+            typeof(ReflectionFunctions).GetField("s_indexReady", Private).SetValue(null, false);
+            typeof(ReflectionFunctions).GetField("s_extensionMethods", Private).SetValue(null, null);
+            ((IDictionary)Index("s_byShortName")).Clear();
+            ((IList)Index("s_publicTypes")).Clear();
+            ((HashSet<Assembly>)Index("s_indexed")).Clear();
+
+            var name = "KwLoadedAfterWarmUp" + System.Guid.NewGuid().ToString("N");
+            ModuleBuilder Module() => AssemblyBuilder
+                .DefineDynamicAssembly(new AssemblyName(name), AssemblyBuilderAccess.Run).DefineDynamicModule(name);
+            var module = assemblyWasThere ? Module() : null;
+            Task.Run(ReflectionFunctions.WarmIndex).Wait();
+            var late = (module ?? Module()).DefineType(name, TypeAttributes.Public).CreateType();
+
+            Assert.AreSame(late, ReflectionFunctions.Resolve(name, out _, out _, suggest: false));
         }
 
         [Test]
