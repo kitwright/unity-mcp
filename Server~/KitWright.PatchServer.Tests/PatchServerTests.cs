@@ -34,7 +34,7 @@ namespace KitWright.PatchServer.Tests
                          SlimMeetsAConstraintThroughAnUneditedBase, SlimOverridesAPropertyOfAnEditedType, SlimKeepsTheOtherHalfOfADeletedPartial,
                          SlimPatchesTheFilesThatCopiedAValue, SlimPatchesAnOverrideOfAnUneditedBase,
                          SlimPatchesAValueAgainInAFileThatCameBack, ADeletedTypeStillNamedIsUsed, SlimLeavesAnUnnamedCallToTheWholeAssembly,
-                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline, APostProcessedDllIsTheLoadedOne,
+                         ARecompiledReferenceIsReadAgain, UnitysOwnDllIsTheBaseline, APostProcessedDllIsTheLoadedOne, OptingOutOfPowerThrottlingTakes,
                      })
             {
                 try { test(); Console.WriteLine("ok   " + test.Method.Name); }
@@ -312,6 +312,13 @@ namespace KitWright.PatchServer.Tests
                 server.Join(10000);
             }
         });
+
+        private static void OptingOutOfPowerThrottlingTakes()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            PowerThrottling.OptOut();
+            True(PowerThrottling.IsOptedOut(), "still under the Windows default");
+        }
 
         private static void ReferrersIsSafeAcrossThreads() => InTempDir(dir =>
         {
