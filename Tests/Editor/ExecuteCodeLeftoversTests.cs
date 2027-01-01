@@ -422,6 +422,10 @@ public class Snippet : IKitWrightCommand
                     text = "'A' does not implement interface member 'IKitWrightCommand.Execute(ExecutionContext)'."
                 }
             }));
+            Assert.IsNull(CompileErrorHelp.Hint("return GameObject.Find(name);", new[]
+            {
+                new ScriptCompilationError { code = "CS0117", text = "'GameObject' does not contain a definition for 'Find'" }
+            }), "the loaded type still has what its edited script lost");
             Assert.IsNull(CompileErrorHelp.Hint("return x;", new[]
             {
                 new ScriptCompilationError { code = "CS0103", text = "The name 'x' does not exist", line = 1, column = 8 }

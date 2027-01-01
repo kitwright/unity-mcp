@@ -113,9 +113,7 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 case "CS0117":
                 case "CS1061":
-                    // The loaded copy is the one of the last compile that worked. If it has the member, the type was changed since.
-                    var type = quoted.Count < 2 ? null : TypeWritten(source, quoted[0].Groups[1].Value);
-                    return type == null || type.GetMember(quoted[1].Groups[1].Value).Length > 0
+                    return quoted.Count < 2
                         ? null
                         : MembersHint(source, quoted[0].Groups[1].Value, quoted[1].Groups[1].Value, inSnippet: false);
 
@@ -340,11 +338,15 @@ namespace KitWright.Editor.Tools.Scripting
         private static string MembersHint(string source, string typeName, string member, bool inSnippet = true)
         {
             var type = TypeWritten(source, typeName);
-            var hidden = type == null ? null : NonPublicHint(type, typeName, member, inSnippet);
+            // The loaded type is the one of the last compile that worked. If it has the member, its script was changed since.
+            if (type == null || type.GetMember(member).Length > 0)
+                return null;
+
+            var hidden = NonPublicHint(type, typeName, member, inSnippet);
             if (hidden != null)
                 return hidden;
 
-            var members = type == null ? new List<string>() : ReflectionFunctions.MembersNear(type, member);
+            var members = ReflectionFunctions.MembersNear(type, member);
             if (members.Count == 0)
                 return null;
 
