@@ -78,7 +78,7 @@ namespace KitWright.Editor.Interop
         private static bool NeedsRecompile(JToken outcome)
         {
             var verdict = (string)outcome["verdict"];
-            return verdict != "applied" && verdict != "no_change" && ((bool?)outcome["needs_recompile"] ?? true);
+            return verdict != "applied" && verdict != "no_change" && verdict != HotReloadEngine.SameText && ((bool?)outcome["needs_recompile"] ?? true);
         }
 
         /// <summary>
@@ -95,7 +95,11 @@ namespace KitWright.Editor.Interop
                 var assembly = (string)outcome["assembly"] ?? string.Empty;
                 var since = staleAssemblies.TryGetValue(assembly, out var compiledAt) && compiledAt < newestChangeUtc ? compiledAt : newestChangeUtc;
                 if (CreatedAtUtc(outcome) >= since)
-                    last[assembly.Length > 0 ? assembly : "#" + unnamed++] = outcome;
+                {
+                    var key = assembly.Length > 0 ? assembly : "#" + unnamed++;
+                    if ((string)outcome["verdict"] != HotReloadEngine.SameText || !last.ContainsKey(key))
+                        last[key] = outcome;
+                }
             }
 
             return new JArray(last.Values);
@@ -153,7 +157,7 @@ namespace KitWright.Editor.Interop
         internal static JArray ParseOutcomes(string json) => json == null ? null : JObject.Parse(json)["items"] as JArray;
 
         internal static (List<string> Verdicts, List<string> Details) Summarize(JArray outcomes) => (
-            outcomes.Select(o => (string)o["verdict"]).ToList(),
+            outcomes.Select(o => (string)o["verdict"]).Where(v => v != HotReloadEngine.SameText).ToList(),
             outcomes.SelectMany(o => (o["details"] as JArray ?? new JArray()).Select(d => (string)d)).Take(20).ToList());
 
         /// <summary>False while the patch server builds baselines or compiles a batch of edits, and until its answer is taken in.</summary>

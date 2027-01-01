@@ -9,6 +9,8 @@
 - Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
 
 ### Fixed
+- Hot reload: a script saved again with the same text made the calls that wait for its patch sit for 2 s and report "no verdict", that call and every later one, although the right code was running. The server now answers such a save too, and nothing is logged for it.
+- Hot reload: a patch server answer that cannot be read is skipped with a warning, instead of holding up every later patch.
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a call that waited more than 2 s for a patch could report "no verdict" and run on the old code although the server had just answered; it now waits until that answer is taken in. The same for a script saved while the patch server was busy with something else (a baseline after a compile, the rehearsal): the server said "ready" until it got to the file, and now says "busy" as soon as it sees it. And a state file that could not be read because the server was replacing it counted as no server at all, which ended the wait the same way.
 - Hot reload: an idle Editor on Windows no longer wakes its background thread 20 times a second, only when the server has a patch for it (and once a second as a backstop).
