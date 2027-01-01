@@ -8,6 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -29,6 +30,25 @@ namespace KitWright.PatchServer
         private static CSharpCompilation bound;
         private static MetadataReference[] boundTo;
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PowerThrottling
+        {
+            public uint Version, ControlMask, StateMask;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
+
+        // Windows runs a process without a window under EcoQoS, on the slow cores at a low clock: compiling took two to
+        // three times as long. As the Editor does for itself (PowerThrottling.cs).
+        private static void OptOutOfPowerThrottling()
+        {
+            if (!OperatingSystem.IsWindows())
+                return;
+            var state = new PowerThrottling { Version = 1, ControlMask = 1 };
+            SetProcessInformation(Process.GetCurrentProcess().Handle, 4, ref state, Marshal.SizeOf<PowerThrottling>());
+        }
+
         public static int Run(string pipeName, int editorPid)
         {
             // Every answer is signed with it, so the Editor never loads what another process put on this pipe name.
@@ -36,6 +56,7 @@ namespace KitWright.PatchServer
             Process editor;
             try { editor = Process.GetProcessById(editorPid); }
             catch (ArgumentException) { return 1; }
+            OptOutOfPowerThrottling();
             new Thread(() =>
             {
                 editor.WaitForExit();
@@ -44,10 +65,9 @@ namespace KitWright.PatchServer
 
             while (true)
             {
-                // Synchronous and with room for a whole request: an asynchronous handle without a buffer now and then left
-                // a request unread for seconds.
+                // Keep the handle synchronous: an asynchronous one now and then left a request unread for seconds.
                 var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly, 1 << 16, 1 << 16);
+                    PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
                 pipe.WaitForConnection();
                 ThreadPool.QueueUserWorkItem(_ => Serve(pipe, key));
             }
