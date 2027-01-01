@@ -407,7 +407,7 @@ namespace KitWright.Editor.Tests
         private static void CountHook() => hooks++;
 
         private static void Point(MethodBase from, MethodInfo to) =>
-            typeof(PatchApplier).GetMethod("Point", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { from, to, false });
+            typeof(PatchApplier).GetMethod("Point", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { from, to });
 
         private static void Unpoint(MethodBase from)
         {
@@ -523,33 +523,36 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A detour compiles its target at once, which would put the old `static readonly` value into code whose
-        // initializer has yet to run.
+        private static int initsRan;
+        private static class Counting { public static readonly int Value = ++initsRan; }
+        private static class Throwing { public static readonly int Value = int.Parse("x"); }
+        [MethodImpl(MethodImplOptions.NoInlining)] private static int ReadsNothing() => 1;
+        private static int ReadsCounting() => Counting.Value;
+        private static int ReadsThrowing() => Throwing.Value;
+
+        // Compiling code runs the static initializers of the types it touches: on a save that made their objects, or
+        // failed the whole patch, before anybody had called the method.
         [Test]
-        public void CodeWhoseInitializersHaveYetToRunIsCompiledWhenItIsFirstCalled()
+        public void APatchRunsNoStaticInitializerBeforeTheNewCodeIsCalled()
         {
-            var owner = typeof(Patched).FullName.Replace('+', '/');
-            var init = owner + "::kw" + Guid.NewGuid().ToString("N") + "\thash\tMissing";
-            var one = typeof(Patched).GetMethod("One");
+            MethodInfo Own(string name) => typeof(HotReloadEngineTests).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+            var from = Own(nameof(ReadsNothing));
             try
             {
-                var patch = PatchOf(("One", 11, 0));
-                patch.static_inits = new[] { init };
-                PatchApplier.Apply(patch);
-                Assert.AreEqual(1, HarmonyLib.Harmony.GetPatchInfo(one).Transpilers.Count);
+                Point(from, Own(nameof(ReadsCounting)));
+                Assert.AreEqual(0, initsRan);
+                Assert.AreEqual(1, ReadsNothing());
+                Assert.AreEqual(1, initsRan);
 
-                var again = PatchOf(("One", 12, 0));
-                again.static_inits = new[] { init };
-                PatchApplier.Apply(again);
-                Assert.AreEqual(0, HarmonyLib.Harmony.GetPatchInfo(one).Transpilers.Count, "nothing left to run: detoured");
-                Assert.AreEqual(12, Patched.One());
+                Point(from, Own(nameof(ReadsThrowing)));
+                Assert.Throws<TypeInitializationException>(() => ReadsNothing());
             }
             finally
             {
-                PatchApplier.Revert(PatchedAssembly);
+                Unpoint(from);
             }
 
-            Assert.AreEqual(1, Patched.One());
+            Assert.AreEqual(1, ReadsNothing());
         }
 
         [TestCase(false)]

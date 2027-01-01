@@ -78,6 +78,8 @@ namespace KitWright.HotReload.Editor
         private static readonly MethodInfo createDetour = detourFactory?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .FirstOrDefault(m => m.Name == "CreateDetour" && m.GetParameters().Length == 4);
         private static readonly Dictionary<MethodBase, IDisposable> detours = new Dictionary<MethodBase, IDisposable>();
+        // Kept for good: a thread that is inside an older patch still returns through its stub.
+        private static readonly List<DynamicMethod> stubs = new List<DynamicMethod>();
         private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
         private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
         private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
@@ -100,8 +102,20 @@ namespace KitWright.HotReload.Editor
 
         private static void WarmTo() { }
 
-        private static IDisposable Detour(MethodBase from, MethodInfo to) =>
-            factory == null ? null : (IDisposable)createDetour?.Invoke(null, new[] { factory, from, to, (object)true });
+        // Through a stub that only calls the new body: a detour compiles its target at once, and compiling the new body
+        // runs the static initializers of the types it touches, which must wait until somebody calls it.
+        private static IDisposable Detour(MethodBase from, MethodInfo to)
+        {
+            if (factory == null || createDetour == null) return null;
+            var parameters = Array.ConvertAll(to.GetParameters(), p => p.ParameterType);
+            var stub = new DynamicMethod(from.Name, to.ReturnType, parameters, to.Module, true);
+            var il = stub.GetILGenerator();
+            for (var i = 0; i < parameters.Length; i++) il.Emit(OpCodes.Ldarg, (short)i);
+            il.Emit(OpCodes.Call, to);
+            il.Emit(OpCodes.Ret);
+            stubs.Add(stub);
+            return (IDisposable)createDetour.Invoke(null, new[] { factory, from, stub, (object)true });
+        }
 
         private static void WarmTarget() { }
 
@@ -145,10 +159,6 @@ namespace KitWright.HotReload.Editor
             MonoMethodFlags.SkipVisibility(patch);
             var holder = patch.GetType(outcome.holder, true);
             var copies = holder.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).ToDictionary(m => m.Name);
-            // A detour compiles its target at once; new code that holds a `static readonly` value must not be
-            // compiled before the initializers below have run.
-            var lazy = outcome.static_inits.Select(e => e.Split('\t')).Any(p => p.Length == 3 &&
-                !(initsRun.TryGetValue(outcome.assembly + ":" + p[0], out var ran) && ran == p[1]));
             var oldInitializers = new List<(string key, MethodInfo method)>();
             foreach (var entry in outcome.field_initializers)
             {
@@ -166,7 +176,7 @@ namespace KitWright.HotReload.Editor
                 foreach (var (older, current) in EarlierCopiesOfNewMethods(outcome, holder))
                 {
                     now.Add(older);
-                    Point(older, current, lazy);
+                    Point(older, current);
                 }
                 foreach (var d in outcome.detours)
                 {
@@ -195,7 +205,7 @@ namespace KitWright.HotReload.Editor
                         everPatched.Add(closedFrom);
                         MonoMethodFlags.DisableInlining(closedFrom);
                         now.Add(closedFrom);
-                        Point(closedFrom, closedTo, lazy);
+                        Point(closedFrom, closedTo);
                     }
                 }
                 if (before != null)
@@ -253,13 +263,13 @@ namespace KitWright.HotReload.Editor
         }
 
         // No target: the method keeps its own code and is only compiled again.
-        private static void Point(MethodBase from, MethodInfo to, bool lazy = false)
+        private static void Point(MethodBase from, MethodInfo to)
         {
             if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
-            // Harmony for what a plain detour cannot do: compile the method again, compile the target only when it is
-            // first called, handle generics, and keep the patches someone else has on the method.
-            var detour = to == null || lazy || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
+            // Harmony for what a plain detour cannot do: compile the method again, handle generics, and keep the patches
+            // someone else has on the method.
+            var detour = to == null || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
                 ? null
                 : Detour(from, to);
             if (detour != null) detours[from] = detour;
