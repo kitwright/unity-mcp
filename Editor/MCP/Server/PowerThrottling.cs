@@ -1,10 +1,14 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
@@ -56,6 +60,9 @@ namespace KitWright.Editor.MCP.Server
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
         }
 
+        [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int length);
+
         private const uint SnapshotProcesses = 0x2;
         private const uint ProcessSetInformation = 0x200;
         private const uint ProcessQueryLimitedInformation = 0x1000;
@@ -75,45 +82,60 @@ namespace KitWright.Editor.MCP.Server
             OptOut(GetCurrentProcess());
         }
 
-        // Every compile asks Unity's ILPP runner whether it is there, and the editor thread waits for the answer. The runner is a
-        // windowless child, so Windows keeps it on the efficiency cores: when those are busy the answer took up to 58 s, and no
-        // longer than 0.2 s once opted out. It lives as long as the editor, so once per domain is enough.
-        // shortcut: the compile that starts the runner is not covered, as nothing tells of a compile before the editor waits
-        // for it; worth a poll for new children only if first compiles are seen to stall.
-        internal static void OptOutCompilerRunner()
+        // What a compile runs on: the C# compile server, and the ILPP runner that the editor thread asks for an answer as each
+        // compile starts. They have no window, so Windows keeps them on the efficiency cores: compiling one small assembly took
+        // 2.3 s and takes 0.85 s opted out; the runner took up to 58 s to answer and now 0.2 s. Import workers and the shader
+        // compiler were no faster.
+        private static readonly string[] Compilers = { "dotnet.exe", "Unity.ILPP.Runner.exe" };
+
+        private static volatile bool _compiling;
+
+        internal static void OptOutCompilers()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 return;
 
-            using var editor = Process.GetCurrentProcess();
-            var id = editor.Id;
-            Task.Run(() => OptOutChildren(id, "Unity.ILPP.Runner.exe"));
-        }
-
-        internal static void OptOutChildren(int parentId, string name)
-        {
-            foreach (var id in ChildrenOf(parentId, name))
+            var unity = Path.GetFullPath(EditorApplication.applicationContentsPath) + Path.DirectorySeparatorChar;
+            Task.Run(() => OptOut(unity, Compilers));
+            CompilationPipeline.compilationFinished += _ => _compiling = false;
+            CompilationPipeline.compilationStarted += _ =>
             {
-                var handle = OpenProcess(ProcessSetInformation, false, id);
-                if (handle == IntPtr.Zero)
-                    continue;
+                if (_compiling)
+                    return;
 
-                OptOut(handle);
-                CloseHandle(handle);
-            }
+                _compiling = true;
+                // The compile server quits when idle, so any compile can be the one that starts it.
+                Task.Run(() =>
+                {
+                    for (; _compiling; Thread.Sleep(200))
+                        OptOut(unity, Compilers);
+                });
+            };
         }
 
         // Not Process.GetProcessesByName: under Mono that opens every process on the machine, ~170 ms with 640 running.
-        internal static List<int> ChildrenOf(int parentId, string name)
+        internal static void OptOut(string folder, params string[] names)
         {
-            var children = new List<int>();
             var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);
             var entry = new ProcessEntry { Size = Marshal.SizeOf<ProcessEntry>() };
+            var path = new StringBuilder(1024);
             for (var more = FirstProcess(snapshot, ref entry); more; more = NextProcess(snapshot, ref entry))
-                if (entry.ParentId == parentId && string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
-                    children.Add(entry.Id);
+            {
+                if (!names.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                var process = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, entry.Id);
+                if (process == IntPtr.Zero)
+                    continue;
+
+                var length = path.Capacity;
+                if (QueryFullProcessImageName(process, 0, path, ref length) &&
+                    path.ToString().StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    OptOut(process);
+                CloseHandle(process);
+            }
+
             CloseHandle(snapshot);
-            return children;
         }
 
         private static void OptOut(IntPtr process)

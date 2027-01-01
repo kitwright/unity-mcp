@@ -1,8 +1,7 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
+using System;
 using System.Diagnostics;
-using System.Linq;
-using System.Threading;
 using KitWright.Editor.MCP.Server;
 using NUnit.Framework;
 using UnityEngine;
@@ -23,32 +22,24 @@ namespace KitWright.Editor
         }
 
         [Test]
-        public void OnlyTheNamedChildrenOfTheParentAreOptedOut()
+        public void OnlyTheNamedProgramsOfTheFolderAreOptedOut()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 Assert.Ignore("Power throttling is Windows-only.");
 
-            using var shell = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul") { CreateNoWindow = true, UseShellExecute = false });
-            var ping = 0;
+            using var ping = Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false });
             try
             {
-                for (var wait = 0; ping == 0 && wait < 200; wait++, Thread.Sleep(50))
-                    ping = PowerThrottling.ChildrenOf(shell.Id, "ping.exe").FirstOrDefault();
-                Assert.AreNotEqual(0, ping, "ping did not start");
+                PowerThrottling.OptOut(Environment.SystemDirectory, "other.exe");
+                PowerThrottling.OptOut(Application.dataPath, "ping.exe");
+                Assert.IsFalse(PowerThrottling.IsOptedOut(ping.Id));
 
-                // ping is the shell's child, not this process's.
-                PowerThrottling.OptOutChildren(Process.GetCurrentProcess().Id, "ping.exe");
-                Assert.IsFalse(PowerThrottling.IsOptedOut(ping));
-
-                PowerThrottling.OptOutChildren(shell.Id, "ping.exe");
-                Assert.IsTrue(PowerThrottling.IsOptedOut(ping));
+                PowerThrottling.OptOut(Environment.SystemDirectory, "ping.exe");
+                Assert.IsTrue(PowerThrottling.IsOptedOut(ping.Id));
             }
             finally
             {
-                if (ping != 0)
-                    Process.GetProcessById(ping).Kill();
-                else
-                    shell.Kill();
+                ping.Kill();
             }
         }
     }

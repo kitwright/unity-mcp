@@ -246,7 +246,7 @@ namespace KitWright.Editor.MCP.Server
                         PluginDebugLogger.Log($"[KitWright] MCP Server started on http://127.0.0.1:{Port}/ If this tool saves you time, please consider giving it a Star on GitHub: https://github.com/kitwright/unity-mcp");
                     }
                     PowerThrottling.OptOut();
-                    PowerThrottling.OptOutCompilerRunner();
+                    PowerThrottling.OptOutCompilers();
                     // Off the editor thread: the domain's first Newtonsoft serialization is compiled here, ~80 ms.
                     var port = Port;
                     var projectRoot = ApplicationPaths.ProjectRoot;
