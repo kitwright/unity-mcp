@@ -18,11 +18,11 @@ namespace KitWright.Editor.MCP.Server
     {
         private const string WasRunningKey = "KitWright_MCPServer_WasRunning";
         private const string PortKey = "KitWright_MCPServer_Port";
-        private const string RestartDeadlineTicksKey = "KitWright_MCPServer_RestartDeadlineTicks";
         private const string SessionsKey = "KitWright_MCPServer_Sessions";
         private static readonly TimeSpan RestartRetryWindow = TimeSpan.FromMinutes(5);
         private static bool _restartScheduled;
         private static bool _restartInProgress;
+        private static DateTime _windowStart, _lastFailure;
 
         static MCPServerDomainReloadHandler()
         {
@@ -55,7 +55,6 @@ namespace KitWright.Editor.MCP.Server
                 // configured port, so only a settled bind is worth remembering.
                 if (mcpServer.IsRunning && !mcpServer.IsTransitioning)
                     SessionState.SetInt(PortKey, mcpServer.Port);
-                SessionState.SetString(RestartDeadlineTicksKey, DateTime.UtcNow.Add(RestartRetryWindow).Ticks.ToString());
                 SessionState.SetString(SessionsKey, SSE.SSESessionManager.Instance.ExportSnapshot());
             }
             catch (Exception ex)
@@ -159,14 +158,6 @@ namespace KitWright.Editor.MCP.Server
             if (ShouldWaitForCompilationBeforeRestart())
                 return;
 
-            if (RestartDeadlineExpired())
-            {
-                Debug.LogError("[KitWright MCP Server] Timed out restarting after domain reload.");
-                ClearPendingRestart();
-                ClearScheduledRestart();
-                return;
-            }
-
             var services = RootScopeServices.Services;
             if (services == null)
                 return;
@@ -192,7 +183,7 @@ namespace KitWright.Editor.MCP.Server
                         ClearPendingRestart();
                         ClearScheduledRestart();
                     }
-                    else if (RestartDeadlineExpired())
+                    else if (RetryWindowClosed(DateTime.UtcNow, ref _windowStart, ref _lastFailure))
                     {
                         Debug.LogError("[KitWright MCP Server] Failed to restart after domain reload.");
                         ClearPendingRestart();
@@ -223,23 +214,21 @@ namespace KitWright.Editor.MCP.Server
             return CompilationService.IsActuallyCompiling;
         }
 
-        private static bool RestartDeadlineExpired()
+        /// <summary>Whether a start that just failed was the last try: <see cref="RestartRetryWindow"/> of failures in a
+        /// row. Time between two of them in which nothing ran, a sleeping machine or a blocked editor thread, is not trying,
+        /// so it opens a new window instead of using up this one.</summary>
+        internal static bool RetryWindowClosed(DateTime now, ref DateTime windowStart, ref DateTime lastFailure)
         {
-            var deadlineText = SessionState.GetString(RestartDeadlineTicksKey, string.Empty);
-            if (!long.TryParse(deadlineText, out var deadlineTicks))
-            {
-                SessionState.SetString(RestartDeadlineTicksKey, DateTime.UtcNow.Add(RestartRetryWindow).Ticks.ToString());
-                return false;
-            }
-
-            return DateTime.UtcNow.Ticks >= deadlineTicks;
+            if (now - lastFailure > TimeSpan.FromMinutes(1))
+                windowStart = now;
+            lastFailure = now;
+            return now - windowStart >= RestartRetryWindow;
         }
 
         private static void ClearPendingRestart()
         {
             SessionState.EraseBool(WasRunningKey);
             SessionState.EraseInt(PortKey);
-            SessionState.EraseString(RestartDeadlineTicksKey);
         }
 
         private static void ClearScheduledRestart()
