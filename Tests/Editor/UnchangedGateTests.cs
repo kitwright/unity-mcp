@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Helpers;
@@ -41,11 +42,12 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(Folder, true);
             File.Delete(Folder + ".meta");
             UnchangedGate.Clock = Stopwatch.GetTimestamp;
+            UnchangedGate.ExtraRoots = null;
             UnchangedGate.ForgetLinks();
         }
 
         // The stamp once the watches are open and the search for links is over.
-        private static long Settled()
+        internal static long Settled()
         {
             for (var turn = 0; turn < 50; turn++)
             {
@@ -70,7 +72,7 @@ namespace KitWright.Editor.Tests
         private static void AssertSeen() =>
             Assert.IsFalse(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true));
 
-        private static void Run(string commandLine)
+        internal static void Run(string commandLine)
         {
             var start = new ProcessStartInfo("cmd.exe", "/c " + commandLine) { UseShellExecute = false, CreateNoWindow = true };
             using (var process = Process.Start(start))
@@ -177,10 +179,95 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(UnchangedGate.ScriptsVouched(Settled(), scanned: true), "and it stays unknown after watching again");
         }
 
+        // Unity ignores "pkg~", and so did the outer watch when it was the only one: a package there (manifest "file:x~")
+        // or a project there (a package repository with "file:../..") was never seen to change.
+        [Test]
+        public void AnEditInARootBelowAnotherRootIsSeen()
+        {
+            var package = Path.GetFullPath(Folder + "/pkg~");
+            Directory.CreateDirectory(package);
+            File.WriteAllText(package + "/Kept.cs", "a");
+            UnchangedGate.ForgetLinks();
+            UnchangedGate.ExtraRoots = new[] { package };
+            Vouch();
+
+            File.WriteAllText(package + "/Kept.cs", "b");
+
+            AssertSeen();
+        }
+
+        [Test]
+        public void WhatTheEditorWritesIntoItsOwnFoldersIsNoChangeToARootThatHoldsTheProject()
+        {
+            var project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
+            var file = Path.Combine(project, "Temp", "kw-gate-temp.txt");
+            _files.Add(file);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            UnchangedGate.ExtraRoots = new[] { project };
+            Vouch();
+
+            File.WriteAllText(file, "a");
+
+            Assert.IsTrue(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true));
+        }
+
+        [Test]
+        public void AJunctionAmongChangesTooManyToListShutsTheGate()
+        {
+            var target = TempFolder();
+            Directory.CreateDirectory(target);
+            var link = Path.GetFullPath(Folder + "/link");
+            try
+            {
+                Vouch();
+                var name = Folder + "/" + new string('n', 120);
+                for (var i = 0; i < 2000; i++)
+                    File.WriteAllText(name + i, "");
+                Run($"mklink /J \"{link}\" \"{target}\"");
+
+                UnchangedGate.Stamp();
+                AssertShutForTheSession();
+            }
+            finally
+            {
+                if (Directory.Exists(link))
+                    Directory.Delete(link);
+                Directory.Delete(target, true);
+            }
+        }
+
+        // Windows refused the next request, the folder still there: nothing more would ever be reported.
+        [Test]
+        public void AWatchThatCannotListenSaysItDoesNotKnow()
+        {
+            using (var watch = new KitWright.HotReload.Editor.WindowsFolderWatch(Path.GetFullPath(Folder)))
+            {
+                var listening = typeof(KitWright.HotReload.Editor.WindowsFolderWatch)
+                    .GetField("listening", BindingFlags.NonPublic | BindingFlags.Instance);
+                listening.SetValue(watch, false);
+                try
+                {
+                    Assert.IsFalse(watch.Read((root, path, appeared) => { }));
+                }
+                finally
+                {
+                    // The request is still out, and Dispose must cancel it before freeing what Windows writes into.
+                    listening.SetValue(watch, true);
+                }
+            }
+        }
+
+        [Test]
+        public void ACheckThatFailedIsNotOneThatFoundNothing()
+        {
+            Assert.IsTrue(CompilationFunctions.IsUnchanged(new ScriptChangeState()));
+            Assert.IsFalse(CompilationFunctions.IsUnchanged(new ScriptChangeState { AnalysisError = "cannot stat" }));
+        }
+
         private static string TempFolder() =>
             Path.GetFullPath(Path.Combine(Path.GetTempPath(), "kw-gate-" + Guid.NewGuid().ToString("N")));
 
-        private static void AssertShutForTheSession()
+        internal static void AssertShutForTheSession()
         {
             UnchangedGate.Stamp();
             UnchangedGate.LinkSearch?.Wait(10000);
@@ -410,6 +497,64 @@ namespace KitWright.Editor.Tests
 
             var state = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             Assert.AreEqual(1, state.UnknownProjectScriptCount);
+        }
+    }
+
+    // A class of its own: a SetUp runs again after a domain reload, and forgetting what was searched is the thing under test.
+    public sealed class UnchangedGateReloadTests
+    {
+        private static string Target => Path.Combine(Path.GetTempPath(), "kw-gate-reload");
+
+        // Outside Assets: once Unity has imported a link it stops writing its sync file for the rest of the Editor session.
+        private static string Link => Path.GetFullPath("ProjectSettings/KwGateTempLink");
+
+        [UnityTest]
+        public IEnumerator AJunctionMadeJustBeforeADomainReloadShutsTheGate()
+        {
+            UnchangedGate.ForgetLinks();
+            UnchangedGateTests.Settled();
+            MakeLink();
+
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+
+            AssertShutAndUnlink();
+        }
+
+        [UnityTest]
+        public IEnumerator AJunctionMadeWhileNothingWatchedShutsTheGateAfterADomainReload()
+        {
+            UnchangedGate.ForgetLinks();
+            UnchangedGateTests.Settled();
+            UnchangedGate.Close();
+            MakeLink();
+
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+
+            AssertShutAndUnlink();
+        }
+
+        private static void MakeLink()
+        {
+            Directory.CreateDirectory(Target);
+            UnchangedGateTests.Run($"mklink /J \"{Link}\" \"{Target}\"");
+            Assert.IsTrue(Directory.Exists(Link), "mklink failed");
+        }
+
+        // After a reload: the locals of the test are gone.
+        private static void AssertShutAndUnlink()
+        {
+            try
+            {
+                UnchangedGateTests.AssertShutForTheSession();
+            }
+            finally
+            {
+                Directory.Delete(Link);
+                Directory.Delete(Target);
+                UnchangedGate.ForgetLinks();
+            }
         }
     }
 }

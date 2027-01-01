@@ -387,7 +387,8 @@ namespace KitWright.HotReload.Editor
                 else complete = false;
                 Listen();
             }
-            return complete;
+            // A request that could not be made again reports nothing from here on.
+            return complete && listening;
         }
 
         private void Report(Action<string, string, bool> changed)

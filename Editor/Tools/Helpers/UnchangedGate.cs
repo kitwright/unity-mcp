@@ -49,6 +49,9 @@ namespace KitWright.Editor.Tools.Helpers
 #if UNITY_EDITOR_WIN
                 Harvest();
                 _reloading = true;
+                // Nobody has watched since the domain loaded, or since a Close: a link made meanwhile left no record here.
+                if (_watches == null)
+                    SearchAllAgain();
 #endif
                 Close();
             };
@@ -71,7 +74,7 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 Debug.LogWarning("[KitWright] Scripts are checked in full again: " + e.Message);
                 _off = true;
-                Close();
+                Close(lost: true);
                 return -1;
             }
 #else
@@ -123,16 +126,36 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
         /// <summary>Forgets every proof, and the watches with it.</summary>
-        internal static void Close()
+        internal static void Close() => Close(lost: false);
+
+        // lost: a watch could not tell what changed.
+        private static void Close(bool lost)
         {
             _stamp++;
 #if UNITY_EDITOR_WIN
             if (_watches == null)
                 return;
 
-            foreach (var watch in _watches)
-                watch.Dispose();
+            // What is still queued goes with the handles: it is read first, and kept for the next Open.
+            var watches = _watches;
             _watches = null;
+            foreach (var watch in watches)
+            {
+                lost |= !(watch.Read(Record) && watch.StillThere);
+                watch.Dispose();
+            }
+
+            if (!lost)
+            {
+                var waiting = _links == null ? _arrived : _arrived.Union(_looking);
+                SessionState.SetString(ArrivedKey, string.Join("\n", waiting));
+                return;
+            }
+
+            // A link may be among what is unknown, and a search under way started before that.
+            SearchAllAgain();
+            _arrived.Clear();
+            _links = null;
 #endif
         }
 
@@ -145,11 +168,15 @@ namespace KitWright.Editor.Tools.Helpers
 #if UNITY_EDITOR_WIN
         // Looking for links opens every file, so it is done once an Editor session and kept here across reloads:
         // "linked", or the roots that were looked through and hold none. After that only what arrives is looked at.
+        // "Arrived" holds what came in and was not looked at when the watches closed.
         private const string LinksKey = "KitWright.UnchangedGate.Links";
+        private const string ArrivedKey = "KitWright.UnchangedGate.Arrived";
         private const string Linked = "linked";
+        private static readonly string[] EditorFolders = { "Library", "Temp", "Logs", "obj" };
 
         private static List<WindowsFolderWatch> _watches;
         private static string[] _roots;
+        private static string _project;
         private static List<(string path, DateTime written)> _tarballs;
         private static string _defines;
         private static readonly List<string> _arrived = new List<string>();
@@ -162,14 +189,24 @@ namespace KitWright.Editor.Tools.Helpers
         internal static Task LinkSearch => _links;
         internal static string[] LastLookedAt { get => _looking; set => _looking = value; }
 
+        /// <summary>Test seam: folders watched as a local package's are.</summary>
+        internal static string[] ExtraRoots;
+
+        private static void SearchAllAgain()
+        {
+            if (SessionState.GetString(LinksKey, "") != Linked)
+                SessionState.EraseString(LinksKey);
+        }
+
         /// <summary>Test seam: as in a new Editor session.</summary>
         internal static void ForgetLinks()
         {
+            Close();
             SessionState.EraseString(LinksKey);
+            SessionState.EraseString(ArrivedKey);
             _arrived.Clear();
             _links = null;
             _off = false;
-            Close();
         }
 
         private static long ReadStamp()
@@ -182,7 +219,7 @@ namespace KitWright.Editor.Tools.Helpers
                 if (watch.Read(Record) && watch.StillThere)
                     continue;
 
-                Close();
+                Close(lost: true);
                 return -1;
             }
 
@@ -250,8 +287,10 @@ namespace KitWright.Editor.Tools.Helpers
                 return;
             }
 
-            // What Unity ignores changes nothing it imports or compiles.
-            if (path[path.Length - 1] == '~' || EditorRefreshPipeline.IsUnityIgnoredScriptPath(path.Substring(root.Length).Replace('\\', '/')))
+            // What Unity ignores changes nothing it imports or compiles, and neither does what it writes into its own
+            // folders, seen by a package folder that holds the project.
+            if (path[path.Length - 1] == '~' || EditorRefreshPipeline.IsUnityIgnoredScriptPath(path.Substring(root.Length).Replace('\\', '/')) ||
+                (root.Length <= _project.Length && IsEditorFolder(path)))
                 return;
 
             _stamp++;
@@ -259,6 +298,12 @@ namespace KitWright.Editor.Tools.Helpers
             if (appearedOrVanished || (Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
                 _arrived.Add(path);
         }
+
+        private static bool IsEditorFolder(string path) => EditorFolders.Any(name =>
+        {
+            var folder = _project + Path.DirectorySeparatorChar + name;
+            return IsBelow(path, folder) || path.Equals(folder, StringComparison.OrdinalIgnoreCase);
+        });
 
         private static bool Open()
         {
@@ -269,7 +314,7 @@ namespace KitWright.Editor.Tools.Helpers
                 return false;
             }
 
-            var project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
+            var project = _project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
             var roots = new List<string>
             {
                 Path.Combine(project, "Assets"), Path.Combine(project, "Packages"), Path.Combine(project, "ProjectSettings"),
@@ -298,7 +343,11 @@ namespace KitWright.Editor.Tools.Helpers
                 }
             }
 
-            _roots = roots.Where(root => !roots.Any(outer => IsBelow(root, outer))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (ExtraRoots != null)
+                roots.AddRange(ExtraRoots);
+
+            // A root inside another one keeps its own watch: the outer one reads its paths as ignored ones ("pkg~/x.cs").
+            _roots = roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             _watches = new List<WindowsFolderWatch>();
             foreach (var root in _roots)
             {
@@ -308,15 +357,16 @@ namespace KitWright.Editor.Tools.Helpers
                     continue;
 
                 _off = true;
-                Close();
+                Close(lost: true);
                 return false;
             }
 
             _stamp++;
             _defines = null;
             var done = known.Split('\n');
-            _arrived.AddRange(_roots.Where(root =>
-                !done.Contains(root) && !_arrived.Contains(root) && (_links == null || !_looking.Contains(root))));
+            var waiting = SessionState.GetString(ArrivedKey, "").Split('\n').Where(path => path.Length > 0);
+            _arrived.AddRange(_roots.Where(root => !done.Contains(root)).Union(waiting)
+                .Where(path => !_arrived.Contains(path) && (_links == null || !_looking.Contains(path))).ToArray());
             return true;
         }
 
