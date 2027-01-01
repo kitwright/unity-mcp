@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 ### Changed
-- `execute_code` compiles several times faster (a one-line snippet: 12 ms to 2-5 ms) and allocates a fraction of the memory: references stay bound from one snippet to the next, the same snippet is not compiled twice (it still starts with its statics unset), and the history is written one entry at a time. A snippet's generated class is now named after its text rather than at random.
+- `execute_code` compiles several times faster (a one-line snippet sent with `skip_refresh`: 12 ms to 2-5 ms; by default the asset refresh takes most of the call) and allocates a fraction of the memory: references stay bound from one snippet to the next, the same snippet is not compiled twice (it still starts with its statics unset), and the history is written one entry at a time. A snippet's generated class is now named after its text rather than at random.
+- `execute_code` compiles in a process of its own, started by the first snippet of a session, which domain reloads leave running: the first call after a reload no longer waits for Roslyn to warm up in the Editor, and what went to csc (records, raw strings, syntax errors) answers in milliseconds instead of seconds. It is the same binary as the hot reload server, run on the Editor's dotnet with its Roslyn, reached over a pipe open to the current user only, and it ends with the Editor. Without it, snippets compile as before. Replies are unchanged except `compiler`, which says `RoslynServer`.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".

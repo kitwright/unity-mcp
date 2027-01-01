@@ -86,10 +86,10 @@ namespace KitWright.Editor.Tools.Scripting
 
         static InProcessRoslynScriptCompiler()
         {
-            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that used
-            // execute_code warms it in the background, alongside the rest of the reload; one that never did loads no
-            // Roslyn at all.
-            if (SessionState.GetBool(UsedThisSessionKey, false))
+            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that compiles here
+            // warms it in the background, alongside the rest of the reload; with the compile process running, or one that
+            // never used execute_code, loads no Roslyn at all.
+            if (SessionState.GetBool(UsedThisSessionKey, false) && !RoslynServerScriptCompiler.IsRunning)
                 WarmUp();
 
             // A compile without a domain reload after it (deferred in Play Mode, reloads locked) rewrites DLLs
@@ -150,22 +150,11 @@ namespace KitWright.Editor.Tools.Scripting
 
                 lock (Gate)
                     _warm = Compiles(typical) || Compiles("internal static class KitWrightWarmUp {}");
-
-                // What the first compile error's hint spends most of its time on. Not awaited, and no index is
-                // built here: it would miss what loads before it is used.
-                Task.Run(() =>
-                {
-                    foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-                    {
-                        try { assembly.GetTypes(); }
-                        catch (Exception) { }
-                    }
-                });
             });
         }
 
         // The same array for as long as the loaded assemblies are the same, which is what says they are still bound.
-        private static string[] ReferencePaths(string monoLibRoot = null)
+        internal static string[] ReferencePaths(string monoLibRoot = null)
         {
             var loaded = ScriptCompilerReferences.GetLoadedPaths();
             var kept = _referencePaths;

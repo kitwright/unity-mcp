@@ -119,10 +119,13 @@ namespace KitWright.Editor.Tools.Builtins
             staleCode = WithCompileFailure(staleCode,
                 EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
 
-            // csc, which compiles until Roslyn is warm, takes longer than the rest of the warm-up and holds the editor meanwhile.
-            var warmUp = InProcessRoslynScriptCompiler.WarmUp();
-            if (!warmUp.IsCompleted)
-                await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
+            if (!await RoslynServerScriptCompiler.ReadyAsync())
+            {
+                // csc, which compiles until Roslyn is warm, takes longer than the rest of the warm-up and holds the editor meanwhile.
+                var warmUp = InProcessRoslynScriptCompiler.WarmUp();
+                if (!warmUp.IsCompleted)
+                    await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
+            }
 
             // Named by its text, so the same snippet is the same source and its compiled bytes are found again.
             var className = "TempScript_" + Hash128.Compute(code ?? string.Empty).ToString().Substring(0, 8);

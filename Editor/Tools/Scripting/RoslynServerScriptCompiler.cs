@@ -1,0 +1,418 @@
+// Copyright (C) KitWright. Licensed under MIT.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using KitWright.Editor.Services;
+using KitWright.Editor.Settings;
+using UnityEditor;
+using UnityEngine;
+
+namespace KitWright.Editor.Tools.Scripting
+{
+    // Compiles in a process of its own (Server~, SnippetServer) that domain reloads leave running, so the first
+    // execute_code after one does not wait for Mono to jit Roslyn again. It has csc's Roslyn and options. Whatever goes
+    // wrong with it hands the snippet to the compilers behind.
+    [InitializeOnLoad]
+    internal sealed class RoslynServerScriptCompiler : IScriptCompiler
+    {
+        internal const string CompilerName = "RoslynServer";
+        // "pid|start time|pipe|key" of this session's process, to find it again after a domain reload.
+        private const string StateKey = "KitWright.SnippetServer";
+        private const byte PingRequest = 0, CompileRequest = 1;
+        private const int StartMilliseconds = 15000;
+        private const int ResumeWaitMilliseconds = 2000;
+        // Stops in a row without an answer in between.
+        private const int MaxStarts = 3;
+        private const int MaxKeptImages = 64;
+
+        // A snippet compiles in well under a second; one that takes this long means the process hangs.
+        internal static int RequestMilliseconds = 5000;
+        // Tests only: a dotnet that is not there, and references of their own.
+        internal static string HostOverride;
+        internal static Func<string[]> ReferencesOverride;
+
+        private sealed class Server
+        {
+            public Process Process;
+            public string Pipe;
+            public byte[] Key;
+            public volatile bool Ready;
+        }
+
+        private static readonly Dictionary<string, (byte[] Image, List<ScriptCompilationError> Warnings)> Images =
+            new Dictionary<string, (byte[], List<ScriptCompilationError>)>(StringComparer.Ordinal);
+        private static string[] _imagePaths;
+        private static long _imageStamp;
+
+        private static Server _server;
+        // Only the answer to a reload is worth waiting for: a process just started takes longer than a cold compile.
+        private static Task _resuming;
+        private static int _starts;
+        private static string _disabled;
+
+        // Main-thread only to read, taken once per domain.
+        private static readonly string[] Defines = EditorUserBuildSettings.activeScriptCompilationDefines;
+        private static readonly string UnityContents = Path.GetFullPath(EditorApplication.applicationContentsPath);
+        private static readonly string ProjectRoot = ApplicationPaths.ProjectRoot;
+        private static readonly string MonoLibRoot = RoslynCscScriptCompiler.ResolveMonoLibRoot();
+
+        public string Name => CompilerName;
+
+        /// <summary>The process of this session is running: in-process Roslyn need not warm up.</summary>
+        internal static bool IsRunning => _server != null && !HasExited(_server.Process);
+
+        internal static bool IsReady => IsRunning && _server.Ready;
+
+        internal static int? ProcessId => IsRunning ? _server.Process.Id : (int?)null;
+
+        static RoslynServerScriptCompiler()
+        {
+            // A compile without a reload after it rewrites DLLs a kept image was compiled against.
+            UnityEditor.Compilation.CompilationPipeline.compilationFinished += _ => Images.Clear();
+
+            var state = SessionState.GetString(StateKey, "");
+            if (state.Length == 0)
+                return;
+
+            _server = Attach(state);
+            if (_server != null)
+                _resuming = ConfirmAsync(_server);
+            else
+                Start();
+        }
+
+        /// <summary>
+        /// Whether the next snippet goes to the process. When none runs one is started, and the answer is no: that call
+        /// compiles as it did before there was a process.
+        /// </summary>
+        internal static async Task<bool> ReadyAsync()
+        {
+            if (IsReady)
+                return true;
+            if (!IsRunning)
+            {
+                Start();
+                return false;
+            }
+
+            if (_resuming != null && !_resuming.IsCompleted)
+                await Task.WhenAny(_resuming, Task.Delay(ResumeWaitMilliseconds));
+            return IsReady;
+        }
+
+        public ScriptCompilationResult Compile(string code)
+        {
+            if (!IsReady)
+                return ScriptCompilationResult.HandOff(CompilerName, "The compile process is not ready.");
+
+            code = code ?? string.Empty;
+            var paths = References();
+            var stamp = StampOf(paths);
+            if (paths != _imagePaths || stamp != _imageStamp)
+            {
+                Images.Clear();
+                _imagePaths = paths;
+                _imageStamp = stamp;
+            }
+
+            // Loaded again from the bytes, it is a new assembly with its statics unset, as a new compile would be.
+            if (Images.TryGetValue(code, out var kept))
+                return ScriptCompilationResult.Success(CompilerName, Assembly.Load(kept.Image), kept.Warnings);
+
+            var server = _server;
+            Answer answer;
+            try
+            {
+                var request = Task.Run(() => Send(server, CompileRequest, code, paths, RequestMilliseconds));
+                if (!request.Wait(RequestMilliseconds))
+                    throw new TimeoutException("no answer");
+                answer = request.Result;
+            }
+            catch (Exception ex)
+            {
+                var cause = ex is AggregateException aggregate ? aggregate.InnerException : ex;
+                Drop(server);
+                return ScriptCompilationResult.HandOff(CompilerName, $"The compile process did not answer ({cause.GetType().Name}: {cause.Message}).");
+            }
+
+            _starts = 0;
+            if (answer.Failure != null)
+                return ScriptCompilationResult.HandOff(CompilerName, "The compile process failed: " + answer.Failure);
+            if (answer.Image == null)
+            {
+                // csc stops at a wrong declaration. In-process Roslyn goes on, and where all of its errors can be
+                // trusted its full list is the answer.
+                if (!answer.Errors.All(error => InProcessRoslynScriptCompiler.IsConclusive(error, code)))
+                    answer.Errors.RemoveAll(answer.PastDeclarations.Contains);
+                return ScriptCompilationResult.CompilationFailed(CompilerName, answer.Errors,
+                    "The compile process reported compilation errors.");
+            }
+
+            if (Images.Count >= MaxKeptImages)
+                Images.Clear();
+            Images[code] = (answer.Image, answer.Warnings);
+            return ScriptCompilationResult.Success(CompilerName, Assembly.Load(answer.Image), answer.Warnings);
+        }
+
+        private static string[] References() => ReferencesOverride?.Invoke() ?? InProcessRoslynScriptCompiler.ReferencePaths(MonoLibRoot);
+
+        // Time and size of every reference that is not the Editor's own: a build or a copy can rewrite those in place.
+        internal static long StampOf(string[] paths)
+        {
+            var stamp = 0L;
+            foreach (var path in paths)
+            {
+                if (path.StartsWith(UnityContents, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var file = new FileInfo(path);
+                if (file.Exists)
+                    stamp = unchecked(stamp * 31 + file.LastWriteTimeUtc.Ticks + file.Length * 7919);
+            }
+
+            return stamp;
+        }
+
+        private static void Start()
+        {
+            if (_disabled != null)
+                return;
+            if (_starts >= MaxStarts)
+            {
+                Disable($"it stopped {MaxStarts} times in a row");
+                return;
+            }
+
+            _starts++;
+            try
+            {
+                new RoslynCscScriptCompiler().TryResolveToolchain(out var host, out var csc, out _, out var error);
+                host = HostOverride ?? host;
+                var dll = ServerPath();
+                if (error != null || Path.GetFileNameWithoutExtension(host) != "dotnet" || !File.Exists(dll))
+                {
+                    Disable(error ?? "no dotnet or no " + dll);
+                    return;
+                }
+
+                var key = new byte[32];
+                using (var random = RandomNumberGenerator.Create())
+                    random.GetBytes(key);
+                var editor = Process.GetCurrentProcess().Id;
+                // Short: on macOS the pipe is a socket whose path, under $TMPDIR, may not pass 104 characters.
+                var pipe = $"kw-snip-{Hash128.Compute(ProjectRoot).ToString().Substring(0, 8)}-{editor}-{BitConverter.ToString(key, 0, 2).Replace("-", "")}";
+                var info = new ProcessStartInfo(host, $"\"{dll}\" compile {pipe} {editor}")
+                {
+                    UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = ProjectRoot,
+                };
+                info.EnvironmentVariables["KW_SNIPPET_KEY"] = Convert.ToBase64String(key);
+                info.EnvironmentVariables["KW_ROSLYN_DIR"] = Path.GetDirectoryName(csc);
+
+                var server = new Server { Process = Process.Start(info), Pipe = pipe, Key = key };
+                _server = server;
+                SessionState.SetString(StateKey, string.Join("|", server.Process.Id.ToString(CultureInfo.InvariantCulture),
+                    server.Process.StartTime.Ticks.ToString(CultureInfo.InvariantCulture), pipe, Convert.ToBase64String(key)));
+                _resuming = null;
+                ConfirmAsync(server);
+            }
+            catch (Exception ex)
+            {
+                Disable($"{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        private static void Disable(string reason)
+        {
+            _disabled = reason;
+            PluginDebugLogger.Log("[KitWright MCP Server] execute_code compile process is off until the next domain reload: " + reason);
+        }
+
+        private static Server Attach(string state)
+        {
+            try
+            {
+                var parts = state.Split('|');
+                var process = Process.GetProcessById(int.Parse(parts[0], CultureInfo.InvariantCulture));
+                // A pid is given out again once its process has gone, the start time is not.
+                return process.StartTime.Ticks == long.Parse(parts[1], CultureInfo.InvariantCulture)
+                    ? new Server { Process = process, Pipe = parts[2], Key = Convert.FromBase64String(parts[3]) }
+                    : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static bool HasExited(Process process)
+        {
+            try { return process == null || process.HasExited; }
+            catch (Exception) { return true; }
+        }
+
+        // One that does not answer is stopped: it is our own, and the next call starts another.
+        private static void Drop(Server server)
+        {
+            server.Ready = false;
+            try { if (!HasExited(server.Process)) server.Process.Kill(); }
+            catch (Exception) { }
+            if (_server == server)
+                _server = null;
+        }
+
+        // Off the main thread: waits for the process to listen, then has it and this domain do a first compile.
+        private static Task ConfirmAsync(Server server)
+        {
+            return Task.Run(() =>
+            {
+                var clock = Stopwatch.StartNew();
+                while (clock.ElapsedMilliseconds < StartMilliseconds && !HasExited(server.Process))
+                {
+                    try
+                    {
+                        Send(server, PingRequest, null, null, 200);
+                        server.Ready = true;
+                        break;
+                    }
+                    catch (TimeoutException) { }
+                    catch (IOException) { Thread.Sleep(50); }
+                    catch (Exception ex)
+                    {
+                        // Named pipes this runtime or platform does not do fail the same way every time.
+                        Disable($"{ex.GetType().Name}: {ex.Message}");
+                        try { server.Process.Kill(); }
+                        catch (Exception) { }
+                        return;
+                    }
+                }
+
+                if (server.Ready)
+                    FirstCompile(server);
+            });
+        }
+
+        // The first real call would otherwise pay for jitting the checks, the wrapping and the pipe.
+        private static void FirstCompile(Server server)
+        {
+            try
+            {
+                Builtins.ExecuteCodeSafetyPolicy.TryFindViolation(InProcessRoslynScriptCompiler.TypicalSnippet, true, out _, out _);
+                var code = LoopGuardInjector.Inject(Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(
+                    InProcessRoslynScriptCompiler.TypicalSnippet, "KitWrightWarmUp", false, out _));
+                Send(server, CompileRequest, LoopGuardInjector.GuardRecursion(code), References(), StartMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                PluginDebugLogger.Log("[KitWright MCP Server] first compile in the compile process failed: " + ex.Message);
+            }
+        }
+
+        private sealed class Answer
+        {
+            public string Failure;
+            public byte[] Image;
+            public List<ScriptCompilationError> Errors = new List<ScriptCompilationError>();
+            public List<ScriptCompilationError> Warnings = new List<ScriptCompilationError>();
+            public List<ScriptCompilationError> PastDeclarations = new List<ScriptCompilationError>();
+        }
+
+        private static Answer Send(Server server, byte kind, string code, string[] paths, int connectMilliseconds)
+        {
+            var nonce = Guid.NewGuid().ToByteArray();
+            var request = new MemoryStream();
+            var writer = new BinaryWriter(request, Encoding.UTF8);
+            writer.Write(nonce);
+            writer.Write(kind);
+            if (kind == CompileRequest)
+            {
+                writer.Write(code);
+                foreach (var list in new[] { Defines, paths })
+                {
+                    writer.Write(list.Length);
+                    foreach (var value in list)
+                        writer.Write(value);
+                }
+            }
+
+            writer.Flush();
+            using (var pipe = new NamedPipeClientStream(".", server.Pipe, PipeDirection.InOut))
+            {
+                pipe.Connect(connectMilliseconds);
+                var bytes = request.ToArray();
+                pipe.Write(bytes, 0, bytes.Length);
+                pipe.Flush();
+
+                var reader = new BinaryReader(pipe, Encoding.UTF8);
+                var length = reader.ReadInt32();
+                var payload = reader.ReadBytes(length);
+                var signature = reader.ReadBytes(32);
+                using (var hmac = new HMACSHA256(server.Key))
+                {
+                    if (payload.Length != length || !hmac.ComputeHash(nonce.Concat(payload).ToArray()).SequenceEqual(signature))
+                        throw new IOException("The answer is not signed by the process this Editor started.");
+                }
+
+                return kind == CompileRequest ? Read(payload) : null;
+            }
+        }
+
+        private static Answer Read(byte[] payload)
+        {
+            var reader = new BinaryReader(new MemoryStream(payload), Encoding.UTF8);
+            var answer = new Answer();
+            if (!reader.ReadBoolean())
+            {
+                answer.Failure = reader.ReadString();
+                return answer;
+            }
+
+            var length = reader.ReadInt32();
+            if (length > 0)
+                answer.Image = reader.ReadBytes(length);
+            for (var i = reader.ReadInt32(); i > 0; i--)
+            {
+                var isError = reader.ReadBoolean();
+                var diagnostic = new ScriptCompilationError
+                {
+                    code = reader.ReadString(),
+                    line = reader.ReadInt32(),
+                    column = reader.ReadInt32(),
+                    text = reader.ReadString()
+                };
+                if (reader.ReadBoolean())
+                    answer.PastDeclarations.Add(diagnostic);
+                (isError ? answer.Errors : answer.Warnings).Add(diagnostic);
+            }
+
+            return answer;
+        }
+
+        // The package the running assembly came from; a copy under Assets belongs to none and its asmdef says where it is.
+        private static string ServerPath() => Path.Combine(
+            UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(RoslynServerScriptCompiler).Assembly)?.resolvedPath
+                ?? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(UnityEditor.Compilation.CompilationPipeline
+                    .GetAssemblyDefinitionFilePathFromAssemblyName("KitWright.Editor")) ?? "", "..")),
+            "Server~", "bin", "KitWright.PatchServer.dll");
+
+        /// <summary>Stops this session's process and forgets it, as if execute_code had not been used.</summary>
+        internal static void Stop()
+        {
+            if (_server != null)
+                Drop(_server);
+            SessionState.EraseString(StateKey);
+            Images.Clear();
+            _resuming = null;
+            _disabled = null;
+            _starts = 0;
+        }
+    }
+}
