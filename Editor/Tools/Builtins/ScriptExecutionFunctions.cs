@@ -165,6 +165,12 @@ namespace KitWright.Editor.Tools.Builtins
                     outer_message = ReferenceEquals(root, ex) ? null : ex.Message
                 });
             }
+            finally
+            {
+                // Assets that depend on it are reimported by the next refresh, with no file changed.
+                if (code.Contains("RegisterCustomDependency"))
+                    UnchangedGate.Moved();
+            }
         }
 
         private static void RecordProgress(string progress) =>

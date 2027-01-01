@@ -23,6 +23,10 @@ namespace KitWright.Editor.Tests
 {
     public sealed class EditorRefreshPipelineTests
     {
+        // These watch the full check work, which the gate would answer for.
+        [SetUp]
+        public void ForgetThatNothingChanged() => UnchangedGate.Close();
+
         [Test]
         public void AnalyzeScriptChangeState_SourceNewerThanAssembly_IsPending()
         {
@@ -318,6 +322,7 @@ namespace KitWright.Editor.Tests
             {
                 typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden).Invoke(null, new object[] { null });
                 messages.AddRange(found);
+                UnchangedGate.Moved(); // the events a real compile raises
                 typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden).Invoke(null, new object[] { null });
             }
 
@@ -353,6 +358,7 @@ namespace KitWright.Editor.Tests
 
                 EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
                 cache.SetValue(null, new[] { new ScriptCompilationArtifact(output, new[] { script }) });
+                UnchangedGate.Moved(); // and the event that comes with another projection
                 body(script);
             }
             finally
@@ -738,6 +744,7 @@ namespace KitWright.Editor.Tests
 
             fire();
             Assert.IsNull(cache.GetValue(null), $"{trigger} must drop the cached projection.");
+            UnchangedGate.Close();
 
             EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
             Assert.AreNotSame(before, cache.GetValue(null), $"The capture after {trigger} must rebuild it.");

@@ -11,11 +11,13 @@
 - Hot reload: the Editor picks a finished patch up on its next update, and an unfocused Editor is woken for it. It waited for a check made ten times a second, about 0.1 s on every save.
 - Hot reload: `request_recompile`, `execute_code` and the other calls that wait for the patch of a script just saved answer as soon as the server has answered for what the saved files hold. They waited 0.3 s more on every save, for a file that might still be on its way.
 - Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
+- On Windows, those calls skip the check and the asset refresh when nothing in `Assets`, `Packages`, `ProjectSettings` or a local package has changed since the last full one. A forced refresh (`request_recompile`, `wait_for_compilation`) always runs. A project with a junction, a symbolic link or a hard link, or on a network or non-NTFS drive, is checked in full as before. Every skipped check is done again after 30 s, so what Windows does not report (a file still held open, a custom asset dependency registered by code, a link made from outside the project) is noticed up to 30 s later than before. As with hot reload on, Windows does not let the folder above a local package outside the project be renamed while it is watched.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a call that waited more than 2 s for a patch could report "no verdict" and run on the old code although the server had just answered; it now waits until that answer is taken in. The same for a script saved while the patch server was busy with something else (a baseline after a compile, the rehearsal): the server said "ready" until it got to the file, and now says "busy" as soon as it sees it. And a state file that could not be read because the server was replacing it counted as no server at all, which ended the wait the same way.
 - Hot reload: an idle Editor on Windows no longer wakes its background thread 20 times a second, only when the server has a patch for it (and once a second as a backstop).
+- Hot reload, Windows: a watched folder that is deleted and comes back (a branch switch) is watched again.
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
 
 ## [1.2.1] - 2026-12-28

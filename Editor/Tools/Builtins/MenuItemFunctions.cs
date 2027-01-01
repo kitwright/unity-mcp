@@ -292,6 +292,7 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var startedAt = DateTime.UtcNow;
+                UnchangedGate.Moved(); // a menu item can do anything
                 var ok = EditorApplication.ExecuteMenuItem(menu_path);
                 var elapsed = DateTime.UtcNow - startedAt;
 

@@ -203,6 +203,54 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void ADeletedFolderIsReportedOnceAndWatchedAgainWhenItIsBack([Values] bool junction)
+        {
+            var temp = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;
+            var target = Directory.CreateDirectory(Path.Combine(temp, "target")).FullName;
+            var dir = junction ? Path.Combine(temp, "link") : target;
+            try
+            {
+                if (junction)
+                {
+                    var mklink = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{dir}\" \"{target}\"")
+                        { UseShellExecute = false, CreateNoWindow = true };
+                    using (var process = Process.Start(mklink)) process.WaitForExit();
+                }
+
+                AssetChanges.Watch(dir);
+                Directory.Delete(target);
+                Assert.AreEqual(1, Lost(), "gone");
+                Directory.CreateDirectory(target);
+                Assert.AreEqual(1, Lost(), "back");
+
+                var file = Path.Combine(dir, "a.txt");
+                File.WriteAllText(file, "a");
+                Lost();
+                var seen = (System.Collections.Concurrent.ConcurrentDictionary<string, long>)typeof(AssetChanges)
+                    .GetField("lastEvent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                Assert.IsTrue(seen.TryRemove(file, out _), "a write in the folder that is back is not seen");
+            }
+            finally
+            {
+                if (junction && Directory.Exists(dir)) Directory.Delete(dir);
+                Directory.Delete(temp, true);
+                // Lets go of the folder.
+                Lost();
+            }
+
+            int Lost()
+            {
+                var times = 0;
+                for (var i = 0; i < 10; i++)
+                {
+                    System.Threading.Thread.Sleep(20);
+                    if (AssetChanges.ReadWatches()) times++;
+                }
+                return times;
+            }
+        }
+
+        [Test]
         public void TheLinkedFoldersBelowAWatchedOneAreFound()
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;

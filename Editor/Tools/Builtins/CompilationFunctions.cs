@@ -160,9 +160,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (Interop.KitWrightEngine.IsEnabled)
             {
                 var edits = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
-                if (edits.NewestChangeUtc == null)
+                if (IsUnchanged(edits))
                     unchanged = edits;
-                else if (await AwaitEnginePatchAsync(timeout_seconds, inPlayMode: false, edits) is string patched)
+                else if (edits.NewestChangeUtc != null && await AwaitEnginePatchAsync(timeout_seconds, inPlayMode: false, edits) is string patched)
                     return patched;
             }
 
@@ -316,7 +316,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (Interop.KitWrightEngine.IsEnabled)
             {
                 var edits = EditsSinceLastCompile();
-                if (edits.NewestChangeUtc == null)
+                if (IsUnchanged(edits))
                     unchanged = edits;
                 else
                     await SettledVerdictsAsync(edits, TimeSpan.FromSeconds(wait_seconds));
@@ -324,6 +324,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             return CurrentReport(compilationService, max_entries, include_warnings, cursor, unchanged);
         }
+
+        // A check that failed found no change either, and is not one to answer from.
+        internal static bool IsUnchanged(ScriptChangeState state) => state.NewestChangeUtc == null && state.AnalysisError == null;
 
         private static ScriptChangeState EditsSinceLastCompile() =>
             EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false, failedArePending: false);

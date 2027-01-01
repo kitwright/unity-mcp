@@ -59,8 +59,7 @@ namespace KitWright.HotReload.Editor
                 linked = null;
                 foreach (var dir in found.Result) Watch(dir);
             }
-            foreach (var watcher in watchers)
-                if (!((WindowsFolderWatch)watcher).Read(Record)) lostEvents = true;
+            if (ReadWatches()) lostEvents = true;
 #endif
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
@@ -88,6 +87,28 @@ namespace KitWright.HotReload.Editor
             }
             foreach (var path in due) Apply(path, now);
         }
+
+#if UNITY_EDITOR_WIN
+        /// <summary>True when changes went unreported since the last call.</summary>
+        internal static bool ReadWatches()
+        {
+            var lost = false;
+            for (var i = watchers.Count - 1; i >= 0; i--)
+            {
+                var watch = (WindowsFolderWatch)watchers[i];
+                if (!watch.Read(Record)) lost = true;
+                if (watch.Listening) continue;
+                // A folder that went (a branch switch) is watched again once it is back, and holds no handle until
+                // then. Not Directory.Exists: a junction whose target went still passes that.
+                watch.Dispose();
+                if (WindowsFolderWatch.NameCount(watch.Dir) == 0) continue;
+                watchers.RemoveAt(i);
+                Watch(watch.Dir);
+                lost = true;
+            }
+            return lost;
+        }
+#endif
 
         private static void SettleMissing(long now)
         {
@@ -133,7 +154,7 @@ namespace KitWright.HotReload.Editor
             };
         }
 
-        private static void Watch(string dir)
+        internal static void Watch(string dir)
         {
             try
             {
@@ -261,6 +282,8 @@ namespace KitWright.HotReload.Editor
         private const int BufferBytes = 256 * 1024, ShareBufferBytes = 64 * 1024;
         private const uint ListDirectory = 0x1, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000, Overlapped = 0x40000000;
         private const uint NamesSizesAndWrites = 0x1 | 0x2 | 0x8 | 0x10;
+        // Turning a folder into a junction changes no name, size or time.
+        internal const uint Attributes = 0x4;
         private const int ErrorInvalidParameter = 87, ErrorIoIncomplete = 996;
         private const int ActionModified = 3;
 
@@ -270,12 +293,17 @@ namespace KitWright.HotReload.Editor
         private NativeOverlapped* pending;
         private bool listening;
         private int size = BufferBytes;
+        private readonly uint filter;
+        private readonly (uint, uint, uint) identity;
 
-        public WindowsFolderWatch(string dir)
+        public WindowsFolderWatch(string dir, uint more = 0)
         {
             this.dir = dir;
+            filter = NamesSizesAndWrites | more;
             handle = CreateFileW(dir, ListDirectory, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | Overlapped, IntPtr.Zero);
             if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            uint* info = stackalloc uint[InfoWords];
+            if (GetFileInformationByHandle(handle, info)) identity = Identity(info);
             buffer = (byte*)Marshal.AllocHGlobal(BufferBytes);
             pending = (NativeOverlapped*)Marshal.AllocHGlobal(sizeof(NativeOverlapped));
             Listen();
@@ -283,6 +311,63 @@ namespace KitWright.HotReload.Editor
             var error = Marshal.GetLastWin32Error();
             Dispose();
             throw new Win32Exception(error);
+        }
+
+        public string Dir => dir;
+
+        /// <summary>False once a request could not be made again: nothing is reported from then on.</summary>
+        public bool Listening => listening;
+
+        /// <summary>False when the path no longer leads to the watched folder: Windows says nothing when that folder, or
+        /// one above it, is renamed away.</summary>
+        public bool StillThere
+        {
+            get
+            {
+                uint* info = stackalloc uint[InfoWords];
+                return Information(dir, info) && Identity(info).Equals(identity);
+            }
+        }
+
+        /// <summary>Where the watched folder really is, as \\?\C:\..., or \\?\UNC\... on a share. Null when Windows cannot say.</summary>
+        public string FinalPath
+        {
+            get
+            {
+                var text = new char[1024];
+                uint length;
+                fixed (char* first = text) length = GetFinalPathNameByHandleW(handle, first, (uint)text.Length, 0);
+                return length == 0 || length >= text.Length ? null : new string(text, 0, (int)length);
+            }
+        }
+
+        /// <summary>How many names the file has (more than one: hard links); 0 when it cannot be read.</summary>
+        public static int NameCount(string path)
+        {
+            uint* info = stackalloc uint[InfoWords];
+            return Information(path, info) ? (int)info[10] : 0;
+        }
+
+        /// <summary>A fixed drive formatted NTFS, by its root "C:\". DriveInfo costs milliseconds a call in the Editor.</summary>
+        public static bool IsFixedNtfs(string root)
+        {
+            const uint Fixed = 3, Names = 261;
+            var format = stackalloc char[(int)Names];
+            return GetDriveTypeW(root) == Fixed && GetVolumeInformationW(root, null, 0, null, null, null, format, Names) &&
+                   new string(format) == "NTFS";
+        }
+
+        // BY_HANDLE_FILE_INFORMATION: thirteen 32-bit fields, the volume at 7, the link count at 10, the file's id at 11 and 12.
+        private const int InfoWords = 13;
+
+        private static (uint, uint, uint) Identity(uint* info) => (info[7], info[11], info[12]);
+
+        private static bool Information(string path, uint* info)
+        {
+            var file = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+            if (file == new IntPtr(-1)) return false;
+            try { return GetFileInformationByHandle(file, info); }
+            finally { CloseHandle(file); }
         }
 
         /// <summary>
@@ -354,7 +439,7 @@ namespace KitWright.HotReload.Editor
         private void Listen()
         {
             *pending = default;
-            listening = ReadDirectoryChangesW(handle, buffer, size, true, NamesSizesAndWrites, IntPtr.Zero, pending, IntPtr.Zero);
+            listening = ReadDirectoryChangesW(handle, buffer, size, true, filter, IntPtr.Zero, pending, IntPtr.Zero);
         }
 
         public void Dispose()
@@ -374,6 +459,12 @@ namespace KitWright.HotReload.Editor
             pending = null;
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint GetDriveTypeW(string root);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool GetVolumeInformationW(string root, char* label, uint labelSize, uint* serial, uint* longestName, uint* flags, char* format, uint formatSize);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
 
@@ -388,6 +479,12 @@ namespace KitWright.HotReload.Editor
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(IntPtr file, uint* info);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(IntPtr file, char* path, uint length, uint flags);
     }
 #endif
 }

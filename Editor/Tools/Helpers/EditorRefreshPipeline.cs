@@ -64,14 +64,21 @@ namespace KitWright.Editor.Tools.Helpers
             // The KitWright engine patches the saved edit itself; importing it would compile it over the patch.
             if (!result.PlayModeActive && !patchEngineEnabled)
             {
-                try
+                var stamp = UnchangedGate.Stamp();
+                // A forced refresh was asked for. Both proofs: with scripts pending a refresh is worth repeating, and the answer names it.
+                if (forceUpdate || !UnchangedGate.ImportVouched(stamp) || !UnchangedGate.ScriptsVouched(stamp, false))
                 {
-                    AssetDatabase.Refresh(forceUpdate ? ImportAssetOptions.ForceUpdate : ImportAssetOptions.Default);
-                    result.PrimaryRefreshInvoked = true;
-                }
-                catch (Exception ex)
-                {
-                    result.PrimaryRefreshError = ex.Message;
+                    var refreshes = UnchangedGate.RefreshesSeen;
+                    try
+                    {
+                        AssetDatabase.Refresh(forceUpdate ? ImportAssetOptions.ForceUpdate : ImportAssetOptions.Default);
+                        result.PrimaryRefreshInvoked = true;
+                        UnchangedGate.VouchImport(stamp, refreshes);
+                    }
+                    catch (Exception ex)
+                    {
+                        result.PrimaryRefreshError = ex.Message;
+                    }
                 }
             }
 
@@ -290,10 +297,15 @@ namespace KitWright.Editor.Tools.Helpers
                         continue;
 
                     var writeTime = writeTimes[i];
-                    if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc ||
-                        (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
-                         isPatched?.Invoke(source, outputTime) != true))
+                    if ((outputExists && writeTime - outputTime <= timestampTolerance) || writeTime < compiledUtc)
                         continue;
+
+                    if (!builtElsewhere && HoldsWhatWasCompiled(source, writeTime, artifact.OutputPath, outputTime, ref compiledHashes) &&
+                        isPatched?.Invoke(source, outputTime) != true)
+                    {
+                        state.ExcusedByText = true;
+                        continue;
+                    }
 
                     state.AddOutOfDateSource(source, writeTime);
                     if (writeTime > newestSource) newestSource = writeTime;
@@ -444,14 +456,24 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 HookCacheInvalidation();
 
+                // Taken before anything is read, so a change made while checking shows at the next look.
+                var stamp = UnchangedGate.Stamp();
+                if (UnchangedGate.ScriptsVouched(stamp, scanForUnknownProjectScripts))
+                    return new ScriptChangeState();
+
                 var compiledUtc = failedArePending || CompilationService.FailedCompileUtc == default
                     ? CompilationService.LastGoodCompileUtc
                     : CompilationService.FailedCompileUtc;
 
                 var projectScripts = scanForUnknownProjectScripts ? EnumerateProjectScriptFiles() : null;
 
-                return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
+                var state = AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
                     CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
+                // A script excused for its text counts again once a patch runs for it, which changes no file.
+                if (isPending == null && !state.HasPendingScriptChanges &&
+                    !(state.ExcusedByText && Interop.KitWrightEngine.IsEnabled))
+                    UnchangedGate.VouchScripts(stamp, scanForUnknownProjectScripts);
+                return state;
             }
             catch (Exception ex)
             {
@@ -773,6 +795,8 @@ namespace KitWright.Editor.Tools.Helpers
         public static readonly ScriptChangeState Empty = new ScriptChangeState { IsEmpty = true };
 
         public bool IsEmpty { get; private set; }
+        /// <summary>A script newer than its assembly counted as compiled because its text is the compiled one.</summary>
+        public bool ExcusedByText;
         public string AnalysisError;
         public int OutOfDateSourceCount { get; private set; }
         public IReadOnlyList<string> OutOfDateSourceExamples => _outOfDateSourceExamples;
