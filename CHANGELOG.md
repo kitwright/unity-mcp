@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged. Starting the server, which a domain reload does, holds the editor thread about 120 ms less: the instance registry entry, the tool list, the check for a running broker and the Web Link project pin are done on background threads. The first component call after a reload is about 200 ms faster: the type index it needs is built in the background once the server is up.
+- Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged. Starting the server, which a domain reload does, holds the editor thread about 120 ms less: the instance registry entry, the tool list, the check for a running broker and the Web Link project pin are done on background threads. The type index that the first component call after a reload needs is built in the background once the server is up, so a call made a second or more later is about 190 ms faster.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
