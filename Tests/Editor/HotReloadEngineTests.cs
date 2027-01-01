@@ -145,7 +145,7 @@ namespace KitWright.Editor.Tests
             var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
             object Make(string verdict)
             {
-                var o = UnityEngine.JsonUtility.FromJson("{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\"}", outcomeType);
+                var o = UnityEngine.JsonUtility.FromJson("{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\",\"detours\":[{}]}", outcomeType);
                 outcomeType.GetField("verdict").SetValue(o, verdict);
                 return o;
             }
@@ -161,6 +161,7 @@ namespace KitWright.Editor.Tests
 
                 Assert.AreEqual(expected, outcomeType.GetField("verdict").GetValue(same));
                 Assert.AreSame(same, history[history.Count - 1]);
+                Assert.IsEmpty((System.Array)outcomeType.GetField("detours").GetValue(same));
                 LogAssert.NoUnexpectedReceived();
             }
             finally

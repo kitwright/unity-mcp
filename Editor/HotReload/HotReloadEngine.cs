@@ -508,6 +508,8 @@ namespace KitWright.HotReload.Editor
         private static void Remember(Outcome outcome)
         {
             bool Like(Outcome o) => (o.verdict == SameText) == (outcome.verdict == SameText);
+            // Only the apply reads these, one per method, and every question about recent outcomes serializes the history.
+            outcome.detours = new DetourInfo[0];
             lock (historyLock)
             {
                 history.Add(outcome);
