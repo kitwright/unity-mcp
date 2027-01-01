@@ -62,15 +62,22 @@ namespace KitWright.HotReload.Editor
     }
 
     /// <summary>
-    /// Loads a patch assembly and points each edited method of the loaded assembly at its new body through a
-    /// Harmony transpiler that only forwards the arguments. A newer patch of the same assembly replaces the older
-    /// one as a whole: every patch is relative to the baseline, not to the previous patch.
+    /// Loads a patch assembly and points each edited method of the loaded assembly at its new body. A newer patch of
+    /// the same assembly replaces the older one as a whole: every patch is relative to the baseline, not to the
+    /// previous patch.
     /// </summary>
     internal static class PatchApplier
     {
         private const string HarmonyId = "kitwright.hotreload";
         private static readonly Harmony harmony = new Harmony(HarmonyId);
         private static readonly Dictionary<MethodBase, MethodInfo> targets = new Dictionary<MethodBase, MethodInfo>();
+        // The detour Harmony itself makes, without the copy of the method it builds first: that copy only forwarded, and
+        // cost 5 ms a method with a few hundred patched, 30 ms with thousands. Null when Harmony's insides have changed.
+        private static readonly Type detourFactory = typeof(Harmony).Assembly.GetType("MonoMod.Core.DetourFactory");
+        private static readonly object factory = detourFactory?.GetProperty("Current")?.GetValue(null);
+        private static readonly MethodInfo createDetour = detourFactory?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            .FirstOrDefault(m => m.Name == "CreateDetour" && m.GetParameters().Length == 4);
+        private static readonly Dictionary<MethodBase, IDisposable> detours = new Dictionary<MethodBase, IDisposable>();
         private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
         private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
         private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
@@ -87,7 +94,14 @@ namespace KitWright.HotReload.Editor
             scratch.Patch(typeof(PatchApplier).GetMethod(nameof(WarmTarget), BindingFlags.Static | BindingFlags.NonPublic),
                 transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(nameof(WarmForward), BindingFlags.Static | BindingFlags.NonPublic)));
             scratch.UnpatchAll(id);
+            Detour(typeof(PatchApplier).GetMethod(nameof(WarmTarget), BindingFlags.Static | BindingFlags.NonPublic),
+                typeof(PatchApplier).GetMethod(nameof(WarmTo), BindingFlags.Static | BindingFlags.NonPublic))?.Dispose();
         }
+
+        private static void WarmTo() { }
+
+        private static IDisposable Detour(MethodBase from, MethodInfo to) =>
+            factory == null ? null : (IDisposable)createDetour?.Invoke(null, new[] { factory, from, to, (object)true });
 
         private static void WarmTarget() { }
 
@@ -98,6 +112,14 @@ namespace KitWright.HotReload.Editor
 
         /// <summary>Returns the originals the JIT had already inlined somewhere: their callers keep the old code.</summary>
         public static List<string> Apply(Outcome outcome)
+        {
+            // Flushed to the system and not to the disk: that survives the Editor dying. Opening the file for every
+            // line took 1 to 2 ms a method.
+            using (trace = TraceFile == null ? null : new StreamWriter(new FileStream(TraceFile, FileMode.Append, FileAccess.Write, FileShare.Read)))
+                return ApplyTraced(outcome);
+        }
+
+        private static List<string> ApplyTraced(Outcome outcome)
         {
             Step("load");
             var original = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == outcome.assembly);
@@ -122,6 +144,11 @@ namespace KitWright.HotReload.Editor
             var patch = Load(outcome.patch);
             MonoMethodFlags.SkipVisibility(patch);
             var holder = patch.GetType(outcome.holder, true);
+            var copies = holder.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).ToDictionary(m => m.Name);
+            // A detour compiles its target at once; new code that holds a `static readonly` value must not be
+            // compiled before the initializers below have run.
+            var lazy = outcome.static_inits.Select(e => e.Split('\t')).Any(p => p.Length == 3 &&
+                !(initsRun.TryGetValue(outcome.assembly + ":" + p[0], out var ran) && ran == p[1]));
             var oldInitializers = new List<(string key, MethodInfo method)>();
             foreach (var entry in outcome.field_initializers)
             {
@@ -139,7 +166,7 @@ namespace KitWright.HotReload.Editor
                 foreach (var (older, current) in EarlierCopiesOfNewMethods(outcome, holder))
                 {
                     now.Add(older);
-                    Point(older, current);
+                    Point(older, current, lazy);
                 }
                 foreach (var d in outcome.detours)
                 {
@@ -149,8 +176,8 @@ namespace KitWright.HotReload.Editor
                         throw new InvalidOperationException($"Token {d.token} is {from.Name} in the loaded {outcome.assembly}, not {d.original}");
                     // No holder: the method's own code stands, it only has to be compiled again so it stops inlining the original it calls.
                     var recompileOnly = string.IsNullOrEmpty(d.holder);
-                    var to = recompileOnly ? null : holder.GetMethod(d.holder, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (!recompileOnly && to == null) throw new MissingMethodException(outcome.holder, d.holder);
+                    MethodInfo to = null;
+                    if (!recompileOnly && !copies.TryGetValue(d.holder, out to)) throw new MissingMethodException(outcome.holder, d.holder);
                     foreach (var (closedFrom, closedTo) in Versions(from, to, d.instantiations))
                     {
                         Step("detour " + d.original);
@@ -168,13 +195,13 @@ namespace KitWright.HotReload.Editor
                         everPatched.Add(closedFrom);
                         MonoMethodFlags.DisableInlining(closedFrom);
                         now.Add(closedFrom);
-                        Point(closedFrom, closedTo);
+                        Point(closedFrom, closedTo, lazy);
                     }
                 }
                 if (before != null)
                     foreach (var stale in before.Where(m => !now.Contains(m)))
                     {
-                        harmony.Unpatch(stale, HarmonyPatchType.Transpiler, HarmonyId);
+                        Unpoint(stale);
                         targets.Remove(stale);
                     }
                 patchedByAssembly[outcome.assembly] = now;
@@ -226,12 +253,27 @@ namespace KitWright.HotReload.Editor
         }
 
         // No target: the method keeps its own code and is only compiled again.
-        private static void Point(MethodBase from, MethodInfo to)
+        private static void Point(MethodBase from, MethodInfo to, bool lazy = false)
         {
-            var again = targets.ContainsKey(from);
+            if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
-            if (again) harmony.Unpatch(from, HarmonyPatchType.Transpiler, HarmonyId);
-            harmony.Patch(from, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(to == null ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+            // Harmony for what a plain detour cannot do: compile the method again, compile the target only when it is
+            // first called, handle generics, and keep the patches someone else has on the method.
+            var detour = to == null || lazy || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
+                ? null
+                : Detour(from, to);
+            if (detour != null) detours[from] = detour;
+            else harmony.Patch(from, transpiler: new HarmonyMethod(typeof(PatchApplier).GetMethod(to == null ? nameof(Unchanged) : nameof(Forward), BindingFlags.Static | BindingFlags.NonPublic)));
+        }
+
+        private static void Unpoint(MethodBase from)
+        {
+            if (detours.TryGetValue(from, out var detour))
+            {
+                detour.Dispose();
+                detours.Remove(from);
+            }
+            else harmony.Unpatch(from, HarmonyPatchType.Transpiler, HarmonyId);
         }
 
         // Half of a patch mixes two versions of the code, so a patch that failed goes out as a whole. The one before it comes back, not
@@ -267,10 +309,13 @@ namespace KitWright.HotReload.Editor
 
         // Set by the engine to its applying flag: the last line left there names the step an Editor that died inside Apply was on.
         internal static string TraceFile;
+        private static StreamWriter trace;
 
         private static void Step(string step)
         {
-            if (TraceFile != null) File.AppendAllText(TraceFile, "\n" + step);
+            if (trace == null) return;
+            trace.Write("\n" + step);
+            trace.Flush();
         }
 
         private static Assembly Load(string dll)
@@ -357,7 +402,7 @@ namespace KitWright.HotReload.Editor
         // leave the rest of the patch standing, nor hide the error that started the revert.
         private static void Restore(MethodBase method)
         {
-            try { harmony.Unpatch(method, HarmonyPatchType.Transpiler, HarmonyId); }
+            try { Unpoint(method); }
             catch (Exception e) { UnityEngine.Debug.LogWarning($"[KitWright] hot reload could not restore {method}: {e.Message}"); }
             targets.Remove(method);
         }

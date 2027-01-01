@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- Hot reload: applying a patch is many times quicker. A patch holds every method edited since the last compile and each save applies all of them, so saving grew slower with each method edited; 1,000 methods took 10 s and now take 0.2 s, 3,000 took 83 s and now take 0.45 s.
 - Hot reload: a patch is ready sooner. The server starts building 10 ms after a save instead of waiting for 50 ms of quiet first (nothing is sent until the files are known to hold what was built), and it rehearses a real edit while idle, so the first patch of a session is nearly as quick as the next ones.
 - Hot reload: the Editor picks a finished patch up on its next update, and an unfocused Editor is woken for it. It waited for a check made ten times a second, about 0.1 s on every save.
 - Hot reload: `request_recompile`, `execute_code` and the other calls that wait for the patch of a script just saved answer as soon as the server has answered for what the saved files hold. They waited 0.3 s more on every save, for a file that might still be on its way.

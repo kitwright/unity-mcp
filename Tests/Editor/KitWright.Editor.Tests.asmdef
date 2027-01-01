@@ -16,7 +16,8 @@
   "allowUnsafeCode": false,
   "overrideReferences": true,
   "precompiledReferences": [
-    "Newtonsoft.Json.dll"
+    "Newtonsoft.Json.dll",
+    "KitWright.Harmony.dll"
   ],
   "autoReferenced": false,
   "defineConstraints": [],
