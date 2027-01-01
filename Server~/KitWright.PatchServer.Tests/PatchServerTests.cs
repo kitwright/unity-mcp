@@ -291,6 +291,10 @@ namespace KitWright.PatchServer.Tests
                 Same(new[] { "Assembly-CSharp", "same" }, new[] { same.Assembly, same.Verdict });
                 Same(new[] { Stamp(a) }, same.Read);
 
+                // Windows reports one write more than once, some of them late: nothing of the file changed, so nothing is said.
+                File.SetLastWriteTimeUtc(At(a), File.GetLastWriteTimeUtc(At(a)));
+                Same(new string[0], Answers().Select(o => o.Verdict));
+
                 // A file that never changed since the compile, written again.
                 Thread.Sleep(20);
                 Save(b, B(2));

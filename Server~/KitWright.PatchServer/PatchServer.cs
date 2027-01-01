@@ -42,6 +42,8 @@ namespace KitWright.PatchServer
         private int seq;
         // Set by an internal error: what Edited holds may never have been answered for, so a repeat stays unanswered.
         private bool faulted;
+        // Write time and length of each file as last dealt with: Windows reports one write more than once.
+        private readonly Dictionary<string, string> answered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private int prunedAt;
         private volatile bool rescan;
         private TextWriter log;
@@ -697,7 +699,7 @@ namespace KitWright.PatchServer
                         ? previous == text
                         : text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full))
                 {
-                    unchanged.Add((owner, full));
+                    if (stamp == null || !answered.TryGetValue(full, out var known) || known != stamps[full]) unchanged.Add((owner, full));
                     continue;
                 }
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
@@ -738,7 +740,12 @@ namespace KitWright.PatchServer
                         ["read"] = group.Where(u => stamps.ContainsKey(u.Path)).Select(u => stamps[u.Path]).ToList(),
                     });
             }
-            if (touched.Count == 0) return true;
+            bool Done()
+            {
+                foreach (var pair in stamps) answered[pair.Key] = pair.Value;
+                return true;
+            }
+            if (touched.Count == 0) return Done();
             files = files.Distinct().ToList();
 
             // An assembly that depends on an edited one is built after it: its patch may call what the other one gained.
@@ -793,7 +800,7 @@ namespace KitWright.PatchServer
                 WriteResult(w, result, files, mode, sw.ElapsedMilliseconds, its);
                 if (mode == "slim" && w.EditedFiles().Count > 0) ScheduleVerification(w, result.Summary(), carried);
             }
-            return true;
+            return Done();
         }
 
         // The Editor takes a fast patch back only for a "corrected" failure, and reports a verdict only while its baseline
