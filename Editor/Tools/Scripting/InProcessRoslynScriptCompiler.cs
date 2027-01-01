@@ -87,9 +87,9 @@ namespace KitWright.Editor.Tools.Scripting
         static InProcessRoslynScriptCompiler()
         {
             // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that compiles here
-            // warms it in the background, alongside the rest of the reload; with the compile process running, or one that
+            // warms it in the background, alongside the rest of the reload; with the compile process serving it, or one that
             // never used execute_code, loads no Roslyn at all.
-            if (SessionState.GetBool(UsedThisSessionKey, false) && !RoslynServerScriptCompiler.IsRunning)
+            if (SessionState.GetBool(UsedThisSessionKey, false) && !RoslynServerScriptCompiler.Serves)
                 WarmUp();
 
             // A compile without a domain reload after it (deferred in Play Mode, reloads locked) rewrites DLLs

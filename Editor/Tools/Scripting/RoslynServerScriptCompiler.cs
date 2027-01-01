@@ -28,6 +28,8 @@ namespace KitWright.Editor.Tools.Scripting
         internal const string CompilerName = "RoslynServer";
         // "pid|start time|pipe|key" of this session's process, to find it again after a domain reload.
         private const string StateKey = "KitWright.SnippetServer";
+        // Set once the process has answered, so that one which never can (no such pipe here) costs no reload anything.
+        private const string AnsweredKey = "KitWright.SnippetServerAnswered";
         private const byte PingRequest = 0, CompileRequest = 1;
         private const int StartMilliseconds = 15000;
         private const int ResumeWaitMilliseconds = 2000;
@@ -68,7 +70,9 @@ namespace KitWright.Editor.Tools.Scripting
 
         public string Name => CompilerName;
 
-        /// <summary>The process of this session is running: in-process Roslyn need not warm up.</summary>
+        /// <summary>The process of this session runs and has answered before: in-process Roslyn need not warm up.</summary>
+        internal static bool Serves => IsRunning && SessionState.GetBool(AnsweredKey, false);
+
         internal static bool IsRunning => _server != null && !HasExited(_server.Process);
 
         internal static bool IsReady => IsRunning && _server.Ready;
@@ -85,10 +89,15 @@ namespace KitWright.Editor.Tools.Scripting
                 return;
 
             _server = Attach(state);
-            if (_server != null)
-                _resuming = ConfirmAsync(_server);
-            else
+            if (_server == null)
+            {
                 Start();
+                return;
+            }
+
+            var confirmed = ConfirmAsync(_server);
+            if (SessionState.GetBool(AnsweredKey, false))
+                _resuming = confirmed;
         }
 
         /// <summary>
@@ -97,16 +106,16 @@ namespace KitWright.Editor.Tools.Scripting
         /// </summary>
         internal static async Task<bool> ReadyAsync()
         {
-            if (IsReady)
-                return true;
             if (!IsRunning)
             {
                 Start();
                 return false;
             }
 
-            if (_resuming != null && !_resuming.IsCompleted)
+            if (!IsReady && _resuming != null && !_resuming.IsCompleted)
                 await Task.WhenAny(_resuming, Task.Delay(ResumeWaitMilliseconds));
+            if (IsReady)
+                SessionState.SetBool(AnsweredKey, true);
             return IsReady;
         }
 
@@ -267,6 +276,7 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception) { }
             if (_server == server)
                 _server = null;
+            SessionState.EraseBool(AnsweredKey);
         }
 
         // Off the main thread: waits for the process to listen, then has it and this domain do a first compile.
@@ -296,7 +306,15 @@ namespace KitWright.Editor.Tools.Scripting
                 }
 
                 if (server.Ready)
+                {
                     FirstCompile(server);
+                }
+                else if (!HasExited(server.Process))
+                {
+                    Disable("it never answered");
+                    try { server.Process.Kill(); }
+                    catch (Exception) { }
+                }
             });
         }
 
@@ -409,6 +427,7 @@ namespace KitWright.Editor.Tools.Scripting
             if (_server != null)
                 Drop(_server);
             SessionState.EraseString(StateKey);
+            SessionState.EraseBool(AnsweredKey);
             Images.Clear();
             _resuming = null;
             _disabled = null;
