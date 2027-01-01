@@ -720,6 +720,18 @@ public class Snippet : IKitWrightCommand
             StringAssert.Contains("class IsExternalInit", (string)answer["hint"], answer.ToString());
         }
 
+        [TestCase("return GameObject.Find(\"Player\").transform.position;", false)]
+        [TestCase("var updated = 3; return updated;", false)]
+        [TestCase("var text = new System.Text.StringBuilder(); return text.ToString();", false)]
+        [TestCase("await Task.Delay(500); return 1;", true)]
+        [TestCase("return Loader.LoadAsync();", true)]
+        [TestCase("EditorApplication.delayCall += Later;", true)]
+        [TestCase("EditorApplication.EnterPlaymode();", true)]
+        [TestCase("BuildPipeline.BuildPlayer(options);", true)]
+        [TestCase("EditorUtility.RequestScriptReload();", true)]
+        public void OnlyASnippetThatAReloadCutsShortWaitsForTheCompile(string code, bool waits) =>
+            Assert.AreEqual(waits, ScriptExecutionFunctions.OutlivesTheCall.IsMatch(code));
+
         // Only csc knows records, and on a loaded machine it can run out of time.
         private static void IgnoreIfCscTimedOut(JObject answer)
         {

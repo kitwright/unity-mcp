@@ -130,13 +130,22 @@ namespace KitWright.Editor.MCP.Server
                     return;
 
                 _building = true;
-                // The build holds the main thread, so this runs once it is over, however it ended.
-                EditorApplication.delayCall += () => _building = false;
+                EditorApplication.update += EndWithTheBuild;
                 Task.Run(() =>
                 {
                     for (var others = new HashSet<(int, string)>(); _building; Thread.Sleep(50))
                         OptOut(_unity, null, others);
                 });
+            }
+
+            // On update, however the build ended: Unity makes no delayCall while the screen is locked.
+            private static void EndWithTheBuild()
+            {
+                if (BuildPipeline.isBuildingPlayer)
+                    return;
+
+                EditorApplication.update -= EndWithTheBuild;
+                _building = false;
             }
         }
 

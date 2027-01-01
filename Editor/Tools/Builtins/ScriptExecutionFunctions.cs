@@ -88,6 +88,7 @@ namespace KitWright.Editor.Tools.Builtins
             // skipped while playing; only the check was missing.
             string[] reloaded = null;
             string staleCode = null;
+            var besideCompile = !OutlivesTheCall.IsMatch(code ?? string.Empty);
             if (!skip_refresh && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 var refusal = OpenFileSync.Sync(out reloaded);
@@ -99,7 +100,8 @@ namespace KitWright.Editor.Tools.Builtins
 
                 try
                 {
-                    staleCode = await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
+                    if (!CompilationService.IsActuallyCompiling || CompilationFunctions.MustWaitForCompile(besideCompile))
+                        staleCode = await EditorRefreshPipeline.RefreshAndWaitForReadyAsync(TimeSpan.FromSeconds(120));
                 }
                 catch (TimeoutException)
                 {
@@ -115,7 +117,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             if (!skip_refresh && Interop.KitWrightEngine.IsEnabled)
-                staleCode = await CompilationFunctions.WaitForCodeBeforeSnippetAsync();
+                staleCode = await CompilationFunctions.WaitForCodeBeforeSnippetAsync(besideCompile);
             staleCode = WithCompileFailure(staleCode,
                 EditorUtility.scriptCompilationFailed && !Services.CompilationService.IsActuallyCompiling);
 
@@ -156,6 +158,8 @@ namespace KitWright.Editor.Tools.Builtins
                         "value of an edited constant, and a new member is unknown to it. " + RoslynServerScriptCompiler.MissedPatches;
                 if (reloaded != null)
                     result = WithField(result, "reloaded_scenes", new JArray(reloaded));
+                if (!skip_refresh && CompilationService.IsActuallyCompiling)
+                    result = WithField(result, "reload_pending", "Unity is compiling and reloads the domain when it is done: static state set here is lost then, and so is an asset saved with an instance of a type just added.");
                 return staleCode == null ? result : WithStaleCode(result, staleCode);
             }
             catch (Exception ex)
@@ -179,6 +183,12 @@ namespace KitWright.Editor.Tools.Builtins
                     UnchangedGate.Moved();
             }
         }
+
+        // What a reload a moment later would cut short, or Unity refuses while it compiles: such a snippet waits for the compile.
+        // shortcut: told by name, so a task from a method not called ...Async is missed; its type is known only once it ran.
+        internal static readonly Regex OutlivesTheCall = new Regex(
+            @"\b(await|async|\w*(?<!String)Build\w*|delayCall|update|isCompiling|isUpdating|isPlaying|TestRunnerApi|ExecuteMenuItem|ContinueWith|Awaitable|Thread|Timer|" +
+            @"\w*(Async|Task|Play[Mm]ode|Reload|ScriptCompilation|Coroutine|Callback)\w*)\b", RegexOptions.CultureInvariant);
 
         private static void RecordProgress(string progress) =>
             State.DomainReloadHandler.SetPendingProgress(progress, "execute_code", ToolRegistry.ReplayExecuteCodeToolName);

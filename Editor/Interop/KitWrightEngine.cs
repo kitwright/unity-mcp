@@ -195,6 +195,8 @@ namespace KitWright.Editor.Interop
 
         internal static bool CompileNow(bool unseenScript) => HotReloadEngine.CompileNow(unseenScript);
 
+        internal static bool CompilesNewScriptsOnly() => IsEnabled && HotReloadEngine.CompilesNewScriptsOnly();
+
         /// <summary>Whether a patch server is there to answer for an edit.</summary>
         internal static bool ServerRuns() => !string.IsNullOrEmpty(HotReloadEngine.ServerState());
 

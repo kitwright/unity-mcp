@@ -268,6 +268,18 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void OnlyAnAssetThatUnityHasToImportHoldsACallUp()
+        {
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(AssetChanges).Assembly).resolvedPath;
+            bool Waits(string path) => AssetChanges.IsUnimported(Path.GetFullPath(path));
+            Assert.IsTrue(Waits(Path.Combine(package, "package.json")), "saved");
+            Assert.IsFalse(Waits(Path.Combine(package, "package.json.meta")));
+            Assert.IsFalse(Waits(Path.Combine(package, "Editor")), "a folder gets an event for every file written in it");
+            Assert.IsFalse(Waits("Assets/Written.cs"), "a script is the patch server's");
+            Assert.IsFalse(Waits("Assets/Gone.prefab"), "come and gone");
+        }
+
+        [Test]
         public void ADeletedFolderIsReportedOnceAndWatchedAgainWhenItIsBack([Values] bool junction)
         {
             var temp = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "kw-watch-" + Guid.NewGuid().ToString("N"))).FullName;

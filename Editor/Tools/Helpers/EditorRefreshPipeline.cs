@@ -584,6 +584,10 @@ namespace KitWright.Editor.Tools.Helpers
 
         private static Dictionary<string, DateTime> CaptureBeeOutputTimes()
         {
+            // A dll the running compile has written is not loaded, and a script saved right behind it would read as compiled.
+            if (EditorApplication.isCompiling)
+                return null;
+
             if (s_beeOutputTimes != null)
                 return s_beeOutputTimes;
 

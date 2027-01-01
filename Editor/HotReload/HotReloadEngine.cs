@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Threading;
 using Unity.Jobs.LowLevel.Unsafe;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -54,6 +55,9 @@ namespace KitWright.HotReload.Editor
         private static volatile bool reloading;
         private static volatile bool recompileWanted;
         private static long recompileDueTicks;
+        // The compile is for nothing but new scripts, which the patches already run.
+        private static volatile bool wantedForNewScriptsOnly;
+        private static volatile bool compilesNewScriptsOnly;
 
         public const string OffKey = "KitWright.HotReload.Off";
         private const string WarnedOffKey = "KitWright.HotReload.WarnedOff";
@@ -145,6 +149,7 @@ namespace KitWright.HotReload.Editor
             running = true;
             EditorApplication.update += Poll;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
+            CompilationPipeline.compilationFinished += CompileEnded;
             var mine = ++generation;
             var wake = written = OutcomeWritten();
             // Where the server can signal, the clock only backs the signal up.
@@ -183,6 +188,7 @@ namespace KitWright.HotReload.Editor
                 generation++;
                 EditorApplication.update -= Poll;
                 AssemblyReloadEvents.beforeAssemblyReload -= BeforeReload;
+                CompilationPipeline.compilationFinished -= CompileEnded;
             }
             StopServer();
             ReleaseAutoRefresh();
@@ -365,8 +371,9 @@ namespace KitWright.HotReload.Editor
             .Any(dir => new DirectoryInfo(dir).EnumerateFiles("*.cs", SearchOption.AllDirectories)
                 .Any(f => f.LastWriteTimeUtc > utc && !AssetChanges.IsHidden(Path.GetFullPath(dir), f.FullName)));
 
-        internal static void RequestRecompile()
+        internal static void RequestRecompile(bool forNewScript = false)
         {
+            wantedForNewScriptsOnly = forNewScript && (wantedForNewScriptsOnly || !recompileWanted);
             Volatile.Write(ref recompileDueTicks, Stopwatch.GetTimestamp() + Stopwatch.Frequency);
             recompileWanted = true;
         }
@@ -394,7 +401,22 @@ namespace KitWright.HotReload.Editor
             if (!EditorPrefs.GetBool(AutoRecompileKey, true)) return;
             recompileWanted = false;
             SessionState.SetBool(RecompileWantedKey, false);
+            var newScriptsOnly = wantedForNewScriptsOnly;
+            wantedForNewScriptsOnly = false;
             AssetDatabase.Refresh();
+            compilesNewScriptsOnly = newScriptsOnly && EditorApplication.isCompiling;
+        }
+
+        /// <summary>
+        /// Whether Unity compiles nothing but new scripts that are patched in, and the loaded code is still that from before:
+        /// what runs then is what the files hold, if the patch of every later edit is in. Other files are not imported meanwhile.
+        /// </summary>
+        internal static bool CompilesNewScriptsOnly()
+        {
+            if (!compilesNewScriptsOnly || (recompileWanted && !wantedForNewScriptsOnly) || AssetChanges.ImportsWait()) return false;
+            // A dll already replaced is not the one that runs, and its scripts no longer read as edited. Each file is asked, as
+            // the folder's own listing is behind for a moment.
+            return loadedStamps.All(d => StampOnDisk(d.Key) == d.Value);
         }
 
         // An unfocused Editor updates a few times a second, or not at all for a while: each outcome asks for an update at once.
@@ -452,6 +474,10 @@ namespace KitWright.HotReload.Editor
                         Debug.LogWarning($"[KitWright Hot Reload] Skipped {Path.GetFileName(path)}, which cannot be read; call request_recompile to be sure the running code matches the files.");
                         continue;
                     }
+                    // For a dll that the reload about to come loads: it is put in then, and refused now it would cost one more compile.
+                    // Not for long, as isCompiling stays true while something holds that reload back.
+                    if (EditorApplication.isCompiling && outcome.baseline != BaselineStamp(outcome.assembly) && outcome.baseline == StampOnDisk(outcome.assembly) &&
+                        DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromSeconds(5)) return;
                     lastSeq = seq;
                     Handle(outcome);
                     stateDirty = true;
@@ -469,6 +495,8 @@ namespace KitWright.HotReload.Editor
                 SaveHistory();
             }
         }
+
+        private static void CompileEnded(object context) => compilesNewScriptsOnly = false;
 
         private static void BeforeReload()
         {
@@ -564,7 +592,7 @@ namespace KitWright.HotReload.Editor
             Remember(outcome);
             if (outcome.verdict == "compile_error" || outcome.verdict == "not_applied" || outcome.verdict == "partial")
                 Debug.LogWarning($"[KitWright Hot Reload] {outcome.message}\n{string.Join("\n", outcome.details.Concat(outcome.partial.Select(HotReloadReasons.Explain)))}");
-            if (outcome.needs_recompile || outcome.files.Any(AssetChanges.IsUnseen)) RequestRecompile();
+            if (outcome.needs_recompile || outcome.files.Any(AssetChanges.IsUnseen)) RequestRecompile(forNewScript: !outcome.needs_recompile);
             try { OutcomeRecorded?.Invoke(outcome.verdict, ActivityText(outcome), outcome.created_at); }
             catch (Exception) { }
         }
@@ -668,6 +696,9 @@ namespace KitWright.HotReload.Editor
         }
 
         private static int LatestSeqOnDisk() => OutcomeFiles().Select(f => f.seq).DefaultIfEmpty(0).Max();
+
+        private static string StampOnDisk(string assembly) =>
+            File.GetLastWriteTimeUtc(Path.Combine(AssembliesDir, assembly + ".dll")).Ticks.ToString(CultureInfo.InvariantCulture);
 
         private static string BaselineStamp(string assembly) =>
             assembly != null && loadedStamps.TryGetValue(assembly, out var stamp) ? stamp : "";

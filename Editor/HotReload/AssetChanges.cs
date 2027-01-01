@@ -49,6 +49,7 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<string, long> missing = new Dictionary<string, long>();
         private static volatile bool lostEvents;
         private static int scriptListStamp = 1;
+        private const string LeftKey = "KitWright.HotReload.ChangesLeft";
 
         /// <summary>
         /// A number that changes once a script may have come or gone: up to this moment on Windows, elsewhere up to the
@@ -61,6 +62,24 @@ namespace KitWright.HotReload.Editor
             if (ReadWatches()) lostEvents = true;
 #endif
             return Volatile.Read(ref scriptListStamp);
+        }
+
+        /// <summary>Whether something other than a script changed on disk that Unity has not imported. Main thread.</summary>
+        internal static bool ImportsWait()
+        {
+            ScriptListStamp();
+            return lostEvents || lastEvent.Keys.Concat(missing.Keys).Any(IsUnimported);
+        }
+
+        internal static bool IsUnimported(string fullPath)
+        {
+            if (!started) Start();
+            var extension = Path.GetExtension(fullPath).ToLowerInvariant();
+            var asset = ToAssetPath(fullPath);
+            if (asset == null || extension == ".cs" || Skipped.Contains(extension)) return false;
+            return Directory.Exists(fullPath) || extension.Length == 0
+                ? Directory.Exists(fullPath) != AssetDatabase.IsValidFolder(asset)
+                : File.Exists(fullPath) || !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(asset));
         }
 
         public static void Poll()
@@ -162,12 +181,21 @@ namespace KitWright.HotReload.Editor
 
             var dirs = roots.Select(r => r.dir).Distinct().Where(Directory.Exists).ToList();
             foreach (var dir in dirs) Watch(dir);
+            foreach (var path in SessionState.GetString(LeftKey, "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                lastEvent[path] = 0;
+                if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) scriptListChanged[path] = true;
+            }
+            SessionState.EraseString(LeftKey);
 #if UNITY_EDITOR_WIN
             // Off the main thread: listing every folder of a large project takes most of a second.
             linked = Task.Run(() => dirs.SelectMany(WindowsFolderWatch.LinkedFolders).ToList());
 #endif
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
+                // Nothing is imported while Unity compiles, so what changed meanwhile is still to do in the next domain.
+                ScriptListStamp();
+                SessionState.SetString(LeftKey, string.Join("\n", lastEvent.Keys.Concat(missing.Keys).Distinct()));
                 foreach (var watcher in watchers) watcher.Dispose();
                 watchers.Clear();
             };
@@ -241,7 +269,8 @@ namespace KitWright.HotReload.Editor
             {
                 // No patch server behind a file: package, so Unity has to compile its edits.
                 var listChanged = scriptListChanged.TryRemove(fullPath, out _) && DiffersFromUnity(fullPath);
-                if (listChanged || !ServerWatches(fullPath)) HotReloadEngine.RequestRecompile();
+                var patched = ServerWatches(fullPath);
+                if (listChanged || !patched) HotReloadEngine.RequestRecompile(forNewScript: patched && File.Exists(fullPath));
                 return;
             }
             if (Skipped.Contains(extension) || Directory.Exists(fullPath)) return;

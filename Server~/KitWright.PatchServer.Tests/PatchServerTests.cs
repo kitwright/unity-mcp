@@ -1113,6 +1113,9 @@ namespace KitWright.PatchServer.Tests
                 File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(seconds));
                 Same(new[] { At(dir, 1) }, AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
             }
+            Same(new[] { other, null }, new[] { AssemblyBuild.TextIn(built, At(dir, 1), new[] { null, other + " ", other }), AssemblyBuild.TextIn(built, At(dir, 1), new[] { other + " " }) });
+            File.Copy(built, loaded, true);
+            True(build.UnityBaseline() == null && build.UnityBaseline(new[] { At(dir, 1) }) != null, "the dll is Unity's own once the late file has its compiled text back");
         });
 
         private static void APostProcessedDllIsTheLoadedOne()

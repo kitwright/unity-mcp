@@ -160,6 +160,21 @@ namespace KitWright.Editor.Tools.Builtins
             if (Interop.KitWrightEngine.IsEnabled)
             {
                 var edits = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
+                // A refresh would start the running compile over for an edit saved since. Behind the reload, where the broker
+                // sends this call in again, that edit is patched like any other. Asked after the capture, in the middle of which
+                // the compile may replace the dlls.
+                var callKey = RequestCancellation.EntryCallKey;
+                if (wait && callKey != null && MustWaitForCompile(besideCompile: true) &&
+                    SessionState.GetString(PlayModeErrorsKey, string.Empty).Length == 0 && DomainReloadHandler.MayCompileAgain(callKey))
+                {
+                    DomainReloadHandler.SetWaiting(callKey, true);
+                    var ended = await CompileEndedAsync(TimeSpan.FromSeconds(timeout_seconds));
+                    DomainReloadHandler.SetWaiting(callKey, false);
+                    if (!ended)
+                        return $"Unity is still compiling after {timeout_seconds} s. Call request_recompile again to go on waiting.";
+                    edits = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
+                }
+
                 if (IsUnchanged(edits))
                     unchanged = edits;
                 else if (edits.NewestChangeUtc != null && await AwaitEnginePatchAsync(timeout_seconds, inPlayMode: false, edits) is string patched)
@@ -431,6 +446,21 @@ namespace KitWright.Editor.Tools.Builtins
         /// </summary>
         private static async Task<string> AwaitEnginePatchAsync(int timeoutSeconds, bool inPlayMode, ScriptChangeState state = null)
         {
+            // A reload in the meantime is of a compile that began before this edit: the broker sends the call in again.
+            var callKey = RequestCancellation.EntryCallKey;
+            DomainReloadHandler.SetWaiting(callKey, true);
+            try
+            {
+                return await EnginePatchAsync(timeoutSeconds, inPlayMode, state);
+            }
+            finally
+            {
+                DomainReloadHandler.SetWaiting(callKey, false);
+            }
+        }
+
+        private static async Task<string> EnginePatchAsync(int timeoutSeconds, bool inPlayMode, ScriptChangeState state)
+        {
             state = state ?? EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             var since = state.NewestChangeUtc;
             if (since == null)
@@ -446,7 +476,7 @@ namespace KitWright.Editor.Tools.Builtins
             JArray outcomes = null;
             while (DateTime.UtcNow < deadline)
             {
-                if (CompilationService.IsActuallyCompiling)
+                if (MustWaitForCompile(true))
                     return null;
                 outcomes = Interop.KitWrightEngine.OutcomesSince(since.Value);
                 // The server finished its batch and recorded nothing: it never saw this edit.
@@ -482,6 +512,7 @@ namespace KitWright.Editor.Tools.Builtins
                 case Interop.KitWrightEngine.PatchResult.Patched:
                     return ToolResultFormatter.Success(
                         "The KitWright patch engine patched the change: the running code matches the file. Unity did not recompile." +
+                        (CompilationService.IsActuallyCompiling ? " A compile for a new script is under way, and its reload follows." : "") +
                         (verdicts.Contains("partial") ? " Async calls and coroutines already running, and some lambdas already handed out, keep the old code; new ones run the edit." : ""),
                         new { verdicts, changed_at = changedAt },
                         "The engine imports other assets edited outside the Editor (prefabs, shaders, textures) about 0.3 s after the last save, and asks Unity to recompile for a new or removed script, an asmdef or a plugin. " +
@@ -525,11 +556,12 @@ namespace KitWright.Editor.Tools.Builtins
         /// For a snippet about to run while the KitWright patch engine is on: waits for the patch of an edit just saved, or
         /// for Unity's compile when the edit could not be patched at all, and returns what the snippet will not see. Null
         /// when the running code matches the files. The reload after a compile ends the call, and the broker sends it in again.
+        /// <paramref name="besideCompile"/>: the snippet need not wait for a compile of what the patches already run.
         /// </summary>
-        internal static async Task<string> WaitForCodeBeforeSnippetAsync()
+        internal static async Task<string> WaitForCodeBeforeSnippetAsync(bool besideCompile)
         {
             var callKey = RequestCancellation.EntryCallKey;
-            var (stale, unpatched) = await SettledCodeAsync();
+            var (stale, unpatched) = await SettledCodeAsync(besideCompile);
             return unpatched && await CompileNowAsync(callKey) ? (await SettledCodeAsync()).Stale : stale;
         }
 
@@ -549,11 +581,16 @@ namespace KitWright.Editor.Tools.Builtins
             return stale;
         }
 
-        private static async Task<(string Stale, bool Unpatched)> SettledCodeAsync()
+        internal static bool MustWaitForCompile(bool besideCompile) =>
+            CompilationService.IsActuallyCompiling && !(besideCompile && Interop.KitWrightEngine.CompilesNewScriptsOnly());
+
+        private static async Task<(string Stale, bool Unpatched)> SettledCodeAsync(bool besideCompile = false)
         {
             var state = CaptureEdits();
-            var (outcomes, missing) = await SettledVerdictsAsync(state, SnippetPatchWait);
-            if (CompilationService.IsActuallyCompiling && !await CompileEndedAsync())
+            var (outcomes, missing) = await SettledVerdictsAsync(state, SnippetPatchWait, besideCompile);
+            besideCompile &= missing == null && outcomes != null &&
+                             Interop.KitWrightEngine.Classify(outcomes, EditedLately(state)) == Interop.KitWrightEngine.PatchResult.Patched;
+            if (MustWaitForCompile(besideCompile) && !await CompileEndedAsync())
                 return ("Unity was still compiling after 120 s, so this ran on the code from before that compile.", false);
             return (missing ?? (outcomes == null ? null : DescribeStaleCode(outcomes, EditedLately(state))),
                 outcomes != null && outcomes.Any(outcome => (string)outcome["verdict"] == "not_applied"));
@@ -567,11 +604,11 @@ namespace KitWright.Editor.Tools.Builtins
             await EditorRefreshPipeline.WaitForEditorBusyAsync(TimeSpan.FromSeconds(2)) &&
             await CompileEndedAsync();
 
-        private static async Task<bool> CompileEndedAsync()
+        private static async Task<bool> CompileEndedAsync(TimeSpan? limit = null)
         {
             try
             {
-                await EditorRefreshPipeline.WaitForEditorReadyAsync(CompileWait);
+                await EditorRefreshPipeline.WaitForEditorReadyAsync(limit ?? CompileWait);
                 return true;
             }
             catch (TimeoutException)
@@ -594,7 +631,8 @@ namespace KitWright.Editor.Tools.Builtins
         /// The patch engine's verdicts on the pending edits once the one on the newest is in, or what keeps it from coming.
         /// Neither when nothing is pending or Unity compiles.
         /// </summary>
-        private static async Task<(JArray Outcomes, string Missing)> SettledVerdictsAsync(ScriptChangeState state, TimeSpan wait)
+        private static async Task<(JArray Outcomes, string Missing)> SettledVerdictsAsync(
+            ScriptChangeState state, TimeSpan wait, bool besideCompile = false)
         {
             if (state.NewestChangeUtc == null)
                 return (null, null);
@@ -609,7 +647,7 @@ namespace KitWright.Editor.Tools.Builtins
                 // A verdict may be the one of a file saved just before the newest, whose own patch is still being built.
                 while ((outcomes == null && Recent()) || !Interop.KitWrightEngine.ServerIdle())
                 {
-                    if (CompilationService.IsActuallyCompiling)
+                    if (MustWaitForCompile(besideCompile))
                         return (null, null);
                     if (DateTime.UtcNow >= deadline)
                         return (null, "The patch of the script saved last was not ready after 15 s, so this ran without that edit.");

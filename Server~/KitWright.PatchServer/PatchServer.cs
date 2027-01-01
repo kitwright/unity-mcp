@@ -610,27 +610,28 @@ namespace KitWright.PatchServer
             build.Load();
             var dll = Path.Combine(root, "Library", "ScriptAssemblies", name + ".dll");
             var late = File.Exists(dll) ? AssemblyBuild.NotIn(dll, rsp.Sources.Select(rsp.Resolve).Where(File.Exists)) : new List<string>();
-            var restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var restored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (assemblies.TryGetValue(name, out var previous))
             {
                 // With the text the dll does hold, a file saved while Unity compiled is an edit like any other, not a reason to compile again.
                 foreach (var file in late)
                 {
                     var texts = previous.Texts.TryGetValue(file, out var earlier) ? earlier : new List<string>();
-                    if (!(AssemblyBuild.TextIn(dll, file, texts.Append(previous.Build.CurrentText(file))) is { } text)) continue;
-                    build.SetSource(file, text);
-                    restored.Add(file);
+                    if (AssemblyBuild.TextIn(dll, file, texts.Append(previous.Build.CurrentText(file))) is { } text) restored[file] = text;
                 }
-            }
-            build.RunGenerators();
-            List<string> errors = null;
-            var image = build.UnityBaseline(restored) ?? Emit(build, out errors);
-            if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
-            if (previous != null)
-            {
+                // All or none: old and new files together need not compile, and one unknown text refuses the assembly anyway.
+                if (restored.Count < late.Count) restored.Clear();
+                foreach (var (file, text) in restored) build.SetSource(file, text);
                 // Not in the dll: what was answered for them went with the old code.
                 foreach (var file in late.Concat(previous.Edited.Keys.Except(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase)))
                     changes.Enqueue(file);
+            }
+            build.RunGenerators();
+            List<string> errors = null;
+            var image = build.UnityBaseline(restored.Keys) ?? Emit(build, out errors);
+            if (image == null) { Log($"baseline {name} failed: {errors.FirstOrDefault()}"); assemblies.Remove(name); return false; }
+            if (previous != null)
+            {
                 previous.Replaced = true;
                 CancelVerification(previous);
             }
@@ -640,7 +641,7 @@ namespace KitWright.PatchServer
                 BaselineStamp = File.Exists(dll) ? File.GetLastWriteTimeUtc(dll).Ticks.ToString() : "",
                 Sources = new HashSet<string>(rsp.Sources.Select(rsp.Resolve), StringComparer.OrdinalIgnoreCase),
                 // A source edited after Unity wrote the dll is not in the loaded code; a patch against it would be wrong.
-                Stale = late.Where(f => !restored.Contains(f)).ToList(),
+                Stale = restored.Count > 0 ? new List<string>() : late,
             };
             // The first baseline of a server may be a restart inside an Editor session that still holds those patches.
             if (previous != null) foreach (var f in Directory.GetFiles(outDir, "patch-*").Where(f => IsPatchOf(name, f))) TryDelete(f);
@@ -750,7 +751,7 @@ namespace KitWright.PatchServer
                 }
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
                 if (!owner.Texts.TryGetValue(full, out var texts)) owner.Texts[full] = texts = new List<string>();
-                texts.Add(owner.Build.CurrentText(full));
+                if (texts.LastOrDefault() != owner.Build.CurrentText(full)) texts.Add(owner.Build.CurrentText(full));
                 if (texts.Count > 8) texts.RemoveAt(0);
                 var had = owner.Edited.ContainsKey(full);
                 var (changed, before, edits, unverified) = (owner, owner.Build.CurrentText(full), owner.EditStamp, CancelVerification(owner));
