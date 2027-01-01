@@ -26,7 +26,7 @@ namespace KitWright.Editor.Tools.Scripting
     internal sealed class RoslynServerScriptCompiler : IScriptCompiler
     {
         internal const string CompilerName = "RoslynServer";
-        // "pid|start time|pipe|key" of this session's process, to find it again after a domain reload.
+        // "pid|start time|pipe|key|build" of this session's process, to find it again after a domain reload.
         private const string StateKey = "KitWright.SnippetServer";
         // Set once the process has answered, so that one which never can (no such pipe here) costs no reload anything.
         private const string AnsweredKey = "KitWright.SnippetServerAnswered";
@@ -36,6 +36,7 @@ namespace KitWright.Editor.Tools.Scripting
         // Stops in a row without an answer in between.
         private const int MaxStarts = 3;
         private const int MaxKeptImages = 64;
+        private const int MaxAnswerBytes = 64 << 20;
 
         // A warm process compiles a snippet in well under 0.3 s, so one that answered lately and now takes this long hangs.
         // One not heard from yet still has its Roslyn to load.
@@ -146,9 +147,11 @@ namespace KitWright.Editor.Tools.Scripting
             var limit = DateTime.UtcNow - _answeredAt < TimeSpan.FromMinutes(10)
                 ? Math.Min(AnsweredRequestMilliseconds, RequestMilliseconds)
                 : RequestMilliseconds;
+            // A request in work is no hang: 2,000 lines take the process over a second, about 10 ms a kilobyte.
+            limit += code.Length / 1000 * 50;
             try
             {
-                var request = Task.Run(() => Send(server, CompileRequest, code, paths, limit));
+                var request = Task.Run(() => Send(server, CompileRequest, code, paths, limit, limit));
                 if (!request.Wait(limit))
                     throw new TimeoutException("no answer");
                 answer = request.Result;
@@ -225,7 +228,8 @@ namespace KitWright.Editor.Tools.Scripting
                     random.GetBytes(key);
                 var editor = Process.GetCurrentProcess().Id;
                 // Short: on macOS the pipe is a socket whose path, under $TMPDIR, may not pass 104 characters.
-                var pipe = $"kw-snip-{Hash128.Compute(ProjectRoot).ToString().Substring(0, 8)}-{editor}-{BitConverter.ToString(key, 0, 2).Replace("-", "")}";
+                // Anyone can list pipe names, so the end of this one comes from no byte of the key.
+                var pipe = $"kw-snip-{Hash128.Compute(ProjectRoot).ToString().Substring(0, 8)}-{editor}-{Guid.NewGuid().ToString("N").Substring(0, 4)}";
                 var info = new ProcessStartInfo(host, $"\"{dll}\" compile {pipe} {editor}")
                 {
                     UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = ProjectRoot,
@@ -236,7 +240,7 @@ namespace KitWright.Editor.Tools.Scripting
                 var server = new Server { Process = Process.Start(info), Pipe = pipe, Key = key };
                 _server = server;
                 SessionState.SetString(StateKey, string.Join("|", server.Process.Id.ToString(CultureInfo.InvariantCulture),
-                    server.Process.StartTime.Ticks.ToString(CultureInfo.InvariantCulture), pipe, Convert.ToBase64String(key)));
+                    server.Process.StartTime.Ticks.ToString(CultureInfo.InvariantCulture), pipe, Convert.ToBase64String(key), Build()));
                 _resuming = null;
                 ConfirmAsync(server);
             }
@@ -259,9 +263,15 @@ namespace KitWright.Editor.Tools.Scripting
                 var parts = state.Split('|');
                 var process = Process.GetProcessById(int.Parse(parts[0], CultureInfo.InvariantCulture));
                 // A pid is given out again once its process has gone, the start time is not.
-                return process.StartTime.Ticks == long.Parse(parts[1], CultureInfo.InvariantCulture)
-                    ? new Server { Process = process, Pipe = parts[2], Key = Convert.FromBase64String(parts[3]) }
-                    : null;
+                if (process.StartTime.Ticks != long.Parse(parts[1], CultureInfo.InvariantCulture))
+                    return null;
+
+                var server = new Server { Process = process, Pipe = parts[2], Key = Convert.FromBase64String(parts[3]) };
+                if (parts.Length > 4 && parts[4] == Build())
+                    return server;
+
+                Kill(server);
+                return null;
             }
             catch (Exception)
             {
@@ -275,12 +285,24 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception) { return true; }
         }
 
+        // Which server this is: a process left from before a package update may not speak as this side does.
+        private static string Build()
+        {
+            var dll = new FileInfo(ServerPath());
+            return $"{dll.LastWriteTimeUtc.Ticks}-{dll.Length}";
+        }
+
+        private static void Kill(Server server)
+        {
+            try { if (!HasExited(server.Process)) server.Process.Kill(); }
+            catch (Exception) { }
+        }
+
         // One that does not answer is stopped: it is our own, and the next call starts another.
         private static void Drop(Server server)
         {
             server.Ready = false;
-            try { if (!HasExited(server.Process)) server.Process.Kill(); }
-            catch (Exception) { }
+            Kill(server);
             if (_server == server)
                 _server = null;
             _answeredAt = default;
@@ -297,7 +319,7 @@ namespace KitWright.Editor.Tools.Scripting
                 {
                     try
                     {
-                        Send(server, PingRequest, null, null, 200);
+                        Send(server, PingRequest, null, null, 200, RequestMilliseconds);
                         server.Ready = true;
                         break;
                     }
@@ -307,8 +329,7 @@ namespace KitWright.Editor.Tools.Scripting
                     {
                         // Named pipes this runtime or platform does not do fail the same way every time.
                         Disable($"{ex.GetType().Name}: {ex.Message}");
-                        try { server.Process.Kill(); }
-                        catch (Exception) { }
+                        Kill(server);
                         return;
                     }
                 }
@@ -320,8 +341,7 @@ namespace KitWright.Editor.Tools.Scripting
                 else if (!HasExited(server.Process))
                 {
                     Disable("it never answered");
-                    try { server.Process.Kill(); }
-                    catch (Exception) { }
+                    Kill(server);
                 }
             });
         }
@@ -334,7 +354,7 @@ namespace KitWright.Editor.Tools.Scripting
                 Builtins.ExecuteCodeSafetyPolicy.TryFindViolation(InProcessRoslynScriptCompiler.TypicalSnippet, true, out _, out _);
                 var code = LoopGuardInjector.Inject(Builtins.ScriptExecutionFunctions.BuildCodeForCompilation(
                     InProcessRoslynScriptCompiler.TypicalSnippet, "KitWrightWarmUp", false, out _));
-                Send(server, CompileRequest, LoopGuardInjector.GuardRecursion(code), References(), StartMilliseconds);
+                Send(server, CompileRequest, LoopGuardInjector.GuardRecursion(code), References(), StartMilliseconds, StartMilliseconds);
                 _answeredAt = DateTime.UtcNow;
             }
             catch (Exception ex)
@@ -352,7 +372,7 @@ namespace KitWright.Editor.Tools.Scripting
             public List<ScriptCompilationError> PastDeclarations = new List<ScriptCompilationError>();
         }
 
-        private static Answer Send(Server server, byte kind, string code, string[] paths, int connectMilliseconds)
+        private static Answer Send(Server server, byte kind, string code, string[] paths, int connectMilliseconds, int answerMilliseconds)
         {
             var nonce = Guid.NewGuid().ToByteArray();
             var request = new MemoryStream();
@@ -374,12 +394,18 @@ namespace KitWright.Editor.Tools.Scripting
             using (var pipe = new NamedPipeClientStream(".", server.Pipe, PipeDirection.InOut))
             {
                 pipe.Connect(connectMilliseconds);
+                // Nothing else ends a read from a process that hangs, and a thread left in one holds up the next domain
+                // reload for good.
+                using var deadline = new Timer(_ => Kill(server), null, answerMilliseconds, Timeout.Infinite);
                 var bytes = request.ToArray();
                 pipe.Write(bytes, 0, bytes.Length);
                 pipe.Flush();
 
                 var reader = new BinaryReader(pipe, Encoding.UTF8);
                 var length = reader.ReadInt32();
+                // Allocated before the signature can be checked, so not on the other side's word alone.
+                if (length < 0 || length > MaxAnswerBytes)
+                    throw new IOException($"The answer is too long to be one: {length} bytes.");
                 var payload = reader.ReadBytes(length);
                 var signature = reader.ReadBytes(32);
                 using (var hmac = new HMACSHA256(server.Key))

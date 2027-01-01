@@ -4,9 +4,12 @@ using System;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using KitWright.Editor.Tools.Builtins;
 using KitWright.Editor.Tools.Scripting;
 using Newtonsoft.Json.Linq;
@@ -42,6 +45,14 @@ namespace KitWright.Editor.Tests
         }
 
         private static ScriptCompilationResult Compile(string code) => new RoslynServerScriptCompiler().Compile(code);
+
+        private const BindingFlags Private = BindingFlags.Static | BindingFlags.NonPublic;
+
+        // pid|start time|pipe|key|build of the process this session runs.
+        private static string[] State() => SessionState.GetString("KitWright.SnippetServer", "").Split('|');
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtSuspendProcess(IntPtr handle);
 
         private static object Run(ScriptCompilationResult result, string type = "S") =>
             result.Assembly.GetType(type).GetMethod("Run").Invoke(null, null);
@@ -101,6 +112,9 @@ namespace KitWright.Editor.Tests
         public IEnumerator ARepeatedSnippetRunsWithoutTheProcessAndWithItsStaticsUnset()
         {
             yield return WaitUntilReady();
+            // Assemblies still loading after a domain reload would make it a new set of references.
+            var references = InProcessRoslynScriptCompiler.ReferencePaths();
+            RoslynServerScriptCompiler.ReferencesOverride = () => references;
             const string code = "public static class S { static int n; public static object Run() => ++n; }";
             Assert.AreEqual(1, Run(Compile(code)));
 
@@ -182,6 +196,152 @@ namespace KitWright.Editor.Tests
             // The other attempts of the same call must not wait for it again, or start another.
             Assert.IsTrue(Compile("public static class S { public static object Run() => 54321; }").IsHandOff);
             Assert.IsFalse(RoslynServerScriptCompiler.IsRunning);
+        }
+
+        [UnityTest]
+        public IEnumerator ASyntaxErrorIsSaidOnce()
+        {
+            yield return WaitUntilReady();
+
+            var errors = Compile("public static class S { public static object Run() { return dfault(int?); } }").Errors;
+
+            CollectionAssert.AreEqual(new[] { "CS1525", "CS1525", "CS1003" }, errors.Select(e => e.code));
+        }
+
+        [UnityTest]
+        public IEnumerator ABigSnippetInWorkIsNotTakenForAHang()
+        {
+            yield return WaitUntilReady();
+            Compile("public static class S { public static object Run() => 1; }");
+
+            // Takes the process several seconds.
+            var result = Compile("using System.Linq;\npublic static class S { public static object Run() { var x = 0;\n" +
+                                 string.Concat(Enumerable.Range(0, 8000).Select(i => $"x += Enumerable.Range(0, {i % 7}).Select(v => v * {i}).Sum(v => v);\n")) +
+                                 "return x; } }");
+
+            Assert.AreEqual(ScriptCompilationStatus.Success, result.Status, result.Message);
+        }
+
+        [UnityTest]
+        public IEnumerator AProcessThatHangsAcrossAReloadIsReplaced()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+                Assert.Ignore("suspends the process the Windows way");
+
+            yield return WaitUntilReady();
+            // The first compile is long over by the time of a reload.
+            var settle = Stopwatch.StartNew();
+            while (settle.Elapsed.TotalSeconds < 5)
+                yield return null;
+            var hung = RoslynServerScriptCompiler.ProcessId.Value;
+            SessionState.SetInt(PidKey, hung);
+            NtSuspendProcess(Process.GetProcessById(hung).Handle);
+
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+
+            hung = SessionState.GetInt(PidKey, 0);
+            var clock = Stopwatch.StartNew();
+            while (!RoslynServerScriptCompiler.IsReady || RoslynServerScriptCompiler.ProcessId == hung)
+            {
+                if (clock.Elapsed.TotalSeconds > 30)
+                {
+                    RoslynServerScriptCompiler.Stop();
+                    Assert.Fail("a hung process was never replaced");
+                }
+
+                var ready = RoslynServerScriptCompiler.ReadyAsync();
+                while (!ready.IsCompleted)
+                    yield return null;
+                yield return null;
+            }
+        }
+
+        // A thread left reading from it would hold up the next domain reload.
+        [UnityTest]
+        public IEnumerator ACompileNobodyWaitsForDoesNotOutliveAHungProcess()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+                Assert.Ignore("suspends the process the Windows way");
+
+            yield return WaitUntilReady();
+            var process = Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value);
+            var server = typeof(RoslynServerScriptCompiler).GetField("_server", Private).GetValue(null);
+            NtSuspendProcess(process.Handle);
+            var compile = Task.Run(() => typeof(RoslynServerScriptCompiler).GetMethod("FirstCompile", Private)
+                .Invoke(null, new[] { server }));
+
+            var clock = Stopwatch.StartNew();
+            while (!compile.IsCompleted && clock.Elapsed.TotalSeconds < 30)
+                yield return null;
+            var ended = compile.IsCompleted;
+            RoslynServerScriptCompiler.Stop();
+
+            Assert.IsTrue(ended, "the read never ended");
+        }
+
+        [UnityTest]
+        public IEnumerator ThePipeNameSaysNothingOfTheKey()
+        {
+            yield return WaitUntilReady();
+            var state = State();
+
+            StringAssert.DoesNotEndWith(BitConverter.ToString(Convert.FromBase64String(state[3]), 0, 2).Replace("-", ""), state[2]);
+        }
+
+        [Test]
+        public void AnAnswerTooLongToBeOneIsRefused()
+        {
+            var name = "kw-test-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            var type = typeof(RoslynServerScriptCompiler).GetNestedType("Server", BindingFlags.NonPublic);
+            var server = Activator.CreateInstance(type, true);
+            type.GetField("Pipe").SetValue(server, name);
+            type.GetField("Key").SetValue(server, new byte[32]);
+            using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut);
+            var answering = Task.Run(() =>
+            {
+                pipe.WaitForConnection();
+                pipe.Read(new byte[17], 0, 17);
+                pipe.Write(BitConverter.GetBytes(65 << 20), 0, 4);
+                pipe.Disconnect();
+            });
+
+            var error = Assert.Throws<TargetInvocationException>(() => typeof(RoslynServerScriptCompiler).GetMethod("Send", Private)
+                .Invoke(null, new[] { server, (byte)0, null, null, (object)5000, 5000 }));
+
+            StringAssert.Contains("too long", error.InnerException.Message);
+            Assert.IsTrue(answering.Wait(5000));
+        }
+
+        [UnityTest]
+        public IEnumerator AMalformedRequestDoesNotStopTheProcess()
+        {
+            yield return WaitUntilReady();
+            var process = Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value);
+            using (var pipe = new NamedPipeClientStream(".", State()[2], PipeDirection.InOut))
+            {
+                pipe.Connect(5000);
+                var request = new BinaryWriter(pipe);
+                request.Write(new byte[16]);
+                request.Write((byte)1);
+                request.Write("code");
+                request.Write(-1);
+                request.Flush();
+                Assert.AreEqual(-1, pipe.ReadByte());
+            }
+
+            Assert.IsFalse(process.WaitForExit(3000), "the process went down");
+        }
+
+        [UnityTest]
+        public IEnumerator AProcessOfAnotherBuildIsStoppedAndNotTalkedTo()
+        {
+            yield return WaitUntilReady();
+            var process = Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value);
+            var other = string.Join("|", State().Take(4)) + "|1-1";
+
+            Assert.IsNull(typeof(RoslynServerScriptCompiler).GetMethod("Attach", Private).Invoke(null, new object[] { other }));
+            Assert.IsTrue(process.WaitForExit(10000), "the old process was left running");
         }
 
         [UnityTest]
