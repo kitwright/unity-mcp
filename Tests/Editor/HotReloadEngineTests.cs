@@ -221,6 +221,9 @@ namespace KitWright.Editor.Tests
                 Directory.Delete(target);
                 Assert.AreEqual(1, Lost(), "gone");
                 Directory.CreateDirectory(target);
+                Icacls("/deny *S-1-1-0:(RD)");
+                Assert.AreEqual(0, Lost(), "back, but it cannot be opened yet");
+                Icacls("/remove:d *S-1-1-0");
                 Assert.AreEqual(1, Lost(), "back");
 
                 var file = Path.Combine(dir, "a.txt");
@@ -232,10 +235,17 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
+                Icacls("/remove:d *S-1-1-0");
                 if (junction && Directory.Exists(dir)) Directory.Delete(dir);
                 Directory.Delete(temp, true);
                 // Lets go of the folder.
                 Lost();
+            }
+
+            void Icacls(string change)
+            {
+                var start = new ProcessStartInfo("icacls.exe", $"\"{target}\" {change}") { UseShellExecute = false, CreateNoWindow = true };
+                using (var process = Process.Start(start)) process.WaitForExit();
             }
 
             int Lost()
@@ -296,6 +306,7 @@ namespace KitWright.Editor.Tests
                         watch.Read((_, __, ___) => found = true);
                     }
                     Assert.IsTrue(found);
+                    Assert.IsTrue(watch.OnShare);
                 }
             }
             finally { Directory.Delete(dir, true); }

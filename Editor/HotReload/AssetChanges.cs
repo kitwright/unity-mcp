@@ -99,12 +99,16 @@ namespace KitWright.HotReload.Editor
                 if (!watch.Read(Record)) lost = true;
                 if (watch.Listening) continue;
                 // A folder that went (a branch switch) is watched again once it is back, and holds no handle until
-                // then. Not Directory.Exists: a junction whose target went still passes that.
+                // then. Not Directory.Exists: a junction whose target went still passes that. Not on a share: asking for
+                // one whose server went holds the main thread for up to 20 s.
                 watch.Dispose();
-                if (WindowsFolderWatch.NameCount(watch.Dir) == 0) continue;
-                watchers.RemoveAt(i);
-                Watch(watch.Dir);
-                lost = true;
+                if (watch.OnShare || WindowsFolderWatch.NameCount(watch.Dir) == 0) continue;
+                try
+                {
+                    watchers[i] = new WindowsFolderWatch(watch.Dir);
+                    lost = true;
+                }
+                catch (Win32Exception) { } // Something still holds it: tried again on the next call.
             }
             return lost;
         }
@@ -295,6 +299,7 @@ namespace KitWright.HotReload.Editor
         private int size = BufferBytes;
         private readonly uint filter;
         private readonly (uint, uint, uint) identity;
+        private readonly bool onShare;
 
         public WindowsFolderWatch(string dir, uint more = 0)
         {
@@ -304,6 +309,7 @@ namespace KitWright.HotReload.Editor
             if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
             uint* info = stackalloc uint[InfoWords];
             if (GetFileInformationByHandle(handle, info)) identity = Identity(info);
+            onShare = FinalPath?.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ?? true;
             buffer = (byte*)Marshal.AllocHGlobal(BufferBytes);
             pending = (NativeOverlapped*)Marshal.AllocHGlobal(sizeof(NativeOverlapped));
             Listen();
@@ -314,6 +320,9 @@ namespace KitWright.HotReload.Editor
         }
 
         public string Dir => dir;
+
+        /// <summary>On a network share, or where Windows cannot say.</summary>
+        public bool OnShare => onShare;
 
         /// <summary>False once a request could not be made again: nothing is reported from then on.</summary>
         public bool Listening => listening;
