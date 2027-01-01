@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using KitWright.Editor.DI;
 using KitWright.Editor.MCP.Server;
@@ -131,6 +132,23 @@ namespace KitWright.Editor.Interop
             return false;
         }
 
+        // Whether the last thing the server read of each script is what the disk holds now, by write time and length.
+        // False for a script rewritten with the same text or without a baseline, and for a server that says nothing of it.
+        internal static bool HasRead(JArray outcomes, IEnumerable<string> sources)
+        {
+            var read = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in (outcomes ?? new JArray()).SelectMany(o => o["read"] as JArray ?? new JArray()).Select(e => (string)e))
+                read["/" + entry.Substring(entry.LastIndexOf('\t') + 1)] = entry;
+            return read.Count > 0 && sources.All(source =>
+            {
+                var path = "/" + source.Replace('\\', '/');
+                var entry = read.FirstOrDefault(r => path.EndsWith(r.Key, StringComparison.OrdinalIgnoreCase));
+                var file = new FileInfo(source);
+                return entry.Value != null && file.Exists &&
+                       entry.Value.StartsWith($"{file.LastWriteTimeUtc.Ticks}\t{file.Length}\t", StringComparison.Ordinal);
+            });
+        }
+
         // The engine writes {"items":[{verdict, details[], created_at, ...}]}.
         internal static JArray ParseOutcomes(string json) => json == null ? null : JObject.Parse(json)["items"] as JArray;
 
@@ -138,13 +156,14 @@ namespace KitWright.Editor.Interop
             outcomes.Select(o => (string)o["verdict"]).ToList(),
             outcomes.SelectMany(o => (o["details"] as JArray ?? new JArray()).Select(d => (string)d)).Take(20).ToList());
 
-        /// <summary>False while the patch server builds baselines or compiles a batch of edits.</summary>
-        internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState());
+        /// <summary>False while the patch server builds baselines or compiles a batch of edits, and until its answer is taken in.</summary>
+        // In this order: the server writes its outcomes before it says "ready".
+        internal static bool ServerIdle() => IsIdle(HotReloadEngine.ServerState()) && !HotReloadEngine.OutcomePending();
 
         /// <summary>Whether a patch server is there to answer for an edit.</summary>
         internal static bool ServerRuns() => !string.IsNullOrEmpty(HotReloadEngine.ServerState());
 
-        // The server rewrites its state file in place, so a read that meets the write sees it empty or cut short.
+        // An older server rewrote its state file in place, so a read that met the write saw it empty or cut short.
         internal static bool IsIdle(string serverJson)
         {
             if (string.IsNullOrEmpty(serverJson))

@@ -7,9 +7,15 @@
 - `package_search` answers as soon as the Package Manager does (it looked every 250 ms).
 - `list_tests` asks Unity for the test list once per script compile (85 ms down to 6 ms); `reflect_api` `search` is about 5 times faster.
 - Every request costs the Editor less. `tools/list` took 6 to 31 ms and now takes under 1 ms: a tool's schema is built from reflection once per domain. A logged call no longer writes the whole activity log to `SessionState` (0.4 ms and 120 KB of garbage per call); it is written when a domain reload comes. Replies are serialized into one buffer. The bytes of every reply are unchanged. Starting the server, which a domain reload does, holds the editor thread for less time: the instance registry entry, the tool list, the check for a running broker and the Web Link project pin are done on background threads. The type index that the first component call after a reload needs is built in the background once the server is up, so a call made a second or more later is about 190 ms faster.
+- Hot reload: a patch is ready sooner. The server starts building 10 ms after a save instead of waiting for 50 ms of quiet first (nothing is sent until the files are known to hold what was built), and it rehearses a real edit while idle, so the first patch of a session is nearly as quick as the next ones.
+- Hot reload: the Editor picks a finished patch up on its next update, and an unfocused Editor is woken for it. It waited for a check made ten times a second, about 0.1 s on every save.
+- Hot reload: `request_recompile`, `execute_code` and the other calls that wait for the patch of a script just saved answer as soon as the server has answered for what the saved files hold. They waited 0.3 s more on every save, for a file that might still be on its way.
+- Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
 
 ### Fixed
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
+- Hot reload: a call that waited more than 2 s for a patch could report "no verdict" and run on the old code although the server had just answered; it now waits until that answer is taken in. The same for a script saved while the patch server was busy with something else (a baseline after a compile, the rehearsal): the server said "ready" until it got to the file, and now says "busy" as soon as it sees it. And a state file that could not be read because the server was replacing it counted as no server at all, which ended the wait the same way.
+- Hot reload: an idle Editor on Windows no longer wakes its background thread 20 times a second, only when the server has a patch for it (and once a second as a backstop).
 - Hot reload: a patch that fails leaves the one before it running until Unity compiles. It went back to the compiled code, which could throw a `NullReferenceException` every frame on the objects the earlier patch had made.
 
 ## [1.2.1] - 2026-12-28

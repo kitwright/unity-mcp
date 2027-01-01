@@ -18,13 +18,15 @@ namespace KitWright.PatchServer.Tests
 {
     internal static class PatchServerTests
     {
-        private static int Main()
+        private static int Main(string[] args)
         {
+            // Stands in for the Editor the served test watches: the server leaves when it is gone.
+            if (args.Length > 0) { Thread.Sleep(Timeout.Infinite); return 0; }
             var failed = 0;
             foreach (var test in new Action[]
                      {
                          PruneKeepsWhatIsStillNeeded, PruneDropsAPatchTakenBack, QuietWaitLastsAsLongAsEventsKeepComing,
-                         QuietWaitGivesUpOnEndlessEvents, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
+                         QuietWaitGivesUpOnEndlessEvents, WhatWasBuiltFromHalfASaveIsNotSent, ASaveThatGoesOnAfterTheReadHoldsTheOutcome, ASaveSeenWhileTheLoopIsElsewhereReadsBusy, EveryOutcomeSaysWhatItReadOfItsFiles, ReferrersIsSafeAcrossThreads, OnlyMembersOtherAssembliesUseCountAsUsed, InlinedCallersAreReachedUnlessAnotherAssemblyUsesThem, AFieldInitializerReachesTheCodeThatMakesADerivedObject, AnEarlierPatchKeepsItsInlinedCopy, ADirectCallOfAVirtualMethodIsReached,
                          TheReadersOfAReadonlyStaticAreCompiledAgain, AWholeStaticConstructorIsNamedByItsCode, WhatBurstCodeCallsCountsAsBurstCode, NewTypeMayNameAnEditedTypeInItsDebugInfo,
                          ALambdaAddedInFrontLeavesTheOthersTheirCode, VersionsOnlyAnotherAssemblyRunsAreDetoured, VersionsOnlyTheEditUsesAreDetoured, StaticInitializersKeepTheState, WhatAPatchCannotCarryIsReported, AMethodThatHasOrGetsNoBodyIsRefused, AMessageIsMatchedWithTheBaseClasses,
                          RunningStateMachinesKeepTheirCode, ACapturedVariableMayBeAdded, ANewVirtualMethodIsDispatched, ANewVirtualMethodWithAHiddenBodyIsRefused, SlimDispatchesToClassesInOtherFiles, AConstantCopiedIntoAnotherAssemblyIsReported, MembersNewInAnotherAssemblyAreReachedOrReported, SlimPatchesTheCallersOfANewOverload, SlimPatchesTheCallersOfANewConstructor, SlimLeavesANewOperatorToTheWholeAssembly,
@@ -100,6 +102,209 @@ namespace KitWright.PatchServer.Tests
             writer.Join();
             True(sw.ElapsedMilliseconds < 5000, $"returned after {sw.ElapsedMilliseconds} ms");
         }
+
+        private static void WhatWasBuiltFromHalfASaveIsNotSent() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var file = Path.Combine(dir, "A.cs");
+            var other = Path.Combine(dir, "B.cs");
+            File.WriteAllText(file, "class A { }");
+            var read = new Dictionary<string, string> { [file] = "class A { }" };
+
+            server.Changed(file);
+            True(server.Unchanged(read), "a second event for the same text is the same save");
+
+            File.WriteAllText(file, "class A { int x; }");
+            server.Changed(file);
+            True(!server.Unchanged(read), "the file holds more than what was built");
+
+            File.WriteAllText(file, "class A { }");
+            server.Changed(other);
+            True(!server.Unchanged(read), "another file of the save came in");
+
+            File.Delete(file);
+            True(!server.Unchanged(read), "the file is gone");
+        });
+
+        private static void ASaveThatGoesOnAfterTheReadHoldsTheOutcome() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var file = Path.Combine(dir, "A.cs");
+            File.WriteAllText(file, "class A { }");
+            var read = new Dictionary<string, string> { [file] = "class A { }" };
+
+            server.burstStart = Stopwatch.GetTimestamp();
+            server.Changed(file);
+            var seen = server.BeginRead();
+            True(server.Settled(read, seen), "nothing came after the event that was read");
+
+            server.Changed(file);
+            seen = server.BeginRead();
+            File.WriteAllText(file, "class A { int x; }");
+            server.Changed(file);
+            True(!server.Settled(read, seen), "the save went on after the read");
+
+            seen = server.BeginRead();
+            Thread.Sleep(80);
+            server.Changed(file);
+            True(server.Settled(read, seen), "a later save, after the quiet time, is the next edit");
+        });
+
+        private static void ASaveSeenWhileTheLoopIsElsewhereReadsBusy() => InTempDir(dir =>
+        {
+            var server = new PatchServer(dir);
+            var json = Path.Combine(dir, "Library", "KitWright", "HotReload", "server.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(json));
+            string State()
+            {
+                try { using var doc = JsonDocument.Parse(File.ReadAllText(json)); return doc.RootElement.GetProperty("state").GetString(); }
+                catch (IOException) { return null; }
+            }
+
+            server.WriteStatus("ready");
+            server.Changed(Path.Combine(dir, "A.cs"));
+            var sw = Stopwatch.StartNew();
+            while (State() != "busy" && sw.ElapsedMilliseconds < 2000) Thread.Sleep(5);
+            True(State() == "busy", "the save was seen and nothing has taken it up");
+
+            server.WriteStatus("ready");
+            True(State() == "busy", "the file is still unanswered");
+        });
+
+        // The served thing, on a project of two assemblies: what the Editor settles a wait by.
+        private static void EveryOutcomeSaysWhatItReadOfItsFiles() => InTempDir(dir =>
+        {
+            string At(string relative) => Path.Combine(dir, relative.Replace('/', Path.DirectorySeparatorChar));
+            void Save(string relative, string text)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(At(relative)));
+                File.WriteAllText(At(relative), text);
+            }
+            string Stamp(string relative)
+            {
+                var info = new FileInfo(At(relative));
+                return $"{info.LastWriteTimeUtc.Ticks}\t{info.Length}\t{relative}";
+            }
+
+            const string a = "Assets/A.cs", b = "Assets/Second/B.cs", c = "Assets/C.cs";
+            static string A(int n) => $"public class A {{ public static int V() => {n}; }}";
+            static string B(int n) => $"public class B {{ public static int V() => {n}; }}";
+            Save(a, A(1));
+            Save(b, B(1));
+            Save("Assets/Second/Second.asmdef", "{\"name\":\"Second\"}");
+            var references = string.Concat(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator).Select(r => $"-r:\"{r}\"\n"));
+            foreach (var (name, source) in new[] { ("Assembly-CSharp", a), ("Second", b) })
+                Save($"Library/Bee/artifacts/1E.dag/{name}.rsp", $"-target:library\n-out:\"Library/Bee/artifacts/1E.dag/{name}.dll\"\n{references}\"{source}\"\n");
+            Directory.CreateDirectory(At("Library/ScriptAssemblies"));
+            Save("Library/KitWright/HotReload/no-verify", "");
+
+            string State()
+            {
+                try
+                {
+                    using var stream = new FileStream(At("Library/KitWright/HotReload/server.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var doc = JsonDocument.Parse(stream);
+                    return doc.RootElement.GetProperty("state").GetString();
+                }
+                catch (Exception) { return null; }
+            }
+            // A file just moved into place may still be held by a virus scanner.
+            static string Shared(string path)
+            {
+                for (var i = 0; ; i++)
+                {
+                    try { return File.ReadAllText(path); }
+                    catch (IOException) when (i < 200) { Thread.Sleep(5); }
+                }
+            }
+            var seen = 0;
+            List<(string Assembly, string Verdict, List<string> Read)> Outcomes()
+            {
+                var found = Directory.GetFiles(At("Library/KitWright/HotReload"), "outcome-*.json").OrderBy(f => f, StringComparer.Ordinal).Skip(seen).Select(f =>
+                {
+                    using var doc = JsonDocument.Parse(Shared(f));
+                    var o = doc.RootElement;
+                    return (o.GetProperty("assembly").GetString(), o.GetProperty("verdict").GetString(), o.GetProperty("read").EnumerateArray().Select(x => x.GetString()).ToList());
+                }).ToList();
+                return found;
+            }
+            // What one step of the test wrote, once the server has had nothing to do for a while.
+            List<(string Assembly, string Verdict, List<string> Read)> Answers()
+            {
+                var quiet = Stopwatch.StartNew();
+                var limit = Stopwatch.StartNew();
+                while (quiet.ElapsedMilliseconds < 500)
+                {
+                    if (State() != "ready") quiet.Restart();
+                    True(limit.ElapsedMilliseconds < 60000, "the server never got ready");
+                    Thread.Sleep(5);
+                }
+                var found = Outcomes();
+                seen += found.Count;
+                return found;
+            }
+
+            using var editor = System.Diagnostics.Process.Start(new ProcessStartInfo(Environment.ProcessPath, $"\"{typeof(PatchServerTests).Assembly.Location}\" stand-in") { UseShellExecute = false });
+            var server = new Thread(() => new PatchServer(dir).Run(editor.Id)) { IsBackground = true };
+            server.Start();
+            try
+            {
+                Answers();
+
+                // Two assemblies saved together: never "ready" in between, and each answers for its own file alone.
+                Save(a, A(2));
+                Thread.Sleep(30);
+                Save(b, B(2));
+                var busy = false;
+                var readyEarly = false;
+                var wait = Stopwatch.StartNew();
+                while (Outcomes().Count < 2 && wait.ElapsedMilliseconds < 60000)
+                {
+                    var state = State();
+                    if (state == "busy") busy = true;
+                    else if (busy && state == "ready" && Outcomes().Count < 2) readyEarly = true;
+                    Thread.Sleep(2);
+                }
+                var both = Answers().OrderBy(o => o.Assembly).ToList();
+                True(!readyEarly, "ready while a saved file had no outcome");
+                Same(new[] { "Assembly-CSharp", "Second" }, both.Select(o => o.Assembly));
+                Same(new[] { Stamp(a) }, both[0].Read);
+                Same(new[] { Stamp(b) }, both[1].Read);
+
+                // Saved again while the first was being built: one outcome, of the text that stayed.
+                Save(a, A(3));
+                Thread.Sleep(25);
+                Save(a, A(4));
+                var again = Answers();
+                Same(new[] { Stamp(a) }, again.Single().Read);
+
+                // Taken back before anything was sent: as silent as if it had never been saved.
+                Save(a, A(5));
+                Thread.Sleep(25);
+                Save(a, A(4));
+                Same(new string[0], Answers().Select(o => o.Verdict));
+
+                // The same text again has no outcome, so the Editor finds no stamp for what is on disk.
+                Thread.Sleep(20);
+                Save(a, A(4));
+                Same(new string[0], Answers().Select(o => o.Verdict));
+
+                Save(c, "public class C { }");
+                True(Answers().Single().Read.Contains(Stamp(c)), "an added file is not answered for");
+
+                Save(a, A(6));
+                Save(b, "public class B { nonsense }");
+                var broken = Answers().OrderBy(o => o.Assembly).ToList();
+                Same(new[] { "applied", "compile_error" }, broken.Select(o => o.Verdict));
+                True(broken[0].Read.Contains(Stamp(a)), "the good file is not answered for");
+                Same(new[] { Stamp(b) }, broken[1].Read);
+            }
+            finally
+            {
+                editor.Kill();
+                server.Join(10000);
+            }
+        });
 
         private static void ReferrersIsSafeAcrossThreads() => InTempDir(dir =>
         {

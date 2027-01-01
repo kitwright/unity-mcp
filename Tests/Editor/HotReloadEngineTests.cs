@@ -93,6 +93,32 @@ namespace KitWright.Editor.Tests
             Directory.Delete(dir, true);
         }
 
+        // A wait that took "ready" for the last word ran its snippet with "no verdict" after a slow patch.
+        [Test]
+        public void AServerWhoseOutcomeIsStillToBeReadIsNotIdle()
+        {
+            Assume.That(HotReloadEngine.Enabled && KitWright.Editor.Interop.KitWrightEngine.ServerIdle(), "needs the engine on and its server at rest");
+            var next = HotReloadEngine.NextOutcomePath();
+            // Empty, so that nothing can take it in.
+            File.WriteAllText(next, "");
+            try { Assert.IsFalse(KitWright.Editor.Interop.KitWrightEngine.ServerIdle()); }
+            finally { File.Delete(next); }
+        }
+
+        // Read while the server swaps the file, it counted as no server: idle, and the wait gave up on a patch being built.
+        [Test]
+        public void AServerStateThatCannotBeReadIsBusyAndAMissingOneIsNot()
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Path.Combine("Temp", "KitWrightState")).FullName, "server.json");
+            File.Delete(path);
+            Assert.IsNull(HotReloadEngine.ReadServerState(path));
+            File.WriteAllText(path, "{\"state\":\"ready\"}");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.IsFalse(KitWright.Editor.Interop.KitWrightEngine.IsIdle(HotReloadEngine.ReadServerState(path)));
+            Assert.IsTrue(KitWright.Editor.Interop.KitWrightEngine.IsIdle(HotReloadEngine.ReadServerState(path)));
+            File.Delete(path);
+        }
+
         [Test]
         public void AServerStateIsDroppedWhenItsProcessIsGone()
         {

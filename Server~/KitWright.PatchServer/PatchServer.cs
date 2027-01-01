@@ -31,6 +31,13 @@ namespace KitWright.PatchServer
         // Events this close together are one save of several files.
         private const int QuietMs = 50;
         private const int MaxQuietWaitMs = 1000;
+        // The build starts this soon after an event, inside the quiet time: the files of one "save all" arrive closer together.
+        private const int GraceMs = 10;
+        private long lastEvent;
+        // The first event since the files were last read; 0 while there is none.
+        private long nextEvent;
+        // When the edits not answered for yet began; 0 when there are none.
+        internal long burstStart;
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private int seq;
         private int prunedAt;
@@ -85,13 +92,17 @@ namespace KitWright.PatchServer
             outDir = Path.Combine(root, "Library", "KitWright", "HotReload");
         }
 
+        private int editorPid;
+
         public int Run(int unityPid)
         {
+            editorPid = unityPid;
             Directory.CreateDirectory(outDir);
             // The verification thread writes to the log too.
             log = TextWriter.Synchronized(new StreamWriter(Path.Combine(outDir, "server.log"), append: true) { AutoFlush = true });
             try { return Serve(unityPid); }
             catch (Exception e) { Log("fatal: " + e); return 1; }
+            finally { log.Dispose(); }
         }
 
         private int Serve(int unityPid)
@@ -181,12 +192,22 @@ namespace KitWright.PatchServer
             if (unwrittenStatus != null) WriteStatus(unwrittenStatus);
             if (!changes.IsEmpty)
             {
-                WaitForQuiet(wake, QuietMs, MaxQuietWaitMs);
+                if (burstStart == 0) burstStart = Stopwatch.GetTimestamp();
+                // Before the wait: an Editor that reads "ready" may take it that no saved file is left to answer for.
+                WriteStatus("busy");
+                WaitForQuiet(wake, GraceMs, MaxQuietWaitMs);
+                // A script that is gone or empty even so is being written: there is nothing to get a head start on.
+                if (changes.Any(Unfinished)) WaitForQuiet(wake, QuietMs - GraceMs, MaxQuietWaitMs);
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (changes.TryDequeue(out var path)) paths.Add(path);
-                try { Process(paths); }
+                try
+                {
+                    // Held: the status stays "busy", and the same paths are in the queue again.
+                    if (!Process(paths)) return true;
+                }
                 catch (Exception e) { Log("process failed: " + e); WriteOutcome(new Dictionary<string, object> { ["verdict"] = "not_applied", ["message"] = "Patch server error: " + e.Message, ["details"] = new[] { e.ToString() } }); }
-                WriteStatus("ready");
+                burstStart = 0;
+                if (changes.IsEmpty) WriteStatus("ready");
                 return false;
             }
             if (warmUp != null)
@@ -213,10 +234,55 @@ namespace KitWright.PatchServer
             while (wake.WaitOne(quietMs) && waited.ElapsedMilliseconds < maxMs) { }
         }
 
+        private static bool Unfinished(string path)
+        {
+            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) return false;
+            var file = new FileInfo(path);
+            return !file.Exists || file.Length == 0;
+        }
+
+        // Marks the start of a read, for Settled. Returns the last event before it.
+        internal long BeginRead()
+        {
+            Interlocked.Exchange(ref nextEvent, 0);
+            return Interlocked.Read(ref lastEvent);
+        }
+
+        // Nothing goes out, and nothing dearer than the edited files is compiled, on what may be half a save. What was read
+        // stands when no event came within QuietMs of the one before it, or when the files still hold it once they are quiet.
+        internal bool Settled(Dictionary<string, string> read, long lastSeen)
+        {
+            var quiet = QuietMs * Stopwatch.Frequency / 1000;
+            var deadline = burstStart + MaxQuietWaitMs * Stopwatch.Frequency / 1000;
+            long now, next, until;
+            while (true)
+            {
+                now = Stopwatch.GetTimestamp();
+                next = Interlocked.Read(ref nextEvent);
+                until = next == 0 ? lastSeen + quiet : Math.Min(Interlocked.Read(ref lastEvent) + quiet, deadline);
+                if (now >= until) break;
+                wake.WaitOne((int)((until - now) * 1000 / Stopwatch.Frequency) + 1);
+            }
+            if ((next == 0 ? now : next) - lastSeen >= quiet) return true;
+            // A writer that never stops is answered after MaxQuietWaitMs all the same.
+            return now - Interlocked.Read(ref lastEvent) < quiet || Unchanged(read);
+        }
+
+        internal bool Unchanged(Dictionary<string, string> read)
+        {
+            while (changes.TryDequeue(out var path))
+                if (!read.ContainsKey(Path.GetFullPath(path)))
+                {
+                    changes.Enqueue(path);
+                    return false;
+                }
+            return read.All(r => (File.Exists(r.Key) ? ReadShared(r.Key) : null) == r.Value);
+        }
+
         private Watched warmUp;
 
         // The first patch of a server pays for reading the baseline with Cecil and for compiling the patch path, so
-        // the assembly edited all day runs it once on an unchanged file while nothing waits.
+        // the assembly edited all day runs it once on an edit that is never written while nothing waits.
         private void WarmUp()
         {
             var w = warmUp;
@@ -225,10 +291,20 @@ namespace KitWright.PatchServer
             var sw = Stopwatch.StartNew();
             try
             {
-                var image = w.Build.EmitSlim(new[] { w.Sources.First() }, w.Baseline.Pe, out _);
-                if (image == null) return;
-                w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false));
-                PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, 0, w.Build.CecilResolver(false), UsedByOthers(w.Name));
+                var (path, edit) = w.Build.WarmUpEdit();
+                var text = w.Build.CurrentText(path);
+                if (edit != null) w.Build.SetSource(path, edit);
+                try
+                {
+                    var image = w.Build.EmitSlim(new[] { path }, w.Baseline.Pe, out _);
+                    if (image == null) return;
+                    w.BaselineModule ??= new BaselineModule(w.Baseline, w.Build.CecilResolver(false));
+                    PatchBuilder.BuildSlim(w.BaselineModule, image, w.Name, 0, w.Build.CecilResolver(false), UsedByOthers(w.Name));
+                }
+                finally
+                {
+                    if (edit != null) w.Build.SetSource(path, text);
+                }
                 w.BaselineModule.CallersOf(0);
                 w.BaselineModule.InBurstCode(0);
                 w.BaselineModule.LoadedToken(w.BaselineModule.Types.Values.First(t => t.HasMethods).Methods[0]);
@@ -286,15 +362,27 @@ namespace KitWright.PatchServer
                 IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
             };
-            FileSystemEventHandler onChange = (_, e) => { changes.Enqueue(e.FullPath); wake.Set(); };
+            FileSystemEventHandler onChange = (_, e) => Changed(e.FullPath);
             watcher.Changed += onChange;
             watcher.Created += onChange;
             watcher.Deleted += onChange;
-            watcher.Renamed += (_, e) => { changes.Enqueue(e.OldFullPath); changes.Enqueue(e.FullPath); wake.Set(); };
+            watcher.Renamed += (_, e) => Changed(e.OldFullPath, e.FullPath);
             // A full buffer drops events without saying which, so every file is compared with the text the build holds.
             watcher.Error += (_, e) => { Log("watcher error: " + e.GetException().Message); rescan = true; };
             watcher.EnableRaisingEvents = true;
             return watcher;
+        }
+
+        internal void Changed(params string[] paths)
+        {
+            var now = Stopwatch.GetTimestamp();
+            Interlocked.Exchange(ref lastEvent, now);
+            Interlocked.CompareExchange(ref nextEvent, now, 0);
+            foreach (var path in paths) changes.Enqueue(path);
+            wake.Set();
+            // The loop may be seconds into a baseline or the warm-up, and "ready" would say this file is answered for.
+            // Off this thread: a late next event would look like a finished save to Settled.
+            ThreadPool.QueueUserWorkItem(_ => MarkBusy());
         }
 
         private void RescanAll()
@@ -535,14 +623,48 @@ namespace KitWright.PatchServer
                 : $"{d.Severity.ToString().ToLowerInvariant()} {d.Id}: {d.GetMessage()}";
         }
 
-        private void Process(HashSet<string> paths)
+        // The text, and the write time and length the file had while it was read: a save that lands in between is read again.
+        private static (string text, string stamp) ReadStamped(string path)
+        {
+            static string Stamp(FileInfo file) => file.Exists ? $"{file.LastWriteTimeUtc.Ticks}\t{file.Length}" : null;
+            var before = Stamp(new FileInfo(path));
+            for (var i = 0; ; i++)
+            {
+                var text = before == null ? null : ReadShared(path);
+                var after = Stamp(new FileInfo(path));
+                // Never still: no stamp, so nothing is taken for answered.
+                if (after == before || i == 3) return (text, after == before ? after : null);
+                before = after;
+            }
+        }
+
+        // False when nothing was sent out because a save was still going on.
+        private bool Process(HashSet<string> paths)
         {
             var touched = new List<Watched>();
             var files = new List<string>();
+            // Write time and length of each file, taken before its text is read: the Editor compares them with the disk.
+            var stamps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var undo = new Stack<Action>();
+            var read = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var unbuiltAssemblies = new HashSet<string>();
+            var settled = false;
+            var lastSeen = BeginRead();
+            bool Settle() => settled || (settled = Settled(read, lastSeen));
+            // As if the pass had not been: an edit taken back before the next one then answers to nothing.
+            bool Hold()
+            {
+                while (undo.Count > 0) undo.Pop()();
+                foreach (var path in read.Keys) changes.Enqueue(path);
+                return false;
+            }
+
             foreach (var path in paths)
             {
                 var full = Path.GetFullPath(path);
+                var (text, stamp) = ReadStamped(full);
+                read[full] = text;
+                if (stamp != null) stamps[full] = $"{stamp}\t{Path.GetRelativePath(root, full).Replace('\\', '/')}";
                 var owner = assemblies.Values.FirstOrDefault(w => w.Sources.Contains(full) || w.Edited.ContainsKey(full));
                 if (owner == null && pendingSources.TryGetValue(full, out var unbuilt) && !assemblies.ContainsKey(unbuilt))
                 {
@@ -566,19 +688,29 @@ namespace KitWright.PatchServer
                         continue;
                     }
                 }
-                var text = File.Exists(full) ? ReadShared(full) : null;
                 if (owner.Edited.TryGetValue(full, out var previous) && previous == text) continue;
                 // A file saved after Unity's compile but before the baseline was read is already the baseline's text: Unity
                 // still has to compile it.
                 if (!owner.Edited.ContainsKey(full) && text != null && owner.Sources.Contains(full) && owner.Build.CurrentText(full) == text && !owner.Stale.Contains(full)) continue;
                 if (!owner.Original.ContainsKey(full)) owner.Original[full] = owner.Build.CurrentText(full);
+                var had = owner.Edited.ContainsKey(full);
+                var (changed, before, edits, unverified) = (owner, owner.Build.CurrentText(full), owner.EditStamp, CancelVerification(owner));
+                undo.Push(() =>
+                {
+                    if (had) changed.Edited[full] = previous;
+                    else changed.Edited.Remove(full);
+                    if (!had && before == null) changed.Build.Unadd(full);
+                    else changed.Build.SetSource(full, before);
+                    changed.EditStamp = edits;
+                    if (unverified != null) ScheduleVerification(changed, unverified.Summary, unverified.Carried);
+                });
                 owner.Edited[full] = text;
                 owner.Build.SetSource(full, text);
                 owner.EditStamp++;
-                CancelVerification(owner);
                 if (!touched.Contains(owner)) touched.Add(owner);
                 files.Add(Path.GetRelativePath(root, full).Replace('\\', '/'));
             }
+            if (unbuiltAssemblies.Count > 0 && !Settle()) return Hold();
             foreach (var name in unbuiltAssemblies)
                 WriteOutcome(new Dictionary<string, object>
                 {
@@ -586,8 +718,8 @@ namespace KitWright.PatchServer
                     ["message"] = $"{name} has no baseline yet, so this edit cannot be patched; Unity will compile it",
                     ["details"] = new[] { "The patch server builds the baselines of package assemblies in the background, and edits made before then (or after a baseline failed, see server.log) go through Unity's compile." },
                 });
-            if (touched.Count == 0) return;
-            WriteStatus("busy");
+            if (touched.Count == 0) return true;
+            files = files.Distinct().ToList();
 
             // An assembly that depends on an edited one is built after it: its patch may call what the other one gained.
             touched = touched.OrderBy(w => EditedDependencies(w).Any(touched.Contains) ? 1 : 0).ToList();
@@ -595,6 +727,7 @@ namespace KitWright.PatchServer
             {
                 if (w.Stale.Count > 0)
                 {
+                    if (!Settle()) return Hold();
                     WriteOutcome(new Dictionary<string, object>
                     {
                         ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp,
@@ -610,6 +743,8 @@ namespace KitWright.PatchServer
                 List<string> errors = null;
                 var carried = new Carried(w.InitFields, w.EarlierTypes) { ClosedElsewhere = ClosedByOthers(w.Name) };
                 var result = SlimDisabled ? null : TrySlim(w, next, carried, out note);
+                // The whole assembly costs seconds: not on what may be half a save.
+                if ((result == null || VerifySlim) && !Settle()) return Hold();
                 if (result != null && VerifySlim)
                 {
                     var whole = BuildFull(w, next, carried, out errors);
@@ -625,21 +760,25 @@ namespace KitWright.PatchServer
                     if (result != null) mode = "dependency";
                 }
                 if (note != null) Log($"slim fallback in {w.Name}: {note}");
+                if (!Settle()) return Hold();
+                // Only its own files: another assembly's are answered for by that one's outcome.
+                var its = stamps.Where(s => w.Edited.ContainsKey(s.Key)).Select(s => s.Value).ToList();
                 if (result == null)
                 {
-                    WriteFailure(w, files, errors, mode);
+                    WriteFailure(w, files, errors, mode, its);
                     continue;
                 }
 
                 w.LastFiles = files;
-                WriteResult(w, result, files, mode, sw.ElapsedMilliseconds);
+                WriteResult(w, result, files, mode, sw.ElapsedMilliseconds, its);
                 if (mode == "slim" && w.EditedFiles().Count > 0) ScheduleVerification(w, result.Summary(), carried);
             }
+            return true;
         }
 
         // The Editor takes a fast patch back only for a "corrected" failure, and reports a verdict only while its baseline
         // is the loaded one, so a failure carries both like any other outcome.
-        private void WriteFailure(Watched w, List<string> files, List<string> errors, string mode)
+        private void WriteFailure(Watched w, List<string> files, List<string> errors, string mode, List<string> read = null)
         {
             // The errors may come from the other assembly's new members, which this one is still compiled against the old of.
             var dependency = EditedDependency(w);
@@ -647,17 +786,17 @@ namespace KitWright.PatchServer
                 ? new Dictionary<string, object>
                 {
                     ["verdict"] = "not_applied", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
-                    ["message"] = $"{w.Name} does not compile against the loaded {dependency}, which has edits Unity has not compiled yet; recompile it in Unity",
+                    ["message"] = $"{w.Name} does not compile against the loaded {dependency}, which has edits Unity has not compiled yet; recompile it in Unity", ["read"] = read,
                     ["details"] = errors.Take(20).ToList(),
                 }
                 : new Dictionary<string, object>
                 {
                     ["verdict"] = "compile_error", ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp, ["mode"] = mode,
-                    ["message"] = $"{errors.Count} compile error(s)", ["details"] = errors.Take(20).ToList(),
+                    ["message"] = $"{errors.Count} compile error(s)", ["details"] = errors.Take(20).ToList(), ["read"] = read,
                 });
         }
 
-        private void WriteResult(Watched w, PatchResult result, List<string> files, string mode, long ms)
+        private void WriteResult(Watched w, PatchResult result, List<string> files, string mode, long ms, List<string> read = null)
         {
             var n = Interlocked.Increment(ref seq);
             w.LastResult = result.Dll != null && (result.Verdict == "applied" || result.Verdict == "partial") ? result : null;
@@ -666,7 +805,7 @@ namespace KitWright.PatchServer
             {
                 ["verdict"] = result.Verdict, ["assembly"] = w.Name, ["files"] = files, ["baseline"] = w.BaselineStamp,
                 ["members"] = result.Members, ["partial"] = result.Partial, ["details"] = result.Unsupported.Concat(result.Partial).ToList(),
-                ["compile_ms"] = ms, ["mode"] = mode, ["seq"] = n,
+                ["compile_ms"] = ms, ["mode"] = mode, ["seq"] = n, ["read"] = read,
             };
             if (result.Dll != null)
             {
@@ -745,12 +884,15 @@ namespace KitWright.PatchServer
 
         // An answer about edits that are no longer the current ones is thrown away, and building it takes seconds of
         // every core from the build of the new ones.
-        private void CancelVerification(Watched w)
+        // Returns the one dropped, waiting or running, for a pass that is undone to schedule it again.
+        private Verification CancelVerification(Watched w)
         {
             lock (verifyGate)
             {
-                verifications.Remove(w);
-                if (verifying?.W == w) verifying.Cancel.Cancel();
+                verifications.Remove(w, out var dropped);
+                if (verifying?.W != w || verifying.Cancel.IsCancellationRequested) return dropped;
+                verifying.Cancel.Cancel();
+                return dropped ?? verifying;
             }
         }
 
@@ -964,31 +1106,65 @@ namespace KitWright.PatchServer
             var path = Path.Combine(outDir, $"outcome-{n:D6}.json");
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(outcome));
             File.Move(path + ".tmp", path, overwrite: true);
+            Signal();
+        }
+
+        // The Editor's waiting thread sleeps on this; only Windows has events that two processes can name.
+        private void Signal()
+        {
+            if (!OperatingSystem.IsWindows() || !EventWaitHandle.TryOpenExisting("KitWrightHotReload-" + editorPid, out var written)) return;
+            using (written) written.Set();
         }
 
         private string unwrittenStatus;
+        private readonly object statusGate = new object();
+        private string statedState;
+        private Dictionary<string, string> statedAssemblies = new Dictionary<string, string>();
 
-        private void WriteStatus(string state)
+        internal void WriteStatus(string state)
+        {
+            var built = assemblies.Values.ToDictionary(w => w.Name, w => w.BaselineStamp);
+            lock (statusGate)
+            {
+                statedAssemblies = built;
+                // "ready" tells the Editor that no saved file is left to answer for.
+                if (state == "ready" && !changes.IsEmpty) state = "busy";
+                unwrittenStatus = PutStatus(state) ? null : state;
+            }
+        }
+
+        private void MarkBusy()
+        {
+            try
+            {
+                lock (statusGate)
+                    if (statedState == "ready" && !changes.IsEmpty) PutStatus("busy");
+            }
+            // Unhandled on a pool thread it would take the server down; the loop says "busy" itself when it gets there.
+            catch (Exception e) { Log("could not mark busy: " + e.Message); }
+        }
+
+        // Under statusGate. False when server.json could not be replaced.
+        private bool PutStatus(string state)
         {
             var path = Path.Combine(outDir, "server.json");
             var status = new Dictionary<string, object>
             {
                 ["state"] = state, ["pid"] = Environment.ProcessId, ["at"] = DateTime.UtcNow.ToString("O"),
-                ["assemblies"] = assemblies.Values.ToDictionary(w => w.Name, w => w.BaselineStamp),
+                ["assemblies"] = statedAssemblies,
             };
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(status));
             // The Editor may be reading server.json right now; Windows then refuses the swap.
             for (var i = 0; ; i++)
             {
-                try { File.Move(path + ".tmp", path, overwrite: true); unwrittenStatus = null; return; }
+                try { File.Move(path + ".tmp", path, overwrite: true); statedState = state; return true; }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
                     // Left at "busy" nobody would ever see it ready, so the loop tries again.
                     if (i == 9)
                     {
                         if (unwrittenStatus != state) Log("could not update server.json: " + e.Message);
-                        unwrittenStatus = state;
-                        return;
+                        return false;
                     }
                     Thread.Sleep(20);
                 }

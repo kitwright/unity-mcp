@@ -144,6 +144,48 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        [Test]
+        public void EngineVerdicts_SettleOnlyOnTheVersionOfEveryScriptThatIsOnDisk()
+        {
+            var temp = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "Assets")).FullName;
+            try
+            {
+                var a = Path.Combine(temp, "A.cs");
+                var b = Path.Combine(temp, "B.cs");
+                File.WriteAllText(a, "class A {}");
+                File.WriteAllText(b, "class B {}");
+                string Read(string path) => $"{new FileInfo(path).LastWriteTimeUtc.Ticks}\t{new FileInfo(path).Length}\tAssets/{Path.GetFileName(path)}";
+                JArray Said(params string[] read) => new JArray(new JObject { ["verdict"] = "applied", ["read"] = new JArray(read) });
+                var both = Said(Read(a), Read(b));
+
+                Assert.IsTrue(KitWrightEngine.HasRead(both, new[] { a, b }));
+                Assert.IsFalse(KitWrightEngine.HasRead(Said(Read(a)), new[] { a, b }), "one of the two has no outcome yet");
+                Assert.IsFalse(KitWrightEngine.HasRead(new JArray(new JObject { ["verdict"] = "applied" }), new[] { a }), "an older server says nothing");
+                Assert.IsFalse(KitWrightEngine.HasRead(null, new[] { a }));
+
+                File.SetLastWriteTimeUtc(a, File.GetLastWriteTimeUtc(a).AddSeconds(1));
+                Assert.IsFalse(KitWrightEngine.HasRead(both, new[] { a, b }), "saved again, the same text too");
+                Assert.IsTrue(KitWrightEngine.HasRead(new JArray(both.Concat(Said(Read(a)))), new[] { a, b }), "the last read counts");
+                File.Delete(b);
+                Assert.IsFalse(KitWrightEngine.HasRead(both, new[] { b }));
+            }
+            finally
+            {
+                Directory.Delete(Path.GetDirectoryName(temp), true);
+            }
+        }
+
+        [Test]
+        public void ScriptChangeState_ListsEveryPendingScriptWhateverItsWriteTime()
+        {
+            var state = new ScriptChangeState();
+            state.AddOutOfDateSource("Assets/Old.cs", Edit.AddMinutes(-1));
+            state.AddOutOfDateSource("Assets/NoTime.cs", null);
+            state.AddUnknownProjectScript("Assets/New.cs", Edit);
+
+            CollectionAssert.AreEquivalent(new[] { "Assets/Old.cs", "Assets/NoTime.cs", "Assets/New.cs" }, state.PendingScripts);
+        }
+
         // Canary: the detour flag is a private field of a third-party package, so a plugin update
         // that renames it silently drops us back to guessing from server health.
         [Test]
