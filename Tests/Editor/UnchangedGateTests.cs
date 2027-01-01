@@ -239,24 +239,49 @@ namespace KitWright.Editor.Tests
 
         // Windows refused the next request, the folder still there: nothing more would ever be reported.
         [Test]
-        public void AWatchThatCannotListenSaysItDoesNotKnow()
+        public void AWatchThatCannotListenShutsTheGate()
         {
-            using (var watch = new KitWright.HotReload.Editor.WindowsFolderWatch(Path.GetFullPath(Folder)))
+            Settled();
+            var watches = (List<KitWright.HotReload.Editor.WindowsFolderWatch>)Gate("_watches");
+            var filter = typeof(KitWright.HotReload.Editor.WindowsFolderWatch)
+                .GetField("filter", BindingFlags.NonPublic | BindingFlags.Instance);
+            // Windows takes no request that asks for nothing: the one after the next record fails.
+            foreach (var watch in watches)
+                filter.SetValue(watch, 0u);
+            File.WriteAllText(Folder + "/kept.txt", "b");
+
+            Assert.AreEqual(-1, UnchangedGate.Stamp());
+        }
+
+        // A tarball replaced, no reload: what came while nothing watched may be a link.
+        [Test]
+        public void AJunctionMadeAfterTheWatchesClosedWithoutAReloadShutsTheGate()
+        {
+            var tarball = Path.GetTempFileName();
+            var target = TempFolder();
+            Directory.CreateDirectory(target);
+            var link = Path.GetFullPath("ProjectSettings/KwGateTempLink");
+            try
             {
-                var listening = typeof(KitWright.HotReload.Editor.WindowsFolderWatch)
-                    .GetField("listening", BindingFlags.NonPublic | BindingFlags.Instance);
-                listening.SetValue(watch, false);
-                try
-                {
-                    Assert.IsFalse(watch.Read((root, path, appeared) => { }));
-                }
-                finally
-                {
-                    // The request is still out, and Dispose must cancel it before freeing what Windows writes into.
-                    listening.SetValue(watch, true);
-                }
+                Settled();
+                ((List<(string, DateTime)>)Gate("_tarballs")).Add((tarball, DateTime.MinValue));
+                Assert.AreEqual(-1, UnchangedGate.Stamp(), "the tarball changed");
+                Run($"mklink /J \"{link}\" \"{target}\"");
+                Assert.IsTrue(Directory.Exists(link), "mklink failed");
+
+                AssertShutForTheSession();
+            }
+            finally
+            {
+                if (Directory.Exists(link))
+                    Directory.Delete(link);
+                Directory.Delete(target);
+                File.Delete(tarball);
             }
         }
+
+        private static object Gate(string field) =>
+            typeof(UnchangedGate).GetField(field, BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
 
         [Test]
         public void ACheckThatFailedIsNotOneThatFoundNothing()

@@ -42,8 +42,9 @@ namespace KitWright.Editor.Tools.Helpers
             CompilationPipeline.compilationStarted += _ => _stamp++;
             CompilationPipeline.compilationFinished += _ => _stamp++;
             EditorApplication.playModeStateChanged += _ => _stamp++;
-            Events.registeringPackages += _ => Close();
-            Events.registeredPackages += _ => Close();
+            // No reload need follow, and a link made before the watches open again leaves no record.
+            Events.registeringPackages += _ => Close(lost: true);
+            Events.registeredPackages += _ => Close(lost: true);
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
 #if UNITY_EDITOR_WIN
@@ -128,7 +129,7 @@ namespace KitWright.Editor.Tools.Helpers
         /// <summary>Forgets every proof, and the watches with it.</summary>
         internal static void Close() => Close(lost: false);
 
-        // lost: a watch could not tell what changed.
+        // lost: what changed may not all be known.
         private static void Close(bool lost)
         {
             _stamp++;
@@ -141,7 +142,7 @@ namespace KitWright.Editor.Tools.Helpers
             _watches = null;
             foreach (var watch in watches)
             {
-                lost |= !(watch.Read(Record) && watch.StillThere);
+                lost |= !(watch.Read(Record) && watch.Listening && watch.StillThere);
                 watch.Dispose();
             }
 
@@ -216,7 +217,7 @@ namespace KitWright.Editor.Tools.Helpers
 
             foreach (var watch in _watches)
             {
-                if (watch.Read(Record) && watch.StillThere)
+                if (watch.Read(Record) && watch.Listening && watch.StillThere)
                     continue;
 
                 Close(lost: true);
@@ -235,7 +236,7 @@ namespace KitWright.Editor.Tools.Helpers
                 if (File.GetLastWriteTimeUtc(path) == written)
                     continue;
 
-                Close();
+                Close(lost: true);
                 return -1;
             }
 

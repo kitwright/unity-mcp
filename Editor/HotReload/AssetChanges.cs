@@ -59,8 +59,7 @@ namespace KitWright.HotReload.Editor
                 linked = null;
                 foreach (var dir in found.Result) Watch(dir);
             }
-            foreach (var watcher in watchers)
-                if (!((WindowsFolderWatch)watcher).Read(Record)) lostEvents = true;
+            if (ReadWatches()) lostEvents = true;
 #endif
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
@@ -88,6 +87,28 @@ namespace KitWright.HotReload.Editor
             }
             foreach (var path in due) Apply(path, now);
         }
+
+#if UNITY_EDITOR_WIN
+        /// <summary>True when changes went unreported since the last call.</summary>
+        internal static bool ReadWatches()
+        {
+            var lost = false;
+            for (var i = watchers.Count - 1; i >= 0; i--)
+            {
+                var watch = (WindowsFolderWatch)watchers[i];
+                if (!watch.Read(Record)) lost = true;
+                if (watch.Listening) continue;
+                // A folder that went (a branch switch) is watched again once it is back, and holds no handle until
+                // then. Not Directory.Exists: a junction whose target went still passes that.
+                watch.Dispose();
+                if (WindowsFolderWatch.NameCount(watch.Dir) == 0) continue;
+                watchers.RemoveAt(i);
+                Watch(watch.Dir);
+                lost = true;
+            }
+            return lost;
+        }
+#endif
 
         private static void SettleMissing(long now)
         {
@@ -133,7 +154,7 @@ namespace KitWright.HotReload.Editor
             };
         }
 
-        private static void Watch(string dir)
+        internal static void Watch(string dir)
         {
             try
             {
@@ -292,6 +313,11 @@ namespace KitWright.HotReload.Editor
             throw new Win32Exception(error);
         }
 
+        public string Dir => dir;
+
+        /// <summary>False once a request could not be made again: nothing is reported from then on.</summary>
+        public bool Listening => listening;
+
         /// <summary>False when the path no longer leads to the watched folder: Windows says nothing when that folder, or
         /// one above it, is renamed away.</summary>
         public bool StillThere
@@ -396,8 +422,7 @@ namespace KitWright.HotReload.Editor
                 else complete = false;
                 Listen();
             }
-            // A request that could not be made again reports nothing from here on.
-            return complete && listening;
+            return complete;
         }
 
         private void Report(Action<string, string, bool> changed)
