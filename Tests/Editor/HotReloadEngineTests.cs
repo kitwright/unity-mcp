@@ -170,6 +170,37 @@ namespace KitWright.Editor.Tests
             }
         }
 
+        // Detouring thousands of methods held the main thread for longer than compiling them.
+        [Test]
+        public void APatchTooLargeToBeQuickerThanACompileIsLeftToUnity()
+        {
+            Assume.That(!UnityEngine.Application.isPlaying && UnityEditor.EditorPrefs.GetBool("KitWright.HotReload.AutoRecompile", true));
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            var history = (System.Collections.IList)typeof(HotReloadEngine).GetField("history", hidden).GetValue(null);
+            var wanted = typeof(HotReloadEngine).GetField("recompileWanted", hidden);
+            var outcomeType = typeof(HotReloadEngine).Assembly.GetType("KitWright.HotReload.Editor.Outcome");
+            var outcome = UnityEngine.JsonUtility.FromJson(
+                "{\"assembly\":\"KwNoSuchAssembly\",\"baseline\":\"\",\"verdict\":\"applied\",\"patch\":\"no-such.dll\",\"created_at\":\"" +
+                System.DateTime.UtcNow.ToString("O") + "\",\"detours\":[" + string.Join(",", Enumerable.Repeat("{}", 1501)) + "]}", outcomeType);
+            var saved = history.Cast<object>().ToArray();
+            var before = wanted.GetValue(null);
+            try
+            {
+                LogAssert.Expect(UnityEngine.LogType.Warning, new Regex("1501 methods changed"));
+
+                typeof(HotReloadEngine).GetMethod("Handle", hidden).Invoke(null, new[] { outcome });
+
+                Assert.AreEqual("not_applied", outcomeType.GetField("verdict").GetValue(outcome));
+                Assert.IsTrue((bool)wanted.GetValue(null));
+            }
+            finally
+            {
+                wanted.SetValue(null, before);
+                history.Clear();
+                foreach (var o in saved) history.Add(o);
+            }
+        }
+
         // Read while the server swaps the file, it counted as no server: idle, and the wait gave up on a patch being built.
         [Test]
         public void AServerStateThatCannotBeReadIsBusyAndAMissingOneIsNot()

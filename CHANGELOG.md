@@ -12,6 +12,7 @@
 
 ### Fixed
 - Hot reload: a script saved again with the same text made the calls that wait for its patch sit for 2 s and report "no verdict", that call and every later one, although the right code was running. The server now answers such a save too, and nothing is logged for it.
+- Hot reload: a patch of more than 1,500 methods (a branch switched, many scripts generated) is left to Unity's compile outside Play Mode. Patching it held the Editor longer than compiling: 43 s for 6,000 methods.
 - Hot reload: a patch server answer that cannot be read is skipped with a warning, instead of holding up every later patch.
 - Hot reload: a method added by an edit and then made `static`, or no longer `static`, by a later one no longer fails that whole patch with "Invalid IL code".
 - Hot reload: a call that waited more than 2 s for a patch could report "no verdict" and run on the old code although the server had just answered; it now waits until that answer is taken in. The same for a script saved while the patch server was busy with something else (a baseline after a compile, the rehearsal): the server said "ready" until it got to the file, and now says "busy" as soon as it sees it. And a state file that could not be read because the server was replacing it counted as no server at all, which ended the wait the same way.

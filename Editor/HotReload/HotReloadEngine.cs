@@ -31,6 +31,9 @@ namespace KitWright.HotReload.Editor
         private const string ServerStartKey = "KitWright.HotReload.ServerStart";
         private const double PollSeconds = 0.1;
         private const long SlowMs = 3000;
+        // Detouring more takes longer than Unity's own compile and reload, and freezes the Editor meanwhile: 1,000 methods
+        // took 3.5 s, 2,000 took 10 s and 6,000 took 43 s, where the compile and reload took 7 s.
+        private const int MaxDetours = 1500;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
 
         // One file per Editor process, not an EditorPrefs list: an Editor keeps returning the string it last read or wrote there.
@@ -454,10 +457,12 @@ namespace KitWright.HotReload.Editor
                         Debug.LogWarning($"[KitWright Hot Reload] Skipped {Path.GetFileName(path)}, which cannot be read; call request_recompile to be sure the running code matches the files.");
                         continue;
                     }
-                    // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the job system.
-                    if (!onMainThread && (outcome.static_inits.Length > 0 || EditsBurstCode(outcome)))
+                    // Static field initializers run the user's code, which may call Unity APIs of the main thread only; so does the
+                    // job system, and asking whether a compile is the quicker way.
+                    if (!onMainThread && (outcome.static_inits.Length > 0 || outcome.detours.Length > MaxDetours || EditsBurstCode(outcome)))
                     {
                         deferredSeq = seq;
+                        signalTick?.Invoke();
                         return;
                     }
                     lastSeq = seq;
@@ -534,6 +539,13 @@ namespace KitWright.HotReload.Editor
                 {
                     outcome.verdict = "not_applied";
                     outcome.message = "The patch was built against another compile of " + outcome.assembly;
+                }
+                // Play Mode keeps its session, and so has no compile to take the patch's place.
+                else if (outcome.detours.Length > MaxDetours && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                         EditorPrefs.GetBool(AutoRecompileKey, true))
+                {
+                    outcome.verdict = "not_applied";
+                    outcome.message = $"{outcome.detours.Length} methods changed, which Unity compiles quicker than they can be patched";
                 }
                 else if (Debugger.IsAttached)
                 {
