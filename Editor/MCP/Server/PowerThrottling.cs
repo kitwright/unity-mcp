@@ -78,6 +78,8 @@ namespace KitWright.Editor.MCP.Server
         // Every compile asks Unity's ILPP runner whether it is there, and the editor thread waits for the answer. The runner is a
         // windowless child, so Windows keeps it on the efficiency cores: when those are busy the answer took up to 58 s, and no
         // longer than 0.2 s once opted out. It lives as long as the editor, so once per domain is enough.
+        // shortcut: the compile that starts the runner is not covered, as nothing tells of a compile before the editor waits
+        // for it; worth a poll for new children only if first compiles are seen to stall.
         internal static void OptOutCompilerRunner()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)

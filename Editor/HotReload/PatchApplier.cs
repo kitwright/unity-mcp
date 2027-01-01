@@ -80,6 +80,10 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<MethodBase, IDisposable> detours = new Dictionary<MethodBase, IDisposable>();
         // Kept for good: a thread that is inside an older patch still returns through its stub.
         private static readonly List<DynamicMethod> stubs = new List<DynamicMethod>();
+        // A Harmony of the project's own that patches one of these methods later builds it from the compiled code, unless our
+        // patch is one Harmony knows of: the edit would be gone without a word.
+        private static bool onlyHarmony = !AppDomain.CurrentDomain.GetAssemblies()
+            .Any(a => a != typeof(Harmony).Assembly && a.GetName().Name.EndsWith("Harmony", StringComparison.OrdinalIgnoreCase));
         private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
         private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
         private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
@@ -108,12 +112,12 @@ namespace KitWright.HotReload.Editor
         {
             if (factory == null || createDetour == null) return null;
             var parameters = Array.ConvertAll(to.GetParameters(), p => p.ParameterType);
-            var stub = new DynamicMethod(from.Name, to.ReturnType, parameters, to.Module, true);
+            var stub = new DynamicMethod(from.DeclaringType.FullName + "." + from.Name, to.ReturnType, parameters, to.Module, true);
             var il = stub.GetILGenerator();
             for (var i = 0; i < parameters.Length; i++) il.Emit(OpCodes.Ldarg, (short)i);
             il.Emit(OpCodes.Call, to);
             il.Emit(OpCodes.Ret);
-            stubs.Add(stub);
+            lock (stubs) stubs.Add(stub);
             return (IDisposable)createDetour.Invoke(null, new[] { factory, from, stub, (object)true });
         }
 
@@ -267,9 +271,9 @@ namespace KitWright.HotReload.Editor
         {
             if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
-            // Harmony for what a plain detour cannot do: compile the method again, handle generics, and keep the patches
-            // someone else has on the method.
-            var detour = to == null || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
+            // Harmony for what a plain detour cannot do: compile the method again, handle generics and `ref` returns (no
+            // DynamicMethod has one), and keep the patches someone else has on the method.
+            var detour = to == null || !onlyHarmony || to.ReturnType.IsByRef || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
                 ? null
                 : Detour(from, to);
             if (detour != null) detours[from] = detour;

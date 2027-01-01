@@ -158,43 +158,22 @@ namespace KitWright.Editor.MCP.Server
             if (ShouldWaitForCompilationBeforeRestart())
                 return;
 
-            var services = RootScopeServices.Services;
-            if (services == null)
-                return;
-
-            var mcpServer = services.GetService(typeof(MCPServerService)) as MCPServerService;
-            if (mcpServer == null)
-                return;
-
             _restartInProgress = true;
+            var running = false;
 
             try
             {
+                var mcpServer = RootScopeServices.Services?.GetService(typeof(MCPServerService)) as MCPServerService;
                 int savedPort = SessionState.GetInt(PortKey, -1);
                 if (savedPort > 0)
                     MCPServerService.PreferredStartupPort = savedPort;
 
-                if (!mcpServer.IsRunning)
+                if (mcpServer != null && !mcpServer.IsRunning)
                 {
                     HttpMCPTransport.ArmOrphanReclaim();
-                    var started = await mcpServer.StartAsync();
-                    if (started)
-                    {
-                        ClearPendingRestart();
-                        ClearScheduledRestart();
-                    }
-                    else if (RetryWindowClosed(DateTime.UtcNow, ref _windowStart, ref _lastFailure))
-                    {
-                        Debug.LogError("[KitWright MCP Server] Failed to restart after domain reload.");
-                        ClearPendingRestart();
-                        ClearScheduledRestart();
-                    }
+                    running = await mcpServer.StartAsync();
                 }
-                else
-                {
-                    ClearPendingRestart();
-                    ClearScheduledRestart();
-                }
+                else running = mcpServer != null;
             }
             catch (Exception ex)
             {
@@ -204,6 +183,16 @@ namespace KitWright.Editor.MCP.Server
             {
                 _restartInProgress = false;
             }
+
+            if (!running)
+            {
+                if (!RetryWindowClosed(DateTime.UtcNow, ref _windowStart, ref _lastFailure))
+                    return;
+                Debug.LogError("[KitWright MCP Server] Failed to restart after domain reload.");
+            }
+
+            ClearPendingRestart();
+            ClearScheduledRestart();
         }
 
         /// <summary>Restart gate of <see cref="RestartWhenEditorIsReady"/>, extracted so it is testable:
