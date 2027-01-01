@@ -301,6 +301,25 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
+        public void PatchedCheck_ReadsTheHistoryOncePerBuildTime()
+        {
+            var reads = new System.Collections.Generic.List<DateTime>();
+            var outcomes = new JArray(new JObject { ["verdict"] = "applied", ["files"] = new JArray("Assets/Game/Fish.cs") });
+            var patched = KitWrightEngine.PatchedCheck(builtUtc =>
+            {
+                reads.Add(builtUtc);
+                return outcomes;
+            });
+            var first = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            Assert.IsTrue(patched("C:/Project/Assets/Game/Fish.cs", first));
+            Assert.IsFalse(patched("C:/Project/Assets/Game/BigFish.cs", first));
+            Assert.IsTrue(patched("C:/Project/Assets/Game/Fish.cs", first.AddHours(1)));
+
+            CollectionAssert.AreEqual(new[] { first, first.AddHours(1) }, reads);
+        }
+
+        [Test]
         public void IsPatched_NeedsAVerdictThatNamesItsFiles()
         {
             Assert.IsFalse(KitWrightEngine.IsPatched((JArray)null, "C:/Project/Assets/Fish.cs"));

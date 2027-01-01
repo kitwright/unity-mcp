@@ -8,6 +8,7 @@
 - Hot reload: `request_recompile`, `execute_code` and the other calls that wait for the patch of a script just saved answer as soon as the server has answered for what the saved files hold. They waited 0.3 s more on every save, for a file that might still be on its way.
 - Hot reload on Windows 11: the patch server opts out of the power throttling Windows applies to a program without a window (efficiency cores, low clock), so patches are built faster and with fewer stalls.
 - Asking whether scripts are compiled is faster: `request_recompile`, `wait_for_compilation`, `get_compilation_errors` and the check before `execute_code` read the script timestamps in parallel, and no longer do the same check twice in one call.
+- With many scripts newer than their assembly (a branch switched in Play Mode), the same checks no longer read the whole patch history once for each of them: 308 such scripts took 0.8 s per call.
 
 ### Fixed
 - Hot reload: a script saved again with the same text made the calls that wait for its patch sit for 2 s and report "no verdict", that call and every later one, although the right code was running. The server now answers such a save too, and nothing is logged for it.

@@ -451,7 +451,7 @@ namespace KitWright.Editor.Tools.Helpers
                 var projectScripts = scanForUnknownProjectScripts ? EnumerateProjectScriptFiles() : null;
 
                 return AnalyzeScriptChangeState(CaptureAssemblyProjection(), projectScripts, TimestampTolerance,
-                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.IsPatched);
+                    CaptureBeeOutputTimes(), isPending, compiledUtc, Interop.KitWrightEngine.PatchedCheck());
             }
             catch (Exception ex)
             {

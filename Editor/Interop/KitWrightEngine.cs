@@ -115,25 +115,48 @@ namespace KitWright.Editor.Interop
             ParseOutcomes(HotReloadEngine.OutcomesSince(sinceUtc.ToString("O")));
 
         // Undoing a patched edit gives the script the text Unity compiled, but the patch runs on until the verdict on the undo.
-        internal static bool IsPatched(string source, DateTime builtUtc) =>
-            IsEnabled && IsPatched(OutcomesSince(builtUtc), source);
+        // A capture asks about every stale script, and reading the history serializes it all: once per build time, and
+        // nothing kept past the capture.
+        internal static Func<string, DateTime, bool> PatchedCheck() =>
+            PatchedCheck(builtUtc => IsEnabled ? OutcomesSince(builtUtc) : null);
 
-        internal static bool IsPatched(JArray outcomes, string source)
+        internal static Func<string, DateTime, bool> PatchedCheck(Func<DateTime, JArray> outcomesSince)
         {
-            if (outcomes == null)
-                return false;
-
-            foreach (var outcome in outcomes.Reverse())
+            var checks = new Dictionary<DateTime, Func<string, bool>>();
+            return (source, builtUtc) =>
             {
+                if (!checks.TryGetValue(builtUtc, out var check))
+                    checks[builtUtc] = check = PatchedIn(outcomesSince(builtUtc));
+                return check(source);
+            };
+        }
+
+        internal static bool IsPatched(JArray outcomes, string source) => PatchedIn(outcomes)(source);
+
+        // The latest verdict that tells decides, for each file the history names.
+        private static Func<string, bool> PatchedIn(JArray outcomes)
+        {
+            var latest = new Dictionary<string, (int Age, bool Patched)>(StringComparer.OrdinalIgnoreCase);
+            var age = 0;
+            foreach (var outcome in (outcomes ?? new JArray()).Reverse())
+            {
+                age++;
                 var verdict = (string)outcome["verdict"];
                 if (verdict != "no_change" && verdict != "applied" && verdict != "partial" && verdict != "inlined")
                     continue;
-                if (outcome["files"] is JArray files &&
-                    files.Any(file => source.EndsWith("/" + (string)file, StringComparison.OrdinalIgnoreCase)))
-                    return verdict != "no_change";
+                foreach (var file in outcome["files"] as JArray ?? new JArray())
+                    if (!latest.ContainsKey((string)file))
+                        latest[(string)file] = (age, verdict != "no_change");
             }
 
-            return false;
+            return source =>
+            {
+                var best = (Age: int.MaxValue, Patched: false);
+                for (var slash = source.IndexOf('/'); latest.Count > 0 && slash >= 0; slash = source.IndexOf('/', slash + 1))
+                    if (latest.TryGetValue(source.Substring(slash + 1), out var found) && found.Age < best.Age)
+                        best = found;
+                return best.Patched;
+            };
         }
 
         // Whether the last thing the server read of each script is what the disk holds now, by write time and length.
