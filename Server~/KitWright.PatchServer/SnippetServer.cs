@@ -8,13 +8,13 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
+using Microsoft.CodeAnalysis.Text;
 
 namespace KitWright.PatchServer
 {
@@ -30,25 +30,6 @@ namespace KitWright.PatchServer
         private static CSharpCompilation bound;
         private static MetadataReference[] boundTo;
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct PowerThrottling
-        {
-            public uint Version, ControlMask, StateMask;
-        }
-
-        [DllImport("kernel32.dll")]
-        private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
-
-        // Windows runs a process without a window under EcoQoS, on the slow cores at a low clock: compiling took two to
-        // three times as long. As the Editor does for itself (PowerThrottling.cs).
-        private static void OptOutOfPowerThrottling()
-        {
-            if (!OperatingSystem.IsWindows())
-                return;
-            var state = new PowerThrottling { Version = 1, ControlMask = 1 };
-            SetProcessInformation(Process.GetCurrentProcess().Handle, 4, ref state, Marshal.SizeOf<PowerThrottling>());
-        }
-
         public static int Run(string pipeName, int editorPid)
         {
             // Every answer is signed with it, so the Editor never loads what another process put on this pipe name.
@@ -56,7 +37,6 @@ namespace KitWright.PatchServer
             Process editor;
             try { editor = Process.GetProcessById(editorPid); }
             catch (ArgumentException) { return 1; }
-            OptOutOfPowerThrottling();
             new Thread(() =>
             {
                 editor.WaitForExit();
@@ -119,9 +99,10 @@ namespace KitWright.PatchServer
                     pipe.Flush();
                     if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
                 }
-                catch (IOException)
+                catch (Exception)
                 {
-                    // The Editor gave up on the call or reloaded in the middle of it.
+                    // The Editor gave up on the call or reloaded in the middle of it, or the request is not one.
+                    // Unhandled on a pool thread, either would take the process down.
                 }
             }
         }
@@ -169,8 +150,11 @@ namespace KitWright.PatchServer
             writer.Write(true);
             writer.Write(success ? (int)image.Length : 0);
             if (success) writer.Write(image.GetBuffer(), 0, (int)image.Length);
+            // The parser can say an error twice, csc prints it once.
+            var said = new HashSet<(string, TextSpan, string)>();
             var diagnostics = found
-                .Where(d => d.Severity == DiagnosticSeverity.Error || d.Severity == DiagnosticSeverity.Warning)
+                .Where(d => (d.Severity == DiagnosticSeverity.Error || d.Severity == DiagnosticSeverity.Warning)
+                            && said.Add((d.Id, d.Location.SourceSpan, d.GetMessage(CultureInfo.InvariantCulture))))
                 .ToList();
             writer.Write(diagnostics.Count);
             foreach (var diagnostic in diagnostics)

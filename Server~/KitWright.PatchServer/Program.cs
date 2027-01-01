@@ -42,6 +42,7 @@ namespace KitWright.PatchServer
 
         private static int Dispatch(string[] args)
         {
+            PowerThrottling.OptOut();
             RoslynLoader.Install();
             if (args.Length >= 3 && args[0] == "compile") return SnippetServer.Run(args[1], int.Parse(args[2]));
             if (args.Length >= 2 && args[0] == "serve")
