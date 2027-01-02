@@ -23,8 +23,6 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Save path (e.g. 'Assets/Materials/')", Required = false)] string save_path = "Assets/Materials/",
             [ToolParam("Replace the material already at that path instead of refusing", Required = false)] bool overwrite = false)
         {
-            // Before anything is allocated, and on the path actually written: the name is part of it,
-            // so validating the directory alone leaves "../../x" as a name unchecked.
             var asFolder = FileAsFolderError(save_path, ".mat");
             if (asFolder != null)
                 return asFolder;
@@ -86,9 +84,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             Directory.CreateDirectory(Path.GetDirectoryName(materialAbsolute));
 
-            // CreateAsset over an existing path REPLACES the asset's contents but keeps its GUID, so
-            // every prefab and scene referencing that material silently gets this new one instead.
-            // Refusing is recoverable; a reset material across a project is not.
             if (!overwrite && File.Exists(materialAbsolute))
             {
                 UnityEngine.Object.DestroyImmediate(material);
@@ -123,7 +118,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             Undo.RecordObject(renderer, $"Assign material to {go.name}");
             renderer.sharedMaterial = mat;
-            // Without this a prefab instance has no override for the reference until a save, and redo drops it.
             PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             return $"Assigned material '{mat.name}' to '{go.name}'";
         }
@@ -145,8 +139,6 @@ namespace KitWright.Editor.Tools.Builtins
                 searchFolders = new[] { folder };
             }
 
-            // Sorted because AssetDatabase.FindAssets promises no order, and paging an unordered
-            // result set silently skips and repeats entries between calls.
             var paths = (searchFolders == null ? AssetDatabase.FindAssets(filter) : AssetDatabase.FindAssets(filter, searchFolders))
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .OrderBy(p => p, StringComparer.Ordinal)
@@ -186,7 +178,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (dirtyStage != null)
                 return dirtyStage;
 
-            // Left open, the stage would stand on an asset that is gone.
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
             var closed = stage != null && (string.Equals(stage.assetPath, normalized, StringComparison.OrdinalIgnoreCase) ||
                                            stage.assetPath.StartsWith(normalized + "/", StringComparison.OrdinalIgnoreCase));
@@ -196,8 +187,6 @@ namespace KitWright.Editor.Tools.Builtins
             bool deleted = AssetDatabase.MoveAssetToTrash(normalized);
             if (!deleted)
             {
-                // A file written outside the Editor has no AssetDatabase entry to move until it is imported. Only that
-                // one: a full Refresh could start a script compile and reload the domain in the middle of the call.
                 AssetDatabase.ImportAsset(normalized, ImportAssetOptions.ForceSynchronousImport);
                 deleted = AssetDatabase.MoveAssetToTrash(normalized);
             }
@@ -211,8 +200,6 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Destination asset path")] string destination_path,
             [ToolParam("Replace an asset that already exists at destination_path (it gets a new GUID)", Required = false)] bool overwrite = false)
         {
-            // Unity answers a source outside the project with a modal dialog that freezes the editor,
-            // so both paths are settled before the disk or AssetDatabase is touched.
             if (!TryResolveUnderAssetsOrPackages(source_path, out var source, out var sourceAbsolute))
                 return ToolResultFormatter.Error("INVALID_PATH", new { source_path }, AssetPathHint);
 
@@ -289,8 +276,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (segments[0] != "Assets")
                 return ToolResultFormatter.Error("PATH_NOT_UNDER_ASSETS", new { path });
 
-            // Unity creates the folder under a sanitised name and still reports failure, so the
-            // check has to come before anything is created.
             var badSegment = segments.Skip(1).FirstOrDefault(s => !IsValidFolderName(s));
             if (badSegment != null)
                 return ToolResultFormatter.Error("INVALID_PATH", new { path, segment = badSegment },
@@ -314,11 +299,9 @@ namespace KitWright.Editor.Tools.Builtins
         internal static readonly char[] InvalidNameChars =
             Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\' }).Distinct().ToArray();
 
-        // save_path is a folder, so a file path there would make a folder named like the asset.
         internal static string FileAsFolderError(string savePath, string extension)
         {
             var folder = (savePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
-            // An existing folder may end that way: 'Assets/Some.Unity'.
             if (!folder.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || Directory.Exists(folder))
                 return null;
 
@@ -328,10 +311,8 @@ namespace KitWright.Editor.Tools.Builtins
                 $"name='{folder.Substring(cut, folder.Length - cut - extension.Length)}'.");
         }
 
-        // A file name holds 255 and Unity adds ".meta"; past that it raises a modal dialog instead of failing.
         private const int MaxNameLength = 250;
 
-        // NTFS counts UTF-16 characters; macOS and Linux count UTF-8 bytes.
         internal static bool IsNameTooLong(string name, bool countsBytes) =>
             (countsBytes ? System.Text.Encoding.UTF8.GetByteCount(name) : name.Length) > MaxNameLength;
 
@@ -344,13 +325,10 @@ namespace KitWright.Editor.Tools.Builtins
                     $"A file or folder name may hold at most {MaxNameLength} characters (UTF-8 bytes on macOS and Linux).")
                 : null;
 
-        // Unity renames or hides an asset whose name has a leading or trailing dot or space or a
-        // character a file name cannot hold, so the one that appears is not the one asked for.
         internal static bool IsValidAssetName(string name) =>
             !string.IsNullOrEmpty(name) && !IsNameTooLong(name) && name.Trim(' ', '.') == name &&
             name.IndexOfAny(InvalidNameChars) < 0;
 
-        // Unity skips a folder ending in '~' on import, so an asset saved inside one never shows up.
         internal static bool IsValidFolderName(string name) =>
             IsValidAssetName(name) && !name.EndsWith("~", StringComparison.Ordinal);
 
@@ -361,9 +339,6 @@ namespace KitWright.Editor.Tools.Builtins
             "save_path must be a folder under Assets/ with no '..' segments, and no folder or file name that starts or ends " +
             "with a dot or space, ends with '~', is over 250 characters or holds a character a file name cannot.";
 
-        // The one spelling that reaches Unity: forward slashes, no empty segments, no trailing '.' or
-        // space (Windows drops them, so a check for ".meta" on the raw text would miss ".meta."). A path
-        // that is only Assets or Packages names the root folder, never an asset, and is refused.
         internal static bool TryNormalizeAssetPath(string path, out string normalized)
         {
             normalized = null;
@@ -409,7 +384,6 @@ namespace KitWright.Editor.Tools.Builtins
                 || PathSafety.IsInsideDirectory(absolutePath, Path.Combine(root, "Packages"));
         }
 
-        // CreateFolder over a file makes a renamed 'name 1' folder instead of failing.
         internal static string FileInTheWayError(string folder)
         {
             var parts = folder.Replace('\\', '/').Split('/');
@@ -430,7 +404,6 @@ namespace KitWright.Editor.Tools.Builtins
             for (int i = 1; i < parts.Length; i++)
             {
                 var next = $"{current}/{parts[i]}";
-                // CreateFolder beside a folder made outside Unity and not imported yet makes 'name 1'.
                 if (!AssetDatabase.IsValidFolder(next))
                 {
                     if (Directory.Exists(next))

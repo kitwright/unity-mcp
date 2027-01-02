@@ -18,7 +18,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object Step(bool redo)
         {
-            // PerformUndo returns nothing; the event is the only word on what, if anything, was reverted.
             string undoName = null;
             var stepped = false;
             var wasEmpty = IsStackEmpty(redo);
@@ -51,7 +50,6 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // Unity 2022.3 raises undoRedoEvent, with the previous step's name, for an empty stack too.
         private static bool IsStackEmpty(bool redo)
         {
             var getRecords = typeof(UnityEditor.Undo).GetMethod("GetRecords",

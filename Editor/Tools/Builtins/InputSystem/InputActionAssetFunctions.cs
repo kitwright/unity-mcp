@@ -132,7 +132,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (parsed.Count == 0 || parsed.Count != parts.Split(';').Count(chunk => chunk.Trim().Length > 0))
                 return Response.Error("INVALID_COMPOSITE_PARTS", new { parts, hint = "Use 'Up=<Keyboard>/w;Down=<Keyboard>/s'" });
 
-            // A part is an int field of the composite; any other name fails only when the action is enabled.
             var names = composite.GetFields().Where(f => f.FieldType == typeof(int)).Select(f => f.Name).ToArray();
             if (parsed.Any(p => !names.Contains(p.Key, StringComparer.OrdinalIgnoreCase)))
                 return Response.Error("INVALID_COMPOSITE_PARTS", new { parts },
@@ -176,8 +175,6 @@ namespace KitWright.Editor.Tools.Builtins
             }, readOnly: true);
         }
 
-        // ----- helpers -----
-
         internal static bool IsInputActionsPath(string path)
         {
             return !string.IsNullOrEmpty(path)
@@ -217,8 +214,6 @@ namespace KitWright.Editor.Tools.Builtins
             return result;
         }
 
-        // Assets-relative only: the path reaches File.ReadAllText and a write, and "Assets/../../x" or a
-        // drive path would otherwise be read or created anywhere on disk.
         private static bool TryResolve(string path, out string absolutePath, out object error)
         {
             absolutePath = null;
@@ -281,10 +276,6 @@ namespace KitWright.Editor.Tools.Builtins
             AssetDatabase.ImportAsset(path.Replace('\\', '/'));
         }
 
-        // InputActionAsset.ToJson() runs LINQ's Count() straight over its map array, which stays null
-        // until the first map is added - so serializing an asset with no maps throws
-        // ArgumentNullException instead of writing an empty document. That is exactly what
-        // create_input_actions does when no first_map is given, so write that document by hand.
         private static string ToJson(InputActionAsset asset, string path)
         {
             if (asset.actionMaps.Count > 0)

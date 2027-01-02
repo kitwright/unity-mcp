@@ -75,8 +75,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("NO_PARAMS",
                     new { hint = "Provide at least one of ambient_mode, ambient_light, fog, fog_color, fog_density." });
 
-            // Apply only after every provided value has passed validation, so an invalid later
-            // parameter cannot leave RenderSettings partially modified.
             Undo.RecordObjects(Resources.FindObjectsOfTypeAll<RenderSettings>(), "Set Lighting Settings");
             if (parsedAmbientMode.HasValue)
             {
@@ -110,7 +108,6 @@ namespace KitWright.Editor.Tools.Builtins
                 BuildLightingData());
         }
 
-        // A value Unity stores but does not use in the current mode is not "applied" in any way the scene shows.
         internal static string EffectNotes(bool ambientLightSet, UnityEngine.Rendering.AmbientMode ambientMode, bool fogDensitySet, FogMode fogMode,
             bool fogColorSet = false, bool fogOn = true)
         {
@@ -149,8 +146,6 @@ namespace KitWright.Editor.Tools.Builtins
                 new { started = true, hint = "poll get_lighting_settings for isRunning" });
         }
 
-        // --- Helpers ---
-
         private static object BuildLightingData()
         {
             var skybox = RenderSettings.skybox;
@@ -161,7 +156,6 @@ namespace KitWright.Editor.Tools.Builtins
                 skyboxData = new { name = skybox.name, path = string.IsNullOrEmpty(path) ? null : path };
             }
 
-            // Lightmapping.lightingSettings throws when the scene has no active LightingSettings asset -> guard it.
             object lightingSettings = null;
             string lightingSettingsError = null;
             try
@@ -203,7 +197,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static bool TryParseColor(string value, out Color color, out string error)
         {
             var parsed = ValueConverter.TryParseColor(value, Color.black, out color, out error);
-            // ValueConverter takes a blank for "keep the fallback", which here would set black.
             if (!string.IsNullOrWhiteSpace(value)) return parsed;
             error = "empty value";
             return false;

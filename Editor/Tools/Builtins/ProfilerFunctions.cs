@@ -15,7 +15,6 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Profiling")]
     internal static class ProfilerFunctions
     {
-        // High-signal counters default list: (category, statName) - verified on Unity 6000.3.13f1.
         private static readonly (string Category, string Name)[] DefaultCounters =
         {
             ("Render", "Draw Calls Count"),
@@ -29,18 +28,14 @@ namespace KitWright.Editor.Tools.Builtins
             ("Memory", "Total Used Memory"),
         };
 
-        // Without StartImmediately a ProfilerRecorder stays stopped and reads 0 forever.
         private const ProfilerRecorderOptions RecorderOptions =
             ProfilerRecorderOptions.Default | ProfilerRecorderOptions.StartImmediately;
 
-        // Survives a domain reload, unlike _recorders: profiler_stop must still turn off a Profiler
-        // that profiler_start enabled before the reload (entering Play Mode reloads by default).
         private const string SessionKey = "KitWright.Profiler.SessionStarted";
 
         private static Dictionary<string, ProfilerRecorder> _recorders;
         private static bool _initializedReloadHook;
 
-        // A new recorder has no completed frame yet, so the Render counters read 0 until a few have passed.
         private const double RecorderWarmupSeconds = 1.0;
         private static double _recordersStartedAt;
 
@@ -197,7 +192,7 @@ namespace KitWright.Editor.Tools.Builtins
         private static void StartRecorders()
         {
             if (_recorders != null)
-                return; // already running, idempotent
+                return;
 
             _recorders = CreateRecorders();
             _recordersStartedAt = EditorApplication.timeSinceStartup;
@@ -260,8 +255,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (_initializedReloadHook)
                 return;
             _initializedReloadHook = true;
-            // ProfilerRecorder wraps a native handle -- must dispose before domain reload
-            // to avoid leaking it, same class of bug as the atlas handle leak we already hit elsewhere.
             AssemblyReloadEvents.beforeAssemblyReload += StopRecorders;
         }
 
@@ -301,7 +294,6 @@ namespace KitWright.Editor.Tools.Builtins
                 sb.AppendLine($"Type: {obj.GetType().Name}");
                 sb.AppendLine($"Runtime Memory: {ValueConverter.FormatBytes(size)}");
 
-                // A model's meshes live beside its root object. A scene's objects cannot be loaded this way.
                 if (isAsset && !(obj is SceneAsset))
                 {
                     var parts = AssetDatabase.LoadAllAssetsAtPath(target).Where(o => o != null).ToArray();
@@ -331,7 +323,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Known high-signal asset types for get_top_memory_objects. Order defines the 'All' summary order.
         private static readonly (string Name, Type Type)[] KnownMemoryTypes =
         {
             ("Texture2D", typeof(Texture2D)),
@@ -472,7 +463,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (typeName.Equals(nameof(UnityEngine.Object), StringComparison.OrdinalIgnoreCase))
                 return typeof(UnityEngine.Object);
 
-            // TypeCache is built once per domain; walking every assembly's GetTypes() was per call.
             foreach (var t in TypeCache.GetTypesDerivedFrom<UnityEngine.Object>())
             {
                 if (t.Name.Equals(typeName, StringComparison.OrdinalIgnoreCase))

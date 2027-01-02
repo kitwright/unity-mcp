@@ -12,11 +12,6 @@ namespace KitWright.Editor.Tests
     {
         private string _folder;
 
-        // Under Temp/, not Assets/: these tests only exercise file preconditions, and every write goes
-        // through AssetDatabase.Refresh. Creating and deleting an asset folder around that had the
-        // project regenerating Assembly-CSharp.csproj while the previous regeneration still held it,
-        // and the run failed on "Sharing violation on Assembly-CSharp.csproj" from TearDown - a fault
-        // of the fixture, reported against whichever test happened to be finishing.
         [SetUp]
         public void SetUp()
         {
@@ -67,8 +62,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("\"content\":\"hello\"", small);
             Assert.IsFalse(small.Contains("\"truncated\""));
 
-            // Over the 10000-char read cap: the tail is missing, so no sha may be issued -
-            // one would let a rewrite built from the visible part pass the precondition.
             var bigPath = _folder + "/Big_" + Guid.NewGuid().ToString("N") + ".txt";
             FileFunctions.WriteFile(bigPath, new string('x', 10500));
 
@@ -123,8 +116,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void WriteFile_RewritesAFileTooLongForOneReadWithTheShaFromGetScriptSha()
         {
-            // read_file issues no sha for a part, so a file read whole in parts is rewritten with
-            // get_script_sha's, which proves the same thing: the file has not changed since.
             var path = _folder + "/Long_" + Guid.NewGuid().ToString("N") + ".txt";
             FileFunctions.WriteFile(path, new string('x', 10500));
 

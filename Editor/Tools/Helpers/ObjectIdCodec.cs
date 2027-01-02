@@ -11,11 +11,6 @@ using UnityObject = UnityEngine.Object;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// <summary>
-    /// Bridges Unity's legacy InstanceID API and Unity 6 EntityId API behind one MCP-facing id.
-    /// IDs handed to clients are always strings — long InstanceIDs are formatted with invariant culture
-    /// so the JSON shape stays identical across Unity versions.
-    /// </summary>
     internal static class ObjectIdCodec
     {
 #if UNITY_6000_3_OR_NEWER
@@ -24,8 +19,6 @@ namespace KitWright.Editor.Tools.Helpers
         private static readonly Dictionary<string, WeakReference<UnityObject>> EntityIdCache =
             new Dictionary<string, WeakReference<UnityObject>>();
 
-        // EntityId.Parse may or may not be public depending on Unity build — prefer public, fall back
-        // to internal so the cache miss path keeps working until the API stabilises.
         private static readonly MethodInfo EntityIdParseMethod = ResolveEntityIdParseMethod();
 
         private static MethodInfo ResolveEntityIdParseMethod()
@@ -47,7 +40,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
 #endif
 
-        // Unity 6000.6 formats an EntityId as "index:serial"; earlier versions give a plain number.
         private static readonly Regex EntityIdText = new Regex(@"^\d+:\d+$");
 
         public static bool LooksLikeId(string value) =>
@@ -102,12 +94,8 @@ namespace KitWright.Editor.Tools.Helpers
                 return resolved;
             }
 
-            // No global scan fallback: rely on cached round-trips + the official Parse API.
-            // Callers should fall back to assetPath when this returns null.
             return null;
 #else
-            // A 64-bit value (a YAML fileID, or an id cached from another Unity version) truncates
-            // into a live int instance id and would resolve to an unrelated object. Refuse it.
             return long.TryParse(objectId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
                    && id >= int.MinValue && id <= int.MaxValue
                 ? EditorUtility.InstanceIDToObject((int)id)
@@ -116,9 +104,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
 
 #if UNITY_6000_3_OR_NEWER
-        // A fixed threshold compacted on every new id once more than 1024 were alive, so listing a
-        // 20k-object scene walked the whole cache 19k times. Doubling past what survives keeps the
-        // walk amortised O(1) per id.
         private static int s_compactAt = CacheCompactThreshold;
 
         internal static int CompactionCount { get; private set; }

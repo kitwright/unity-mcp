@@ -18,8 +18,6 @@ namespace KitWright.Editor.Tests
         private static int SessionErrors(string header) =>
             int.Parse(System.Text.RegularExpressions.Regex.Match(header, @"this session: (\d+) error").Groups[1].Value);
 
-        // The case the benchmark hit: an error, then enough spam to push it out of the cache. The
-        // session total still has it, and a reader following since_seq is told what it missed.
         [Test]
         public void AnErrorPushedOutOfTheCache_IsStillCounted_AndTheGapIsReported()
         {
@@ -39,7 +37,6 @@ namespace KitWright.Editor.Tests
                 var after = repository.GetRecentLogs(count: 5, sinceSeq: cursor);
                 Assert.AreEqual(errorsBefore + 1, SessionErrors(after), after);
                 StringAssert.Contains("dropped:", after);
-                // A follow read goes oldest unread first, so nothing between two reads is skipped.
                 StringAssert.Contains("KitWrightSeqSpam 200", after);
                 StringAssert.DoesNotContain("KitWrightSeqSpam 1199", after);
                 StringAssert.Contains("newer entries left", after);
@@ -142,8 +139,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(Showed(console, "[ERROR] boom"));
         }
 
-        // A domain reload hands the cache over through Snapshot/Restore; seqs must keep rising after
-        // it, or a reader's cursor would skip everything logged since.
         [Test]
         public void AfterARestore_NewEntriesComeAfterTheOldCursor()
         {
@@ -166,8 +161,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A non-empty "nothing matched" sentence made source "auto" stop at the cache, so the
-        // console fallback was dead as soon as one log was cached.
         [Test]
         public void GetRecentLogs_ReturnsNullWhenTheCacheHoldsNoMatch()
         {
@@ -187,8 +180,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The repository drops the plugin's own chatter by prefix. log_message used to borrow that
-        // prefix, so a line an agent asked the editor to log could never be read back.
         [Test]
         public void GetRecentLogs_KeepsAgentLoggedLinesAndStillDropsPluginChatter()
         {
@@ -279,8 +270,6 @@ namespace KitWright.Editor.Tests
                 repository.StartListening();
                 repository.Clear();
 
-                // This test body owns the main thread for its whole duration, exactly as a modal
-                // dialog does. A main-thread-only subscription cannot deliver anything here.
                 System.Threading.Tasks.Task.Run(() => Debug.Log(token)).Wait(5000);
 
                 var logs = repository.GetRecentLogs(logType: "log", count: 10, filterText: token);
@@ -408,7 +397,6 @@ namespace KitWright.Editor.Tests
 
             using (var repository = new UnityLogsRepository())
             {
-                // Handed in directly: a real error log would fail the test that raised it.
                 var receive = typeof(UnityLogsRepository).GetMethod("OnLogReceived",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 const string trace = "UnityEngine.Debug:LogError (object)\n" +
@@ -491,7 +479,6 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(UnityLogsRepository.FormatStackTrace("UnityEngine.Debug:Log (object)\n"));
         }
 
-        // Values of UnityEditor.ConsoleWindow.Mode.
         [TestCase(1 << 0, "ERROR")]
         [TestCase(1 << 1, "ERROR")]
         [TestCase(1 << 2, "LOG")]
@@ -558,12 +545,10 @@ namespace KitWright.Editor.Tests
         [Test]
         public void MissingConsoleLevelBits_ReportsTheLevelsTheConsoleWindowIsHiding()
         {
-            // 7682 = a reported consoleFlags value: LogLevelError (1<<9) on, Log (1<<7) and Warning (1<<8) off.
             Assert.AreEqual(new[] { 1 << 7, 1 << 8 }, Tools.Builtins.VisualFeedbackFunctions.MissingConsoleLevelBits(7682));
             Assert.IsEmpty(Tools.Builtins.VisualFeedbackFunctions.MissingConsoleLevelBits(7682 | (1 << 7) | (1 << 8)));
         }
 
-        // The cache is read newest-first, so the cursor walks backwards in time.
         [Test]
         public void GetRecentLogs_CursorWalksOlderEntriesWithoutRepeatingThePageBefore()
         {
@@ -591,13 +576,11 @@ namespace KitWright.Editor.Tests
                 Assert.That(last, Does.Contain("oldest"));
                 Assert.That(last, Does.Contain("end of the list"));
 
-                // Not null: null falls through to the Editor console and its own page one.
                 var past = repository.GetRecentLogs(logType: "log", count: 1, filterText: token, cursor: 9);
                 Assert.That(past, Does.Contain("cursor=9 is past the end"));
             }
         }
 
-        // Timestamps ride in a list parallel to the lines.
         [Test]
         public void GetRecentLogs_CursorKeepsTimestampsLinedUpWithTheirEntries()
         {
@@ -619,7 +602,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A separate hop from the repository the two tests above drive directly.
         [Test]
         public void GetConsoleLogs_PassesTheCursorThroughToTheCache()
         {

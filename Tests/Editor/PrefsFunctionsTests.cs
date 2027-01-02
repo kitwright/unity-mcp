@@ -45,15 +45,10 @@ namespace KitWright.Editor.Tests
                 EditorPrefs.SetBool(keys[3], true);
                 EditorPrefs.SetInt(keys[4], 7);
 
-                // "auto" used to fall through to GetString for every key, so an int or a float read
-                // back as whatever GetString makes of it - while the tool's description promised the
-                // type would be detected.
                 Assert.AreEqual("int", PrefsFunctions.DetectEditorPrefType(keys[0]));
                 Assert.AreEqual("float", PrefsFunctions.DetectEditorPrefType(keys[1]));
                 Assert.AreEqual("string", PrefsFunctions.DetectEditorPrefType(keys[2]));
 
-                // EditorPrefs stores a bool as an int and cannot tell them apart, so every stored
-                // integer is an int; a 0 or 1 is flagged boolLike by the tool, not guessed as bool.
                 Assert.AreEqual("int", PrefsFunctions.DetectEditorPrefType(keys[3]));
                 Assert.AreEqual("int", PrefsFunctions.DetectEditorPrefType(keys[4]));
 

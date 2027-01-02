@@ -9,8 +9,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    // Stands in for a tool declared by project code: the attributes are public, and this
-    // assembly is not one of the package assemblies, so the registry must treat it as custom.
     [ToolProvider("Test")]
     public static class CustomToolExposureProbeProvider
     {
@@ -24,7 +22,6 @@ namespace KitWright.Editor.Tests
     {
         private const string ProbeTool = "custom_tool_exposure_probe";
 
-        // A null settings controller falls back to the default core profile.
         private static List<Dictionary<string, object>> ExportCoreTools() =>
             new MCPToolExporter(null).ExportTools();
 
@@ -45,8 +42,6 @@ namespace KitWright.Editor.Tests
 
         private static void ShapesProbe(string[] names, List<int> counts, Shade[] shades, Shade? shade = null) { }
 
-        // Some clients refuse the whole list over one array without `items`, and an optional enum
-        // without its values left the agent to guess them.
         [Test]
         public void ArraysNameTheirElementsAndNullableEnumsTheirValues()
         {
@@ -73,7 +68,6 @@ namespace KitWright.Editor.Tests
             finally { ToolRegistry.Unregister(name); }
         }
 
-        // tools/list reuses the JSON of a reflected tool, so everything that can change the list must show at once.
         [Test]
         public void TheListedJsonFollowsEveryChangeAtOnce()
         {
@@ -125,7 +119,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The server start runs Warm on a pool thread, where anything main-thread-only on its way would throw.
         [Test]
         public void TheListCanBeBuiltAheadOnAPoolThread()
         {
@@ -156,7 +149,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("One sentence", MCPToolExporter.FirstSentence("One sentence."));
         }
 
-        // The profile tag was the same on every tool a client was handed, so it said nothing.
         [Test]
         public void OnlyThePrimaryToolCarriesADescriptionTag()
         {
@@ -183,8 +175,6 @@ namespace KitWright.Editor.Tests
             tool != null && tool.TryGetValue(group, out var raw) &&
             raw is Dictionary<string, object> values && values.TryGetValue(key, out var flag) && true.Equals(flag);
 
-        // A client repeats an idempotent call after a dropped connection, so a tool that acts twice
-        // when run twice must never say it is one.
         [Test]
         public void OnlyRepeatSafeToolsCarryIdempotentHint()
         {
@@ -203,14 +193,10 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEquivalent(new[] { "execute_code", "get_editor_state" },
                 loaded.Select(t => (string)t["name"]).ToArray());
 
-            // A client cuts a description it loads up front at 4096 characters.
             foreach (var tool in loaded)
                 Assert.LessOrEqual(((string)tool["description"]).Length, 4096, (string)tool["name"]);
         }
 
-        // Conformant clients run readOnlyHint tools unattended, so a wrong [ReadOnlyTool] makes a
-        // mutating tool auto-approvable with nothing failing. Pin the built-in set instead of
-        // spot-checking it. Idea from CoplayDev/unity-mcp Server/tests/test_tool_annotations.py.
         private static readonly string[] ExpectedReadOnlyTools =
         {
             "analyze_scene_complexity",
@@ -288,7 +274,6 @@ namespace KitWright.Editor.Tests
             "physics_raycast",
             "ping_asset",
             "profiler_status",
-            // Ported from the Unity CLI. Each only reads: it reports a state, lists, or searches, and none writes project data.
             "audit_status",
             "get_player_settings",
             "get_runtime_pipeline_settings",
@@ -325,8 +310,6 @@ namespace KitWright.Editor.Tests
                 .Select(kv => kv.Key)
                 .ToArray();
 
-            // A pinned name that resolves to no method at all is a tool compiled out with its
-            // module/package (physics, terrain, Input System), not a dropped annotation.
             var expected = ExpectedReadOnlyTools.Where(n => ToolRegistry.GetMethod(n) != null).ToArray();
 
             CollectionAssert.AreEquivalent(expected, actual,
@@ -334,8 +317,6 @@ namespace KitWright.Editor.Tests
                 "so update ExpectedReadOnlyTools deliberately.");
         }
 
-        // Every client pays for this list in every session, so growing past the budget is a
-        // deliberate edit of the number. Project and add-on tools are not counted.
         [Test]
         public void TheBuiltInCoreListStaysInsideItsTokenBudget()
         {
@@ -354,7 +335,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(Tool("reflect_api"));
         }
 
-        // The ambient scan leaves test assemblies out, so the probe has to be scanned deliberately.
         private static void ScanWithTheProbe() =>
             ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(MCPToolExporterTests).Assembly });
 
@@ -381,8 +361,6 @@ namespace KitWright.Editor.Tests
             finally { ToolRegistry.ScanAssemblies(); }
         }
 
-        // A fixture declared in a test assembly must not reach a client's tools/list: the package's
-        // own tests compile in any project that embeds the package.
         [Test]
         public void ATestAssemblysToolsStayOutOfTheAmbientScan()
         {
@@ -424,8 +402,6 @@ namespace KitWright.Editor.Tests
                 "extended is a superset of core");
         }
 
-        // Without this, a project tool would be invisible under the default core profile,
-        // which is the profile most clients connect with.
         [Test]
         public void CustomToolIsExposedUnderNonFullProfiles()
         {
@@ -489,16 +465,12 @@ namespace KitWright.Editor.Tests
             finally { ToolRegistry.ScanAssemblies(); }
         }
 
-        // The curated sets are hand-written strings; a tool method rename would otherwise
-        // silently shrink the default profiles with nothing failing.
         [Test]
         public void CuratedProfileToolsAllResolveInRegistry()
         {
             foreach (var name in MCPToolExportPolicy.DefaultMinimalTools.Concat(MCPToolExportPolicy.DefaultCoreTools))
             {
 #if !KITWRIGHT_INPUTSYSTEM
-                // These live in KitWright.Editor.InputSystem, which is excluded from the build
-                // without the Input System package.
                 if (name == "simulate_key_press" || name == "simulate_key_combo" || name == "simulate_mouse_drag" ||
                     name == "simulate_touch" || name == "simulate_touch_drag" || name == "simulate_gamepad")
                     continue;
@@ -519,10 +491,6 @@ namespace KitWright.Editor.Tests
         }
 #endif
 
-        // The default profile has to be able to build and persist, not only inspect: with only
-        // find_game_objects out of the fourteen GameObject tools and no save_scene, an agent on the
-        // default could read a scene and set properties on what already existed, but had to route
-        // every creation and the save itself through execute_code.
         [Test]
         public void CoreProfileCanCreateParentAndPersist()
         {
@@ -543,8 +511,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A tool the profile hides is absent from tools/list, so an agent with only one half of a pair
-        // does the other half in execute_code, and cannot follow a hint that names the missing tool.
         [Test]
         public void CoreProfileHasBothHalvesOfTheBasicPairs()
         {
@@ -567,11 +533,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The add-on's skills (/match, /playtest, /agentplay) are tool scripts an agent follows call by
-        // call. A tool the default profile does not export is not in tools/list at all, so the agent
-        // gets no error naming it - it improvises with execute_code, or stops mid-run. The add-on
-        // repository has the doc-driven version of this test (it can read the skills); this one pins
-        // the names here, where the curated set lives.
         [Test]
         public void CoreProfileCoversWhatTheShippedSkillsCall()
         {

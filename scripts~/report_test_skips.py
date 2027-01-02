@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
-"""Says what a test run skipped and why, and fails when a test skipped for a reason nobody declared.
-
-A skipped test reads as green in a check run, so a test that stopped running because the runner
-lacked something looked the same as one that passed. Every skip in a results file is listed with
-its reason (in $GITHUB_STEP_SUMMARY when set), and a skip whose reason matches none of EXPECTED
-fails the step: either add the reason there, saying which environment the test needs, or fix the test.
-
-Usage: python3 scripts~/report_test_skips.py <label> <results.xml or folder>...
-"""
 import glob
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-# What the CI runners do not have. Anything else is a skip nobody decided on. The tests these
-# cover are run by hand before a release: RELEASE_CHECKLIST.md, "Tests CI cannot run".
 EXPECTED = [
     r"No graphics device",
     r"No usable screen",

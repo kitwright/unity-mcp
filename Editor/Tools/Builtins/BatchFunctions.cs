@@ -46,7 +46,6 @@ namespace KitWright.Editor.Tools.Builtins
             return await Run(parsed, stop_on_error, undo_label, rollback_on_error, resolve_references, dry_run);
         }
 
-        // Read back after a domain reload cut the batch: without it the caller resends commands already applied.
         private static string DescribeProgress(int running, List<string> names, bool[] succeeded, bool rollback)
         {
             var failed = string.Join(", ", Enumerable.Range(0, running).Where(i => !succeeded[i]));
@@ -57,8 +56,6 @@ namespace KitWright.Editor.Tools.Builtins
                    "Send only what is still missing, not the whole batch.";
         }
 
-        // References are opt-in because batch_execute shipped without them: a "$5.99" label a client already
-        // sends must still arrive as text.
         internal static async Task<object> Run(
             JArray parsed, bool stop_on_error, string undo_label, bool rollback_on_error, bool resolveReferences, bool dryRun = false)
         {
@@ -75,8 +72,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (rollback_on_error)
             {
-                // An undo while the batch's group is still empty pops the user's group from before the batch, and
-                // RevertAllDownToGroup cannot bring it back.
                 for (int i = 0; i < names.Count; i++)
                 {
                     if (string.Equals(names[i], nameof(UndoFunctions.Undo), System.StringComparison.OrdinalIgnoreCase) ||
@@ -90,8 +85,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            // Ignoring a misplaced argument runs the tool on its defaults: close_prefab_stage would save a
-            // prefab the caller said to discard. Checked for every command before any of them runs.
             for (int i = 0; i < parsed.Count; i++)
             {
                 if (!(parsed[i] is JObject command))
@@ -105,11 +98,6 @@ namespace KitWright.Editor.Tools.Builtins
                         "A command is {\"name\", \"params\": {..}} plus an optional \"id\"; put the tool's arguments in an object under params. Nothing ran.");
             }
 
-            // This runs its own invoker, so MCPExecutionBridge never sees the sub-commands:
-            // without this check a batch reaches tools that a direct call answers with
-            // TOOL_NOT_EXPOSED. Unknown names answer UNKNOWN_TOOL first, as a direct call does.
-            // The budget, the clock and the undo group are this batch's: an inner batch would
-            // hide its commands from the budget and start a clock of its own.
             string Refusal(string name)
             {
                 if (string.Equals(name, ToolRegistry.BatchToolName, System.StringComparison.OrdinalIgnoreCase))
@@ -149,16 +137,9 @@ namespace KitWright.Editor.Tools.Builtins
             bool cancelled = false;
             var wasPlaying = IsPlaying();
 
-            // The request is cut off at the ceiling, after which the client has its timeout and
-            // every command still to come would run unseen. Stopping short of it leaves the batch to
-            // answer for itself. A command already running cannot be stopped, hence the margin.
             var budgetSeconds = ToolRegistry.BatchBudgetSeconds(names, MCPServerService.ToolCallTimeoutMs / 1000);
             var clock = Stopwatch.StartNew();
 
-            // A fresh group, so collapsing takes in only what the batch registered: collapsing onto
-            // the current one also swallowed whatever the user had just done in the same group.
-            // Commands await across editor frames, and Unity opens a new group each frame, so
-            // without the collapse a 12-command batch costs the user 12 presses of Ctrl+Z.
             Undo.IncrementCurrentGroup();
             var undoGroup = Undo.GetCurrentGroup();
             var undoName = string.IsNullOrWhiteSpace(undo_label)
@@ -219,16 +200,12 @@ namespace KitWright.Editor.Tools.Builtins
                         Parameters = ExtractParams(paramsToken)
                     };
 
-                    // Await instead of blocking: async tools pump their state
-                    // machine on EditorApplication.update — a sync .GetAwaiter().GetResult() here
-                    // deadlocks the editor main thread against that update loop.
                     DomainReloadHandler.SetPendingProgress(
                         DescribeProgress(i, names, succeeded, rollback_on_error), ToolRegistry.BatchToolName);
                     Task<string> invocation;
                     using (RequestCancellation.Enter(cancellation))
                         invocation = MCPExecutionBridge.InvokeTool(invoker, fc);
                     var raw = await invocation;
-                    // The bridge adds the Play Mode note to a direct call; this loop never goes through it.
                     raw = MCPExecutionBridge.AppendPlayModeNote(raw, name, IsPlaying());
                     var resultToken = TryParse(raw);
                     bool ok = IsSuccess(raw, resultToken);
@@ -242,8 +219,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                // RecordObject entries are finalized at end of frame, so without the flush the last
-                // command's component changes land in a group opened after the collapse.
                 Undo.FlushUndoRecordObjects();
                 ScriptExecutionFunctions.NameUndoGroup(undoName);
                 Undo.CollapseUndoOperations(undoGroup);
@@ -253,8 +228,6 @@ namespace KitWright.Editor.Tools.Builtins
             string rollbackSkipped = null;
             if (aborted && rollback_on_error)
             {
-                // Entering or leaving Play Mode resets the undo stack around the transition, so the batch's group
-                // may no longer be the one this id names.
                 if (IsPlaying() != wasPlaying)
                 {
                     rollbackSkipped = "play_mode_changed";
@@ -283,9 +256,6 @@ namespace KitWright.Editor.Tools.Builtins
                     $"{clock.Elapsed.TotalSeconds:0}s of its {budgetSeconds}s budget, and the rest did not run. " + reverted +
                     (rolledBack ? "Resend the whole batch, or split it into smaller ones." : "Send the remaining commands as another batch."));
 
-            // An aborted batch has to read as a failure: MCPRequestHandler derives isError from this
-            // envelope's success field, so reporting true hands the caller - a parent batch, or the
-            // client itself - a green light for steps whose setup never ran.
             return aborted
                 ? Response.Error("BATCH_ABORTED", payload,
                     $"Batch stopped after {results.Count} of {parsed.Count} command(s) due to an error. " + reverted +
@@ -293,7 +263,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : Response.Success($"Batch executed {results.Count} command(s).", payload);
         }
 
-        // Hand-written, as the CLI's is: these open a new Undo history or reload the domain mid-batch.
         private static readonly HashSet<string> ClearsUndoHistory = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
         {
             "open_scene",
@@ -307,10 +276,8 @@ namespace KitWright.Editor.Tools.Builtins
             "package_resolve"
         };
 
-        // \z, not $: $ also matches before a trailing newline, which would let "a\n" through as an id.
         private static readonly Regex IdPattern = new Regex(@"^[A-Za-z_][A-Za-z0-9_-]*\z");
 
-        // The path has to start with an identifier, so a price such as "$0.99" stays text.
         private static readonly Regex ReferencePattern = new Regex(@"^\$(?<ref>[A-Za-z_][A-Za-z0-9_-]*|\d+)\.(?<path>[A-Za-z_]\S*)\z");
 
         private static string ReadId(JObject command)
@@ -408,9 +375,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                // Results are {success, message, data}: "$0.instanceId" reads data, "$0.data.instanceId" the envelope.
                 var found = (result["data"] as JContainer)?.SelectToken(path) ?? result.SelectToken(path);
-                // A JSON null would be dropped as an absent param, and the callee's "missing" error hides the cause.
                 return found == null || found.Type == JTokenType.Null ? null : found.DeepClone();
             }
             catch (JsonException)
@@ -427,17 +392,13 @@ namespace KitWright.Editor.Tools.Builtins
             return -1;
         }
 
-        // Settable so a test can reach the deadline without running for minutes.
         internal static int DeadlineMarginSeconds = 15;
 
-        // Settable so a test can see the Play Mode note without entering Play Mode.
         internal static System.Func<bool> IsPlaying = () => EditorApplication.isPlaying;
 
         private static SettingsController Settings() =>
             RootScopeServices.Services?.GetService(typeof(SettingsController)) as SettingsController;
 
-        // Image tools return a bare "data:image/...;base64,..." string that FunctionInvoker passes
-        // through unwrapped, so there is no success field to read: a screenshot is not a failure.
         internal static bool IsSuccess(string raw, object resultToken)
         {
             if (raw != null && raw.StartsWith("data:", System.StringComparison.Ordinal))
@@ -455,7 +416,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             foreach (var prop in obj.Properties())
             {
-                // Same as a direct call: a JSON null is an argument left out, not the text "null".
                 if (prop.Value.Type == JTokenType.Null)
                     continue;
 

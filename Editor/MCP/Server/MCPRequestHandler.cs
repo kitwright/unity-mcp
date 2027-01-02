@@ -14,18 +14,12 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Handles MCP protocol requests (initialize, tools/list, tools/call, etc.)
-    /// </summary>
     internal class MCPRequestHandler
     {
-        // structuredContent only exists from this revision on.
         internal const string ProtocolVersion = "2025-06-18";
 
         private static readonly string[] SupportedProtocolVersions = { "2024-11-05", "2025-03-26", ProtocolVersion };
 
-        // A client that gets back a version it does not speak is expected to drop the connection,
-        // so echo what it asked for whenever we can serve it.
         internal static string NegotiateProtocolVersion(string requested) =>
             Array.IndexOf(SupportedProtocolVersions, requested) >= 0 ? requested : ProtocolVersion;
 
@@ -38,20 +32,12 @@ namespace KitWright.Editor.MCP.Server
         private readonly string _projectIdentity;
         private readonly string _spillDirectory;
 
-        // Claude Code refuses a tool result over MAX_MCP_OUTPUT_TOKENS (25K tokens by default,
-        // ~100 KB), and a refused result is a failed call. 64K chars is ~16K tokens, which leaves
-        // the rest of the response room under the default cap.
         internal const int MaxInlineTextChars = 64 * 1024;
-        // Claude Code saves a long successful result to a file, but keeps only both ends of an error past about 11k.
         internal const int MaxInlineErrorChars = 10 * 1024;
         internal const int SpillPreviewChars = 4 * 1024;
         internal const int SpilledOutputsKept = 20;
         private const string SpillDirRelative = "Library/KitWrightMcp/Outputs";
 
-        // structuredContent only exists from 2025-06-18 on, so a client that negotiated an older
-        // revision must not receive it. Kept per session: one handler serves every client, and a
-        // single old client must not silently strip the field from everyone else's results. Requests
-        // with no session id (plain HTTP POST) share the sessionless slot.
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _negotiatedBySession
             = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
         private readonly SessionRecency _negotiatedRecency = new SessionRecency();
@@ -85,8 +71,6 @@ namespace KitWright.Editor.MCP.Server
             _serverName = string.IsNullOrWhiteSpace(serverName) ? "KitWright MCP Server" : serverName;
             _serverVersion = string.IsNullOrWhiteSpace(serverVersion) ? "0.0.0" : serverVersion;
             _projectIdentity = projectIdentity ?? string.Empty;
-            // Resolved here, on the editor thread: a spill can run on a request thread, and Unity's
-            // API is only guaranteed on the editor thread.
             _spillDirectory = Path.Combine(ApplicationPaths.ProjectRoot, SpillDirRelative);
         }
 
@@ -106,7 +90,6 @@ namespace KitWright.Editor.MCP.Server
                 return request.Method switch
                 {
                     "initialize" => HandleInitialize(request),
-                    // Spec MUST: a ping is answered with an empty result, never -32601.
                     "ping" => new MCPResponse { Id = request.Id, Result = new Dictionary<string, object>() },
                     "notifications/initialized" => null,
                     "notifications/cancelled" => HandleCancelled(request),
@@ -168,8 +151,6 @@ namespace KitWright.Editor.MCP.Server
                 },
                 ["capabilities"] = new Dictionary<string, object>
                 {
-                    // listChanged: the server piggybacks notifications/tools/list_changed
-                    // onto the next POST response (SSE) after the exposed tool set changes.
                     ["tools"] = new Dictionary<string, object> { ["listChanged"] = true },
                     ["resources"] = new Dictionary<string, object>(),
                     ["prompts"] = new Dictionary<string, object>(),
@@ -208,7 +189,6 @@ namespace KitWright.Editor.MCP.Server
                 if (!request.Params.TryGetValue("name", out var nameObj) || !(nameObj is string toolName))
                     return CreateErrorResponse(request.Id, -32602, "Invalid params: 'name' is required");
 
-                // Running on defaults what was sent in the wrong shape can do what the caller ruled out (save: false).
                 request.Params.TryGetValue("arguments", out var raw);
                 if (raw != null && !(raw is Dictionary<string, object>) && !"".Equals(raw) &&
                     !(raw is System.Collections.ICollection empty && empty.Count == 0))
@@ -220,7 +200,6 @@ namespace KitWright.Editor.MCP.Server
                 var result = await _executionBridge.ExecuteToolAsync(
                     toolName, arguments, ct, RequestCancellation.CallKey(request.SessionId, request.Id));
 
-                // Version strings are ISO dates, so ordinal compare is a revision compare.
                 var structured = string.CompareOrdinal(NegotiatedFor(request), ProtocolVersion) >= 0;
 
                 return new MCPResponse
@@ -229,7 +208,6 @@ namespace KitWright.Editor.MCP.Server
                     Result = BuildCallResult(result, structured, toolName, _spillDirectory)
                 };
             }
-            // The service answers a cancelled or timed out call itself; a queued one ending here is not an error.
             catch (OperationCanceledException)
             {
                 return CreateErrorResponse(request.Id, -32800, MCPServerService.CancelledMessage);
@@ -250,8 +228,6 @@ namespace KitWright.Editor.MCP.Server
             var spilled = SpillOversizedText(content, toolName, spillDirectory, limit);
             var callResult = new Dictionary<string, object> { ["content"] = content };
 
-            // structuredContent is the same payload again, so a spilled result drops it. So does one
-            // with an image block: Codex shows the model structuredContent alone when it is there.
             if (structured && !spilled && content.Count == 1 && TryParseEnvelope(result, out var envelope, out var isError))
             {
                 callResult["structuredContent"] = envelope;
@@ -266,7 +242,6 @@ namespace KitWright.Editor.MCP.Server
             return callResult;
         }
 
-        // Only text spills: an image block is sized by the capture tools and is not read as tokens.
         internal static bool SpillOversizedText(List<Dictionary<string, object>> content, string toolName, string directory,
             int limit = MaxInlineTextChars)
         {
@@ -285,8 +260,6 @@ namespace KitWright.Editor.MCP.Server
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    // Inline is what the call returned before spilling existed: a client may still
-                    // refuse it, but that beats losing the result to a disk error.
                     Debug.LogWarning($"[KitWright MCP Server] Could not spill the {text.Length}-char result of {toolName}: {ex.Message}");
                     continue;
                 }
@@ -296,7 +269,6 @@ namespace KitWright.Editor.MCP.Server
                 var which = $"The first {preview} characters follow.";
                 if (limit == MaxInlineErrorChars)
                 {
-                    // An error envelope ends with its hint.
                     var tail = text.Length - SpillPreviewChars;
                     if (char.IsLowSurrogate(text[tail]))
                         tail++;
@@ -323,7 +295,6 @@ namespace KitWright.Editor.MCP.Server
             var path = Path.Combine(directory, $"{stamp}_{safeName}.txt");
             File.WriteAllText(path, text);
 
-            // Name order is creation order unless the clock went back, and the answer names the new file.
             foreach (var stale in Directory.GetFiles(directory, "*.txt")
                          .Where(file => Path.GetFileName(file) != Path.GetFileName(path))
                          .OrderByDescending(file => file, StringComparer.Ordinal)
@@ -335,7 +306,6 @@ namespace KitWright.Editor.MCP.Server
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    // A reader still holds it open; the next spill deletes it.
                 }
             }
 
@@ -419,10 +389,6 @@ namespace KitWright.Editor.MCP.Server
         private const string ImageDataUriPrefix = "data:image/";
         private const string Base64Marker = ";base64,";
 
-        // A capture run inside batch_execute is not a bare data URI but a string value in its JSON,
-        // which the client would otherwise receive as hundreds of KB of base64 text. The lookbehind
-        // leaves a URI quoted inside another string alone. Base64 carries no quote or backslash, so
-        // the closing quote is the end of the value.
         private static readonly System.Text.RegularExpressions.Regex EmbeddedImageDataUri =
             new System.Text.RegularExpressions.Regex(
                 "(?<!\\\\)\"data:(image/[A-Za-z0-9.+-]+)(?:;note=([^;,\"\\\\]*))?;base64,([A-Za-z0-9+/=]*)\"",
@@ -432,9 +398,6 @@ namespace KitWright.Editor.MCP.Server
         {
             var content = new List<Dictionary<string, object>>();
 
-            // Any base64 image, not only PNG: a screenshot that crossed a wire arrives JPEG-encoded
-            // because a downscaled PNG is still an order of magnitude larger, and pinning the prefix to
-            // one format silently turned those into half a megabyte of base64 text in the transcript.
             var marker = result != null && result.StartsWith(ImageDataUriPrefix, StringComparison.Ordinal)
                 ? result.IndexOf(Base64Marker, StringComparison.Ordinal)
                 : -1;
@@ -463,8 +426,6 @@ namespace KitWright.Editor.MCP.Server
             return content;
         }
 
-        // Each embedded image becomes {"image_index": N}, N counting this response's image blocks from 0.
-        // structuredContent goes through the same pass, so the two agree on N.
         internal static string LiftEmbeddedImages(string result, List<Dictionary<string, object>> images)
         {
             if (result == null || result.IndexOf("\"" + ImageDataUriPrefix, StringComparison.Ordinal) < 0)
@@ -489,8 +450,6 @@ namespace KitWright.Editor.MCP.Server
                 ["mimeType"] = mimeType
             };
 
-        // Only the {success, ...} envelope is promoted to structuredContent, so free-form JSON
-        // (or JSON-looking text) from a tool never lands there unvalidated.
         internal static bool TryParseEnvelope(string result, out object envelope, out bool isError)
         {
             envelope = null;
@@ -506,7 +465,6 @@ namespace KitWright.Editor.MCP.Server
                 if (parsed["success"]?.Type != Newtonsoft.Json.Linq.JTokenType.Boolean)
                     return false;
 
-                // JsonCodec only understands plain dictionaries/lists, not JTokens.
                 envelope = ToPlainObject(parsed);
                 isError = !parsed.Value<bool>("success");
                 return true;

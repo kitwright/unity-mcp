@@ -10,24 +10,16 @@ using KitWright.Editor.Settings;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Exports KitWright tool definitions to MCP tool schema format.
-    /// </summary>
     internal class MCPToolExporter
     {
         private readonly SettingsController _settings;
 
-        // Most calls by far are these two, so a client that defers schemas is asked to load them
-        // without a search. Each one added here costs its schema in every session.
         private static readonly HashSet<string> AlwaysLoadTools = new HashSet<string>(StringComparer.Ordinal)
         {
             "execute_code",
             "get_editor_state"
         };
 
-        // A client may send these again after a dropped connection: a second run with the same
-        // arguments leaves the same state and still succeeds. set_parent is not one, since a child
-        // addressed by path is no longer there.
         private static readonly HashSet<string> RepeatSafeTools = new HashSet<string>(StringComparer.Ordinal)
         {
             "enter_play_mode",
@@ -58,12 +50,9 @@ namespace KitWright.Editor.MCP.Server
             return mcpTools;
         }
 
-        // A reflected definition is fixed while the domain lives, so its JSON is written once. A manual tool's
-        // owner can edit its definition at any time, so that one is written again on every call.
         private static readonly ConcurrentDictionary<(ToolDefinition, bool), RawJson> ReflectedJson =
             new ConcurrentDictionary<(ToolDefinition, bool), RawJson>();
 
-        /// <summary><see cref="ExportTools"/> as JSON, for tools/list.</summary>
         public List<RawJson> ExportToolsJson()
         {
             var listed = Listed(out var compact);
@@ -78,8 +67,6 @@ namespace KitWright.Editor.MCP.Server
             return tools;
         }
 
-        /// <summary>Builds the reflected part of <see cref="ExportToolsJson"/> ahead of its use, from any thread.
-        /// Manual tools are left out: a plugin may be registering one right now.</summary>
         public void Warm()
         {
             foreach (var entry in Listed(out var compact, manual: false))
@@ -90,7 +77,6 @@ namespace KitWright.Editor.MCP.Server
             ReflectedJson.GetOrAdd((reflected, compact),
                 key => new RawJson(JsonCodec.Serialize(ToMcp(key.Item1, key.Item2))));
 
-        // Which tools, in what order. Settings, registrations and installed packages are read on every call.
         private List<(ToolDefinition Tool, int Rank, bool Fixed)> Listed(out bool compact, bool manual = true)
         {
             var profile = MCPToolExportPolicy.Parse(_settings?.MCPToolExportProfile);
@@ -142,9 +128,6 @@ namespace KitWright.Editor.MCP.Server
                 ["inputSchema"] = ConvertParametersToJsonSchema(tool.parameters, compact)
             };
 
-            // readOnlyHint lets clients skip an approval prompt for tools that cannot change the
-            // project. Only the true case is emitted: the MCP default for an absent hint is
-            // "not read-only", which is already the safe answer for everything else.
             if (tool.readOnly)
                 mcpTool["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = true };
             else if (RepeatSafeTools.Contains(tool.name))
@@ -156,8 +139,6 @@ namespace KitWright.Editor.MCP.Server
             return mcpTool;
         }
 
-        // The initialize `instructions`: besides the tool names, all a client that defers tool schemas
-        // shows the model at the start. It may name only tools the current profile lists.
         public string BuildInstructions()
         {
             var listed = new HashSet<string>(StringComparer.Ordinal);
@@ -206,7 +187,6 @@ namespace KitWright.Editor.MCP.Server
             {
                 var profile = MCPToolExportPolicy.ToSettingValue(MCPToolExportPolicy.Parse(_settings?.MCPToolExportProfile));
                 var areas = string.Join(", ", hiddenAreas);
-                // A hand-picked 'full' list may hide tools too, but from another profile it can still reveal some.
                 var remedy = _settings?.IsProfileConfigured("full") != true
                     ? ". set_tool_profile 'full' lists them all; the choice persists."
                     : (profile == "full" ? "." : ". set_tool_profile 'full' lists those the user picked for it; the choice persists.") +
@@ -222,8 +202,6 @@ namespace KitWright.Editor.MCP.Server
 
         private static readonly string[] Abbreviations = { "e.g.", "i.e.", "etc.", "vs." };
 
-        // An abbreviation's full stop is not the end of the sentence: "Moves an object (e.g. a
-        // prefab) ..." used to come back as "Moves an object (e.g." in the compact schema.
         internal static string FirstSentence(string text)
         {
             if (string.IsNullOrEmpty(text))
@@ -288,7 +266,6 @@ namespace KitWright.Editor.MCP.Server
             return schema;
         }
 
-        // A hand-registered tool names no element type, and its handler is given strings.
         private static Dictionary<string, object> ConvertItems(KitWright.Editor.Api.Models.ToolPropertyDef items)
         {
             var schema = new Dictionary<string, object> { ["type"] = items?.type ?? "string" };

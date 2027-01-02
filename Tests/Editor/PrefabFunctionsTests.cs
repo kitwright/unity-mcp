@@ -80,7 +80,6 @@ namespace KitWright.Editor.Tests
             var tempFolder = "Assets/__KitWrightMcpUiStagePathTests";
             var prefabPath = tempFolder + "/KwUiStageRoot.prefab";
             var source = new GameObject("KwUiStageRoot", typeof(RectTransform));
-            // A CanvasRenderer is what makes Prefab Mode add its canvas above the prefab.
             new GameObject("KwUiStageKid", typeof(RectTransform), typeof(CanvasRenderer)).transform.SetParent(source.transform, false);
 
             try
@@ -410,7 +409,6 @@ namespace KitWright.Editor.Tests
             Assert.That(Json(PrefabFunctions.CreatePrefabVariant(null, "Assets/x.prefab")), Does.Contain("INVALID_ARGUMENT"));
         }
 
-        // A real base, so an unchecked path would get as far as the folder creation this pins.
         [Test]
         public void CreatePrefabVariant_RefusesAPathThatLeavesAssetsBeforeMakingAFolder()
         {
@@ -594,7 +592,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A reference written straight to a field is an override only once it is recorded; without that, redo drops it.
         [Test]
         public void AssignedReferencesOnAPrefabInstanceSurviveUndoAndRedo()
         {
@@ -627,13 +624,11 @@ namespace KitWright.Editor.Tests
                 instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
 
                 var renderer = instance.GetComponent<MeshRenderer>();
-                // sharedMaterial has no serialized property of that name, so it goes through the reflection write.
                 var other = new Material(material);
                 AssetDatabase.CreateAsset(other, folder + "/KwOther.mat");
                 UndoRedoKeeps(() => renderer.sharedMaterial == other,
                     "set_component_properties", "target", name, "component", "MeshRenderer",
                     "properties", "{\"sharedMaterial\":{\"assetPath\":\"" + folder + "/KwOther.mat\"}}");
-                // Back to no override, or the next call on the same field passes on this one's.
                 Undo.PerformUndo();
                 UndoRedoKeeps(() => renderer.sharedMaterial == material,
                     "assign_material", "game_object_name", name, "material_path", folder + "/KwMaterial.mat");

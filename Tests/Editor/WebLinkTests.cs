@@ -412,7 +412,6 @@ namespace KitWright.Editor.Tests
                 EditorPrefs.DeleteKey(pref);
         }
 
-        // The test holds the editor thread, so it must yield while the server waits for that thread.
         private static IEnumerator Until(Task task)
         {
             for (var frames = 0; !task.IsCompleted && frames < 5000; frames++)

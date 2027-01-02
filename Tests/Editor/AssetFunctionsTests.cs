@@ -61,8 +61,6 @@ namespace KitWright.Editor.Tests
 
             var refused = AssetFunctions.CreateMaterial(name, "0,1,0,1", "Sprites/Default", _folder + "/");
 
-            // CreateAsset over an existing path rewrites the asset but keeps its GUID, so every
-            // reference silently follows the replacement instead of breaking visibly.
             StringAssert.Contains("MATERIAL_EXISTS", refused);
             Assert.AreEqual(3123, AssetDatabase.LoadAssetAtPath<Material>(path).renderQueue);
             Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(path));
@@ -72,8 +70,6 @@ namespace KitWright.Editor.Tests
                 "overwrite=true still has to replace it.");
         }
 
-        // A file pulled from version control before the Editor refreshes, or one left in conflict, loads as no
-        // Material and is still the user's.
         [Test]
         public void CreateMaterial_RefusesToReplaceAFileUnityHasNotLoaded()
         {
@@ -99,8 +95,6 @@ namespace KitWright.Editor.Tests
                 "Concatenating the name onto the folder wrote it beside the folder: " + result);
         }
 
-        // The name is half the path written, so validating only the folder leaves a name free to
-        // walk out of it.
         [Test]
         public void CreateMaterial_RefusesANameThatWalksOutOfTheSavePath()
         {
@@ -184,8 +178,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(whole, walked,
                 "Two pages must reproduce the whole list exactly - no gap, no repeat.");
 
-            // Pins the contract only: the API happens to hand back sorted paths here, so removing
-            // the OrderBy does not currently fail anything.
             CollectionAssert.AreEqual(whole.OrderBy(p => p, StringComparer.Ordinal).ToList(), whole,
                 "find_assets must return paths in a stable order for the cursor to mean anything.");
         }
@@ -193,8 +185,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void FindAssets_CursorPastTheEndSaysSoInsteadOfReturningPageOne()
         {
-            // A borrowed filter made this depend on what the editor version ships: an empty result
-            // answers "no assets found" and never reaches the cursor check.
             var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
             Assert.IsNotNull(shader, "A test shader is required.");
             var tag = "KitWrightPastEnd" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -278,7 +268,6 @@ namespace KitWright.Editor.Tests
             UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(path);
             try
             {
-                // Unity on Linux moves the prefab to the trash, but not the folder around it.
                 var result = AssetFunctions.DeleteAsset(Application.platform == RuntimePlatform.LinuxEditor ? path : _folder);
 
                 StringAssert.Contains("closed its Prefab Mode", result);

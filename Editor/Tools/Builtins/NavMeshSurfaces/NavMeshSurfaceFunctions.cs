@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.ai is optional; without it this tool disappears instead of breaking the build.
 #if KITWRIGHT_AI
 using System;
 using System.Linq;
@@ -14,15 +13,9 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// NavMeshSurface baking, in its own assembly so the package builds without com.unity.ai.navigation.
-    /// bake_nav_mesh covers the legacy scene NavMesh; surfaces are baked through the package's own asset manager
-    /// so the NavMeshData lands as an asset next to the scene, as the Bake button does.
-    /// </summary>
     [ToolProvider("NavMesh")]
     internal static class NavMeshSurfaceFunctions
     {
-        // The package's asset manager writes a new NavMeshData, may delete the old one, and only marks the scene dirty.
         internal const string SaveSceneHint = "Save the scene with save_scene: the new NavMeshData reference is not saved yet " +
                                               "and the previous asset may already be deleted.";
 
@@ -56,7 +49,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("SCENE_NOT_SAVED", new { scene = unsaved.name }, "The bake writes a NavMesh asset next to the scene. Save the scene with save_scene first.");
 
             var manager = NavMeshAssetManager.instance;
-            // StartBakingSurfaces does not check: a surface already baking would be baked a second time.
             var idle = surfaces.Where(s => !manager.IsSurfaceBaking(s)).ToArray();
             var running = surfaces.Length - idle.Length;
             var runningNote = running == 0 ? "" :

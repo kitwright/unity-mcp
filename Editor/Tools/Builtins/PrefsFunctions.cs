@@ -92,7 +92,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("KEY_NOT_FOUND", new { key });
 
             var resolved = ResolvePrefType(type);
-            // PlayerPrefs has no bool; treat bool hint as int.
             if (resolved == "bool") resolved = "int";
             if (resolved == "auto")
                 resolved = DetectPlayerPrefType(key);
@@ -153,16 +152,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success("Deleted all PlayerPrefs keys.");
         }
 
-        /// <summary>
-        /// Which type a stored key actually holds. Neither prefs API will say, but both return the
-        /// default you pass when the key is not of that type - so asking twice with two different
-        /// defaults answers it: two identical results mean the value came from the store.
-        ///
-        /// Order matters. EditorPrefs stores a bool as an int and cannot tell the two apart, so every
-        /// stored integer is "int"; GetEditorPref flags a 0 or 1 as boolLike instead of guessing bool.
-        /// Without this, "auto" read every key as a string, which is what the tool's own description
-        /// promised it would not do.
-        /// </summary>
         internal static string DetectEditorPrefType(string key)
         {
             if (EditorPrefs.GetInt(key, int.MinValue) == EditorPrefs.GetInt(key, int.MaxValue))
@@ -179,7 +168,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string DetectPlayerPrefType(string key)
         {
-            // No bool in PlayerPrefs, so an int stays an int.
             if (PlayerPrefs.GetInt(key, int.MinValue) == PlayerPrefs.GetInt(key, int.MaxValue))
                 return "int";
 
@@ -189,8 +177,6 @@ namespace KitWright.Editor.Tools.Builtins
             return "string";
         }
 
-        // ResolvePrefType reads an unknown name as "auto", which is what let a misspelt type write a string
-        // or read the wrong kind with no sign of it. The tools check the name first.
         internal static bool IsKnownPrefType(string type)
         {
             return string.IsNullOrWhiteSpace(type) ||

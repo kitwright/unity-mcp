@@ -161,8 +161,6 @@ namespace KitWright.Editor.Tools.Builtins
                     "path must be a file under Assets/ with no '..' segments, and no folder or file name that starts or ends " +
                     "with a dot or space, ends with '~', or holds a character a file name cannot");
 
-            // Only PNG and JPG bytes are produced, so any other extension would put an image into a
-            // .cs, .prefab or .meta, or into a format it is not.
             var extension = Path.GetExtension(assetPath);
             if (!Array.Exists(ImageExtensions, ext => string.Equals(ext, extension, StringComparison.OrdinalIgnoreCase)))
                 return Response.Error("INVALID_EXTENSION", new { path = assetPath, extension },
@@ -248,10 +246,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        /// Where a point of the unit square falls along the gradient: 0 at the first palette colour,
-        /// 1 at the last. The span is the projection of that square onto dir, so the whole palette is
-        /// used at every angle. The old (t+1)/2 assumed a [-1,1] square, so at 0 degrees the gradient
-        /// started half way through the palette and black -> white came out grey -> white.
         internal static float LinearGradientT(Vector2 uv, Vector2 dir)
         {
             float lo = Mathf.Min(0f, dir.x) + Mathf.Min(0f, dir.y);
@@ -293,7 +287,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Color.Lerp(palette[i], palette[i + 1], scaled - i);
         }
 
-        // A blank palette is "not given": colors stays null and the caller uses its default.
         internal static bool TryParsePalette(string palette, out List<Color32> colors, out string error)
         {
             colors = null;

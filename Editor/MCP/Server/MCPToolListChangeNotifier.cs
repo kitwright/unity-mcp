@@ -11,31 +11,12 @@ using UnityEditor;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Tracks changes to the exposed MCP tool list across server restarts and domain
-    /// reloads, so transports can piggyback a <c>notifications/tools/list_changed</c>
-    /// message onto the next client request (as an SSE-formatted response). Connected
-    /// clients then refresh their tool list without reconnecting -- previously the only
-    /// way for an already-connected client to see newly added or re-exposed tools was
-    /// a full client restart.
-    ///
-    /// Each change bumps a version, and each client session remembers the version it was last
-    /// told about, so every session gets the notification once. A single pending flag used to be
-    /// consumed by whichever client asked first, and the other clients on the editor kept a stale
-    /// list. Requests with no Mcp-Session-Id share one slot, as they did before sessions existed.
-    ///
-    /// Threading: transports consume from background threads, so the hot path only touches the
-    /// concurrent map and an interlocked version. SessionState (main-thread-only API) is read at
-    /// server start and written from an EditorApplication.update sync, which is what lets the
-    /// version and the per-session marks survive a domain reload within an editor session.
-    /// </summary>
     internal static class MCPToolListChangeNotifier
     {
         private const string HashKey = "KitWright.MCP.ExposedToolsHash";
         private const string VersionKey = "KitWright.MCP.ToolListVersion";
         private const string SeenKey = "KitWright.MCP.ToolListVersionSeen";
 
-        // Below any version, so a restored mark always re-notifies.
         private const long Unseen = -1;
 
         internal const string NotificationJson =
@@ -50,11 +31,6 @@ namespace KitWright.Editor.MCP.Server
         private static bool _loaded;
         private static bool _updateHooked;
 
-        /// <summary>
-        /// Compare the currently exposed tool definitions against the last observed set.
-        /// Called on the main thread when the server (re)starts with a freshly built
-        /// exporter. The first observation in an editor session only records the baseline.
-        /// </summary>
         public static void CheckForChanges(MCPToolExporter toolExporter)
         {
             try
@@ -88,17 +64,12 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// <summary>Main thread only: persists the new version.</summary>
         internal static void MarkChanged()
         {
             LoadPersistedState();
             SessionState.SetInt(VersionKey, (int)Interlocked.Increment(ref _version));
         }
 
-        /// <summary>
-        /// Marks a session as holding the current list. Called when it initializes, since a client
-        /// lists the tools right after that and a notification on its next call would be redundant.
-        /// </summary>
         public static void Observe(string sessionId)
         {
             var key = Key(sessionId);
@@ -107,11 +78,6 @@ namespace KitWright.Editor.MCP.Server
             _persistedFlagDirty = true;
         }
 
-        /// <summary>
-        /// True at most once per change for this session. A session never seen before counts as
-        /// holding the list from the start of the editor session, so it is told about any change since.
-        /// Thread-safe.
-        /// </summary>
         public static bool TryConsumePending(string sessionId = null)
         {
             var key = Key(sessionId);
@@ -125,7 +91,6 @@ namespace KitWright.Editor.MCP.Server
             return true;
         }
 
-        /// <summary>Re-arm this session's notification when the piggybacked send failed before reaching the client. Thread-safe.</summary>
         public static void RestorePending(string sessionId = null)
         {
             var key = Key(sessionId);
@@ -134,10 +99,6 @@ namespace KitWright.Editor.MCP.Server
             _persistedFlagDirty = true;
         }
 
-        /// <summary>
-        /// Wrap a JSON-RPC response as an SSE body that first delivers the
-        /// tools/list_changed notification, then the response itself.
-        /// </summary>
         public static string BuildSseBody(string responseJson)
         {
             return "data: " + NotificationJson + "\n\n" +
@@ -171,7 +132,6 @@ namespace KitWright.Editor.MCP.Server
                 _persistedFlagDirty = true;
         }
 
-        /// <summary>Main-thread pump that mirrors the per-session marks into SessionState.</summary>
         private static void SyncPersistedFlag()
         {
             if (!_persistedFlagDirty)
@@ -186,7 +146,6 @@ namespace KitWright.Editor.MCP.Server
 
         private static string ComputeToolListHash(MCPToolExporter toolExporter)
         {
-            // The whole definition, not the name: a client keeps calling by the schema it listed.
             var tools = new List<string>();
             foreach (var tool in toolExporter.ExportToolsJson())
                 tools.Add(tool.Text);

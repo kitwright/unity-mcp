@@ -65,7 +65,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Every one of these starts with "Assets/", which is all the write tools used to check.
         [TestCase("Assets/../../outside.png")]
         [TestCase("Assets/../Library/sneak.png")]
         [TestCase("Assets/Textures/../../../escape.png")]
@@ -77,8 +76,6 @@ namespace KitWright.Editor.Tests
             Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveAssetPath(requested));
         }
 
-        // The junction lives under the project's Temp folder: inside the root, so the path passes the
-        // containment check exactly as a link under Assets would, and Unity never imports Temp.
         [Test]
         public void ResolveProjectPath_ThroughAJunction_Throws()
         {
@@ -101,8 +98,6 @@ namespace KitWright.Editor.Tests
                 File.WriteAllText(Path.Combine(target, "secret.txt"), "outside the project");
                 var through = "Temp/" + Path.GetFileName(link) + "/secret.txt";
 
-                // Without the check this resolves to a path under the project root and reads the file
-                // that actually sits in the system temp directory.
                 Assert.Throws<PathOutsideProjectException>(() => PathSafety.ResolveProjectPath(through));
             }
             finally

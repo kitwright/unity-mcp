@@ -24,7 +24,6 @@ namespace KitWright.Editor.Tests
     {
         private string _goodCompile;
 
-        // Some tests here play a compile, which must not pass for a real one afterwards.
         [SetUp]
         public void KeepTheLastGoodCompile() => _goodCompile = SessionState.GetString(CompilationService.GoodCompileKey, string.Empty);
 
@@ -116,7 +115,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A new .asmdef and its scripts compile twice in a row, the raw flag staying set in between.
         [UnityTest]
         public IEnumerator WaitForCompilation_WaitsOutTheCompileQueuedBehindTheFinishedOne()
         {
@@ -159,7 +157,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A reload that is held back leaves the raw flag set with no compile to come.
         [UnityTest]
         public IEnumerator WaitForCompilation_DoesNotWaitForEverOnAFlagLeftSet()
         {
@@ -194,8 +191,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(CompilationService.ResolveIsCompiling(false, true));
         }
 
-        // get_editor_state is what agents poll to decide whether to wait, so it has to report the
-        // resolved flag rather than EditorApplication.isCompiling.
         [Test]
         public void GetEditorState_ReportsTheResolvedCompilingFlag()
         {
@@ -249,7 +244,6 @@ namespace KitWright.Editor.Tests
                 Assert.That(complete, Does.Not.Contain("cursor"));
                 Assert.That(complete.Split('\n').Count(line => line.StartsWith("- [")), Is.EqualTo(3));
 
-                // A separate hop from the service tested above.
                 var viaTool = AnsweredAtOnce(CompilationFunctions.GetCompilationErrors(max_entries: 1, cursor: 1));
                 StringAssert.Contains("error 1", viaTool);
                 Assert.That(viaTool, Does.Not.Contain("error 0"));
@@ -319,7 +313,6 @@ namespace KitWright.Editor.Tests
             var compiled = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
             CollectionAssert.AreEqual(expected, WithSource(source, compiled, compiled, Script + message));
-            // As get_compilation_errors lists it.
             expected[0] = "- [Error] " + expected[0];
             if (message.Contains("error"))
                 CollectionAssert.AreEqual(expected, WithSource(source, compiled, compiled, expected[0]));
@@ -379,7 +372,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The source is made up; the path says which assembly it stands in for. Bootstrap references none of the others.
         private const string InBootstrap = "Packages/com.kitwright.unity.mcp/Editor/Bootstrap/NewtonsoftDependencyBootstrap.cs";
         private const string InTests = "Packages/com.kitwright.unity.mcp/Tests/Editor/CompilationServiceTests.cs";
         private const string AddToBootstrap = "which KitWright.Editor.Bootstrap does not reference: add \"KitWright.Editor\" to the references in " +
@@ -405,7 +397,7 @@ namespace KitWright.Editor.Tests
         [TestCase(InTests, "NoSuchTypeAnywhere a;", "CS0246", "The type or namespace name 'NoSuchTypeAnywhere' could not be found", null)]
         [TestCase(InTests, "using No.Such.Namespace;", "CS0246", "The type or namespace name 'No' could not be found", null)]
         [TestCase(InTests, "int count = ;", "CS1525", "Invalid expression term ';'", null)]
-        [TestCase(InTests, "using UnityEngine; t.position;", "CS1061", // as if renamed since the last compile that worked
+        [TestCase(InTests, "using UnityEngine; t.position;", "CS1061",
             "'Transform' does not contain a definition for 'position' and no accessible extension method 'position'", null)]
         [TestCase(InTests, "new KwHiddenMembers().secret;", "CS1061",
             "'KwHiddenMembers' does not contain a definition for 'secret' and no accessible extension method 'secret'",
@@ -467,7 +459,7 @@ namespace KitWright.Editor.Tests
                 });
                 finished.Invoke(null, new object[] { null });
 
-                messages.Clear(); // what the reload does to the static list
+                messages.Clear();
                 CompilationService.RestoreWarnings();
 
                 StringAssert.Contains("unused variable (Assets/Fake.cs:7)",
@@ -505,7 +497,6 @@ namespace KitWright.Editor.Tests
                 Errors();
                 Assert.AreEqual(2, Errors().Split(new[] { "kw old warning" }, System.StringSplitOptions.None).Length, Errors());
 
-                // A compile that starts before anyone asked: what was saved belongs to the old code.
                 Reload();
                 started.Invoke(null, new object[] { null });
                 finished.Invoke(null, new object[] { null });
@@ -539,15 +530,12 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(2, runs);
         }
 
-        // Blocking on a task that is still waiting would deadlock the editor thread it resumes on.
         private static string AnsweredAtOnce(Task<string> pending)
         {
             Assert.IsTrue(pending.IsCompleted, "get_compilation_errors waited although nothing asked it to.");
             return pending.Result;
         }
 
-        // get_compilation_errors used to answer "try again" while compiling, and agents polled it
-        // back to back until the compile ended. It waits now, which wait_seconds=0 turns back off.
         [TestCase(0)]
         [TestCase(-5)]
         public void GetCompilationErrors_WithoutAWaitAnswersTryAgainWhileCompiling(int waitSeconds)
@@ -559,8 +547,6 @@ namespace KitWright.Editor.Tests
             StringAssert.StartsWith("Currently compiling... Please wait and try again.", answer);
         }
 
-        // The resolved flag says compiling while the raw one Unity waits on is already clear, which
-        // is how a compile that ends mid-wait looks from here: the wait returns and the errors follow.
         [Test]
         public void GetCompilationErrors_AnswersWithTheErrorsOnceTheCompileIsOver()
         {
@@ -581,8 +567,6 @@ namespace KitWright.Editor.Tests
             Assert.That(answer, Does.Not.Contain("Currently compiling"));
         }
 
-        // The four gates below only change behaviour while compiling, which no test can reach for
-        // real, so each one is driven through CompilationService.IsCompilingOverride.
         [Test]
         public void PostReloadRestart_WaitsWhileCompiling()
         {
@@ -635,10 +619,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(ExternalSyncRecoveryTracker.ShouldWaitForCompilation());
         }
 
-        // A waiter enters while the raw flag is already true and holds whatever source is current,
-        // which can be a tick or two before compilationStarted fires. Only the source live when
-        // compilationFinished fires is completed, so replacing it there strands that waiter on a
-        // compile that in fact finished.
         [Test]
         public void CompilationStarted_KeepsTheSourceAWaiterIsAlreadyHolding()
         {
@@ -664,7 +644,6 @@ namespace KitWright.Editor.Tests
                 finished.Invoke(null, new object[] { null });
                 Assert.IsTrue(held.Task.IsCompletedSuccessfully, "The waiter would have timed out instead.");
 
-                // A source nobody is waiting on any more is stale, so the next compile does get a fresh one.
                 started.Invoke(null, new object[] { null });
                 Assert.AreNotSame(held, field.GetValue(null));
                 finished.Invoke(null, new object[] { null });

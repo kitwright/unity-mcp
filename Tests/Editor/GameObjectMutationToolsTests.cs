@@ -10,12 +10,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The GameObject tools that change something, called the way a client calls them - every argument
-    /// a string, through FunctionInvoker. Creating and deleting were covered; renaming, duplicating,
-    /// activating, tagging and taking a component back off were not, and those are the ones an agent
-    /// reaches for while repairing a scene it half-built.
-    /// </summary>
     public sealed class GameObjectMutationToolsTests
     {
         private const string Subject = "KwMutationSubject";
@@ -29,8 +23,6 @@ namespace KitWright.Editor.Tests
         public void CreateSubject()
         {
             subject = new GameObject(Subject);
-            // A Camera rather than a collider: it has an `enabled` flag to toggle and lives in the core
-            // module, so this file does not need a #if for a physics package it is not testing.
             subject.AddComponent<Camera>();
         }
 
@@ -99,7 +91,6 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
-                // TearDown finds by name, which misses anything under an inactive parent.
                 Object.DestroyImmediate(parent);
             }
         }
@@ -113,8 +104,6 @@ namespace KitWright.Editor.Tests
             Ok("set_active", "target", Subject, "active", "true");
             Assert.IsTrue(subject.activeSelf);
 
-            // This used to read anything that was not "true" or "1" as false, so a client sending
-            // "True" deactivated the object and was told it worked.
             Refused("set_active", "target", Subject, "active", "maybe");
             Assert.IsTrue(subject.activeSelf);
         }
@@ -126,7 +115,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("EditorOnly", subject.tag);
             Assert.AreEqual(LayerMask.NameToLayer("Ignore Raycast"), subject.layer);
 
-            // A call that applies nothing is a refusal, with the reason in data.warnings.
             var layerBefore = subject.layer;
             var refused = Refused("set_tag_and_layer", "target", Subject, "layer", "KwLayerNobodyDefined");
 
@@ -182,11 +170,10 @@ namespace KitWright.Editor.Tests
             Refused("remove_component", "target", Subject, "component_type", "Transform");
         }
 
-        // Undo.DestroyObjectImmediate only logs when it refuses, and the tool answered "Removed".
         [Test]
         public void RemoveComponentSaysWhenUnityKeptTheComponent()
         {
-            subject.AddComponent<TextMesh>(); // requires a MeshRenderer
+            subject.AddComponent<TextMesh>();
             LogAssert.ignoreFailingMessages = true;
             try
             {
@@ -266,8 +253,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The object used to be created before the parent was looked up, so a name nobody owns came
-        // back as PARENT_NOT_FOUND with an orphan left at the scene root.
         [Test]
         public void CreateGameObjectRefusedForItsParentLeavesNoOrphanBehind()
         {

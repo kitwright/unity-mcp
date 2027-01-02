@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Generate TOOLS.md and the README tool summary from the [ToolProvider] sources.
-
-Usage:
-    python scripts~/generate_tools_doc.py            # write TOOLS.md + README summary
-    python scripts~/generate_tools_doc.py --check    # exit 1 if either file is stale
-"""
-
 import itertools
 import pathlib
 import re
@@ -37,7 +30,6 @@ def snake_case(pascal):
 
 
 def attribute_block(text, method_start):
-    """The attribute lines directly above a method declaration, in source order."""
     lines = reversed(text[:method_start].splitlines())
     above = itertools.takewhile(lambda l: l.strip() and l.strip() not in ("{", "}"), lines)
     return "\n".join(reversed(list(above)))
@@ -60,7 +52,6 @@ def core_tools():
 
 
 def collect():
-    """{module: {tool_name: description}}, biggest module first."""
     texts = [f.read_text(encoding="utf-8", errors="ignore")
              for f in EDITOR.rglob("*.cs") if "Tests" not in f.parts]
 

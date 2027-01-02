@@ -8,11 +8,6 @@ using UnityEngine.UIElements;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// A row of full-width tab buttons with an active accent bar, hover feedback, and a press
-    /// scale animation. Keyed by an arbitrary type (usually a window's Tab enum). Icons are
-    /// optional per tab. Clicking a tab fires onSelect and repaints the active state.
-    /// </summary>
     internal sealed class MCPTabBar<TKey>
     {
         private static readonly Color ActiveTabColor = MCPPalette.Surface;
@@ -62,8 +57,6 @@ namespace KitWright.Editor.MCP.Server
 
         private VisualElement CreateTabButton(TKey key, string label, string iconName, bool showDivider)
         {
-            // A VisualElement (not Button) so the label centers cleanly and an accent bar can sit
-            // flush at the bottom edge; Button's default padding/min-height clips small text.
             var tabEl = new VisualElement();
             tabEl.style.flexGrow = 1;
             tabEl.style.flexBasis = 0;

@@ -18,11 +18,9 @@ namespace KitWright.Editor.Tests
 {
     public sealed class InputSimulationFunctionsTests
     {
-        // A failed test stops before its own ExitPlayMode, and the next one would run in the Play Mode it left.
         [UnityTearDown]
         public IEnumerator LeavePlayMode()
         {
-            // Setting it opens the Game view, an error without a graphics device.
             if (EditorApplication.isPaused)
                 EditorApplication.isPaused = false;
             if (EditorApplication.isPlaying)
@@ -53,16 +51,12 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(InputSimulationFunctions.FindGamepadButton(null));
         }
 
-        // An enum member's ordinal parses as that enum, so "3" would silently mean the fourth button.
         [Test]
         public void FindGamepadButton_RejectsANumber()
         {
             Assert.IsNull(InputSimulationFunctions.FindGamepadButton("3"));
         }
 
-        // Every member Gamepad's own indexer maps has to resolve, the two triggers included: they sit
-        // outside GamepadState's 32-bit button bitmask, which is one reason this writes through the
-        // controls rather than through that bitmask.
         [Test]
         public void FindGamepadButton_KeepsEveryButtonTheDeviceIndexerMaps()
         {
@@ -79,17 +73,11 @@ namespace KitWright.Editor.Tests
         public void TouchToolsRefuseOutsidePlayMode()
         {
             StringAssert.Contains("PLAY_MODE_REQUIRED", InputSimulationFunctions.SimulateTouch(10, 10));
-            // The drag tools refuse before their first await, so the task is already finished here.
             StringAssert.Contains("PLAY_MODE_REQUIRED", InputSimulationFunctions.SimulateTouchDrag(0, 0, 10, 10).Result);
             StringAssert.Contains("PLAY_MODE_REQUIRED", InputSimulationFunctions.SimulateMouseDrag(0, 0, 10, 10).Result);
             StringAssert.Contains("PLAY_MODE_REQUIRED", InputSimulationFunctions.SimulateGamepad("south"));
         }
 
-        /// <summary>
-        /// Samples the devices the way a game does: once per player frame, from inside the player
-        /// loop. Reading the same controls from the test body instead reads whatever buffer the last
-        /// editor update left behind, which says nothing about what the running game sees.
-        /// </summary>
         private sealed class InputSampler : MonoBehaviour
         {
             public readonly List<bool> MouseDown = new List<bool>();
@@ -145,7 +133,6 @@ namespace KitWright.Editor.Tests
 
         private static readonly BindingFlags Internal = BindingFlags.Instance | BindingFlags.NonPublic;
 
-        // For a failure on a machine nobody can look at.
         private static string Describe(InputDevice device) => device == null
             ? "no device"
             : $"{device.name}: native={device.native} enabled={device.enabled} " +
@@ -159,7 +146,6 @@ namespace KitWright.Editor.Tests
                     yield return x[i];
         }
 
-        // With the old Input Manager alone the player loop never runs the Input System, and the tools say so.
         private static void RequireInputSystemActive()
         {
 #if !ENABLE_INPUT_SYSTEM
@@ -209,9 +195,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Everything below enters Play Mode, because the injection itself is the part that cannot be
-        // checked any other way: outside Play Mode every one of these tools returns PLAY_MODE_REQUIRED
-        // before touching a device, so an Edit Mode assertion proves only that the guard works.
         [UnityTest]
         public IEnumerator SimulateKeyPress_IsAPressThisFrameForTheGame()
         {
@@ -229,8 +212,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // A machine without a display reports no keyboard and mouse, or reports them off, and a Game view that is not
-        // focused turns them off until it is.
         [UnityTest]
         public IEnumerator KeysAndDragsReachTheGameWithoutAWorkingKeyboardAndMouse(
             [Values(null, "disabledInRuntime", "disabledWhileInBackground")] string flag)
@@ -246,7 +227,6 @@ namespace KitWright.Editor.Tests
                 : new InputDevice[] { InputSystem.AddDevice<Keyboard>(), InputSystem.AddDevice<Mouse>() };
             foreach (var device in off)
             {
-                // The Input System asks the backend once, on the first read, and then keeps the answer in a flag.
                 InputSystem.EnableDevice(device);
                 Assert.IsTrue(device.enabled, Describe(device));
                 typeof(InputDevice).GetProperty(flag, Internal).SetValue(device, true);
@@ -255,7 +235,6 @@ namespace KitWright.Editor.Tests
             try
             {
                 var sampler = Sampler();
-                // The tools run on the editor tick. In an Editor update `enabled` is true for a device without focus.
                 typeof(InputSystem).GetMethod("Update", BindingFlags.Static | BindingFlags.NonPublic, null,
                     new[] { typeof(InputUpdateType) }, null).Invoke(null, new object[] { InputUpdateType.Editor });
                 foreach (var device in off)
@@ -284,13 +263,11 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // The game with InputSystem.DisableDevice, or the Device Simulator, which does it to the mouse while it is open.
         [UnityTest]
         public IEnumerator ADeviceTurnedOffIsRefusedInsteadOfReportedAsPressed()
         {
             RequireInputSystemActive();
             yield return new EnterPlayMode();
-            // Once each, so that all four devices are there.
             InputSimulationFunctions.SimulateKeyPress("space");
             InputSimulationFunctions.SimulateTouch(10, 10);
             InputSimulationFunctions.SimulateGamepad("south");
@@ -326,7 +303,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // TouchSimulation turns the mouse off too, but keeps reading what it sends.
         [UnityTest]
         public IEnumerator SimulateMouseDrag_StillDrivesTouchSimulation()
         {
@@ -421,7 +397,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // Unity makes up for a long frame with several fixed updates from before the press, which read nothing of it.
         [UnityTest]
         public IEnumerator SimulateKeyPress_AfterALongFrameIsSeenWithFixedUpdateInput()
         {
@@ -479,7 +454,6 @@ namespace KitWright.Editor.Tests
                 }
 
                 StringAssert.Contains("Mouse drag", drag.Result);
-                // Waiting out the give-up on each of the 30 steps takes over 15 s.
                 Assert.Less(EditorApplication.timeSinceStartup - startedAt, 8d, drag.Result);
             }
             finally
@@ -491,7 +465,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // No player frame reads anything while paused, so a step that waits for one only runs into its give-up.
         [UnityTest]
         public IEnumerator SimulateMouseDrag_WhilePausedTakesItsDurationAndNoLonger()
         {
@@ -509,7 +482,6 @@ namespace KitWright.Editor.Tests
             EditorApplication.isPaused = false;
 
             StringAssert.Contains("paused", drag.Result);
-            // Waiting out the give-up on each of the 30 steps takes over 15 s.
             Assert.Less(elapsed, 8d, drag.Result);
 
             yield return new ExitPlayMode();
@@ -546,9 +518,6 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("swiped", swipe.Result);
 
-            // Every phase used to be queued inside one editor tick, so a game got the whole swipe in
-            // a single frame - one pointer position, never the press at the source. Spreading the
-            // steps over frames is what these samples prove.
             Assert.Greater(down.Distinct().Count(), 2,
                 "the finger has to be seen in motion across frames, not as one jump to the end. " + diag);
             Assert.Less(down.First(), 60f, "the first frame of the swipe is near the source. " + diag);
@@ -557,14 +526,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        /// <summary>
-        /// Two defects in one drag. The release event wrote only the position, and StateEvent.From
-        /// seeds an event with the device's current state, so the button stayed down: every later
-        /// click and drag in the session ran with it held. And every step was queued inside one
-        /// editor tick, so 'duration' only sized the path - uGUI, which reads the pointer in
-        /// EventSystem.Update(), saw one position for the whole drag and never the press at the
-        /// source.
-        /// </summary>
         [UnityTest]
         public IEnumerator SimulateMouseDrag_LetsTheButtonGoAndSpendsTheDurationItWasGiven()
         {
@@ -576,7 +537,6 @@ namespace KitWright.Editor.Tests
             var drag = InputSimulationFunctions.SimulateMouseDrag(10, 20, 200, 240, 0.4f);
             while (!drag.IsCompleted)
                 yield return null;
-            // One more frame, so the release itself is sampled before it is read.
             foreach (var step in Frames(1))
                 yield return step;
 
@@ -592,14 +552,11 @@ namespace KitWright.Editor.Tests
                 "the pointer has to move across frames while the button is down, not jump once. " + diag);
             Assert.Less(down.First(), 60f, "the drag is seen starting near the source. " + diag);
 
-            // Generous floor: the point is that the call spans frames at all, not that it hits 0.4s.
             Assert.Greater(elapsed, 0.2d, "and it spends the duration it was given. " + diag);
 
             yield return new ExitPlayMode();
         }
 
-        // What uGUI's input module does: it knows the pointer only from the point action. A component, because a
-        // lambda over a test method's local is lost in the domain reload of EnterPlayMode.
         private sealed class PointerActions : MonoBehaviour
         {
             public readonly List<Vector2> Presses = new List<Vector2>();
@@ -669,7 +626,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // With Active Input Handling = Both, Input.GetKey reads the OS and never a queued event.
         [UnityTest]
         public IEnumerator SimulatedInput_SaysThatUnityEngineInputDoesNotSeeItWhereThatIsOn()
         {
@@ -721,7 +677,6 @@ namespace KitWright.Editor.Tests
 
             var pressAnswer = InputSimulationFunctions.SimulateGamepad("south", "press");
             Assert.IsNotNull(Gamepad.current, $"the tool is expected to add a Gamepad when none exists; it said [{pressAnswer}]");
-            // Same tick: a partial update must not release what the game has not even read yet.
             InputSimulationFunctions.SimulateGamepad(button: null, left_stick_x: 1f);
             foreach (var step in Frames(3))
                 yield return step;
@@ -751,12 +706,9 @@ namespace KitWright.Editor.Tests
             Assert.Greater(sampler.LeftTrigger, 0.9f, answer);
             Assert.AreEqual(0.5f, sampler.RightTrigger, 0.05f, answer);
 
-            // GamepadButton.LeftTrigger is 32, outside GamepadState's 32-bit mask, so writing it through
-            // that bitmask would have folded it onto bit 0 - D-pad Up.
             Assert.IsFalse(sampler.DpadUp, "the trigger must not fold onto the D-pad");
             Assert.IsFalse(sampler.DpadDown);
 
-            // Named as a button it is a full press, and still not the D-pad.
             InputSimulationFunctions.SimulateGamepad("left_trigger", "press");
             foreach (var step in Frames(3))
                 yield return step;

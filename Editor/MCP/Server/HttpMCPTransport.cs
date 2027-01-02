@@ -16,18 +16,11 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// HTTP transport implementation for MCP using a loopback TCP listener.
-    /// Listens for JSON-RPC requests over HTTP.
     internal class HttpMCPTransport : IMCPTransport
     {
-        // Hot Reload replaces the transport without a domain reload, leaking the old bound
-        // listener; the static survives the patch so the next bind can close the orphan.
         private static TcpListener s_activeListener;
         private static readonly object s_activeListenerLock = new object();
 
-        // Reclaiming the active listener steals whatever socket is bound on the port, so a plain
-        // restart paths (post-reload / settings change), which know the previous owner is gone or
-        // going, arm this for the next start to sweep a listener a hot-patch leaked.
         private static bool s_reclaimOrphanOnNextStart;
 
         internal static void ArmOrphanReclaim()
@@ -46,8 +39,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Peek, so the service can sweep the orphan before it probes ports; StartAsync still
-        // consumes the arm, and closing an already-closed listener is a no-op.
         internal static bool IsOrphanReclaimArmed()
         {
             lock (s_activeListenerLock)
@@ -84,12 +75,6 @@ namespace KitWright.Editor.MCP.Server
         private readonly string _expectedToken;
         private bool _warnedAboutRefusedToken;
 
-        /// <summary>
-        /// A request is served only with this project's token. A MISSING one is refused as well as
-        /// a wrong one: serving tokenless configs for compatibility is serving any process on the
-        /// machine, and the config sweep already rewrites a pre-token URL on the next editor start.
-        /// The refusal is logged once so a user whose client stopped connecting sees why.
-        /// </summary>
         private bool ShouldServe(string path, out ServerToken.Verdict verdict)
         {
             verdict = ServerToken.Check(path, _expectedToken);
@@ -108,14 +93,6 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        // A client configured for THIS project posts to /p/<pin>/. Ports are assigned by
-        // first-come scan, so a config written when this project held a different port would
-        // otherwise reach whichever sibling editor now owns it — and that editor would answer,
-        // applying the edits to the wrong project. Refusing a mismatched pin turns that silent
-        // wrong-project write into a visible 404.
-        // A path with no pin is accepted: configs written before pinning exist in the wild, and the
-        // sweep at server start rewrites them, so refusing would only break clients that reconnect
-        // before that lands.
         internal bool PathTargetsAnotherProject(string path)
         {
             if (_projectPin.Length == 0)
@@ -137,8 +114,6 @@ namespace KitWright.Editor.MCP.Server
             var segments = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
             for (var i = 0; i < segments.Length - 1; i++)
             {
-                // Case-insensitive: the pin comparison below is, so an ordinal marker match here
-                // would let "/P/<pin>/" read as pinless and walk straight past the check.
                 if (string.Equals(segments[i], "p", StringComparison.OrdinalIgnoreCase))
                     return segments[i + 1];
             }
@@ -279,8 +254,6 @@ namespace KitWright.Editor.MCP.Server
                 return true;
             }
 
-            // 10013 (WSAEACCES): Windows returns this instead of 10048 when the port is held
-            // by a socket bound without SO_REUSEADDR (e.g. HttpListener/http.sys).
             return ex is SocketException socketException &&
                    (socketException.ErrorCode == 48 ||
                     socketException.ErrorCode == 98 ||
@@ -300,8 +273,6 @@ namespace KitWright.Editor.MCP.Server
                     {
                         var client = await _listener.AcceptTcpClientAsync();
                         consecutiveErrors = 0;
-                        // No token here: Task.Run drops the delegate when ct is already
-                        // cancelled, and then nothing runs the `using` that closes client.
                         _ = Task.Run(() => HandleClientAsync(client, ct));
                     }
                     catch (SocketException ex) when (ex.SocketErrorCode == SocketError.Interrupted ||
@@ -359,8 +330,6 @@ namespace KitWright.Editor.MCP.Server
                         return;
                     }
 
-                    // DNS-rebinding defense that does not depend on the Origin header: a rebound name
-                    // (evil.example -> 127.0.0.1) arrives with a non-loopback Host. Belt to Origin's suspenders.
                     if (!IsValidHost(httpRequest.Host))
                     {
                         await SendHtmlStatusAsync(stream, HttpStatusCode.Forbidden, "Forbidden", "Host not allowed", ct);
@@ -432,18 +401,12 @@ namespace KitWright.Editor.MCP.Server
                     if (string.Equals(request.Method, "initialize", StringComparison.Ordinal))
                     {
                         var newSession = SSESessionManager.Instance.CreateSession();
-                        // The handler keys the negotiated protocol version off request.SessionId, so
-                        // without this the version lands in the sessionless slot and every later call,
-                        // which does carry the header, misses it and falls back to the newest revision.
                         request.SessionId = newSession.SessionId;
                         extraHeaders = $"Mcp-Session-Id: {newSession.SessionId}\r\n";
                     }
                     else if (!string.IsNullOrEmpty(httpRequest.SessionId)
                              && !SSESessionManager.Instance.TryGetSession(httpRequest.SessionId, out _))
                     {
-                        // Same answer the event-stream GET gives, so a client whose session died with
-                        // a domain reload re-runs initialize instead of being served forever on a
-                        // dead id while its notification stream 404s.
                         await SendHtmlStatusAsync(stream, HttpStatusCode.NotFound, "Not Found",
                             "Session not found or expired. Please re-initialize.", ct);
                         return;
@@ -511,9 +474,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // A peer that connects and then sends nothing would otherwise pin this handler task
-        // and its socket for the life of the domain. Mono ignores the token on an in-flight
-        // NetworkStream read, so closing the socket is what actually unblocks it.
         private async Task<HttpRequestData> ReadRequestWithTimeoutAsync(TcpClient client, NetworkStream stream, CancellationToken ct)
         {
             using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -577,8 +537,6 @@ namespace KitWright.Editor.MCP.Server
                 var name = lines[i].Substring(0, separator).Trim();
                 if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
                 {
-                    // A header that will not parse is a malformed request, not a request with no body:
-                    // reading it as zero serves the client a parse error about an empty body instead.
                     if (!int.TryParse(lines[i].Substring(separator + 1).Trim(), out contentLength) ||
                         contentLength < 0 || contentLength > MaxBodyBytes)
                         return null;
@@ -611,7 +569,6 @@ namespace KitWright.Editor.MCP.Server
             byte[] bodyBytes;
             if (chunked)
             {
-                // Closing the client, as the read timeout does, ends these blocking reads too.
                 bodyBytes = await Task.Run(() => ReadChunkedBody(stream, requestBytes, bodyStart), ct);
                 if (bodyBytes == null)
                     return null;
@@ -634,7 +591,6 @@ namespace KitWright.Editor.MCP.Server
                 copied += read;
             }
 
-            // A body cut short is not the request: it would run a tool on half its arguments.
             if (copied < contentLength)
                 return null;
 
@@ -650,8 +606,6 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
-        // Null when the body is cut short, malformed or over the limit. .NET's JsonContent sends no
-        // Content-Length, so a client built on it posts every message this way.
         private static byte[] ReadChunkedBody(Stream stream, byte[] head, int offset)
         {
             var body = new MemoryStream();
@@ -666,7 +620,6 @@ namespace KitWright.Editor.MCP.Server
 
                 if (size == 0)
                 {
-                    // Read through the trailers: closing over unread bytes resets the connection.
                     while (!string.IsNullOrEmpty(line = ReadBodyLine(stream, head, ref offset)))
                     {
                     }
@@ -691,7 +644,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // The bytes that came with the header first, then the socket. Null at its end or past 1 KB.
         private static string ReadBodyLine(Stream stream, byte[] head, ref int offset)
         {
             var line = new StringBuilder();
@@ -759,9 +711,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// Streamable-HTTP style response: an SSE body that carries the pending
-        /// tools/list_changed notification followed by the JSON-RPC response.
-        /// Only used when the client declared Accept: text/event-stream.
         private async Task SendSseResponseAsync(NetworkStream stream, MCPResponse mcpResponse, string sessionId,
             CancellationToken ct, string extraHeaders = "")
         {
@@ -783,19 +732,12 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// <summary>
-        /// Only a browser sends Origin, and no MCP client is a browser page: the CLI and IDE clients
-        /// are native and send none. Loopback origins used to be allowed, which meant any web app the
-        /// user happened to have open on localhost could drive this editor — and the wildcard CORS
-        /// header alongside it let that page read the answers. The runtime server in the Pro package
-        /// has refused every Origin from the start; this is the same rule.
-        /// </summary>
         internal static bool IsValidOrigin(string origin) => string.IsNullOrEmpty(origin);
 
         internal static bool IsValidHost(string hostHeader)
         {
             if (string.IsNullOrEmpty(hostHeader))
-                return true; // Absent Host (HTTP/1.0 or a native client); the loopback bind already limits reach.
+                return true;
 
             var host = hostHeader.Trim();
             if (host.StartsWith("["))
@@ -836,9 +778,6 @@ namespace KitWright.Editor.MCP.Server
                 await stream.WriteAsync(headerBytes, 0, headerBytes.Length, ct).ConfigureAwait(false);
                 await stream.FlushAsync(ct).ConfigureAwait(false);
 
-                // Own token, cancelled the moment either half wins: on ct alone the losing ping loop
-                // outlives this connection, and since it sends to whatever stream the session holds
-                // at the time, a client reconnecting to the same session gets pinged by both loops.
                 using (var connection = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     var pingLoop = SSESessionManager.Instance.RunSsePingLoopAsync(session, connection.Token);
@@ -866,7 +805,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // FIN stops the peer sending, not receiving, so pings keep succeeding after it. A read does not.
         private static async Task WaitForClientEofAsync(NetworkStream stream, CancellationToken ct)
         {
             var scratch = new byte[1];
@@ -939,7 +877,6 @@ namespace KitWright.Editor.MCP.Server
             return SendRawResponseAsync(stream, (int)HttpStatusCode.MethodNotAllowed, "Method Not Allowed", "text/plain", string.Empty, ct, "Allow: " + allowHeader + "\r\n");
         }
 
-        // The path is read before the token check, so any web page can choose it, and agents read the console.
         internal static string ShowablePin(string pin) =>
             pin.Length == ProjectIdentity.PinLength &&
             uint.TryParse(pin, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _)
@@ -972,7 +909,6 @@ namespace KitWright.Editor.MCP.Server
             return SendRawResponseAsync(stream, (int)HttpStatusCode.Accepted, "Accepted", "text/plain", string.Empty, ct);
         }
 
-        // MCP clients only POST, so return a plain status page instead of an SSE stream that spins forever.
         private Task SendStatusPageAsync(NetworkStream stream, CancellationToken ct)
         {
             var live = OnRequestReceived != null;
@@ -1011,8 +947,6 @@ namespace KitWright.Editor.MCP.Server
                 $"Content-Type: {contentType}\r\n" +
                 $"Content-Length: {bodyBytes.Length}\r\n" +
                 "Connection: close\r\n" +
-                // No CORS headers at all: a browser has no business here, and IsValidOrigin already
-                // refuses anything that carries an Origin.
                 extraHeaders +
                 "\r\n";
             var headerBytes = Encoding.ASCII.GetBytes(header);
@@ -1079,22 +1013,14 @@ namespace KitWright.Editor.MCP.Server
         [DllImport("kernel32.dll")]
         private static extern void SetHandleInformation(IntPtr handle, int mask, int flags);
 
-        // Mono binds listening sockets with the inherit flag set, so every process Unity spawns
-        // afterwards (other MCP servers, compiler workers, node) receives a duplicate of this
-        // children lives, and the next editor has to fall forward to a different port.
-        // Windows-only on purpose: on macOS/Linux Mono already opens sockets with FD_CLOEXEC,
-        // so there is nothing to clear and no portable equivalent worth P/Invoking for.
         internal static void DisableHandleInheritance(Socket socket)
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 return;
 
-            try { SetHandleInformation(socket.Handle, 0x1 /* HANDLE_FLAG_INHERIT */, 0); } catch { }
+            try { SetHandleInformation(socket.Handle, 0x1, 0); } catch { }
         }
 
-        // Two callers, same job: a start reclaiming a listener a hot-patch leaked, and a domain
-        // reload closing whatever is still bound. The reload path must not go through the service,
-        // which reports not-running while a start is mid-flight even though the listener is bound.
         internal static void CloseActiveListener(TcpListener except = null)
         {
             TcpListener orphan;

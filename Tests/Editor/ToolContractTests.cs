@@ -12,13 +12,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// Invariants that hold for EVERY tool rather than for one named tool. A per-tool test only ever
-    /// covers the tool someone thought to write it for; these fail on the next tool added with a
-    /// parameter the invoker cannot build, a name a second provider already claimed, or a return
-    /// type that reaches the client without a `success` field. Each test reports every violation it
-    /// finds in one message, so a run answers "which tools are wrong", not "one of them is".
-    /// </summary>
     public sealed class ToolContractTests
     {
         private readonly struct DeclaredTool
@@ -37,8 +30,6 @@ namespace KitWright.Editor.Tests
         private static string Describe(MethodInfo method) =>
             $"{method.DeclaringType?.Name}.{method.Name}";
 
-        // Mirrors ToolRegistry.ScanAssemblies on purpose, minus its dedupe: a name claimed twice is
-        // dropped there behind a console warning, which is the thing NoTwoProviders has to see.
         private static List<DeclaredTool> DeclaredTools()
         {
             var tools = new List<DeclaredTool>();
@@ -60,9 +51,6 @@ namespace KitWright.Editor.Tests
 
                 foreach (var type in types)
                 {
-                    // Per type, because the registry does the same: one unloadable type in an
-                    // unrelated assembly threw "bad metadata" out of GetMethods and cost the sweep
-                    // every tool after it.
                     try
                     {
                         if (type.GetCustomAttribute<ToolProviderAttribute>() == null)
@@ -73,7 +61,6 @@ namespace KitWright.Editor.Tests
                     }
                     catch
                     {
-                        // ignored, exactly as ToolRegistry.ScanAssemblies does
                     }
                 }
             }
@@ -87,8 +74,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ThereIsSomethingToCheck()
         {
-            // Every other test in this file passes vacuously on an empty registry, which is exactly
-            // what a scan that silently caught an exception would leave behind.
             Assert.Greater(ToolRegistry.MethodCache.Count, 100,
                 "The registry found almost no tools, so the invariants below are not proving anything.");
         }
@@ -120,7 +105,6 @@ namespace KitWright.Editor.Tests
                 "of a [ToolProvider] becomes a tool, so a helper property ships as one");
         }
 
-        // Some OpenAI-compatible backends refuse the whole request over one longer description.
         [Test]
         public void NoToolDescriptionIsOver1024Characters()
         {
@@ -168,8 +152,6 @@ namespace KitWright.Editor.Tests
                 "spelled out, so the agent has to guess the format and gets INVALID_PARAM instead");
         }
 
-        // Everything FunctionInvoker.ConvertValue knows how to build. Arrays and List<> are read from a JSON
-        // array and Convert.ChangeType catches the numeric stragglers; a Unity object throws there instead.
         private static readonly HashSet<Type> ConvertibleParameterTypes = new HashSet<Type>
         {
             typeof(string), typeof(bool),
@@ -199,10 +181,6 @@ namespace KitWright.Editor.Tests
                 "parameter can only ever answer INVALID_PARAM - pass a comma-separated string instead");
         }
 
-        // A parameter with a compile-time default is never listed as required (ToolSchemaBuilder), because
-        // BuildArguments fills the default before it looks at Required. ToolInvocationSmokeTests still
-        // omits each schema-required argument and looks at the answer.
-
         [Test]
         public void EveryToolParameterKeepsItsOwnSlotAfterSnakeCasing()
         {
@@ -223,9 +201,6 @@ namespace KitWright.Editor.Tests
                 "the two disappears from it and can never be passed");
         }
 
-        // What FunctionInvoker.SerializeResult turns into a { success, ... } envelope: a string (wrapped),
-        // null/void (wrapped), or an object that is expected to BE one. Anything else is JSON-encoded
-        // as-is and reaches the client with no success field for it to branch on.
         [Test]
         public void EveryReturnTypeEndsUpAsTheStandardResponseEnvelope()
         {

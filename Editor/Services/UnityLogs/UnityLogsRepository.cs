@@ -14,16 +14,12 @@ namespace KitWright.Editor.Services.UnityLogs
 {
     internal class UnityLogsRepository : IDisposable
     {
-        // Play Mode spam pushed an error raised before it out of a 200-entry cache, and the console's
-        // Clear on Play had already dropped it too, so a read for errors found none.
         internal const int MaxLogs = 1000;
         private const int MaxStoredMessageChars = 2048;
         private const int PersistedStackTraces = 200;
         private const int MaxStoredStackChars = 4096;
         private const string StateKey = "KitWright.UnityLogs.State";
 
-        // Seqs start at the session's start in unix seconds x 1e6, so they keep rising across Editor
-        // restarts and a cursor from an older session is recognisable without a session parameter.
         private const long SeqPerSecond = 1000000;
 
         private readonly List<LogEntry> _logs = new List<LogEntry>();
@@ -34,7 +30,6 @@ namespace KitWright.Editor.Services.UnityLogs
         private int _errorCount;
         private int _warningCount;
         private int _logCount;
-        // What tool results still owe the agent: errors after _errorMark that no result has shown. 0 = no call yet.
         private long _errorMark;
         private int _unreportedErrors;
 
@@ -50,13 +45,11 @@ namespace KitWright.Editor.Services.UnityLogs
                 return;
 
             _isListening = true;
-            // A blob that no longer parses only costs the old entries; throwing here would stop the listener.
             try { Restore(SessionState.GetString(StateKey, null)); }
             catch (ArgumentException) { }
             SessionState.EraseString(StateKey);
             AssemblyReloadEvents.beforeAssemblyReload += Persist;
             CompilationPipeline.compilationStarted += HandleCompilationStarted;
-            // Threaded, so a log raised while a modal owns the main thread still reaches subscribers.
             Application.logMessageReceivedThreaded += OnLogReceived;
         }
 
@@ -91,8 +84,6 @@ namespace KitWright.Editor.Services.UnityLogs
             }
         }
 
-        // A spammed console would hand SessionState several MB on the reload's main thread, mostly stack
-        // traces; only the newest keep theirs, which are the ones a reader still asks for.
         private List<LogEntry> PersistedEntries()
         {
             var keepStacksFrom = _logs.Count - PersistedStackTraces;
@@ -130,14 +121,12 @@ namespace KitWright.Editor.Services.UnityLogs
             }
         }
 
-        // Session totals, counted as entries arrive, so an error that fell out of the cache still shows.
         internal string CountsSuffix()
         {
             lock (_lock)
                 return $", this session: {_errorCount} error(s), {_warningCount} warning(s), {_logCount} log(s)";
         }
 
-        // The first tool call of a session only sets the baseline: there is no previous call to report against.
         internal void WatchErrors()
         {
             lock (_lock)
@@ -161,7 +150,6 @@ namespace KitWright.Editor.Services.UnityLogs
             get { lock (_lock) return _errorMark != 0 && _unreportedErrors > 0; }
         }
 
-        // One line for the errors no result has shown yet, each of them once; null when there is none.
         internal string TakeNewErrors()
         {
             lock (_lock)
@@ -175,7 +163,6 @@ namespace KitWright.Editor.Services.UnityLogs
                 if (first != null)
                 {
                     var line = StripRichText(first.Message).Split('\n')[0].TrimEnd();
-                    // Half a surrogate pair would make the image note's URI escaping throw.
                     if (line.Length > 200)
                         line = line.Substring(0, char.IsHighSurrogate(line[199]) ? 199 : 200) + "...";
                     note += ", first: " + line;
@@ -190,10 +177,8 @@ namespace KitWright.Editor.Services.UnityLogs
         private bool IsUnreported(LogEntry entry) =>
             entry.Seq > _errorMark && !entry.Shown && MatchesFilter(entry.Type, "error");
 
-        // "Foo.cs(12,5): error CS0246", without the folder: JSON escapes its separators.
         private static readonly Regex CompileError = new Regex(@"^(?:[^\n]*[\\/])?([^\\/\n]+\(\d+,\d+\): error \w+)");
 
-        // The compile tools list these in their own answer.
         internal void AbsorbCompileErrorsIn(string answer)
         {
             lock (_lock)
@@ -214,7 +199,6 @@ namespace KitWright.Editor.Services.UnityLogs
             }
         }
 
-        // As the Console does: a compile logs again whatever is still wrong, so the errors of the one before are history.
         internal void DropCompileErrors()
         {
             lock (_lock)
@@ -262,7 +246,6 @@ namespace KitWright.Editor.Services.UnityLogs
             var seqSuffix = string.Empty;
             if (sinceSeq > 0)
             {
-                // A cursor from another session (older base, or ahead of everything here) reads from the start.
                 if (sinceSeq < sessionBase || sinceSeq > latestSeq)
                 {
                     seqSuffix = ", reset: true (since_seq is from another Editor session)";
@@ -281,8 +264,6 @@ namespace KitWright.Editor.Services.UnityLogs
             if (snapshot.Count == 0)
                 return sinceSeq > 0 ? NothingNew(filter, latestSeq, seqSuffix) : null;
 
-            // Every match, not just the first page: the cache is capped at MaxLogs, so collecting
-            // the lot is what makes a total (and therefore a cursor) reportable at all.
             var matches = new List<(LogEntry entry, string body)>();
             for (int i = snapshot.Count - 1; i >= 0; i--)
             {
@@ -293,8 +274,6 @@ namespace KitWright.Editor.Services.UnityLogs
                 if (!MatchesFilter(entry.Type, filter))
                     continue;
 
-                // The whole body, not just its first line: the trace is a separate field here, so
-                // dropping lines would lose message text no flag can bring back.
                 var body = StripRichText(entry.Message);
                 if (!MatchesTextFilter(body, filterText))
                     continue;
@@ -302,11 +281,6 @@ namespace KitWright.Editor.Services.UnityLogs
                 matches.Add((entry, body));
             }
 
-            // null, not a sentence: a non-empty string reads as an answer, and source "auto" returns
-            // the first non-empty result. Wording it here meant that as soon as one log was cached,
-            // a filter matching nothing in the cache ended the call instead of falling through to
-            // the console - which still held the matches. Both callers phrase the empty case
-            // themselves.
             if (matches.Count == 0)
                 return sinceSeq > 0 ? NothingNew(filter, latestSeq, seqSuffix) : null;
 
@@ -316,8 +290,6 @@ namespace KitWright.Editor.Services.UnityLogs
             string pageSuffix;
             if (sinceSeq > 0 && total > count)
             {
-                // Newest first would show the latest page and skip the older unread ones under a
-                // latest_seq past them, so a follow read takes the oldest unread and moves its seq there.
                 var start = total - count;
                 page = matches.GetRange(start, count);
                 readSeq = page[0].entry.Seq;
@@ -326,8 +298,6 @@ namespace KitWright.Editor.Services.UnityLogs
             else
             {
                 page = Paging.Page(matches, cursor, count);
-                // An answer, not null: the cache did hold entries, so falling through to the console
-                // reader here would silently hand back its page one under a cursor that asked for more.
                 if (page.Count == 0)
                     return $"Console logs (filter: {filter}, source: cache):{Paging.Suffix(cursor, 0, total)}";
                 pageSuffix = Paging.Suffix(cursor, page.Count, total);
@@ -360,11 +330,9 @@ namespace KitWright.Editor.Services.UnityLogs
                    $"{pageSuffix}\n{sb}";
         }
 
-        // Never null: with a since_seq the caller asked the cache only, and the console holds no seqs.
         private string NothingNew(string filter, long latestSeq, string seqSuffix) =>
             $"No new {filter} entries (latest_seq: {latestSeq}{seqSuffix}{CountsSuffix()})";
 
-        // Whitelisted tag names only, so a log containing List<int> or XML survives.
         private static readonly Regex RichTextTag = new Regex(
             @"</?(?:b|i|u|s|color|size|material|quad|sprite|align|alpha|allcaps|cspace|font|gradient|indent|line-height|line-indent|link|lowercase|uppercase|smallcaps|margin|mark|mspace|nobr|noparse|page|pos|rotate|space|style|sub|sup|voffset|width|br)(?:=[^<>]*)?\s*/?>",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -376,9 +344,6 @@ namespace KitWright.Editor.Services.UnityLogs
             return RichTextTag.Replace(line, string.Empty);
         }
 
-        // Some sources (UnityEditor.LogEntries) hand back "message\nstackTrace" as one blob, and the
-        // message body itself can span several lines. Split at the first line that looks like a stack
-        // frame; with none found the whole blob stays the body.
         // Heuristic adapted from CoplayDev/unity-mcp, MCPForUnity/Editor/Tools/ReadConsole.cs (MIT).
         internal static void SplitMessageAndStackTrace(string blob, out string body, out string stackTrace)
         {
@@ -412,8 +377,6 @@ namespace KitWright.Editor.Services.UnityLogs
             return line != null && line.IndexOf(filterText, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        // A single log line can be enormous (e.g. an entire save-file JSON dumped to the console).
-        // Cap emitted lines so one such entry cannot blow up the whole tool response.
         private const int MaxEmittedLineLength = 300;
 
         internal static string TruncateLine(string line)
@@ -423,13 +386,8 @@ namespace KitWright.Editor.Services.UnityLogs
             return line.Substring(0, MaxEmittedLineLength) + $"... (+{line.Length - MaxEmittedLineLength} chars)";
         }
 
-        // Stack traces get their own, larger cap: MaxEmittedLineLength (300) is sized for a
-        // single message line, but a stack trace is legitimately many lines and callers ask
-        // for it specifically to see those frames -- still capped so one giant trace can't
         private const int MaxStackTraceLength = 2000;
 
-        // A runtime exception's location is only in its trace; without this one line the agent has
-        // to ask again, for every entry's whole trace.
         private static string FirstProjectFrame(string stackTrace)
         {
             if (string.IsNullOrEmpty(stackTrace))
@@ -441,7 +399,6 @@ namespace KitWright.Editor.Services.UnityLogs
             return frame == null ? string.Empty : "\n    " + TruncateLine(frame.Trim());
         }
 
-        // The log call's own frames and a precompiled assembly's hash name no file.
         private static readonly Regex StackNoise = new Regex(
             @"^UnityEngine\.(?:Debug|Logger|DebugLogHandler):.*\n?| \(at <[0-9a-f]{32}>:0\)",
             RegexOptions.Multiline | RegexOptions.Compiled);
@@ -469,9 +426,6 @@ namespace KitWright.Editor.Services.UnityLogs
             return sb.ToString();
         }
 
-        // Appends lines to the builder; with grouping, identical lines collapse to one
-        // "line (xN)" entry in first-seen order. Returns the number of lines written.
-        // Prefixes stay out of the grouping key so timestamps don't split identical spam.
         internal static int AppendLines(StringBuilder sb, List<string> lines, bool groupDuplicates,
             List<string> prefixes = null)
         {
@@ -535,7 +489,6 @@ namespace KitWright.Editor.Services.UnityLogs
 
             lock (_lock)
             {
-                // log_message's "[MCP] " errors are ones the agent wrote itself.
                 var ownMessage = message.StartsWith("[MCP] ", StringComparison.Ordinal);
                 _logs.Add(new LogEntry
                 {
@@ -559,8 +512,6 @@ namespace KitWright.Editor.Services.UnityLogs
                     _logs.RemoveRange(0, _logs.Count - MaxLogs);
             }
 
-            // Every Unity log lands here, so don't even allocate the async state machine when
-            // no SSE session could receive the notification.
             if (MCP.Server.SSE.SSESessionManager.Instance.HasLogSubscribers)
                 _ = MCP.Server.SSE.SSESessionManager.Instance.BroadcastLogNotificationAsync(type, message, stackTrace);
         }
@@ -603,7 +554,6 @@ namespace KitWright.Editor.Services.UnityLogs
         private static string Cap(string text, int max) =>
             text == null || text.Length <= max ? text : text.Substring(0, max);
 
-        // JsonUtility, not Newtonsoft: building its contracts for these cost about 150 ms in every new domain.
         [Serializable]
         private sealed class State
         {

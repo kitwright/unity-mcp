@@ -8,18 +8,6 @@ using System.Text.RegularExpressions;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    /// <summary>
-    /// Method-level edits to a C# file. patch_script matches text, so it breaks on the things that
-    /// vary between a model's memory of a file and the file itself -- indentation, an attribute that
-    /// moved, a comment. These edits address a member by name instead, and every span they touch is
-    /// found by matching braces, so a replacement cannot half-overwrite the next member.
-    ///
-    /// Not a parser. It masks literals and comments, then works on the masked text, which is enough
-    /// to find a type body and the members directly inside it. What it does not model: nested types
-    /// with a member of the same name as the outer type's, and preprocessor branches -- an <c>#if</c>
-    /// that hides a brace is invisible to it, so a file that uses one around a member boundary
-    /// should be edited with patch_script.
-    /// </summary>
     internal static class CSharpMemberEditor
     {
         internal const string OpReplace = "replace_method";
@@ -50,8 +38,6 @@ namespace KitWright.Editor.Tools.Scripting
             var current = source;
             for (var i = 0; i < edits.Count; i++)
             {
-                // Re-masked per edit rather than carrying offsets across one: an edit shifts every
-                // position after it, and a stale offset silently cuts the wrong span.
                 var outcome = ApplyOne(current, edits[i]);
                 if (!outcome.Success)
                 {
@@ -65,9 +51,6 @@ namespace KitWright.Editor.Tools.Scripting
             return new EditOutcome { Success = true, Source = MatchLineEndings(source, current) };
         }
 
-        // Edits are assembled with '\n', which would leave them as the only LF lines in a CRLF file.
-        // A file that already mixes the two is left alone: rewriting it would touch lines no edit
-        // asked for.
         private static string MatchLineEndings(string original, string edited)
         {
             if (original.IndexOf("\r\n", StringComparison.Ordinal) < 0) return edited;
@@ -110,7 +93,6 @@ namespace KitWright.Editor.Tools.Scripting
             if (found == null) return failure;
 
             var text = Reindent(edit.Replacement, IndentFor(source, found.BodyOpen, found.BodyClose, found.Start));
-            // What precedes the member on its line stays, the indent included.
             if (found.Start > LineStart(source, found.Start)) text = text.TrimStart(' ', '\t');
 
             return Replaced(source, found.Start, found.End, text);
@@ -130,14 +112,11 @@ namespace KitWright.Editor.Tools.Scripting
                 start = TrimBack(source, start);
             else if (next < source.Length && source[next] != '\r' && source[next] != '\n')
             {
-                // Code follows on the line: it takes over the member's indent.
                 start = SkipWhitespace(source, start);
                 end = next;
             }
             else
             {
-                // Takes the member's own line break and the blank line after it, so the gap left behind
-                // looks like every other gap between members.
                 start = LineStart(source, start);
                 end += Regex.Match(source.Substring(end), @"^\r?\n([ \t]*\r?\n)?").Length;
             }
@@ -162,14 +141,11 @@ namespace KitWright.Editor.Tools.Scripting
                 if (anchor == null) return failure;
             }
 
-            // Start and end go to the first type of the name.
             var (bodyOpen, bodyClose) = bodies[0];
             var body = Reindent(edit.Replacement, anchor != null
                 ? IndentFor(source, anchor.BodyOpen, anchor.BodyClose, anchor.Start)
                 : MemberIndent(source, bodyOpen, bodyClose));
 
-            // Each position lands on a different side of an existing line break, so the padding that
-            // leaves exactly one blank line between members differs per case.
             switch (position)
             {
                 case "after": return Inserted(source, anchor.End, "\n\n" + body);
@@ -180,7 +156,6 @@ namespace KitWright.Editor.Tools.Scripting
                             "\n\n" + body + "\n\n" + IndentOfLineAt(source, anchor.Start));
                 case "start": return Inserted(source, bodyOpen + 1, "\n" + body + "\n");
                 case "end":
-                    // A '}' sharing its line: inserting at the line start would land outside the type.
                     return LineStart(source, bodyClose) > bodyOpen && OwnLine(source, bodyClose)
                         ? Inserted(source, LineStart(source, bodyClose), "\n" + body + "\n")
                         : Replaced(source, TrimBack(source, bodyClose), bodyClose,
@@ -232,17 +207,8 @@ namespace KitWright.Editor.Tools.Scripting
             return matches[0];
         }
 
-        /// <summary>
-        /// A copy of the source with every string, char literal and comment blanked to spaces, and
-        /// line breaks kept. Index math on it maps back to the original one-to-one, so a brace found
-        /// here is a real brace and never one inside a string.
-        /// </summary>
         internal static string Mask(string source) => Mask(source, out _);
 
-        /// <param name="unterminated">
-        /// The first broken literal or comment, as a sentence, or null. What it covers is blanked, so a caller
-        /// that only counts braces would otherwise report the wrong problem.
-        /// </param>
         internal static string Mask(string source, out string unterminated)
         {
             unterminated = null;
@@ -261,16 +227,11 @@ namespace KitWright.Editor.Tools.Scripting
             return new string(masked);
         }
 
-        /// <summary>
-        /// Moves <paramref name="i"/> past the comment, directive or literal that starts there; false when none does.
-        /// <paramref name="problem"/> keeps the first thing found broken.
-        /// </summary>
         internal static bool TrySkipTrivia(string source, ref int i, ref string problem)
         {
             var c = source[i];
             var next = i + 1 < source.Length ? source[i + 1] : '\0';
 
-            // A directive is not code: '#region Don't (x' must not open a literal or a bracket.
             if ((c == '/' && next == '/') || (c == '#' && OwnLine(source, i)))
             {
                 var end = source.IndexOf('\n', i);
@@ -304,8 +265,6 @@ namespace KitWright.Editor.Tools.Scripting
             var opening = QuoteRun(source, quote);
             if (opening == 0) return false;
 
-            // A raw string opens on three or more quotes, after any run of '$' (it takes no '@': there, four quotes
-            // are a verbatim string holding one), and closes on a quote run at least as long.
             if (!verbatim && opening >= 3)
             {
                 for (var j = quote + opening; j < source.Length; j++)
@@ -334,7 +293,6 @@ namespace KitWright.Editor.Tools.Scripting
                 var c = source[i];
                 var next = i + 1 < source.Length ? source[i + 1] : '\0';
 
-                // Only a verbatim string spans lines: one stray apostrophe must not blank the rest of the file.
                 if (c == '\n' && !verbatim)
                 {
                     problem ??= LineOf(source, i) + $"Unterminated {Kind(quote)}.";
@@ -367,7 +325,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static string Kind(char quote) => quote == '\'' ? "char literal" : "string literal";
 
-        // A hole is code, so a string inside it may hold quotes and brackets of its own.
         private static int SkipHole(string source, int i, ref string problem)
         {
             var start = i;
@@ -390,7 +347,6 @@ namespace KitWright.Editor.Tools.Scripting
                 {
                     if (i < source.Length && source[i] == ':') { i++; continue; }
 
-                    // The format clause is text: '{d:dd//MM}' holds no comment.
                     while (i < source.Length && source[i] != '}' && source[i] != '\n')
                     {
                         if (source[i] == '"' && QuoteRun(source, i) < 2) break;
@@ -415,7 +371,6 @@ namespace KitWright.Editor.Tools.Scripting
             return run;
         }
 
-        // Every type of the name: partial parts, 'C' beside 'C<T>', the same name in two namespaces.
         private static List<(int Open, int Close)> FindTypeBodies(string mask, string typeName)
         {
             var bodies = new List<(int, int)>();
@@ -425,11 +380,9 @@ namespace KitWright.Editor.Tools.Scripting
                 var open = mask.IndexOf('{', match.Index + match.Length);
                 if (open < 0) continue;
 
-                // A ';' before the '{' means this was a forward reference, not the definition.
                 if (mask.IndexOf(';', match.Index + match.Length, open - match.Index - match.Length) >= 0)
                     continue;
 
-                // '#if' can declare the type twice over one body.
                 if (TryMatchPair(mask, open, '{', '}', out var close) && !bodies.Contains((open, close)))
                     bodies.Add((open, close));
             }
@@ -474,11 +427,6 @@ namespace KitWright.Editor.Tools.Scripting
             return results;
         }
 
-        /// <summary>
-        /// Separates a declaration from a call by walking back to the previous member. A return type may
-        /// carry commas and parentheses (generics, tuples), so those mean "call" only outside brackets;
-        /// attributes and indexers are skipped whole, named arguments and all.
-        /// </summary>
         private static bool LooksLikeDeclaration(string mask, int bodyOpen, int nameIndex)
         {
             int parens = 0, angles = 0, squares = 0;
@@ -503,7 +451,6 @@ namespace KitWright.Editor.Tools.Scripting
                 else if (parens == 0 && (c == ';' || c == '{')) return true;
                 else if (parens == 0 && c == '}')
                 {
-                    // "new X { }.Y()" closes an initializer, not the previous member.
                     var after = mask[SkipWhitespace(mask, i + 1)];
                     return after != '.' && after != '?';
                 }
@@ -512,8 +459,6 @@ namespace KitWright.Editor.Tools.Scripting
             return true;
         }
 
-        // A member ends at its closing brace or, for an expression body or no body, at its ';'. Both
-        // count only outside brackets: a lambda body or a constructor initializer has its own.
         private static int FindMemberEnd(string mask, int afterArguments)
         {
             var depth = 0;
@@ -536,8 +481,6 @@ namespace KitWright.Editor.Tools.Scripting
             return -1;
         }
 
-        // The member starts after the previous one's ';' or brace, so its attributes, comments and a
-        // header split over lines come with it, while code sharing its first line does not.
         private static int DeclarationStart(string source, string mask, int bodyOpen, int nameIndex)
         {
             var boundary = bodyOpen;
@@ -560,20 +503,16 @@ namespace KitWright.Editor.Tools.Scripting
             var start = LineStart(source, nameIndex);
             while (true)
             {
-                // start - 2, not start - 1: at start - 1 sits the line break that ends the previous
-                // line, and LineStart of a line break is the line after it -- which is this one.
                 var previous = LineStart(source, Math.Max(0, start - 2));
                 if (previous >= start || previous <= boundary) break;
 
                 var line = source.Substring(previous, start - previous).Trim();
                 if (line.StartsWith("#", StringComparison.Ordinal)) break;
-                // A blank line ends the member's comment, but not the gap between an attribute and it.
                 if (line.Length == 0 && previous <= first) break;
 
                 start = previous;
             }
 
-            // A block comment opened on the previous member's line belongs to that member.
             Mask(source.Substring(boundary + 1, start - boundary - 1), out var open);
             if (open != null && open.StartsWith("Unterminated block comment", StringComparison.Ordinal)) return first;
 
@@ -599,8 +538,6 @@ namespace KitWright.Editor.Tools.Scripting
 
             for (var i = open; i < mask.Length; i++)
             {
-                // A type parameter list never spans a statement; bailing stops a stray '<' from
-                // running away through the rest of the file.
                 if (openChar == '<' && (mask[i] == '{' || mask[i] == ';')) return false;
 
                 if (mask[i] == openChar) depth++;
@@ -659,7 +596,6 @@ namespace KitWright.Editor.Tools.Scripting
             return IndentOfLineAt(source, bodyOpen) + "    ";
         }
 
-        // A member on the same line as the type's '{' shows the type's indent, not a member's.
         private static string IndentFor(string source, int bodyOpen, int bodyClose, int member) =>
             LineStart(source, member) > bodyOpen
                 ? IndentOfLineAt(source, member)
@@ -677,10 +613,6 @@ namespace KitWright.Editor.Tools.Scripting
             return index;
         }
 
-        /// <summary>
-        /// Re-indents a block to sit at <paramref name="indent"/>, keeping its internal shape, so the
-        /// caller writes a method the way it reads rather than the way it lines up at this nesting.
-        /// </summary>
         internal static string Reindent(string text, string indent)
         {
             var source = text.Replace("\r\n", "\n").Trim('\n');
@@ -693,10 +625,8 @@ namespace KitWright.Editor.Tools.Scripting
                 .Select(Indent)
                 .DefaultIfEmpty(0)
                 .Min();
-            // A literal's line is part of its value; a directive at the margin, or left of the code, keeps its column.
             bool Moves(int n) => !inLiteral.Contains(n) &&
                                  !(IsDirective(lines[n]) && (Indent(lines[n]) == 0 || Indent(lines[n]) < common));
-            // A replacement written with spaces would leave a tab-indented file with both.
             var toTabs = indent.StartsWith("\t") && !lines.Where((l, n) => Moves(n)).Any(l => l.StartsWith("\t"));
 
             var builder = new StringBuilder();
@@ -753,16 +683,8 @@ namespace KitWright.Editor.Tools.Scripting
             new EditOutcome { Success = false, ErrorCode = code, Message = message, Candidates = candidates };
     }
 
-    /// <summary>
-    /// Structural check on C# source, for use before it reaches disk. Deliberately not a compiler:
-    /// the authoritative answer is Unity's own, via request_recompile + get_compilation_errors, which
-    /// builds the whole assembly with its real define symbols and its sibling files. Compiling one
-    /// file on its own — which is what a per-file validator has to do — misreports every partial
-    /// class and every <c>#if</c> branch whose symbol it does not know.
-    /// </summary>
     internal static class CSharpSyntaxCheck
     {
-        /// <returns>Null when the source is structurally sound, otherwise the first problem found.</returns>
         internal static string FindProblem(string source)
         {
             if (string.IsNullOrEmpty(source)) return "The file is empty.";

@@ -47,8 +47,6 @@ namespace KitWright.Editor.Tools.Builtins
                 var pointsPerPixel = image_width > 0 ? target.position.width / image_width : 1f / pixelsPerPoint;
                 var point = new Vector2(x, y) * pointsPerPixel;
 
-                // Panel coordinates belong to the whole host view, so a docked window's own origin sits
-                // below the tab bar: (0,0) in the window is not (0,0) in the panel.
                 var world = root.LocalToWorld(point);
                 var tree = root.panel.visualTree;
 
@@ -59,8 +57,6 @@ namespace KitWright.Editor.Tools.Builtins
                         "The point is outside the window's panel, so no click was sent. Coordinates are pixels from the window's top-left.");
                 }
 
-                // ponytail: IMGUI is refused, not driven. Driving it needs the panel's own pointer
-                // position to follow the synthesized event (PointerDeviceState, internal).
                 var imgui = FindIMGUIContainer(picked, root);
                 if (imgui != null)
                 {
@@ -84,15 +80,12 @@ namespace KitWright.Editor.Tools.Builtins
                     });
                 }
 
-                // Only a click that is really sent may move editor focus; the refusals above must not.
                 if (focus)
                 {
                     target.Focus();
                     target.Repaint();
                 }
 
-                // A real pointer-down moves focus on its way through the panel; a synthesized one does not,
-                // so a click followed by simulate_editor_window_key would type into nothing.
                 FocusPicked(picked);
 
                 var clicked = NameOf(picked);
@@ -134,7 +127,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             try
             {
-                // Keys go to whatever holds focus, and only fall back to the tree when nothing does.
                 var focused = root.panel.focusController?.focusedElement as VisualElement;
                 var keyTarget = focused ?? root.panel.visualTree;
 
@@ -204,8 +196,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            // A window in a background tab has no panel until it is focused, so a caller that defers its focus
-            // (focusOnlyToRender) still gets it here when there would be nothing to pick from.
             if (focus && (!focusOnlyToRender || target.rootVisualElement?.panel == null))
             {
                 target.Focus();
@@ -226,8 +216,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // Stops at the window's own root: a docked window hangs under the DockArea's tab-bar
-        // IMGUIContainer, and walking past the root would call every window IMGUI.
         private static IMGUIContainer FindIMGUIContainer(VisualElement element, VisualElement root)
         {
             for (var e = element; e != null; e = e.parent)
@@ -242,8 +230,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string NameOf(VisualElement element) => string.IsNullOrEmpty(element.name) ? element.GetType().Name : element.name;
 
-        // A disabled label or icon does not stop the press from reaching the enabled row or button it lies in; a disabled
-        // control only lets it through to a button.
         internal static bool RefusesClick(VisualElement picked, VisualElement root)
         {
             var control = false;
@@ -302,7 +288,6 @@ namespace KitWright.Editor.Tools.Builtins
             return new Event { type = type, character = character, keyCode = KeyCodeForChar(character) };
         }
 
-        // Enum.TryParse takes "8" as the number 8 (Backspace) and "9" as Tab, so a digit has to be mapped by hand.
         internal static KeyCode KeyCodeForChar(char character)
         {
             if (character >= '0' && character <= '9')
@@ -315,7 +300,6 @@ namespace KitWright.Editor.Tools.Builtins
             return new Event { type = type, keyCode = keyCode };
         }
 
-        // The index is the UnityEngine.Event button number.
         private static readonly string[] ButtonNames = { "left", "right", "middle" };
 
         internal static bool TryParseButton(string button, out int mouseButton)
@@ -324,9 +308,6 @@ namespace KitWright.Editor.Tools.Builtins
             return mouseButton >= 0;
         }
 
-        // The first tier with a match decides. Several matches in it are ambiguous unless exactly one is the
-        // focused window; picking the first of them would act on a window the caller may not have meant.
-        // hasFocus is no tie-break: it is true for several windows at once, focusedWindow is only one.
         internal static EditorWindow ResolveEditorWindow(EditorWindow[] windows, string trimmed, out EditorWindow[] ambiguous, EditorWindow focusedWindow = null)
         {
             ambiguous = null;

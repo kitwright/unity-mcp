@@ -33,7 +33,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void CreateTerrain()
         {
-            // A layer with no diffuse texture and a tree with no LOD group each draw a complaint of their own.
             LogAssert.ignoreFailingMessages = true;
             selectionBefore = Selection.objects;
             createdAssetPath = null;
@@ -66,7 +65,6 @@ namespace KitWright.Editor.Tests
 
             if (subject != null)
             {
-                // Wrapping a texture writes the new layer next to Assets/, outside the test folder.
                 foreach (var layer in subject.GetComponent<Terrain>().terrainData.terrainLayers ?? new TerrainLayer[0])
                 {
                     var path = AssetDatabase.GetAssetPath(layer);
@@ -321,7 +319,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void CreateSubject()
         {
-            // An agent in a scene with nothing baked logs an error of its own; the assertions read components.
             LogAssert.ignoreFailingMessages = true;
             Undo.IncrementCurrentGroup();
             subject = new GameObject(Subject);

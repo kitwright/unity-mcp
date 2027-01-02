@@ -79,8 +79,6 @@ namespace KitWright.Editor.Tests
                         Assert.That(text, Does.Not.Contain("outside-the-project"), escape);
                     }
 
-                    // Only Windows reads a backslash as a separator; elsewhere this is one file name
-                    // inside the project, which must not reach the file outside either.
                     var backslashed = Read("Assets\\..\\..\\" + Path.GetFileName(outside));
                     Assert.That(backslashed, Does.Not.Contain("outside-the-project"));
                     if (Path.DirectorySeparatorChar == '\\')
@@ -271,8 +269,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A getter run by a read can change the scene (TMP_Text.fontMaterial instantiates a material),
-        // so the resource may only show what is serialized.
         [Test]
         public void ComponentResource_ReadsSerializedDataAndRunsNoPropertyGetters()
         {
@@ -371,9 +367,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The profile lookup used to sit below the off-editor-thread branch, so a [OffEditorThread]
-        // tool went straight to the invoker whatever the profile said. dismiss_editor_dialog is one
-        // of them, and it clicks buttons on a modal - 'Don't Save' among them.
         [Test]
         public async Task AToolThatAnswersOffTheEditorThreadStillObeysToolExposure()
         {
@@ -430,7 +423,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(MCPRequestHandler.TryParseEnvelope("{not json", out _, out _));
         }
 
-        // Codex shows the model structuredContent alone when it is there, so an image beside it is never seen.
         [Test]
         public void BuildCallResult_WithAnImageBlock_LeavesStructuredContentOut()
         {
@@ -447,8 +439,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(textOnly.ContainsKey("structuredContent"));
         }
 
-        // A client that defers tool schemas shows the model little else at the start, so a tool named
-        // here that the profile does not list would send it after a tool it was never offered.
         [TestCase("minimal")]
         [TestCase("core")]
         [TestCase("extended")]
@@ -587,7 +577,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void SpillingNeverDeletesTheFileItJustWrote()
         {
-            // Names that sort after today's: left by a clock set back, or by a calendar with later years.
             Directory.CreateDirectory(_tempRoot);
             for (var i = 0; i < 25; i++)
                 File.WriteAllText(Path.Combine(_tempRoot, $"99990101-000000-{i:000}_old.txt"), "old");
@@ -685,8 +674,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("[ERROR] boom", (string)attached["data"]["play_mode_console_errors"]);
         }
 
-        // enter_play_mode returns, and the domain reload it triggers then found the state reset still
-        // waiting behind Play Mode: every entry left a "domain_reload / Interrupted ... re-run the tool" record.
         [Test]
         public void ConsumeInterruptedState_IgnoresAToolThatHadAlreadyReturned_AndKeepsOneThatHadNot()
         {
@@ -729,8 +716,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("request_recompile", (string)refused["data"]["hint"]);
         }
 
-        // A capture run inside batch_execute is a string value in the batch's JSON, not a bare
-        // data URI, so it used to reach the client as ~300 KB of base64 text.
         [Test]
         public void ACaptureInsideABatchComesBackAsAnImageBlock()
         {

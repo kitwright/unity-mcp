@@ -11,14 +11,8 @@ using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// Source scan (no compilation needed): a project that removed an optional engine module must
-    /// still compile KitWright.Editor, so every reference to a module type has to sit inside the
-    /// matching versionDefine block.
-    /// </summary>
     public sealed class OptionalModuleGuardTests
     {
-        // (define, package that defines it, regex matching a type from that module)
         private static readonly (string Define, string Package, string Pattern)[] Modules =
         {
             ("KITWRIGHT_PHYSICS", "com.unity.modules.physics",
@@ -33,23 +27,18 @@ namespace KitWright.Editor.Tests
                 @"\bParticleSystem\b"),
             ("KITWRIGHT_AUDIO", "com.unity.modules.audio",
                 @"\bAudioSource\b|\bAudioClip\b|\bAudioListener\b|\bAudioImporter\b|\bAudioMixer\w*\b|\bAudioClipLoadType\b|\bAudioCompressionFormat\b"),
-            // Constraints ship in the animation module too.
             ("KITWRIGHT_ANIMATION", "com.unity.modules.animation",
                 @"\bAnimator\b|\bAnimatorController\w*\b|\bAnimationClip\b|\bAnimatorOverrideController\b|\bRuntimeAnimatorController\b|\bAnimationUtility\b|\bAnimationMode\b|\bUnityEngine\.Animations\b|Constraint\b|\bConstraintSource\b"),
         };
 
-        // Scanned files exempted by name. A match here is either not a module reference at all, or
-        // it is one that still needs its #if - keep the reason, and shrink this list, never grow it.
         private static readonly HashSet<string> Exempt = new HashSet<string>
         {
-            "NavMeshFunctionsTests.cs",    // fixture name only; the body exercises ValueConverter
-            "HierarchyFunctionsTests.cs",  // owed #if KITWRIGHT_PHYSICS (BoxCollider)
-            "ReflectionFunctionsTests.cs", // owed #if KITWRIGHT_PHYSICS (typeof(Rigidbody), RaycastHit)
-            "ToolSmokeTests.cs",           // owed #if KITWRIGHT_PHYSICS / _PHYSICS2D / _PARTICLES
+            "NavMeshFunctionsTests.cs",
+            "HierarchyFunctionsTests.cs",
+            "ReflectionFunctionsTests.cs",
+            "ToolSmokeTests.cs",
         };
 
-        // Modules referenced with no KITWRIGHT_* guard, so stripping one is a hard compile break
-        // (CS1069/CS0103) - and it is one assembly, so that kills all ~266 tools at once.
         private static readonly (string Module, string Site)[] RequiredModules =
         {
             ("com.unity.modules.imageconversion", "ScreenshotFunctions.cs EncodeToPNG"),
@@ -74,8 +63,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Asmdef_DefinesOneVersionDefinePerOptionalModule()
         {
-            // Both assemblies: the tests reference the guarded tools, so they need the same defines
-            // or the test assembly is the thing that fails to compile on a stripped project.
             foreach (var asmdef in new[] { EditorAsmdefPath(), TestsAsmdefPath() })
             {
                 var defines = ReadVersionDefines(asmdef);
@@ -89,9 +76,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // ENABLE_INPUT_SYSTEM tracks Active Input Handling, not whether com.unity.inputsystem is
-        // installed, so gating on it let a project with the setting on but the package removed
-        // compile the assembly against a dangling reference - 20x CS0234, all tools gone.
         [Test]
         public void EveryDefineConstraint_ComesFromAVersionDefineInTheSameAsmdef()
         {
@@ -104,7 +88,6 @@ namespace KitWright.Editor.Tests
                 foreach (var constraint in constraints)
                 {
                     var symbol = (string)constraint;
-                    // Unity's own switch for a package's tests; it says nothing about a package's types.
                     if (symbol == "UNITY_INCLUDE_TESTS") continue;
                     Assert.IsTrue(declared.ContainsKey(symbol),
                         Path.GetFileName(asmdef) + " is gated on '" + symbol + "', which no versionDefine in it " +
@@ -133,8 +116,6 @@ namespace KitWright.Editor.Tests
         {
             var source = File.ReadAllText(file);
             var lines = source.Split('\n');
-            // Strings, chars and comments blanked, offsets and line breaks kept, so masked[i] is
-            // line i with only real code left on it.
             var masked = CSharpMemberEditor.Mask(source).Split('\n');
             var conditions = new List<string>();
 
@@ -172,7 +153,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A negated condition (an #else branch, or #if !DEFINE) does not count as a guard.
         private static bool IsGuardedBy(List<string> conditions, string define)
         {
             foreach (var condition in conditions)

@@ -3,8 +3,6 @@ set -Eeuo pipefail
 
 REPO="kitwright/unity-mcp"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# GUID of the Assets/unity-mcp folder in every unitypackage since v1.0.1. A staging project invents a
-# new one each time it is built, and Unity then sees the folder of an update as a different asset.
 ROOT_FOLDER_GUID="6fdce955fe70a7f4795087a65312a24f"
 
 usage() {
@@ -113,8 +111,6 @@ NODE
   export UNITY_BIN
 }
 
-# Takes the files from git, not from the working tree, so ignored and untracked files (a stale
-# .unitypackage, UserSettings/) never get into the package.
 prepare_staging() {
   local editor
   editor="$(printf '%s' "$UNITY_BIN" | grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+[a-z][0-9]+' | head -1 || true)"
@@ -194,7 +190,6 @@ prepare_staging
 export UNITY_PROJECT_ROOT="$STAGING"
 export UNITY_EXPORT_TIMEOUT_SECONDS="${UNITY_EXPORT_TIMEOUT_SECONDS:-1200}"
 
-# CI already ran the tests on this code; only the version strings changed since.
 bash "$ROOT/scripts~/release.sh" "$VERSION" --no-tests --no-wrapper
 [[ -z "$(git status --porcelain)" ]] || fail "release.sh changed tracked files; see git status"
 PACKAGE="$STAGING/release-artifacts/$VERSION/KitWright.UnityMcp.v$VERSION.unitypackage"

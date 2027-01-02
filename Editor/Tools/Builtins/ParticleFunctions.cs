@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.particlesystem is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_PARTICLES
 using System.Collections.Generic;
 using System.Linq;
@@ -48,16 +47,12 @@ namespace KitWright.Editor.Tools.Builtins
             var first = systems[0];
             var normalized = string.IsNullOrEmpty(action) ? "simulate" : action.Trim().ToLowerInvariant();
 
-            // These are transient playback-state controls, not serialized-field mutations, so there is no
-            // meaningful Undo entry to record (Undo.RecordObject would only dirty the scene without capturing state).
             switch (normalized)
             {
                 case "simulate":
                     if (!(time >= 0f && time <= MaxSimulateSeconds))
                         return Response.Error("INVALID_PARAM",
                             new { param = "time", provided = time, expected = "a finite number from 0 to 60 seconds" });
-                    // fixedTimeStep=false does one variable step, so a large time can't churn tens of
-                    // thousands of fixed sub-steps on the main thread and freeze the editor.
                     foreach (var ps in systems)
                         ps.Simulate(time, with_children, true, false);
                     break;
@@ -74,8 +69,6 @@ namespace KitWright.Editor.Tools.Builtins
                         ps.Stop(with_children);
                     break;
                 case "restart":
-                    // Play() on a paused system (e.g. after Simulate) resumes at its old time and on a
-                    // playing one does nothing; stopping first resets time so t=0 bursts fire again.
                     foreach (var ps in systems)
                     {
                         ps.Stop(with_children, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -114,9 +107,6 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // The system on the target itself, else every system under it that has no other system between it
-        // and the target (a VFX container holds Fire/Smoke/Sparks side by side). Inactive ones do nothing and
-        // would pollute the combined state, so they are named in inactiveSkipped instead.
         internal static List<ParticleSystem> ResolveSystems(GameObject go, out List<string> inactiveSkipped)
         {
             inactiveSkipped = new List<string>();

@@ -9,17 +9,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Bootstrap
 {
-    /// <summary>
-    /// Recovers the install when Newtonsoft Json is missing.
-    ///
-    /// Importing from the Asset Store shows a "This Unity Package has Package Manager
-    /// dependencies" dialog, and choosing Skip leaves the project without
-    /// com.unity.nuget.newtonsoft-json. Every KitWright.Editor script then fails to
-    /// compile, so nothing inside that assembly can report the cause.
-    ///
-    /// This lives in its own assembly with no references, so it still compiles and
-    /// still runs while the main assembly is broken.
-    /// </summary>
     [InitializeOnLoad]
     internal static class NewtonsoftDependencyBootstrap
     {
@@ -35,15 +24,11 @@ namespace KitWright.Editor.Bootstrap
             if (Application.isBatchMode || NewtonsoftIsPresent())
                 return;
 
-            // The package list is only queryable once the editor is idle, and asking on
-            // the first domain load of a fresh import races the import itself.
             EditorApplication.delayCall += BeginCheck;
         }
 
         private static bool NewtonsoftIsPresent()
         {
-            // Type.GetType with an assembly-qualified name would need a hardcoded
-            // assembly version, so scan the loaded assemblies instead.
             return AppDomain.CurrentDomain.GetAssemblies()
                 .Any(a => a.GetType("Newtonsoft.Json.JsonConvert", false) != null);
         }
@@ -74,8 +59,6 @@ namespace KitWright.Editor.Bootstrap
             Install();
         }
 
-        // package.json already declares this dependency, so pulling it in is resolving the
-        // manifest rather than a choice to put to the user.
         private static void Install()
         {
             if (SessionState.GetBool(InstallFailedKey, false))

@@ -9,7 +9,6 @@ using System.Text;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>JSON written already, which <see cref="JsonCodec.Serialize"/> copies as it is.</summary>
     internal sealed class RawJson
     {
         public readonly string Text;
@@ -19,10 +18,6 @@ namespace KitWright.Editor.MCP.Server
         public override string ToString() => Text;
     }
 
-    /// <summary>
-    /// Simple JSON serializer/deserializer for MCP server.
-    /// Handles dictionaries, lists, and basic types.
-    /// </summary>
     internal static class JsonCodec
     {
         public static string Serialize(object obj)
@@ -32,12 +27,8 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString();
         }
 
-        // One builder for the whole tree: a string per node, copied into its parent's, cost milliseconds on a tool list.
         private static void Write(StringBuilder sb, object obj, int depth)
         {
-            // Write recurses through nested containers; without this a deep or cyclic graph
-            // overflows the stack, which is uncatchable and takes the editor down. Deserialize
-            // already caps at the same depth.
             if (depth > MaxDepth)
                 throw new Exception("JSON nesting too deep");
 
@@ -59,8 +50,6 @@ namespace KitWright.Editor.MCP.Server
             }
             else if (obj is float || obj is double)
             {
-                // JSON has no Infinity/NaN literal; Convert.ToString emits one, which is invalid JSON.
-                // Match JSON.stringify and drop non-finite floats to null.
                 var number = Convert.ToDouble(obj, CultureInfo.InvariantCulture);
                 sb.Append(double.IsNaN(number) || double.IsInfinity(number)
                     ? "null"
@@ -89,8 +78,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Without this an anonymous type falls through to ToString() and reaches the wire as the
-        // quoted blob "{ a = 1 }". Scalars Unity formats itself (Vector3, enums) keep that fallback.
         private static bool IsAnonymousType(Type type)
         {
             return type.IsDefined(typeof(CompilerGeneratedAttribute), false) &&
@@ -153,8 +140,6 @@ namespace KitWright.Editor.MCP.Server
             return Deserialize(json, 0);
         }
 
-        // Config files are JSONC for several clients; the parser above stops at the first token that is
-        // not a key, so a comment ahead of or inside a section hides everything after it.
         public static string StripComments(string json)
         {
             if (string.IsNullOrEmpty(json))
@@ -194,15 +179,12 @@ namespace KitWright.Editor.MCP.Server
             return sb.ToString();
         }
 
-        // The string values held directly by the object at `path` (keys from the root), located in the
-        // text itself so a caller can edit one in place and leave comments and layout alone.
         internal static List<(string Key, int Start, int Length)> FindStringValues(string json, params string[] path)
         {
             var found = new List<(string Key, int Start, int Length)>();
             if (string.IsNullOrEmpty(json))
                 return found;
 
-            // One slot per open container: the key last read in an object, null in an array.
             var keys = new List<string>();
             var i = 0;
             while (true)
@@ -305,8 +287,6 @@ namespace KitWright.Editor.MCP.Server
             return json;
         }
 
-        // A double holds integers exactly only up to 2^53, so a 64-bit id read as one came back changed.
-        // A literal with a fraction or exponent, or too large for 64 bits, stays a double.
         private static bool TryParseInteger(string text, out object value)
         {
             value = null;
@@ -414,7 +394,6 @@ namespace KitWright.Editor.MCP.Server
                 int depth = 1; int pos = start + 1;
                 while (pos < json.Length && depth > 0)
                 {
-                    // Skip string bodies so a brace inside a value ("a}b") does not miscount depth.
                     if (json[pos] == '"') { pos = FindStringEnd(json, pos) + 1; continue; }
                     if (json[pos] == '{') depth++;
                     else if (json[pos] == '}') depth--;
@@ -446,7 +425,6 @@ namespace KitWright.Editor.MCP.Server
             sb.Append('"');
             if (str != null)
             {
-                // Runs of plain text go in whole: appending a tool list one character at a time took milliseconds.
                 var start = 0;
                 for (var i = 0; i < str.Length; i++)
                 {

@@ -47,7 +47,6 @@ namespace KitWright.Editor.Tests
             UnchangedGate.ForgetLinks();
         }
 
-        // The stamp once the watches are open and the search for links is over.
         internal static long Settled()
         {
             for (var turn = 0; turn < 50; turn++)
@@ -69,7 +68,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true), "nothing changed yet");
         }
 
-        // Asked for at once: the record has to be there when the change has returned.
         private static void AssertSeen() =>
             Assert.IsFalse(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true));
 
@@ -104,7 +102,6 @@ namespace KitWright.Editor.Tests
                 case "new folder": Directory.CreateDirectory(Folder + "/sub"); break;
                 case "time only": File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1)); break;
                 case "package manifest":
-                    // Only its time, and back: nothing for the package manager to resolve.
                     var written = File.GetLastWriteTimeUtc("Packages/manifest.json");
                     File.SetLastWriteTimeUtc("Packages/manifest.json", DateTime.UtcNow);
                     File.SetLastWriteTimeUtc("Packages/manifest.json", written);
@@ -131,7 +128,6 @@ namespace KitWright.Editor.Tests
             Vouch();
 
             File.WriteAllText(Folder + "/Hidden~/a.txt", "a");
-            // In the root itself: a file written into a subfolder also reports that folder as modified.
             _files.Add("Assets/.kw-gate-swap");
             _files.Add("Assets/kw-gate-backup.cs~");
             foreach (var file in _files)
@@ -180,8 +176,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(UnchangedGate.ScriptsVouched(Settled(), scanned: true), "and it stays unknown after watching again");
         }
 
-        // Unity ignores "pkg~", and so did the outer watch when it was the only one: a package there (manifest "file:x~")
-        // or a project there (a package repository with "file:../..") was never seen to change.
         [Test]
         public void AnEditInARootBelowAnotherRootIsSeen()
         {
@@ -237,7 +231,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Windows refused the next request, the folder still there: nothing more would ever be reported.
         [Test]
         public void AWatchThatCannotListenShutsTheGate()
         {
@@ -245,7 +238,6 @@ namespace KitWright.Editor.Tests
             var watches = (List<KitWright.HotReload.Editor.WindowsFolderWatch>)Gate("_watches");
             var filter = typeof(KitWright.HotReload.Editor.WindowsFolderWatch)
                 .GetField("filter", BindingFlags.NonPublic | BindingFlags.Instance);
-            // Windows takes no request that asks for nothing: the one after the next record fails.
             foreach (var watch in watches)
                 filter.SetValue(watch, 0u);
             File.WriteAllText(Folder + "/kept.txt", "b");
@@ -253,7 +245,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(-1, UnchangedGate.Stamp());
         }
 
-        // A tarball replaced, no reload: what came while nothing watched may be a link.
         [Test]
         public void AJunctionMadeAfterTheWatchesClosedWithoutAReloadShutsTheGate()
         {
@@ -360,7 +351,6 @@ namespace KitWright.Editor.Tests
             Settled();
             UnchangedGate.LastLookedAt = null;
 
-            // What a domain reload does to the watches.
             UnchangedGate.Close();
             Settled();
 
@@ -406,7 +396,6 @@ namespace KitWright.Editor.Tests
             if (EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false).HasPendingScriptChanges)
                 Assert.Ignore("Scripts are pending in this project.");
 
-            // Twice: a folder written to a moment ago may be reported only once something lists it.
             Refresh(true);
             EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
             var forced = Refresh(true);
@@ -521,7 +510,6 @@ namespace KitWright.Editor.Tests
             var first = EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             if (first.HasPendingScriptChanges)
                 Assert.Ignore("Scripts are pending in this project.");
-            // Twice, as above: listing the project's scripts is what brings such a late report.
             EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: true);
             Assert.IsTrue(UnchangedGate.ScriptsVouched(UnchangedGate.Stamp(), scanned: true));
 
@@ -534,12 +522,10 @@ namespace KitWright.Editor.Tests
         }
     }
 
-    // A class of its own: a SetUp runs again after a domain reload, and forgetting what was searched is the thing under test.
     public sealed class UnchangedGateReloadTests
     {
         private static string Target => Path.Combine(Path.GetTempPath(), "kw-gate-reload");
 
-        // Outside Assets: once Unity has imported a link it stops writing its sync file for the rest of the Editor session.
         private static string Link => Path.GetFullPath("ProjectSettings/KwGateTempLink");
 
         [UnityTest]
@@ -576,7 +562,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Directory.Exists(Link), "mklink failed");
         }
 
-        // After a reload: the locals of the test are gone.
         private static void AssertShutAndUnlink()
         {
             try

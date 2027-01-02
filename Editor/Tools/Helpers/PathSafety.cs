@@ -7,8 +7,6 @@ using KitWright.Editor.Services;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    // Distinct type so the invoker can answer a policy refusal as an error instead of logging
-    // it as an unexpected tool failure.
     internal sealed class PathOutsideProjectException : ArgumentException
     {
         public PathOutsideProjectException(string message, string paramName) : base(message, paramName) { }
@@ -16,7 +14,6 @@ namespace KitWright.Editor.Tools.Helpers
 
     internal static class PathSafety
     {
-        // Linux file systems tell "Project" from "project"; Windows and a default macOS volume do not.
         private static readonly StringComparison RootComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
@@ -28,12 +25,9 @@ namespace KitWright.Editor.Tools.Helpers
             return normalizedPath.StartsWith(normalizedDirectory, RootComparison);
         }
 
-        /// Unity's GetFullPath turns "Packages/<name>/..." into the folder the package is served from: Library/PackageCache
-        /// for a registry or Git package, and outside the project, so refused, for most file: ones.
         public static string ResolveProjectPath(string path)
         {
             var root = Path.GetFullPath(ApplicationPaths.ProjectRoot);
-            // Off Windows '\\' is a filename character: "Assets\\a.cs" would make one oddly named file in the root.
             var normalized = path?.Replace('\\', '/');
             var resolved = Path.GetFullPath(Path.IsPathRooted(normalized) ? normalized : Path.Combine(root, normalized));
 
@@ -47,9 +41,6 @@ namespace KitWright.Editor.Tools.Helpers
             return resolved;
         }
 
-        /// Absolute path for an asset path written as "Assets/...". Checking the text alone is not
-        /// enough: "Assets/../../x.png" starts with Assets/ and lands two directories outside the
-        /// project, and a tool that writes before Unity imports writes it there.
         public static string ResolveAssetPath(string path)
         {
             var normalized = path?.Replace('\\', '/');
@@ -67,19 +58,6 @@ namespace KitWright.Editor.Tools.Helpers
             return resolved;
         }
 
-        /// <summary>
-        /// Refuses a path that reaches its target through a junction or symlink. Path.GetFullPath
-        /// resolves the text, not the filesystem: a link inside the project pointing anywhere on disk
-        /// leaves the resolved path looking local, and the tool then reads or writes at the far end
-        /// of it. Every existing directory between the root and the target is checked, since the link
-        /// can be any segment of the path, and the check runs on paths that do not exist yet so a
-        /// write is refused before it creates anything.
-        ///
-        /// Links that stay inside the project are refused too. Following one to decide would mean
-        /// resolving the real target, which needs per-platform interop; over-refusing here costs a
-        /// project that deliberately links a shared folder into Assets the use of these tools on it,
-        /// and the message says which segment did it so that is diagnosable rather than mysterious.
-        /// </summary>
         internal static void RefuseLinkedSegment(string resolved, string root, string requested)
         {
             var rootLength = EnsureTrailingSeparator(root).Length;
@@ -98,9 +76,6 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        // Mono's GetDirectoryName answers its own argument for a segment like "a:\", which it reads as
-        // a drive root, so a path with ':' after the drive letter never reached the project root. On Unix
-        // it answers "" for a name with no separator, and asking it for the parent of "" throws.
         internal static string ParentOf(string path)
         {
             var parent = Path.GetDirectoryName(path);
@@ -111,12 +86,10 @@ namespace KitWright.Editor.Tools.Helpers
         {
             try
             {
-                // Attributes of the entry itself; a path that does not exist yet cannot be a link.
                 return (File.GetAttributes(path) & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
             }
             catch (Exception)
             {
-                // Missing, or unreadable metadata: not something to refuse a path over.
                 return false;
             }
         }

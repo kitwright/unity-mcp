@@ -9,12 +9,9 @@ using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    // A refresh that meets an open scene, or a modified prefab stage, whose file changed on disk raises a modal
-    // dialog that holds every call until a human answers it.
     [InitializeOnLoad]
     internal static class OpenFileSync
     {
-        // SessionState: a domain reload must not forget what was read from disk.
         private const string Key = "KitWright.OpenFileStamp:";
 
         static OpenFileSync()
@@ -38,7 +35,6 @@ namespace KitWright.Editor.Tools.Helpers
                 SessionState.SetString(Key + path, Stamp(path));
         }
 
-        // A file seen for the first time is taken as it is.
         internal static bool Changed(string path)
         {
             if (string.IsNullOrEmpty(path) || !File.Exists(path))
@@ -68,7 +64,6 @@ namespace KitWright.Editor.Tools.Helpers
             return stage != null && Changed(stage.assetPath) ? PrefabFunctions.DirtyStageRefusal() : null;
         }
 
-        /// <summary>The refusal when a modified scene or prefab stage has a file that changed on disk, else null.</summary>
         internal static string Refusal(bool stageOnly = false)
         {
             var refusal = DirtyChangedStage();
@@ -84,15 +79,11 @@ namespace KitWright.Editor.Tools.Helpers
                 "the open scene has unsaved changes. " + (SceneManager.sceneCount == 1
                     ? "To keep the editor's version over the file: save_scene. To take the file's and drop the editor's changes: " +
                       "open_scene with discard_unsaved=true."
-                    // save_scene reaches only the active scene, and open_scene would drop every scene's changes.
                     : "For each scene listed: set_active_scene, then save_scene, keeps the editor's version over the file; close_scene " +
                       "with discard_unsaved=true, then open_scene with additive=true, takes the file's."));
 
-        /// <summary>True when a full refresh could raise the dialog.</summary>
         internal static bool Blocked() => ChangedScenes().Count > 0 || DirtyChangedStage() != null;
 
-        /// <summary>Call before a refresh. Takes the clean changed scenes from disk again, listing them in
-        /// <paramref name="reloaded"/>; returns the refusal when a modified one stands in the way, else null.</summary>
         internal static string Sync(out string[] reloaded)
         {
             reloaded = null;
@@ -107,13 +98,11 @@ namespace KitWright.Editor.Tools.Helpers
             if (changed.Count == 0)
                 return null;
 
-            // Opening a scene leaves Prefab Mode, which asks about unsaved edits in a dialog of its own.
             refusal = PrefabFunctions.DirtyStageRefusal();
             if (refusal != null)
                 return refusal;
 
             var paths = changed.ConvertAll(s => s.path);
-            // Imported first: a scene reopened before the refresh sees its file change is still asked about.
             paths.ForEach(p => AssetDatabase.ImportAsset(p));
             paths.ForEach(Reload);
             reloaded = paths.ToArray();
@@ -133,7 +122,6 @@ namespace KitWright.Editor.Tools.Helpers
 
             if (SceneManager.sceneCount == 1)
                 EditorSceneManager.OpenScene(path);
-            // The last loaded scene cannot be closed; the others here are unloaded, so nothing of theirs is lost.
             else if (loaded == 1)
                 EditorSceneManager.RestoreSceneManagerSetup(EditorSceneManager.GetSceneManagerSetup());
             else
@@ -150,7 +138,6 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        // SaveAsPrefabAsset raises no stage event, and the file it wrote is not an outside change.
         private sealed class StageImports : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(

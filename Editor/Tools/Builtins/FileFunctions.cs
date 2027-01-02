@@ -30,8 +30,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             var content = File.ReadAllText(fullPath);
 
-            // A NUL does not occur in text; reading a texture or a prefab binary as text answered
-            // with a screenful of replacement characters and a sha256 that looked like a usable one.
             if (content.IndexOf('\0') >= 0)
                 return Response.Error("BINARY_FILE", new { path, bytes = new FileInfo(fullPath).Length },
                     "This is not a text file, so read_file cannot show it.");
@@ -127,7 +125,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Written {content.Length} chars to {path} (sha256: {CodeFunctions.ComputeSha256(content)})";
         }
 
-        // An edit there compiles, and is gone when the Package Manager next restores the package.
         internal static string ReadOnlyPackageRefusal(string path, string fullPath) =>
             PathSafety.IsInsideDirectory(fullPath, Path.Combine(ApplicationPaths.ProjectRoot, "Library", "PackageCache"))
                 ? ToolResultFormatter.Error("READ_ONLY_PACKAGE", new { path, resolved = fullPath },
@@ -144,8 +141,6 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Maximum paths to return (1-1000). Default 100.", Required = false)] int max = 100,
             [ToolParam(Paging.CursorParam, Required = false)] int cursor = 0)
         {
-            // GetFiles follows "../" in a pattern out of the project and throws on "**/", so a folder
-            // written in the pattern goes through the same check as the directory.
             var name = pattern ?? string.Empty;
             while (name.StartsWith("**/", System.StringComparison.Ordinal)) name = name.Substring(3);
 

@@ -6,10 +6,6 @@ using System.Runtime.CompilerServices;
 
 namespace KitWright.HotReload.Editor
 {
-    /// <summary>
-    /// Storage for fields added by a patch: the loaded type has no slot for them, so patched code reads and writes
-    /// them here, keyed by object and field. Patch assemblies call these by name; keep the signatures.
-    /// </summary>
     public static class FieldStore
     {
         private sealed class Box<T>
@@ -25,19 +21,16 @@ namespace KitWright.HotReload.Editor
         private static readonly Dictionary<string, MethodInfo> initializers = new Dictionary<string, MethodInfo>();
         private static readonly HashSet<string> carryOvers = new HashSet<string>();
 
-        // A field whose type changed: an object that already exists starts from the value in its old slot, when that value fits.
         internal static void SetCarryOver(string key)
         {
             lock (defaults) carryOvers.Add(key);
         }
 
-        // An object created before the patch never ran the new field's initializer; it starts from this constant.
         internal static void SetDefault(string key, string value)
         {
             lock (defaults) defaults[key] = value;
         }
 
-        // Same for an initializer that is not a constant: a static method of the patch that computes the value. Returns the one it replaces.
         internal static MethodInfo SetInitializer(string key, MethodInfo initializer)
         {
             lock (defaults)
@@ -48,13 +41,11 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        // Set overwrites the value, so it must not run the initializer first.
         private static Box<T> InstanceBox<T>(object owner, string key, bool initialize = true)
         {
             var slots = instances.GetOrCreateValue(owner);
             lock (slots)
             {
-                // A box of another type holds the field of an earlier patch whose new type this patch declares again.
                 if (slots.TryGetValue(key, out var box) && box is Box<T> typed) return typed;
                 var fresh = new Box<T>();
                 string text;
@@ -85,7 +76,6 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        // The key is `DeclaringType::name:FieldType`, with Cecil's '/' between nested types.
         private static object OldSlot(object owner, string key)
         {
             var sep = key.IndexOf("::", System.StringComparison.Ordinal);
@@ -102,7 +92,6 @@ namespace KitWright.HotReload.Editor
             return null;
         }
 
-        // The server sends the IL constant, so bool, char and enum values arrive as integers.
         private static object Parse(string text, System.Type type)
         {
             var invariant = System.Globalization.CultureInfo.InvariantCulture;
@@ -110,7 +99,6 @@ namespace KitWright.HotReload.Editor
             if (type == typeof(bool)) return long.Parse(text, invariant) != 0;
             if (type == typeof(char)) return (char)int.Parse(text, invariant);
             if (type.IsEnum) return System.Enum.ToObject(type, long.Parse(text, invariant));
-            // IL has no unsigned constants: 0xFFFFFFFF is the int -1.
             if (type == typeof(uint)) return unchecked((uint)long.Parse(text, invariant));
             if (type == typeof(ulong)) return unchecked((ulong)long.Parse(text, invariant));
             return System.Convert.ChangeType(text, type, invariant);

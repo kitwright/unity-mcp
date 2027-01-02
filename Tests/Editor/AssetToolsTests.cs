@@ -15,12 +15,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The asset tools that write to disk: a folder, a material, a texture, a ScriptableObject, and the
-    /// copy/move pair (a move in place is the rename). Every one of them had no test, and they are the tools an agent uses to
-    /// build the thing it was asked for - a failure here is a project left half-written, not a query
-    /// that returned nothing. Everything is created under one temp folder that the teardown deletes.
-    /// </summary>
     public sealed class AssetToolsTests
     {
         private const string Folder = "Assets/__KitWrightAssetToolTests";
@@ -50,7 +44,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void CreateFolderRefusesToLeaveTheProject()
         {
-            // The path guard is the one thing here that is a safety property rather than a feature.
             Refused("create_folder", "path", "../__KitWrightOutsideTheProject");
             Refused("create_folder", "path", "C:/__KitWrightOutsideTheProject");
         }
@@ -84,8 +77,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void CopyMoveAndRenameLeaveTheAssetWhereTheySay()
         {
-            // Sprites/Default rather than the default Standard: this project is on URP, where
-            // Shader.Find("Standard") is not guaranteed to resolve.
             Ok("create_material", "name", "KwSource", "shader", "Sprites/Default", "save_path", Folder + "/");
             var source = Folder + "/KwSource.mat";
 
@@ -150,7 +141,6 @@ namespace KitWright.Editor.Tests
             var material = AssetDatabase.LoadAssetAtPath<Material>(user);
             void Matches(string after) =>
                 CollectionAssert.AreEqual(AssetDatabase.GetDependencies(user, false), ReferenceFunctions.DirectDependencies(user), after);
-            // The scan yields, so its task only completes across editor ticks.
             Task<object> scan = null;
             IEnumerator Scan(string target)
             {
@@ -194,7 +184,6 @@ namespace KitWright.Editor.Tests
             Matches("ImportAsset");
         }
 
-        // The scene scan reads properties only when Unity says the scene uses the target at all.
         [Test]
         public void FindReferences_SeesEverySortOfSceneUse()
         {
@@ -315,7 +304,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Unity's index answers with what it last saw, so a test stands in for it with a wrong answer.
         [UnityTest]
         public IEnumerator FindReferences_ScansEvenWhenTheIndexAnswers_AndUsesItOnlyPastTheScanLimit()
         {
@@ -325,7 +313,6 @@ namespace KitWright.Editor.Tests
             var texture = new Texture2D(2, 2);
             AssetDatabase.CreateAsset(texture, target);
             AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")) { mainTexture = texture }, user);
-            // A project with nothing else in it would be scanned whole within the limit of one asset below.
             AssetDatabase.CreateAsset(new Material(Shader.Find("Sprites/Default")), Folder + "/other.mat");
             AssetDatabase.SaveAssets();
 

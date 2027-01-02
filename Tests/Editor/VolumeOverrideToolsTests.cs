@@ -11,10 +11,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The Volume override writers. The profile is created in memory rather than through
-    /// create_volume, which would leave a .asset behind in Assets/ for every test that ran.
-    /// </summary>
     public sealed class VolumeOverrideToolsTests
     {
         private const string Subject = "KwVolumeSubject";
@@ -64,9 +60,6 @@ namespace KitWright.Editor.Tests
             {
                 Ok("add_volume_override", "target", host, "override_type", "Bloom");
 
-                // In the file, not only in the list. A VolumeComponent no asset owns serializes as a
-                // null reference, so the override was gone after the next reload while the call had
-                // already reported success.
                 var bloom = saved.components.OfType<Bloom>().Single();
                 Assert.IsTrue(AssetDatabase.Contains(bloom), "The override has to live inside the profile asset.");
                 Assert.Contains(bloom, AssetDatabase.LoadAllAssetsAtPath(path));
@@ -90,7 +83,6 @@ namespace KitWright.Editor.Tests
             var bloom = Override<Bloom>();
             bloom.intensity.value = 1f;
 
-            // Its own group, so the revert below cannot reach into the test runner's.
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
 
@@ -100,8 +92,6 @@ namespace KitWright.Editor.Tests
 
             Undo.RevertAllDownToGroup(group);
 
-            // The value lives on the override, which is a ScriptableObject of its own: recording the
-            // profile gave Undo the component list and nothing of the value to put back.
             Assert.AreEqual(1f, bloom.intensity.value, 0.0001f);
         }
 

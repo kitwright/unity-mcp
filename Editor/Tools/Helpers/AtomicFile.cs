@@ -9,10 +9,6 @@ using System.Text.RegularExpressions;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    // Write tools must never leave a half-written .cs behind: write a sibling temp file first and
-    // swap it in, so a failure mid-write loses the new content instead of the file on disk.
-    // A file with other hard links is written in place instead: the swap gives the file new contents
-    // and the other names keep the old ones.
     // Adapted from CoplayDev/unity-mcp, MCPForUnity/Editor/Tools/ManageScript.cs (MIT).
     internal static class AtomicFile
     {
@@ -28,7 +24,6 @@ namespace KitWright.Editor.Tools.Helpers
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetFileInformationByHandle(IntPtr file, out ByHandleFileInformation information);
 
-        // FILETIME is two uints rather than a ulong: a ulong would be aligned to 8 and shift every later field.
         [StructLayout(LayoutKind.Sequential)]
         private struct ByHandleFileInformation
         {
@@ -49,8 +44,6 @@ namespace KitWright.Editor.Tools.Helpers
 
         internal static void WriteAllText(string fullPath, string content)
         {
-            // A BOM the file already had is kept; content that starts with U+FEFF brings its own, and
-            // adding the preamble on top of it wrote two.
             var carriesBom = content != null && content.Length > 0 && content[0] == '\uFEFF';
             var encoding = new UTF8Encoding(HasUtf8Bom(fullPath) && !carriesBom);
 
@@ -61,8 +54,6 @@ namespace KitWright.Editor.Tools.Helpers
             });
         }
 
-        // File.ReadAllText turns every byte that is not UTF-8 into U+FFFD, and WriteAllText would then save
-        // those characters over the original text. False means the file must not be rewritten from its text.
         internal static bool TryReadUtf8(string fullPath, out string content)
         {
             var bytes = File.ReadAllBytes(fullPath);
@@ -88,7 +79,6 @@ namespace KitWright.Editor.Tools.Helpers
         {
             fullPath = ResolveLink(fullPath);
 
-            // rename(2) asks only for a writable folder, so off Windows the swap would replace a locked file.
             if (File.Exists(fullPath) && (File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
                 throw new UnauthorizedAccessException(
                     $"'{fullPath}' is read-only, so nothing was written. Check it out or make it writable, then retry.");
@@ -99,8 +89,6 @@ namespace KitWright.Editor.Tools.Helpers
                 return;
             }
 
-            // Unique name created with CreateNew: a fixed "<file>.tmp" would overwrite a file of that
-            // name the project already owns, and two writes to the same path would share one temp.
             var tempPath = fullPath + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
 
             FileStream temp;
@@ -110,8 +98,6 @@ namespace KitWright.Editor.Tools.Helpers
             }
             catch (Exception ex) when (ex is PathTooLongException || ex is DirectoryNotFoundException)
             {
-                // The temp name is 13 characters longer than the file's, so a path a few characters
-                // under the limit has none. Write in place, as the callers did before.
                 using (var direct = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None))
                     fill(direct);
                 return;
@@ -119,8 +105,6 @@ namespace KitWright.Editor.Tools.Helpers
 
             try
             {
-                // Outside the IOException catch below: a write that fails half way must not reach
-                // File.Copy, which would put those partial bytes over the file on disk.
                 using (temp)
                     fill(temp);
 
@@ -140,14 +124,11 @@ namespace KitWright.Editor.Tools.Helpers
             }
             finally
             {
-                // Only ever this call's own temp, and only if it outlived the swap.
                 if (File.Exists(tempPath))
                     File.Delete(tempPath);
             }
         }
 
-        // Built in memory first, so a fill that throws leaves the file as it was; only the copy into the
-        // file itself is not atomic.
         private static void WriteInPlace(string fullPath, Action<Stream> fill)
         {
             byte[] bytes;
@@ -165,9 +146,6 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        // Windows asks the file handle. stat's struct layout and libc export differ per OS and CPU and
-        // Mono.Unix is not available, so macOS/Linux run the platform's own stat tool instead of a
-        // P/Invoke. Any failure reads as one link.
         internal static bool HasMultipleHardLinks(string path)
         {
             try
@@ -197,16 +175,12 @@ namespace KitWright.Editor.Tools.Helpers
             if (!mac && !RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
                 return 1;
 
-            // Argument-string parsers disagree on backslashes, so a path with a quote or a backslash
-            // stays swapped rather than risk another file's count.
             if (path.IndexOfAny(new[] { '"', '\\' }) >= 0)
                 return 1;
 
-            // Absolute on macOS: a GNU stat ahead of it on PATH reads -f as a filesystem query.
             return LinkCountFromStat(mac ? "/usr/bin/stat" : "stat", (mac ? "-f %l" : "-c %h") + " -- \"" + path + "\"");
         }
 
-        // For a file that holds a secret. Windows keeps the access list of the folder.
         internal static void RestrictToOwner(string path)
         {
             if (Path.DirectorySeparatorChar == '\\')
@@ -218,11 +192,9 @@ namespace KitWright.Editor.Tools.Helpers
             }
             catch (Exception)
             {
-                // A mode that cannot be set must not fail the write.
             }
         }
 
-        // The swap leaves the temp's mode (the umask's) on the file, so a 0600 file would turn 0644.
         private static void CopyUnixMode(string from, string to)
         {
             if (Path.DirectorySeparatorChar == '\\' || !File.Exists(from) || from.IndexOfAny(new[] { '"', '\\' }) >= 0)
@@ -237,11 +209,9 @@ namespace KitWright.Editor.Tools.Helpers
             }
             catch (Exception)
             {
-                // A mode that cannot be read or set must not fail the write.
             }
         }
 
-        // Runs a stat tool and reads the link count it prints; 1 when it fails, prints nothing or hangs.
         internal static int LinkCountFromStat(string executable, string arguments) =>
             ParseLinkCount(RunStat(executable, arguments));
 
@@ -270,9 +240,6 @@ namespace KitWright.Editor.Tools.Helpers
             return match.Success && int.TryParse(match.Groups[1].Value, out var count) && count > 0 ? count : 1;
         }
 
-        // File.Replace and File.Move put a regular file where a symlink was, so a dotfile linked into
-        // a repo stopped being a link and the repo's copy went stale. Mono has no ResolveLinkTarget;
-        // any failure here leaves the path as given.
         private static string ResolveLink(string path)
         {
             try
@@ -331,7 +298,6 @@ namespace KitWright.Editor.Tools.Helpers
                 : Encoding.UTF8.GetString(buffer, 0, Array.IndexOf(buffer, (byte)0));
         }
 
-        // ReadAllText drops the BOM, so a rewrite would otherwise strip it from every file that has one.
         private static bool HasUtf8Bom(string path)
         {
             try

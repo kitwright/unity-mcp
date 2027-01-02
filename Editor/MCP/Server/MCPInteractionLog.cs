@@ -95,8 +95,6 @@ namespace KitWright.Editor.MCP.Server
             public List<SerializedEntry> Entries = new List<SerializedEntry>();
         }
 
-        // The log only has to outlive a domain reload, and writing all of it to SessionState on every call cost
-        // more than most tools. Call this as a reload or the service's end approaches; later entries save at once.
         public void PersistForReload()
         {
             _reloading = true;
@@ -109,7 +107,6 @@ namespace KitWright.Editor.MCP.Server
             var isImage = Base64Of(resultSummary) != null;
             var imageFilePath = isImage
                 ? SaveImageToDisk(resultSummary)
-                // Other tools also answer with a .png path (create_texture, its TEXTURE_EXISTS error).
                 : status == MCPToolCallStatus.Success && toolName?.StartsWith("capture_", StringComparison.Ordinal) == true
                     ? TryExtractScreenshotPath(resultSummary)
                     : null;
@@ -155,7 +152,6 @@ namespace KitWright.Editor.MCP.Server
             var trimmed = result.TrimStart();
             if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
                 return result;
-            // Nearly every result has one, and finding it needs no parse of the data behind it.
             var message = KitWright.Editor.Tools.Helpers.JsonParse.Member(result, "message")?.ToString();
             if (!string.IsNullOrEmpty(message))
                 return message;
@@ -179,7 +175,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Vision cost ~= w*h/750, from PNG IHDR dims -- base64 length overcounts ~50x.
         private static int EstimateImageTokens(string dataUri)
         {
             try
@@ -239,13 +234,11 @@ namespace KitWright.Editor.MCP.Server
 
         private static string TryExtractScreenshotPath(string result)
         {
-            // With the quote: a listing that merely mentions .png files is not worth a full parse.
             if (string.IsNullOrEmpty(result) || result.IndexOf(".png\"", StringComparison.OrdinalIgnoreCase) < 0)
                 return null;
 
             try
             {
-                // JSON parse (not regex) because Windows paths arrive backslash-escaped in the payload.
                 var root = Newtonsoft.Json.Linq.JToken.Parse(result);
                 var path = root.SelectToken("data.path")?.ToString() ?? root.SelectToken("path")?.ToString();
                 if (string.IsNullOrEmpty(path) || !path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
@@ -258,9 +251,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Any base64 image, not only PNG. A screenshot taken across a wire arrives JPEG-encoded, and a
-        // png-only prefix logged those as their own base64 payload — a megabyte of text per entry, with
-        // no thumbnail and a token estimate off by a factor of fifty.
         private static string Base64Of(string dataUri)
         {
             if (dataUri == null || !dataUri.StartsWith(ImageDataUriPrefix, StringComparison.Ordinal))
@@ -278,7 +268,6 @@ namespace KitWright.Editor.MCP.Server
             if (format == "jpeg")
                 return "jpg";
 
-            // A subtype like "svg+xml" is not a filename; anything unexpected keeps the old extension.
             foreach (var character in format)
             {
                 if (!char.IsLetterOrDigit(character))
@@ -294,8 +283,6 @@ namespace KitWright.Editor.MCP.Server
             {
                 var bytes = Convert.FromBase64String(Base64Of(dataUri));
                 Directory.CreateDirectory(ImageDir);
-                // Unique per entry, not per millisecond: evicting an entry deletes its file, which
-                // must not be a file a newer entry points at too.
                 var path = Path.Combine(ImageDir,
                     FormattableString.Invariant($"shot_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.{ExtensionOf(dataUri)}"));
                 File.WriteAllBytes(path, bytes);
@@ -311,8 +298,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Only files this log wrote into ImageDir: an entry can also point at a screenshot a tool
-        // saved wherever its caller asked, and that file is not ours to delete.
         private static void DeleteOwnedImage(string path)
         {
             if (string.IsNullOrEmpty(path) ||

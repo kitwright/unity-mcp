@@ -195,10 +195,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("first boom", message);
         }
 
-        // ------------------------------------------------------------------
-        //  Per-rule BaseRules tests — each rule individually covered
-        // ------------------------------------------------------------------
-
         [TestCase("File.Delete(\"Assets/test.txt\");", "File.Delete")]
         [TestCase("Directory.Delete(\"Assets/folder\");", "Directory.Delete")]
         [TestCase("System.IO.File.Delete(\"Assets/test.txt\");", "File.Delete")]
@@ -230,10 +226,6 @@ namespace KitWright.Editor.Tests
         {
             AssertBlocked(code, false, expectedReasonPart);
         }
-
-        // ------------------------------------------------------------------
-        //  Per-rule StrictRules tests — each strict rule individually covered
-        // ------------------------------------------------------------------
 
         [TestCase("File.WriteAllText(\"Assets/x.txt\", \"data\");", "File write")]
         [TestCase("File.WriteAllBytes(\"Assets/x.bin\", bytes);", "File write")]
@@ -327,10 +319,6 @@ namespace KitWright.Editor.Tests
             AssertBlocked(code, true, expectedReasonPart);
         }
 
-        // ------------------------------------------------------------------
-        //  CollapseAdjacentStringLiterals bypass detection
-        // ------------------------------------------------------------------
-
         [Test]
         public void CollapseAdjacentStrings_DetectsFileDeleteBypass()
         {
@@ -355,10 +343,6 @@ namespace KitWright.Editor.Tests
             AssertBlocked("var x = \"new We\" + \"bClient\";", false, "WebClient");
         }
 
-        // ------------------------------------------------------------------
-        //  Allowed cases — patterns that should NOT be blocked
-        // ------------------------------------------------------------------
-
         [TestCase("File.ReadAllText(\"Assets/test.txt\");", false)]
         [TestCase("File.ReadAllLines(\"Assets/test.txt\");", false)]
         [TestCase("File.Exists(\"Assets/test.txt\");", false)]
@@ -382,10 +366,6 @@ namespace KitWright.Editor.Tests
         {
             AssertAllowed(code, strict);
         }
-
-        // ------------------------------------------------------------------
-        //  Non-strict mode does NOT apply strict rules
-        // ------------------------------------------------------------------
 
         [TestCase("File.WriteAllText(\"Assets/x.txt\", \"data\");")]
         [TestCase("new FileStream(\"x\", FileMode.Create);")]

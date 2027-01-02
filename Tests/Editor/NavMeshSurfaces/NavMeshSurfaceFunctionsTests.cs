@@ -89,7 +89,6 @@ namespace KitWright.Editor.Tests
             var result = Json(NavMeshSurfaceFunctions.BakeNavMeshSurfaces(false).Result);
             StringAssert.Contains("only after the bake finishes", result.Value<string>("hint"));
 
-            // The bake must end before TearDown deletes the folder it writes into.
             var deadline = EditorApplication.timeSinceStartup + 120;
             while (surface.navMeshData == null && EditorApplication.timeSinceStartup < deadline)
                 yield return null;

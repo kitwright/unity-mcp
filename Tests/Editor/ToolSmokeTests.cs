@@ -219,8 +219,6 @@ namespace KitWright.Editor.Tests
             try
             {
                 AssetDatabase.CreateAsset(material, materialPath);
-                // Second scannable asset so max_assets_scanned:1 below is guaranteed to
-                // truncate even in a project whose Assets/ folder is otherwise empty (CI).
                 AssetDatabase.CreateAsset(new Material(shader), TempFolder + "/decoy.mat");
                 go.GetComponent<Renderer>().sharedMaterial = material;
                 PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
@@ -252,7 +250,6 @@ namespace KitWright.Editor.Tests
                     Newtonsoft.Json.JsonConvert.SerializeObject(data));
                 AssertSuccess(ReferenceFunctions.FindBrokenReferences("assets", prefabPath));
 
-                // Batch mode has no index ready: the default call must scan, not build one first.
                 var defaultTask = ReferenceFunctions.FindReferences(materialPath);
                 while (!defaultTask.IsCompleted)
                     yield return null;
@@ -342,7 +339,6 @@ namespace KitWright.Editor.Tests
                 var prefab = PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
                 instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
 
-                // No await on this path, so the task is already complete.
                 var result = ReferenceFunctions.FindReferences(prefabPath, include_referenced_by: false).Result;
 
                 AssertSuccess(result);

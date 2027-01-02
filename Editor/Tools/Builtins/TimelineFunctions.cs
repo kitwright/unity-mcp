@@ -12,8 +12,6 @@ namespace KitWright.Editor.Tools.Builtins
     [RequiresPackage("com.unity.modules.director")]
     internal static class TimelineFunctions
     {
-        // Resolved by FullName over the target's components so this file compiles WITHOUT an
-        // asmdef reference to com.unity.timeline / UnityEngine.Playables.
         private const string PlayableDirectorTypeName = "UnityEngine.Playables.PlayableDirector";
         private const double MaxEvaluateSeconds = 1000000;
 
@@ -30,12 +28,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target);
 
-            // Find the PlayableDirector purely by reflected type name so no compile-time dependency
-            // on the Playables/Timeline assemblies is required.
             Component director = null;
             foreach (var comp in go.GetComponents<Component>())
             {
-                if (comp == null) continue; // missing script slot
+                if (comp == null) continue;
                 if (comp.GetType().FullName == PlayableDirectorTypeName)
                 {
                     director = comp;
@@ -73,16 +69,12 @@ namespace KitWright.Editor.Tools.Builtins
 
                 Undo.RecordObject(director, "Director Evaluate");
 
-                // Evaluate() writes the sampled pose into the bound scene objects, which are not
-                // captured by the director-only Undo above. Mark the owning scene dirty first so the
-                // change is visibly unsaved even when Evaluate throws after a partial write.
                 if (go.scene.IsValid() && !UnityEditor.EditorApplication.isPlaying)
                     UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(go.scene);
 
                 timeProp.SetValue(director, time);
                 evaluate.Invoke(director, null);
 
-                // Read back the applied time; fall back to the requested value if unreadable.
                 double appliedTime = time;
                 var readTime = timeProp.GetValue(director);
                 if (readTime is double rt) appliedTime = rt;
@@ -110,7 +102,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (Exception ex)
             {
-                // TargetInvocationException wraps the real fault thrown inside Evaluate/SetValue.
                 var real = (ex as TargetInvocationException)?.InnerException ?? ex;
                 return Response.Error("DIRECTOR_EVALUATE_FAILED",
                     new { message = real.Message, hint = "Reflection call into PlayableDirector failed" });

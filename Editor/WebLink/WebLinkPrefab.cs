@@ -26,10 +26,6 @@ namespace KitWright.Editor.WebLink
         }
     }
 
-    /// <summary>
-    /// One prefab and its pictures as the page sent them. Parse refuses anything else before a byte
-    /// reaches the disk, and Import writes only into Assets/SpriteLens/&lt;name&gt;.
-    /// </summary>
     internal sealed class WebLinkPrefab
     {
         internal const string Root = "Assets/SpriteLens";
@@ -41,7 +37,6 @@ namespace KitWright.Editor.WebLink
         private static readonly Regex Reserved = new Regex(
             @"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        // A key at the start of a line picks the importer: any other than these could run another one.
         private static readonly Regex MetaTopLine = new Regex(
             @"^(fileFormatVersion: 2|guid: [0-9a-f]{32}|TextureImporter:)$", RegexOptions.CultureInvariant);
 
@@ -54,7 +49,6 @@ namespace KitWright.Editor.WebLink
             return !string.IsNullOrEmpty(name) && name.Length <= MaxNameLength &&
                    name.IndexOfAny(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }) < 0 &&
                    !name.Any(char.IsControl) &&
-                   // Unity skips a name that starts with a dot or ends with a tilde; Windows drops a dot or space at the end.
                    name[0] != '.' && name[0] != ' ' &&
                    name[name.Length - 1] != '.' && name[name.Length - 1] != ' ' && name[name.Length - 1] != '~' &&
                    !Reserved.IsMatch(name);
@@ -133,7 +127,6 @@ namespace KitWright.Editor.WebLink
 
         private static bool IsPictureMeta(string meta)
         {
-            // YAML also breaks lines at a lone CR and a few Unicode characters, which would hide a key from this check.
             if (meta.Any(c => c != '\n' && (c < ' ' || c > '~')))
                 return false;
 
@@ -147,7 +140,6 @@ namespace KitWright.Editor.WebLink
             return match.Success ? match.Groups[1].Value : null;
         }
 
-        /// Editor thread only. Returns the JSON answer, or throws a WebLinkException having written nothing.
         internal string Import()
         {
             if (CompilationService.IsActuallyCompiling || EditorApplication.isUpdating)
@@ -158,7 +150,6 @@ namespace KitWright.Editor.WebLink
             if (!_replace && Taken(_name))
                 throw new WebLinkException(409, "exists");
 
-            // Importing over unsaved edits opens a dialog that holds the whole Editor until it is clicked.
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             if (stage != null && stage.scene.isDirty && string.Equals(stage.assetPath, prefabPath, StringComparison.OrdinalIgnoreCase))
                 throw new WebLinkException(409, "unsaved");
@@ -172,7 +163,6 @@ namespace KitWright.Editor.WebLink
                 Directory.CreateDirectory(Resolve(folder));
                 foreach (var file in _files)
                 {
-                    // A .meta already there may hold import settings changed in Unity since.
                     if (!file.Key.EndsWith(".meta", StringComparison.Ordinal) || !File.Exists(targets[file.Key]))
                         File.WriteAllBytes(targets[file.Key], file.Value);
                 }
@@ -184,7 +174,6 @@ namespace KitWright.Editor.WebLink
 
             AssetDatabase.ImportAsset(Root);
             AssetDatabase.ImportAsset(folder);
-            // The pictures first: the prefab points at their sprites.
             AssetDatabase.StartAssetEditing();
             try
             {
@@ -210,7 +199,6 @@ namespace KitWright.Editor.WebLink
             });
         }
 
-        // Two assets with one guid: Unity would give the new picture another, and the prefab would show the old one.
         private static void RefuseTakenGuid(string guid, string metaTarget)
         {
             var owner = AssetDatabase.GUIDToAssetPath(guid);
@@ -232,7 +220,7 @@ namespace KitWright.Editor.WebLink
             }
         }
 
-#pragma warning disable 0649 // Filled by JsonUtility.
+#pragma warning disable 0649
         [Serializable]
         private sealed class Payload
         {

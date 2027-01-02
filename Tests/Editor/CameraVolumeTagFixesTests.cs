@@ -18,7 +18,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace KitWright.Editor.Tests
 {
-    // Changing tools run under the user's culture, so their answers are checked under a comma-decimal one.
     internal sealed class CommaCulture : System.IDisposable
     {
         private readonly CultureInfo _before = CultureInfo.CurrentCulture;

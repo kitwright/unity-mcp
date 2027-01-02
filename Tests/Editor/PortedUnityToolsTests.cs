@@ -197,7 +197,6 @@ namespace KitWright.Editor.Tests
             try
             {
                 Assert.AreSame(first, WaitFunctions.Retarget(null, "KwWaitTarget"));
-                // A search by name would now find two; the object already found needs none.
                 second = new GameObject("KwWaitTarget");
                 Assert.AreSame(first, WaitFunctions.Retarget(first, "KwWaitTarget"));
 
@@ -229,7 +228,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.DoesNotContain(new[] { "queued", "building" }, (string)AssertSuccess(BuildAsyncFunctions.BuildStatus())["data"]["status"]);
         }
 
-        // A real player build blocks the editor for a minute or more, so it only runs when asked for by name.
         [UnityTest]
         [Explicit("Builds a Windows player")]
         [Timeout(660000)]
@@ -414,7 +412,6 @@ namespace KitWright.Editor.Tests
                 Assert.IsFalse(File.Exists(Folder + "/" + name), name);
             }
 
-            // A native extension reaches the type check, whose answer is the true one.
             AssertError(AssetCreateFunctions.CreateAsset(Folder + "/r.renderTexture", "RenderTexture"), "NOT_CREATABLE");
             AssertError(AssetCreateFunctions.CreateAsset(Folder + "/c.cubemap", "Cubemap"), "NOT_CREATABLE");
 
@@ -422,7 +419,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(Directory.Exists(Folder + "/Sub"), "a refused call must not leave a folder behind");
         }
 
-        // An extension Unity does not take is logged as an error, which fails the test.
         [TestCase("Material", ".asset")]
         [TestCase("Material", ".MAT")]
         [TestCase("AnimationClip", ".anim")]
@@ -582,7 +578,6 @@ namespace KitWright.Editor.Tests
                 AssertSuccess(EditorUtilityFunctions.ImportAsset(source, destination, confirm: true));
                 Assert.AreEqual("second", File.ReadAllText(destination));
 
-                // Only Windows is sure to refuse the copy: root on Linux writes a read-only file.
                 if (Application.platform != RuntimePlatform.WindowsEditor) return;
 
                 File.SetAttributes(destination, FileAttributes.ReadOnly);

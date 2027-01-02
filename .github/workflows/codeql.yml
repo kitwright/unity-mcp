@@ -6,7 +6,6 @@ on:
             - main
     pull_request:
     schedule:
-        # Weekly, so a new query release finds old code without waiting for a push.
         - cron: "0 3 * * 1"
     workflow_dispatch:
 
@@ -22,11 +21,6 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v4
 
-            # keepalive-broker.cs.txt is the broker's whole source: it owns the client-facing port,
-            # runs outside Unity's AppDomain and outlives the editor. The .txt extension keeps Unity
-            # from compiling it into the package, and it also keeps every C# extractor from reading
-            # it, so without this step CodeQL passes having never looked at the most exposed file in
-            # the repository.
             - name: Stage the runtime-compiled broker for analysis
               run: |
                   src="Editor/MCP/Server/Broker/keepalive-broker.cs.txt"
@@ -38,13 +32,6 @@ jobs:
                   cp "$src" codeql-staging/keepalive-broker.cs
                   echo "Staged $(wc -l < codeql-staging/keepalive-broker.cs) lines of broker source."
 
-            # The buildless extractor resolves what it can find on disk, and what it cannot find here
-            # is every Unity type: 64% of calls had a known target on the first scan. Unity's managed
-            # assemblies are the missing half. Copying them out of the game-ci image needs no licence
-            # and never starts the editor - the container is created and removed without being run.
-            #
-            # Self-diagnosing on purpose: the tag and the install path are the two things that can
-            # drift, so a miss prints what the image actually holds instead of failing blind.
             - name: Stage Unity reference assemblies
               id: refs
               run: |
@@ -88,23 +75,6 @@ jobs:
               uses: github/codeql-action/init@v3
               with:
                   languages: csharp
-                  # No Unity licence on this runner, so nothing here can be built and the extractor
-                  # reads the sources directly.
-                  #
-                  # Know what this does and does not buy. The first scan of 2b6571b, with nothing but
-                  # the sources, measured 64% of calls with a known target and 79% of expressions
-                  # with a known type against GitHub's 85% threshold, and reported "Low C# analysis
-                  # quality". Local patterns still get caught. Interprocedural taint does not: every
-                  # unresolved call is a broken edge, so a flow from a tool argument to File.Delete
-                  # can stop before it reaches the sink. Zero alerts under those numbers is NOT
-                  # evidence that the file-system calls all route through PathSafety.
-                  #
-                  # The step above now stages Unity's managed assemblies, which is the cheap half of
-                  # the fix: references without a build. Check the reported percentages after a run.
-                  # If they still sit under 85%, the remaining gap is the tracer - CodeQL reaches its
-                  # numbers by watching the compiler run, and no arrangement of loose dlls replaces
-                  # that. The next rung is build-mode: manual with the extraction and the compile in
-                  # the same container, which is a bigger change than this file.
                   build-mode: none
                   queries: security-extended
 

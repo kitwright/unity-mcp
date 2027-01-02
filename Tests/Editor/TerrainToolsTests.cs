@@ -9,11 +9,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The terrain writers, on a throwaway terrain. Every one of them edits TerrainData in place and
-    /// reports what it meant to do, so each test reads the heightmap, the splatmap or the tree list
-    /// back instead of trusting the answer.
-    /// </summary>
     public sealed class TerrainToolsTests
     {
         private const string FolderName = "__KitWrightTerrainToolTests";
@@ -27,15 +22,11 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void CreateTerrain()
         {
-            // A layer with no diffuse texture and a tree with no LOD group each draw a complaint of
-            // their own. The assertions below read TerrainData, not the console.
             LogAssert.ignoreFailingMessages = true;
 
             if (!AssetDatabase.IsValidFolder(Folder))
                 AssetDatabase.CreateFolder("Assets", FolderName);
 
-            // Deliberately tiny: paint_terrain_layer allocates alphamapWidth * alphamapHeight * layers
-            // floats, and the default 512 alphamap makes that a megabyte a call for no extra signal.
             var data = new TerrainData { heightmapResolution = 33 };
             data.size = new Vector3(50f, 20f, 50f);
             data.alphamapResolution = 32;
@@ -76,7 +67,6 @@ namespace KitWright.Editor.Tests
             Ok("adjust_terrain_height", "target", Subject, "delta", "4");
             Assert.AreEqual(0.45f, Data().GetHeights(0, 0, 1, 1)[0, 0], 0.001f);
 
-            // A delta far past the floor has to clamp, not wrap into the top of the terrain.
             Ok("adjust_terrain_height", "target", Subject, "delta", "-100");
             Assert.AreEqual(0f, Data().GetHeights(0, 0, 1, 1)[0, 0], 0.001f);
 

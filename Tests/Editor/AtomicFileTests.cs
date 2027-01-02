@@ -7,7 +7,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    // Runs entirely under Path.GetTempPath(): nothing lands in the project, so no .meta or asset residue.
     public sealed class AtomicFileTests
     {
         private string _root;

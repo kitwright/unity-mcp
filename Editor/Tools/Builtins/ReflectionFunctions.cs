@@ -19,7 +19,6 @@ namespace KitWright.Editor.Tools.Builtins
         internal const BindingFlags DeclaredMembers =
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
-        // FlattenHierarchy, or a base class's statics (GameObject.Instantiate) are never returned.
         internal const BindingFlags InheritedMembers =
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy;
 
@@ -67,7 +66,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (type == null)
                 return Response.Error("TYPE_NOT_FOUND", new { query = name, candidates = matches });
 
-            // Reflecting over members of an open generic definition segfaults Mono, so stop at the type header.
             if (type.IsGenericTypeDefinition)
                 return Response.Success($"Type header for '{type.Name}' (open generic).", Header(type, new
                 {
@@ -75,8 +73,6 @@ namespace KitWright.Editor.Tools.Builtins
                     hint = "Open generic type — query a closed type or consult the docs for member details."
                 }));
 
-            // The short name was shared and the Unity type won. Say so in the message rather than
-            // letting a caller who meant System.Random read Unity's members as if they were the answer.
             var alsoNamed = matches.Length > 0
                 ? $" Resolved to '{type.FullName}'; also loaded: {string.Join(", ", matches)}."
                 : string.Empty;
@@ -103,9 +99,6 @@ namespace KitWright.Editor.Tools.Builtins
                 .Where(m => !(m is MethodInfo method && method.IsSpecialName) && IsObsolete(m))
                 .Select(m => m.Name);
 
-            // Not the ones declared for any T: a "this T" with no constraint applies to every type, so
-            // listing it under each of them buried the ones that were written for this one. They still
-            // resolve when asked for by name.
             var extensions = ExtensionMethodsFor(type).Where(m => !ExtendsAnyType(m)).Select(m => m.Name);
 
             var constructors = type.GetConstructors(flags).Select(ConstructorSignature).ToArray();
@@ -200,7 +193,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             EnsureIndex();
 
-            // Mono builds Name and FullName anew on every read: three quarters of a search.
             s_searchRows = s_searchRows ?? s_byShortName.Values.SelectMany(types => types)
                 .Select(type => (type, type.Name, type.FullName)).ToArray();
 
@@ -208,7 +200,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             foreach (var (type, name, fullName) in s_searchRows)
             {
-                // Rank first: GetName() builds a new AssemblyName, and most types do not match.
                 var rank = Rank(name, fullName, query);
                 if (rank >= 0 && MatchesScope(type.Assembly.GetName().Name, scope))
                     ranked.Add((type, rank));
@@ -256,9 +247,6 @@ namespace KitWright.Editor.Tools.Builtins
             return -1;
         }
 
-        // "project" and "packages" come from the compilation pipeline rather than the assembly name:
-        // a package asmdef compiles into the same ScriptAssemblies folder as project code, so only
-        // its source path separates the two.
         internal static bool MatchesScope(string assemblyName, string scope)
         {
             if (scope == "all")
@@ -323,10 +311,6 @@ namespace KitWright.Editor.Tools.Builtins
             return results.ToArray();
         }
 
-        /// <summary>
-        /// Resolve a type name across every loaded assembly. Returns null with <paramref name="ambiguous"/>
-        /// set when a short name hits more than one type, so callers never silently pick the wrong one.
-        /// </summary>
         internal static Type Resolve(string name, out string[] matches, out bool ambiguous, bool suggest = true)
         {
             matches = Array.Empty<string>();
@@ -352,14 +336,10 @@ namespace KitWright.Editor.Tools.Builtins
                 if (sameName.Count == 1)
                     return sameName[0];
 
-                // A short name shared by one top-level type and some nested ones means the
-                // top-level one: nobody types "Physics" meaning Skeleton+Physics.
                 var topLevel = sameName.Where(t => !t.IsNested).ToList();
                 if (topLevel.Count == 1)
                     return topLevel[0];
 
-                // Inside a Unity editor, a bare "Debug" or "Random" means the Unity one. Pick it,
-                // but hand back what else carries the name so a caller after System.Random can see it.
                 var unity = (topLevel.Count > 0 ? topLevel : sameName).Where(IsUnityType).ToList();
                 if (unity.Count == 1)
                 {
@@ -372,7 +352,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
             }
 
-            // A scan of every loaded type: wait_for asks again on each poll and drops the list.
             if (suggest) matches = SimilarTypes(query);
             return null;
         }
@@ -385,7 +364,6 @@ namespace KitWright.Editor.Tools.Builtins
             { "decimal", typeof(decimal) }, { "string", typeof(string) }, { "object", typeof(object) }
         };
 
-        // "List<int>" as C# spells it; "Dictionary<,>" is the open definition.
         private static Type ResolveGeneric(string query, out string[] matches, out bool ambiguous)
         {
             var open = query.IndexOf('<');
@@ -434,8 +412,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static List<Type> ExactCase(string query) =>
             s_byShortName.TryGetValue(query, out var hit) ? hit : null;
 
-        // Type names are case-sensitive in C#; only fall back to a loose match when the exact
-        // spelling misses, otherwise Mathf and System.MathF collide into a false ambiguity.
         private static List<Type> IgnoringCase(string query)
         {
             var loose = s_byShortName
@@ -446,12 +422,10 @@ namespace KitWright.Editor.Tools.Builtins
             return loose.Count > 0 ? loose : null;
         }
 
-        /// <summary>Builds the index ahead of the first lookup, from any thread.</summary>
         internal static void WarmIndex()
         {
             lock (s_lock)
             {
-                // A later server start must not add to the lists a lookup may be reading.
                 if (!s_indexReady)
                     IndexLoadedAssemblies(warmUp: true);
             }
@@ -467,25 +441,20 @@ namespace KitWright.Editor.Tools.Builtins
                 if (s_indexReady)
                     return;
 
-                // Takes what loaded since the warm-up too: the index holds what it would have, built only now.
                 IndexLoadedAssemblies(warmUp: false);
                 s_indexReady = true;
             }
         }
 
-        // Caller holds s_lock.
         private static void IndexLoadedAssemblies(bool warmUp)
         {
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                // A dynamic one may still be given types.
                 if ((warmUp && assembly.IsDynamic) || !s_indexed.Add(assembly))
                     continue;
 
                 foreach (var type in SafeGetTypes(assembly))
                 {
-                    // Nested public types report IsPublic false; without IsNestedPublic every
-                    // enum declared inside a class (Camera.GateFitMode and friends) is invisible.
                     if (type == null || !(type.IsPublic || type.IsNestedPublic))
                         continue;
 
@@ -500,20 +469,15 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Looked up among the namesakes of the last segment: building the full name of every loaded type
-        // for an index was a third of the first lookup after each domain reload.
         private static Type ByFullName(string query)
         {
             if (!s_byShortName.TryGetValue(query.Substring(query.LastIndexOfAny(new[] { '.', '+' }) + 1), out var named))
                 return null;
 
-            // Reflection spells a nested type UnityEngine.Camera+GateFitMode; C# source spells it
-            // UnityEngine.Camera.GateFitMode, and an agent usually drops the namespace entirely.
             return named.FirstOrDefault(type => type.FullName == query ||
                 type.IsNested && (type.FullName?.Replace('+', '.') == query || $"{type.DeclaringType?.Name}.{type.Name}" == query));
         }
 
-        // Only member listings and compile hints read these, so a type lookup does not pay for them.
         private static List<MethodInfo> ExtensionMethods()
         {
             EnsureIndex();
@@ -551,7 +515,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (ReflectionTypeLoadException ex)
             {
-                // Partially loaded assembly: keep whatever did resolve.
                 return ex.Types.Where(t => t != null);
             }
             catch (Exception)
@@ -601,7 +564,6 @@ namespace KitWright.Editor.Tools.Builtins
             return s_publicTypes.Where(t => t.Namespace == ns).Select(t => t.Assembly).Distinct().Select(a => a.GetName().Name).ToList();
         }
 
-        /// <summary>Namespaces with a public extension method of that name; for any type when the receiver is not known.</summary>
         internal static IEnumerable<string> NamespacesExtending(Type receiver, string method)
         {
             return ExtensionMethods()
@@ -617,13 +579,8 @@ namespace KitWright.Editor.Tools.Builtins
             typeof(UnityEngine.Behaviour), typeof(UnityEngine.MonoBehaviour), typeof(UnityEngine.ScriptableObject)
         };
 
-        /// <summary>
-        /// The public members of a type and its own bases, the ones spelled most like <paramref name="member"/> first.
-        /// What every component or object has is left out.
-        /// </summary>
         internal static List<string> MembersNear(Type type, string member)
         {
-            // Reflecting over members of an open generic definition segfaults Mono.
             if (type.ContainsGenericParameters)
                 return new List<string>();
 
@@ -705,8 +662,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static BindingFlags WithVisibility(BindingFlags flags, bool includeNonPublic) =>
             includeNonPublic ? flags | BindingFlags.NonPublic : flags;
 
-        // Signatures are meant to be pasted into an execute_code snippet, so they carry everything
-        // the call site needs to compile: out/ref/in/params, optional defaults, generic arguments.
         private static string MethodSignature(MethodInfo method, bool skipFirstParameter) =>
             Obsolete(method) + Modifiers(method, skipFirstParameter) +
             $"{Short(method.ReturnType)} {MethodName(method)}({Parameters(method, skipFirstParameter)})";
@@ -772,8 +727,6 @@ namespace KitWright.Editor.Tools.Builtins
             return string.IsNullOrEmpty(attribute.Message) ? "[Obsolete] " : $"[Obsolete: {attribute.Message}] ";
         }
 
-        // Signatures get pasted straight into execute_code snippets, so emit C# keywords
-        // rather than CLR type names ("float x", not "Single x").
         private static readonly Dictionary<string, string> CSharpKeywords = new Dictionary<string, string>
         {
             ["Void"] = "void",

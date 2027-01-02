@@ -26,21 +26,17 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace KitWright.PatchServer
 {
-    // One assembly kept warm: its compilation, generator state and analyzers, built from Bee's rsp.
     internal sealed class AssemblyBuild
     {
         public readonly Rsp Rsp;
         public CSharpParseOptions ParseOptions { get; private set; }
         public CSharpCompilation Compilation { get; private set; }
-        // Held only from RunGenerators to the emit after it: once emitted it keeps every bound symbol of the assembly alive.
         private Compilation generatedCompilation;
         public ImmutableArray<ISourceGenerator> Generators { get; private set; }
 
         private GeneratorDriver driver;
         private readonly Dictionary<string, SyntaxTree> treesByPath = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
 
-        // Names of the types each tree declares, with their outer types and namespaces: a partial type is only whole
-        // when every file that declares a part of it is compiled together.
         private readonly Dictionary<string, HashSet<string>> declared = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, HashSet<string>> filesOfType = new Dictionary<string, HashSet<string>>();
         private readonly Dictionary<string, int> treeOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -48,14 +44,10 @@ namespace KitWright.PatchServer
         private readonly Dictionary<SyntaxTree, HashSet<string>> generatedDeclared = new Dictionary<SyntaxTree, HashSet<string>>();
         private CSharpCompilation slim;
         private MetadataReference baselineReference;
-        // The baseline's classes with extension methods, by the row that marks each; and the ones the slim compile does not see as such.
         private Dictionary<string, int> extensionClasses;
         private HashSet<string> hiddenExtensions = new HashSet<string>();
-        // The types each deleted file declared: the parts of them in other files are edited types as well.
         private readonly Dictionary<string, HashSet<string>> deleted = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
-        // Cecil reads an attribute's arguments through its constructor, so it has to find UnityEngine and the other references.
-        // A resolver caches the modules it loads and is not safe across threads: the verification thread has its own.
         private Mono.Cecil.IAssemblyResolver mainResolver;
         private Mono.Cecil.IAssemblyResolver verifyResolver;
 
@@ -73,7 +65,6 @@ namespace KitWright.PatchServer
             return resolver;
         }
 
-        // Cecil keeps a file-opened module's stream open for good; Unity then cannot rewrite that dll (CS2012).
         internal sealed class InMemoryResolver : Mono.Cecil.DefaultAssemblyResolver
         {
             public override Mono.Cecil.AssemblyDefinition Resolve(Mono.Cecil.AssemblyNameReference name, Mono.Cecil.ReaderParameters parameters)
@@ -83,10 +74,8 @@ namespace KitWright.PatchServer
             }
         }
 
-        // A slim compile names the baseline assembly's internals through this friend assembly.
         public string SlimName => Rsp.AssemblyName + ".kwslim";
 
-        // Every assembly of a project references the same few dozen dlls; one copy of each in memory, not one per assembly.
         private static readonly ConcurrentDictionary<string, ((long, long) Stamp, MetadataReference Reference)> SharedReferences =
             new ConcurrentDictionary<string, ((long, long), MetadataReference)>(StringComparer.OrdinalIgnoreCase);
 
@@ -102,8 +91,6 @@ namespace KitWright.PatchServer
             return created;
         }
 
-        // Unity can recompile a referenced assembly and not this one (this one's compile failed): what was read at Load is then
-        // the old copy, and code using what the other one gained reads as an error. True when a reference changed.
         public bool ReloadReferences()
         {
             var references = Rsp.References.Select(r => SharedReference(Rsp.Resolve(ToRealDll(r)))).ToArray();
@@ -124,7 +111,6 @@ namespace KitWright.PatchServer
             foreach (var tree in trees) treesByPath[tree.FilePath] = tree;
             foreach (var tree in trees) IndexTypes(tree);
             for (var i = 0; i < trees.Length; i++) treeOrder[trees[i].FilePath] = i;
-            // Side by side: a virus scanner holds each dll's first read for tens of milliseconds, and a project references hundreds.
             var references = new MetadataReference[Rsp.References.Count];
             Parallel.For(0, references.Length, i => references[i] = SharedReference(Rsp.Resolve(ToRealDll(Rsp.References[i]))));
 
@@ -140,7 +126,6 @@ namespace KitWright.PatchServer
                     nullableContextOptions: ParseNullable(Rsp.Nullable))
                 .WithSpecificDiagnosticOptions(diagnosticOptions);
 
-            // The baseline is only ever a reference for a slim compile, never loaded, so naming a friend in it changes nothing that runs.
             var friend = CSharpSyntaxTree.ParseText(
                 SourceText.From($"[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"{SlimName}\")]", Encoding.UTF8), ParseOptions, "<kw-friend>");
             Compilation = CSharpCompilation.Create(Rsp.AssemblyName, trees.Append(friend), references, options);
@@ -162,12 +147,6 @@ namespace KitWright.PatchServer
             return diagnostics;
         }
 
-        /// <summary>
-        /// Compiles only the edited files, with every other file of their types, against the baseline image: what the
-        /// patch needs is the edited types, and rebuilding the whole assembly for them costs seconds on a large project.
-        /// The types of the baseline that these files redefine are shadowed by the source; the rest is reached through the
-        /// reference. Source generators do not run; the output they gave the baseline stands in for any part of an edited type.
-        /// </summary>
         public Image EmitSlim(IEnumerable<string> editedPaths, byte[] baseline, out List<Diagnostic> errors)
         {
             var edited = new HashSet<string>(editedPaths.Where(treesByPath.ContainsKey), StringComparer.OrdinalIgnoreCase);
@@ -188,13 +167,10 @@ namespace KitWright.PatchServer
             }
         }
 
-        // Edits pile up until Unity compiles, and each one needs the files the one before it was widened to: finding them again took a build per round.
         private HashSet<string> lastEdited, lastFiles;
 
-        // The changes whose effect outside the edited files is in the files the builds start from (PatchResult.Reaches).
         public readonly HashSet<string> Covered = new HashSet<string>();
 
-        // The next slim build compiles the files these changes reach as well. False when that is no help: they are in already, too many, or not known.
         public bool Cover(Dictionary<string, (string Type, string Mention)> reached)
         {
             if (reached.Keys.All(Covered.Contains)) return false;
@@ -211,13 +187,11 @@ namespace KitWright.PatchServer
             return true;
         }
 
-        // A slim build finds a type whose file was deleted in the baseline, and would compile what no longer compiles.
         public bool UsesDeletedType(byte[] baseline)
         {
             baseline = Befriended(baseline);
             extensionClasses ??= ExtensionClasses(baseline);
             var gone = deleted.Values.SelectMany(names => names).Where(n => !filesOfType.TryGetValue(n, out var declaring) || declaring.Count == 0).ToList();
-            // An extension method is called without the name of its class.
             return gone.Any(n => extensionClasses.ContainsKey(n) || FilesNaming(n.Substring(n.LastIndexOf('.') + 1)).Any());
         }
 
@@ -228,24 +202,17 @@ namespace KitWright.PatchServer
         }
 
         private const int MaxWidenings = 8;
-        // Past this the whole assembly is not much slower, and its answer needs no check.
         private const int MaxSlimFiles = 200;
 
-        // Only a warning, but the test is compiled away: `mechanic is Mask` is false for good when Mask is the baseline's
-        // and its base class the source's.
         private const string NeverOfType = "CS0184";
 
-        // What the compiler says when a type exists twice, as the source of an edited file and as the baseline's: `Foo` is not `Foo`.
         private static readonly HashSet<string> SplitTypeErrors = new HashSet<string>
         {
             "CS0019", "CS0029", "CS0030", "CS0039", "CS0115", NeverOfType, "CS0123", "CS0266", "CS0311", "CS0407", "CS0411", "CS0508", "CS0535", "CS0738", "CS1503", "CS1715", "CS1929", "CS8121",
         };
 
-        // What it says when the code reaches the baseline's copy and wants a member as the source has it: as a rule a plain mistake.
         private static readonly HashSet<string> MemberErrors = new HashSet<string> { "CS0103", "CS0117", "CS0122", "CS0200", "CS1061", "CS1501", "CS1739", "CS7036" };
 
-        // The member that still speaks of the baseline's copy belongs to a type that was left out: with its file in, it speaks
-        // of the source. False when no error names such a type, so that building again would fail the same way.
         private bool WidenBySplitTypes(HashSet<string> files, List<Diagnostic> errors)
         {
             if (errors.Count == 0) return false;
@@ -261,7 +228,6 @@ namespace KitWright.PatchServer
                     {
                         var types = TypesAround(model, root.FindNode(error.Location.SourceSpan)).SelectMany(t => withBases ? Bases(t) : new[] { t })
                             .Where(t => t.ContainingAssembly?.Name == Rsp.AssemblyName).ToList();
-                        // Worth a build only when the baseline's copy of a type that is compiled here is really in it.
                         if ((withBases || MemberErrors.Contains(error.Id)) && !types.Any(t => Declares(t, out var own) && own.Overlaps(files))) continue;
                         foreach (var type in types)
                             if (Declares(type, out var declaring)) files.UnionWith(declaring);
@@ -299,7 +265,6 @@ namespace KitWright.PatchServer
                         if (!found.Add(named.OriginalDefinition)) return;
                         foreach (var argument in named.TypeArguments) Add(argument);
                         return;
-                    // Where a local got its type from is in the statement that declares it.
                     case ILocalSymbol local:
                         foreach (var reference in local.DeclaringSyntaxReferences) Enter(reference.GetSyntax());
                         Add(local.Type);
@@ -309,7 +274,6 @@ namespace KitWright.PatchServer
             }
 
             Enter(at);
-            // An override that matches nothing: the signature it should match is a base type's.
             var member = at.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().FirstOrDefault();
             if (member != null)
                 for (var type = (model.GetDeclaredSymbol(member) as ISymbol)?.ContainingType?.BaseType; type != null; type = type.BaseType) Add(type);
@@ -325,7 +289,6 @@ namespace KitWright.PatchServer
             return found.OfType<INamedTypeSymbol>();
         }
 
-        // As DeclaredTypes names it.
         private static string FullName(INamedTypeSymbol type)
         {
             var name = type.Name;
@@ -348,7 +311,6 @@ namespace KitWright.PatchServer
                 }
             }
 
-            // Field initializers of a partial type run in the order of its files in the compilation, so that order stays.
             var trees = files.OrderBy(f => treeOrder.TryGetValue(f, out var at) ? at : int.MaxValue).ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .Select(f => treesByPath[f]).ToList();
             foreach (var generated in generatedTrees)
@@ -383,7 +345,6 @@ namespace KitWright.PatchServer
 
         private byte[] befriendedFrom, befriended;
 
-        // The dll Unity compiled names no friend; the copy that does is only ever a reference, so its tokens do not matter.
         private byte[] Befriended(byte[] image)
         {
             if (image == befriendedFrom) return befriended;
@@ -406,8 +367,6 @@ namespace KitWright.PatchServer
             return result;
         }
 
-        // What Unity's own compiler wrote for these sources, so that the baseline need not be emitted a second time. Null when
-        // that dll is not the loaded one (another MVID than ScriptAssemblies) or a source was saved after it, `restored` aside.
         public Image UnityBaseline(ICollection<string> restored = null)
         {
             var dll = Rsp.Resolve(Rsp.Out);
@@ -423,10 +382,6 @@ namespace KitWright.PatchServer
 
         private static readonly TimeSpan LongestCompile = TimeSpan.FromMinutes(5);
 
-        // The sources whose saved text a dll does not hold. Undoing an edit or switching branches and back leaves a file newer than
-        // the dll with the text it was compiled from: Unity compiles nothing then, so the time alone would refuse every edit for good.
-        // And a file saved while the compiler ran is older than the dll without being in it; one the debug info does not name
-        // (an older compiler leaves out a file with no code) is taken by its time.
         public static List<string> NotIn(string dll, IEnumerable<string> sources)
         {
             var written = File.GetLastWriteTimeUtc(dll);
@@ -438,7 +393,6 @@ namespace KitWright.PatchServer
             return late.Where(f => compiled.Contains(Path.GetFileName(f)) ? !IsIn(compiled, f, File.ReadAllBytes(f)) : File.GetLastWriteTimeUtc(f) > written).ToList();
         }
 
-        // The one of these texts that the dll was compiled from; null when it is none of them.
         public static string TextIn(string dll, string source, IEnumerable<string> texts)
         {
             var pdb = Path.ChangeExtension(dll, ".pdb");
@@ -448,7 +402,6 @@ namespace KitWright.PatchServer
                 && (IsIn(compiled, source, bytes) || IsIn(compiled, source, Encoding.UTF8.GetPreamble().Concat(bytes).ToArray())));
         }
 
-        // Each source's file name, and that name with the hash of the text that was compiled.
         private static HashSet<string> Compiled(string pdb)
         {
             var compiled = new HashSet<string>();
@@ -495,8 +448,6 @@ namespace KitWright.PatchServer
             && reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
             && reader.StringComparer.Equals(reader.GetTypeReference((TypeReferenceHandle)parent).Name, "ExtensionAttribute");
 
-        // An extension method is looked up in every class that has one, and a class in source does not hide the baseline's copy
-        // of it there: every call would be ambiguous (CS0121). The copy's mark becomes some other attribute, in place.
         private byte[] HideExtensions(byte[] image, HashSet<string> classes)
         {
             if (classes.Count == 0) return image;
@@ -506,8 +457,6 @@ namespace KitWright.PatchServer
             if (other.IsNil) return image;
             var start = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.CustomAttribute);
             var size = reader.GetTableRowSize(TableIndex.CustomAttribute);
-            // A row is the parent, then the constructor and the arguments. The parent is one of the tables below and takes
-            // five bits to say which (ECMA-335 II.24.2.6).
             var parent = AttributeParents.Any(t => reader.GetTableRowCount(t) >= 1 << 11) ? 4 : 2;
             var patched = (byte[])image.Clone();
             foreach (var name in classes)
@@ -564,8 +513,6 @@ namespace KitWright.PatchServer
             IndexTypes(updated);
         }
 
-        // The first source that has a method body, with a statement added: an unchanged file makes no patch, and so would
-        // leave half of the path cold. A null edit when no source has one.
         public (string Path, string Edit) WarmUpEdit()
         {
             foreach (var path in Rsp.Sources.Select(Rsp.Resolve))
@@ -577,22 +524,18 @@ namespace KitWright.PatchServer
             return (Rsp.Resolve(Rsp.Sources[0]), null);
         }
 
-        // csc adds the default version resource; Compilation.Emit only does when asked.
         public string CurrentText(string fullPath) =>
             treesByPath.TryGetValue(fullPath, out var tree) ? tree.GetText().ToString() : null;
 
-        // Takes out a file that was never there for good, unlike a deletion.
         public void Unadd(string fullPath)
         {
             SetSource(fullPath, null);
             deleted.Remove(fullPath);
         }
 
-        // null text removes the file; an unknown path adds it.
         public void SetSource(string fullPath, string text)
         {
             treesByPath.TryGetValue(fullPath, out var old);
-            // A file that goes leaves lastFiles for good, also when it comes back as it was.
             if (text == null || old == null) Covered.Clear();
             if (text == null)
             {
@@ -619,7 +562,6 @@ namespace KitWright.PatchServer
 
         public EmitResult Emit(Stream pe, Stream pdb) => EmitFrom(TakeGenerated(), pe, pdb);
 
-        // What a snippet is compiled against: with what the generators last made of it, or a member they wrote reads as missing.
         public Compilation Source => Compilation.AddSyntaxTrees(generatedTrees);
 
         private Compilation TakeGenerated()
@@ -629,7 +571,6 @@ namespace KitWright.PatchServer
             return taken;
         }
 
-        // Compiles against the edited source of other assemblies instead of their loaded dlls, so a member they gained resolves.
         public Image EmitAgainst(IEnumerable<AssemblyBuild> dependencies, out List<Diagnostic> errors)
         {
             var compilation = TakeGenerated();
@@ -655,8 +596,6 @@ namespace KitWright.PatchServer
                 pdbFilePath: Rsp.Resolve(Path.ChangeExtension(Rsp.Out, ".pdb")),
                 runtimeMetadataVersion: Rsp.RuntimeMetadataVersion), cancellationToken: cancel);
 
-        // A compilation and a generator driver never change, so another thread can build the whole assembly of this
-        // moment while the server goes on editing.
         public (Compilation compilation, GeneratorDriver driver) Snapshot() => (Compilation, driver);
 
         public Image EmitSnapshot((Compilation compilation, GeneratorDriver driver) snapshot, CancellationToken cancel, out List<Diagnostic> errors)
@@ -669,11 +608,9 @@ namespace KitWright.PatchServer
             return result.Success ? new Image { Pe = pe.ToArray(), Pdb = pdb.ToArray() } : null;
         }
 
-        // csc hands generators absolute paths; MonoScriptInfoGenerator bakes them into the assembly.
         private SyntaxTree Parse(string path, string text) =>
             CSharpSyntaxTree.ParseText(SourceText.From(text, Encoding.UTF8), ParseOptions, Rsp.Resolve(path));
 
-        // A ref.dll has no method bodies and no private members; a patch must bind to the real ones.
         private string ToRealDll(string reference)
         {
             if (!reference.EndsWith(".ref.dll", StringComparison.OrdinalIgnoreCase) || Environment.GetEnvironmentVariable("KW_KEEP_REF_DLL") == "1") return reference;
@@ -703,8 +640,6 @@ namespace KitWright.PatchServer
                 File.Exists(fullPath) ? SourceText.From(File.ReadAllText(fullPath), Encoding.UTF8) : null;
         }
 
-        // One load context per analyzer file, so two packages shipping a same-named generator dll do not clash;
-        // Microsoft.CodeAnalysis itself falls through to the default context and is shared.
         private sealed class AnalyzerLoader : IAnalyzerAssemblyLoader
         {
             public static readonly AnalyzerLoader Instance = new AnalyzerLoader();

@@ -16,7 +16,6 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const int MaxReportedBuildErrors = 5;
 
-        // A failure count with no message sends the caller to Editor.log to find out what "1 error" was.
         internal static string[] CollectBuildErrors(BuildReport report)
         {
             if (report?.steps == null)
@@ -110,7 +109,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal enum SwitchOutcome { Switched, Queued, Failed }
 
-        // The call answers true for a switch it only queued, so the active target is what says it happened.
         internal static SwitchOutcome ClassifySwitch(bool accepted, BuildTarget requested, BuildTarget active) =>
             !accepted ? SwitchOutcome.Failed : active == requested ? SwitchOutcome.Switched : SwitchOutcome.Queued;
 
@@ -119,8 +117,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static string NormalizeScenePath(string path) => (path ?? string.Empty).Trim().Replace('\\', '/');
 
-        // Shape first, so a path outside the project or to some other kind of file is refused the same way as a
-        // missing scene instead of being answered by whether a file of that name exists on disk.
         internal static bool IsSceneAssetPath(string path)
         {
             var p = NormalizeScenePath(path);
@@ -156,12 +152,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        /// <summary>
-        /// Whether a build would be written into the operating system's own directories. This is the
-        /// only containment the tool applies: a build output lives wherever the team keeps builds,
-        /// which is routinely outside the project, so confining it to the project root would break
-        /// the ordinary case to guard against a caller that can already run arbitrary code.
-        /// </summary>
         internal static bool IsSystemLocation(string fullPath)
         {
             var path = (fullPath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
@@ -182,7 +172,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return true;
             }
 
-            // macOS and Linux have no SpecialFolder for these.
             foreach (var root in new[] { "/System", "/usr", "/bin", "/sbin", "/etc", "/Library" })
                 if (IsInside(path, root))
                     return true;
@@ -204,8 +193,6 @@ namespace KitWright.Editor.Tools.Builtins
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, uint length);
 
-        // Windows resolves these spellings to the folder they name: a \\?\ or \\.\ prefix, trailing dots
-        // and spaces on a segment, an administrative share of this machine, and 8.3 short names.
         internal static string CanonicalBuildPath(string fullPath)
         {
             var path = fullPath;
@@ -257,15 +244,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        /// <summary>
-        /// Whether a build written here would land in the project root, a folder that contains the
-        /// project (a drive root included), or one of the project folders Unity owns.
-        /// </summary>
         internal static bool IsProtectedBuildOutput(string fullPath, string projectRoot)
         {
             var root = CanonicalBuildPath(projectRoot);
             var output = CanonicalBuildPath(fullPath);
-            // With an extension the path is the player file and the build fills the folder around it.
             var folder = System.IO.Path.HasExtension(output) ? System.IO.Path.GetDirectoryName(output) ?? output : output;
 
             foreach (var candidate in new[] { output, folder })

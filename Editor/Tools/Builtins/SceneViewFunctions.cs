@@ -35,7 +35,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null) return ObjectsHelper.NotFound("target", target);
 
             var t = go.transform;
-            // view.AlignViewToObject animates there, so the reply and a capture would still see the old pose.
             view.size = 10f;
             view.LookAt(t.position + t.forward * view.cameraDistance, t.rotation, view.size, view.orthographic, true);
             view.Repaint();
@@ -80,9 +79,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success("Scene View camera state.", DescribeView(view));
         }
 
-        // FrameSelected frames what is selected, so the target has to be selected for the call. The whole
-        // selection goes back afterwards: a multi-selection, or an asset picked in the Project window,
-        // has no activeGameObject to restore.
         internal static void FrameKeepingSelection(SceneView view, GameObject go)
         {
             var previous = Selection.objects;
@@ -115,7 +111,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object DescribeView(SceneView view)
         {
-            // The camera transform follows the view only when the window draws.
             ScreenshotFunctions.TryRepaintNow(view);
             var cam = view.camera;
             return new

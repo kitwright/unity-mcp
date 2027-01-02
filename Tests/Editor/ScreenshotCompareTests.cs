@@ -10,7 +10,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class ScreenshotCompareTests
     {
-        // Under Library, not Assets: these never need to be imported, so the fixture costs no asset refresh.
         private static readonly string Folder =
             Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Library/KitWrightMcp/CompareTests");
 
@@ -77,8 +76,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(255, data["max_channel_delta"].Value<int>());
         }
 
-        // The knob that separates a real regression from anti-aliasing noise: the same pair reads as
-        // different at tolerance 0 and identical once the tolerance clears the channel move.
         [Test]
         public void CompareScreenshots_ToleranceDecidesWhetherASmallMoveCounts()
         {

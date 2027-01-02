@@ -48,9 +48,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM",
                     new { param = "log_type", provided = log_type, expected = "info, warning or error" });
 
-            // Not the "[KitWright]" prefix the plugin uses for its own chatter: both read paths of
-            // get_console_logs drop that prefix on purpose, so a message logged through this tool
-            // could never be read back through the tool that exists to read it.
             switch (kind)
             {
                 case "warning": Debug.LogWarning($"[MCP] {message}"); break;
@@ -60,8 +57,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Logged {kind}: {message}";
         }
 
-        // A modal dialog blocks the editor main loop, which stalls the MCP request pump until a
-        // human clicks it, so this shows a non-blocking Scene View notification instead.
         [Description("Show a message to the user as a non-blocking notification in the Scene View (also written to the console)")]
         [ReadOnlyTool]
         public static string ShowDialog(
@@ -103,7 +98,6 @@ namespace KitWright.Editor.Tools.Builtins
             since_seconds = Mathf.Clamp(since_seconds, 0, 86400);
             source = string.IsNullOrEmpty(source) ? "auto" : source.ToLowerInvariant();
 
-            // Every refusal comes before clear_cache: a refused call must not have emptied the cache.
             if (source != "auto" && source != "cache" && source != "console")
                 return ToolResultFormatter.Error("INVALID_SOURCE", new { source, accepted = new[] { "auto", "cache", "console" } });
 
@@ -162,11 +156,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (modeField == null || messageField == null) return ToolResultFormatter.Error("UNITY_CONSOLE_API_INCOMPATIBLE", new { message = "LogEntry fields not found" });
 
-            // LogEntries mirrors the Console window: its severity toggles filter GetCount and
-            // GetEntryInternal, so a user who muted Log+Warning while chasing an error would be
-            // told the console is empty while it is full. Force the level bits on for the read and
-            // restore the user's flags after. Mechanism from CoplayDev/unity-mcp issue #1239 (MIT).
-            // The window's search box filters the same way.
+            // Mechanism from CoplayDev/unity-mcp issue #1239 (MIT).
             var searchText = ClearConsoleSearch(logEntriesType, out var setSearchMethod);
             var forcedBits = ForceConsoleLevelBits(logEntriesType, out var setFlagMethod);
             try
@@ -201,9 +191,6 @@ namespace KitWright.Editor.Tools.Builtins
                     if (filterLower == "warning" && !isWarning) continue;
                     if (filterLower == "log" && (isError || isWarning)) continue;
 
-                    // LogEntries concatenates "message\nstackTrace" into a single string; split it
-                    // at the first stack frame so a multi-line message body survives intact and the
-                    // (optional) trace still gets its own truncation cap.
                     UnityLogsRepository.SplitMessageAndStackTrace(message, out var messageBody, out var messageStack);
                     var body = UnityLogsRepository.StripRichText(messageBody ?? string.Empty);
                     if (!UnityLogsRepository.MatchesTextFilter(body, filter_text))
@@ -231,7 +218,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 finally
                 {
-                    // Only paired with StartGettingEntries, so it stays inside that branch.
                     endMethod.Invoke(null, null);
                 }
             }
@@ -244,24 +230,18 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Both read paths filter on these four and treat anything else as "all", so an unknown value
-        // (info, warn) used to return the whole log as if it had been filtered.
         internal static bool TryNormalizeLogType(string logType, out string normalized)
         {
             normalized = string.IsNullOrWhiteSpace(logType) ? "all" : logType.Trim().ToLowerInvariant();
             return normalized == "all" || normalized == "log" || normalized == "warning" || normalized == "error";
         }
 
-        // Error, Assert, Fatal, AssetImportError, ScriptingError, ScriptCompileError, ScriptingException,
-        // GraphCompileError and ScriptingAssertion of UnityEditor.ConsoleWindow.Mode.
         private const int ConsoleErrorModes = 1 | 1 << 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 11 | 1 << 17 | 1 << 20 | 1 << 21;
-        // AssetImportWarning, ScriptingWarning, ScriptCompileWarning.
         private const int ConsoleWarningModes = 1 << 7 | 1 << 9 | 1 << 12;
 
         internal static string ConsoleModeLabel(int mode) =>
             (mode & ConsoleErrorModes) != 0 ? "ERROR" : (mode & ConsoleWarningModes) != 0 ? "WARN" : "LOG";
 
-        // Returns the text to put back, or null when the search box was not filtering.
         private static string ClearConsoleSearch(Type logEntriesType, out MethodInfo setMethod)
         {
             const BindingFlags anyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
@@ -274,7 +254,6 @@ namespace KitWright.Editor.Tools.Builtins
             return text;
         }
 
-        // LogLevelLog, LogLevelWarning, LogLevelError in UnityEditor's console flags.
         internal static readonly int[] ConsoleLevelBits = { 1 << 7, 1 << 8, 1 << 9 };
 
         internal static int[] MissingConsoleLevelBits(int consoleFlags)

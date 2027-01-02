@@ -10,10 +10,6 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The .inputactions tools take a path and read or write it. Without a project check, any file
-    /// on disk could be read through get_input_actions_info and rewritten by the others.
-    /// </summary>
     public sealed class InputActionPathSafetyTests
     {
         private const string FolderName = "__KitWrightInputPathSafetyTests";
@@ -78,7 +74,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("INVALID_PATH", Code(InputActionAssetFunctions.CreateInputActions(outside)));
             Assert.IsFalse(File.Exists(outside));
 
-            // Resolves to the project root, one level above Assets.
             var escape = "Assets/../__KwInputEscape.inputactions";
             var escapeOnDisk = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "__KwInputEscape.inputactions");
             try

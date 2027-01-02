@@ -44,14 +44,12 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var target = path.Replace('\\', '/');
 
-                // Guard: the target must actually exist as an asset (file or folder).
                 var mainType = AssetDatabase.GetMainAssetTypeAtPath(target);
                 bool isFolder = AssetDatabase.IsValidFolder(target);
                 if (mainType == null && !isFolder)
                     return Response.Error("ASSET_NOT_FOUND",
                         new { path = target, hint = "No asset exists at this project-relative path. Use forward slashes and an 'Assets/' prefix." });
 
-                // Forward: direct dependencies (exclude the asset itself, which GetDependencies always includes).
                 var directDeps = AssetDatabase.GetDependencies(target, false);
                 var dependsOn = new List<string>();
                 bool dependsOnTruncated = false;
@@ -110,11 +108,6 @@ namespace KitWright.Editor.Tools.Builtins
                             }
                         }
 
-                        // Keep the Editor responsive and let broker traffic/UI updates run during
-                        // large reverse scans instead of monopolizing the main thread. By time, not
-                        // count: an unfocused editor resumes a yield on its next tick, up to 100 ms
-                        // away, and 64 assets were a few ms of work - the scan spent most of its
-                        // budget waiting.
                         if (stopwatch.ElapsedMilliseconds - lastYieldMs >= YieldEveryMs)
                         {
                             EditorApplication.QueuePlayerLoopUpdate();
@@ -123,7 +116,6 @@ namespace KitWright.Editor.Tools.Builtins
                         }
                     }
 
-                    // The index lags behind the project, so it never stands in for a scan that finished.
                     if (!prefer_manual_scan && (reverseScanStopReason == "asset_limit" || reverseScanStopReason == "time_limit"))
                     {
                         var seen = new HashSet<string>(referencedBy, StringComparer.Ordinal) { target };
@@ -137,8 +129,6 @@ namespace KitWright.Editor.Tools.Builtins
                     }
                 }
 
-                // Scene usages: the asset index only covers files on disk, so a GameObject in a
-                // loaded (possibly unsaved) scene that references the target is otherwise invisible.
                 var referencedByScene = new List<object>();
                 bool referencedBySceneTruncated = false;
                 int sceneObjectsScanned = 0;
@@ -245,7 +235,6 @@ namespace KitWright.Editor.Tools.Builtins
                             new { hint = "For scope='assets', pass 'path' to a prefab/asset. Use scope='scene' to scan loaded scenes." });
 
                     var target = path.Replace('\\', '/');
-                    // A SceneAsset or a folder holds none of the objects asked about: scanning it found nothing.
                     var isScene = target.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
                     if (isScene || AssetDatabase.IsValidFolder(target))
                         return Response.Error("INVALID_PARAM", new
@@ -264,7 +253,6 @@ namespace KitWright.Editor.Tools.Builtins
                     }
                     else
                     {
-                        // An asset whose script is gone has a null main object and a null entry here.
                         var assets = AssetDatabase.LoadAllAssetsAtPath(target);
                         if (main == null && assets.Length == 0)
                             return Response.Error("ASSET_NOT_FOUND", new { path = target });
@@ -295,16 +283,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // -------- Helpers --------
-
-        // GetDependencies for every asset was nearly all of a reverse scan's time. One change can alter the
-        // answer for assets that were not touched (a moved or newly imported dependency), so any change drops all.
         private static readonly Dictionary<string, string[]> s_dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
         private static uint s_dependencyVersion;
         private static long s_assetFilesStamp;
 
-        // GetDependencies reads a YAML asset from disk, edits Unity has not imported included, and no version or
-        // callback reports those. The files' stamps do, for far less than asking about every asset again.
         private static void ForgetDependenciesOfEditedFiles()
         {
             long stamp = 0;
@@ -336,20 +318,17 @@ namespace KitWright.Editor.Tools.Builtins
             return deps;
         }
 
-        // The version only moves on a Refresh; AssetDatabase calls that import, move or delete arrive here.
         private sealed class DependencyCacheReset : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom) =>
                 s_dependencies.Clear();
         }
 
-        // Replaced by tests. Empty when the index is unavailable.
         internal static Func<string, IReadOnlyList<string>> SearchIndex = QuerySearchIndex;
 
         private static IReadOnlyList<string> QuerySearchIndex(string target)
         {
             var hits = new List<string>();
-            // In batch mode the index is built inside the synchronous query: minutes on the main thread.
             if (Application.isBatchMode) return hits;
             try
             {
@@ -373,8 +352,6 @@ namespace KitWright.Editor.Tools.Builtins
             return hits;
         }
 
-        // Entering only what can hold a reference: Next(true) visits every number of a large array and
-        // every character of a string, which froze the Editor on large scenes.
         internal static IEnumerable<SerializedProperty> ObjectReferences(SerializedObject serialized)
         {
             var sp = serialized.GetIterator();
@@ -396,16 +373,11 @@ namespace KitWright.Editor.Tools.Builtins
         private static bool IsReferenceOrHolder(SerializedProperty sp) =>
             sp.propertyType == SerializedPropertyType.ObjectReference || MayHoldReference(sp);
 
-        // Walk every loaded scene for components whose serialized ObjectReference resolves to the
-        // target asset (or a sub-asset / sprite of it). Catches scene usages the on-disk asset
-        // index cannot see, including in unsaved scenes.
-        // False when the time budget ran out.
         private static bool ScanLoadedScenesForAssetRefs(Object targetAsset, List<object> findings,
             int maxResults, int maxSeconds, ref int objectsScanned, ref bool truncated)
         {
             var stopwatch = Stopwatch.StartNew();
             var targetPath = AssetDatabase.GetAssetPath(targetAsset);
-            // Hashed and compared by instance id.
             var targets = new HashSet<Object>();
             foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(targetPath))
             {
@@ -444,8 +416,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // A "no" for a fifth of the price of reading every property: the JSON names each referenced asset by
-        // guid. The three fields it leaves out are asked for directly.
         internal static bool MayReference(Component comp, string guid, HashSet<Object> targets)
         {
             if (targets.Contains(PrefabUtility.GetCorrespondingObjectFromSource(comp))) return true;
@@ -456,14 +426,12 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var json = EditorJsonUtility.ToJson(comp);
-                // A Tilemap's arrays do hold references, which the property walk reads one by one.
                 if (json.Length > BulkyJsonLength && type.Name != "Tilemap") s_bulkyTypes.Add(type);
                 return json.Contains(guid);
             }
             catch (Exception) { return true; }
         }
 
-        // The property walk skips an array of plain numbers whole, where the JSON spells out a million of them.
         private const int BulkyJsonLength = 100000;
         private static readonly HashSet<Type> s_bulkyTypes = new HashSet<Type>();
 
@@ -491,9 +459,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Walk a GameObject subtree (inactive included). Reports missing scripts (null components)
-        // and dangling object references on every component.
-        // False when the time budget (a null stopwatch has none) ran out.
         private static bool ScanGameObjectHierarchy(GameObject root, List<object> findings, int maxResults, ref bool truncated,
             Stopwatch stopwatch, int maxSeconds, ref int objectsScanned)
         {
@@ -517,7 +482,6 @@ namespace KitWright.Editor.Tools.Builtins
                     var comp = comps[i];
                     if (comp == null)
                     {
-                        // Null entry = missing MonoBehaviour script.
                         if (!AddFinding(findings, maxResults, ref truncated,
                                 new { object_path = objectPath, kind = "missing_script", component = "<missing script>" }))
                             return true;
@@ -530,8 +494,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // Walk one Object's serialized properties, reporting dangling object references
-        // (instanceID set but resolved value null).
         private static void ScanSerializedObjectRefs(Object obj, string objectPath, string componentName,
             List<object> findings, int maxResults, ref bool truncated)
         {
@@ -558,7 +520,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Append a finding unless the cap is reached; returns false (and sets truncated) when the caller should stop.
         private static bool AddFinding(List<object> findings, int maxResults, ref bool truncated, object finding)
         {
             if (findings.Count >= maxResults)

@@ -8,10 +8,6 @@ using UnityEditor;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// A background Editor throttles its loop, which stalls tool calls, EditorApplication.delayCall and anything waiting on a
-    /// frame. Forcing EditorApplication.SignalTick on a timer keeps it ticking; the method is internal, hence the reflection.
-    /// </summary>
     [ToolProvider("Editor")]
     [InitializeOnLoad]
     internal static class EditorTickFunctions
@@ -67,7 +63,6 @@ namespace KitWright.Editor.Tools.Builtins
             timer = null;
             enabled = enable && SignalTick != null;
             intervalMs = interval;
-            // Off the editor thread: a SignalTick made from inside an update waits for the next throttled one.
             if (enabled)
                 timer = new Timer(_ =>
                 {

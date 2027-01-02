@@ -24,8 +24,6 @@ namespace KitWright.Editor.Services
                     return _cachedVersion;
 
                 var version = ResolveVersion();
-                // Never cache the fallback: an early call can run before the asset
-                // database is queryable, and caching it would pin 0.0.0 for the session.
                 if (version != FallbackVersion)
                     _cachedVersion = version;
 
@@ -47,9 +45,6 @@ namespace KitWright.Editor.Services
                     return resolvedVersion;
             }
 
-            // Installed from the Asset Store the package sits under Assets/ at a path the
-            // buyer can rename, so ask the asset database for our own package.json instead
-            // of guessing install roots.
             try
             {
                 foreach (var guid in AssetDatabase.FindAssets("package"))

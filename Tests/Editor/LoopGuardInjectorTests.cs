@@ -77,8 +77,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(source, Inject(source));
         }
 
-        // @$"" is as legal as $@"" and the scanner used to read only the latter, so the @$"" case
-        // fell through as "not a string" and the keyword inside it was rewritten as code.
         [Test]
         public void IgnoresKeywordsInsideEveryInterpolatedVerbatimSpelling()
         {
@@ -205,7 +203,6 @@ namespace KitWright.Editor.Tests
             {
                 ("R", "static int R(int x) { return R(x + 1) + 1; }", "return R(0);"),
                 ("R", "static int R(int x) => R(x + 1) + 1;", "return R(0);"),
-                // An expression-bodied constructor or Task method beside it must not cost the check.
                 ("R", "public int V; public Snippet() { } public Snippet(int v) => V = v; " +
                       "static System.Threading.Tasks.Task Done() => System.Threading.Tasks.Task.CompletedTask; " +
                       "static int R(int x) => R(new Snippet(x).V + 1) + 1;", "return R(0);"),
@@ -213,7 +210,6 @@ namespace KitWright.Editor.Tests
                 ("a lambda in Run", "", "System.Func<int, int> f = null; f = x => f(x + 1) + 1; return f(0);"),
                 ("a lambda in Run", "", "System.Action<int> f = null; f = x => f(x + 1); f(0); return 0;"),
                 ("R", "static int R<T>(int x) where T : struct { return R<T>(x + 1) + 1; }", "return R<int>(0);"),
-                // A lambda whose check does not compile must not cost the others theirs.
                 ("R", "static int R(int x) => R(x + 1) + 1;",
                     "System.Func<int, System.Threading.Tasks.Task> f = null; f = async n => await f(n - 1); return R(0);"),
                 ("P", "static int P { get { return P + 1; } }", "return P;"),
@@ -235,7 +231,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // It took 7 s on Windows and minutes on Linux, whose stack is deeper.
         [Test]
         public void ARunawayMethodIsNamedAtOnce()
         {
@@ -251,7 +246,6 @@ namespace KitWright.Editor.Tests
             Assert.Less(watch.Elapsed.TotalSeconds, 2);
         }
 
-        // The second snippet does not compile with the recursion check in it: it runs without, its errors its own.
         [UnityTest]
         public IEnumerator HonestRecursion_AndSnippetsTheCheckCannotRead_StillRun()
         {

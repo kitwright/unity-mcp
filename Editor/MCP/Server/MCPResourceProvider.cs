@@ -60,7 +60,6 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
-        /// <summary>Null when the server has no such resource.</summary>
         public Dictionary<string, object> ReadResource(string uri)
         {
             var text = Cap(uri, ResolveResourceText(uri));
@@ -81,7 +80,6 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
-        // A resource read has no spill file, so what is over the inline limit of a tool result is left out.
         private static string Cap(string uri, string text)
         {
             const int limit = MCPRequestHandler.MaxInlineTextChars;
@@ -155,9 +153,6 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrWhiteSpace(assetPath))
                 return "Asset path is required.";
 
-            // The URI names a project asset. Unlike the add-on's image tools, which read mockups
-            // from wherever the user saved them, nothing here needs a file outside the project, so
-            // an absolute path, a ".." walk or a link out of it is refused.
             string fullPath;
             try
             {
@@ -171,8 +166,6 @@ namespace KitWright.Editor.MCP.Server
             if (!File.Exists(fullPath))
                 return "Asset not found: " + assetPath;
 
-            // Read no more than is returned: a large binary in the project would otherwise be
-            // loaded whole on the editor thread just to be cut.
             var buffer = new char[MaxAssetChars + 1];
             int read;
             using (var reader = new StreamReader(fullPath))
@@ -347,8 +340,6 @@ namespace KitWright.Editor.MCP.Server
             sb.AppendLine("Path: " + ObjectsHelper.GetGameObjectPath(gameObject));
             sb.AppendLine();
 
-            // Serialized data only: a public getter such as TMP_Text.fontMaterial creates an instance
-            // and writes it back to the component.
             var properties = ComponentSerializer.ReadProperties(component, out var total, maxProperties: 100);
             foreach (var property in properties)
                 sb.AppendLine(property.Name + " = " + ServerJson.Serialize(property.Value));

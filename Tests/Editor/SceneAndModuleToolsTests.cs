@@ -9,12 +9,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The camera, audio, NavMesh, time and Addressables writers. Each module's reader had a test and
-    /// its writers had none. They are grouped here because each needs only a GameObject and a value to
-    /// read back, and because the module-gated ones have to be checked the same way whether the package
-    /// is installed or not: a tool that answers "not installed" is working, a tool that throws is not.
-    /// </summary>
     public sealed class SceneAndModuleToolsTests
     {
         private const string Subject = "KwModuleSubject";
@@ -32,9 +26,6 @@ namespace KitWright.Editor.Tests
             previousMasterVolume = AudioListener.volume;
 #endif
 
-            // A NavMeshAgent dropped into a scene with nothing baked logs an error of its own, and a
-            // second AudioListener logs a warning. Neither is the tool failing, and the assertions here
-            // read returned values rather than the console.
             LogAssert.ignoreFailingMessages = true;
         }
 
@@ -53,8 +44,6 @@ namespace KitWright.Editor.Tests
                 Object.DestroyImmediate(leftover);
         }
 
-        // A tool from an optional module either does the thing or says the module is missing. Both are
-        // the tool working; a crash code is not, and that is what this distinguishes.
         private static void AnsweredOrSaidNotInstalled(string tool, params string[] pairs)
         {
             var answer = Call(tool, pairs);
@@ -119,7 +108,6 @@ namespace KitWright.Editor.Tests
 
             Ok("get_audio_source_info", "target", Subject);
 
-            // The scene already has a listener on its camera, so a second one has to be asked for.
             var listener = Call("add_audio_listener", "target", Subject);
             if ((bool)listener["success"] != true)
                 Ok("add_audio_listener", "target", Subject, "allow_multiple", "true");
@@ -127,9 +115,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(subject.GetComponent<AudioListener>());
         }
 
-        // The clip and the mixer group used to be resolved after Undo.AddComponent, so a path typo
-        // answered CLIP_NOT_FOUND with a bare AudioSource left on an object that had none - a change
-        // the caller was told had failed.
         [Test]
         public void AnAudioSourceRefusedForItsClipIsNotAddedAtAll()
         {
@@ -144,7 +129,6 @@ namespace KitWright.Editor.Tests
                 Code("add_audio_source", "target", Subject, "mixer_group", "Assets/__KitWrightNoSuchMixer.mixer/Master"));
             Assert.IsNull(subject.GetComponent<AudioSource>());
 
-            // The retry a caller would actually make still works.
             Ok("add_audio_source", "target", Subject, "volume", "0.5");
             Assert.IsNotNull(subject.GetComponent<AudioSource>());
         }
@@ -157,8 +141,6 @@ namespace KitWright.Editor.Tests
 
             Refused("play_clip_preview", "clip", "Assets/__KitWrightNoSuchClip.wav");
 
-            // Stopping when nothing is playing is a no-op, not a failure: an agent that lost track of
-            // what it started must be able to say "stop" without handling an error.
             Ok("stop_clip_preview");
         }
 #endif
@@ -184,8 +166,6 @@ namespace KitWright.Editor.Tests
                 Ok("add_nav_mesh_obstacle", "target", obstacle.name, "carving", "true");
                 Assert.IsTrue(obstacle.GetComponent<UnityEngine.AI.NavMeshObstacle>().carving);
 
-                // No baked NavMesh in this scene, so the destination cannot be reached - but the tool
-                // has to say which of the two it is, not throw.
                 AnsweredOrSaidNotInstalled("set_agent_destination", "target", Subject, "destination", "1,0,1");
                 Refused("set_agent_destination", "target", obstacle.name, "destination", "1,0,1");
             }
@@ -206,7 +186,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(new Color(r, g, b, a), color);
         }
 
-        // These used to come back as the fallback (white), under a reply that said the color was applied.
         [TestCase("#12")]
         [TestCase("a,b,c")]
         [TestCase("1,2")]
@@ -222,7 +201,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ArgumentsThatAreNotWhatTheyLookLikeAreRefusedInsteadOfGuessed()
         {
-            // "0,5" read as 5 through the group separator; NaN passed every range check.
             Assert.AreEqual("INVALID_PARAM", Code("set_time_scale", "scale", "0,5"));
             Assert.AreEqual("INVALID_PARAM", Code("set_time_scale", "scale", "NaN"));
             Assert.AreEqual(1f, Time.timeScale, 0.001f);
@@ -261,17 +239,12 @@ namespace KitWright.Editor.Tests
         [Test]
         public void TimeScaleIsWrittenAndTheFrameStepperNeedsPlayMode()
         {
-            // Outside Play Mode the value would be the project's TimeManager setting, which carries into the next run.
             var before = Time.timeScale;
             Assert.AreEqual("PLAY_MODE_REQUIRED", Code("set_time_scale", "scale", "0.25"));
             Assert.AreEqual(before, Time.timeScale, 0.001f);
 
-            // A scale is a float, so the invoker refuses a value that is not one instead of leaving the
-            // game running at zero.
             Refused("set_time_scale", "scale", "fast");
 
-            // The same code the input and NavMesh tools answer with. These two used to say
-            // NOT_IN_PLAY_MODE instead, so a client branching on the code had to know both.
             Assert.AreEqual("PLAY_MODE_REQUIRED", Code("set_paused", "paused", "true"));
             Assert.AreEqual("PLAY_MODE_REQUIRED", Code("step_frame"));
         }
@@ -282,9 +255,6 @@ namespace KitWright.Editor.Tests
             Refused("modify_build_scenes", "action", "add", "scene_path", "Assets/__KitWrightNoSuchScene.unity");
             Refused("modify_build_scenes", "action", "sideways", "scene_path", "Assets/__KitWrightNoSuchScene.unity");
 
-            // Deliberately no success path: adding a scene rewrites EditorBuildSettings, which is the
-            // project's own build order, and putting it back is not something a test should be trusted
-            // with. get_build_settings covers the read.
             Ok("get_build_settings");
         }
 
@@ -354,7 +324,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Reflection, so the fixture compiles in a project without the Addressables package.
         private static object AddressableSettings() =>
             TypeResolver.Resolve("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject")
                 ?.GetProperty("Settings")?.GetValue(null);

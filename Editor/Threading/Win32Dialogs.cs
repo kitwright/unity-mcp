@@ -7,10 +7,6 @@ using System.Text;
 
 namespace KitWright.Editor.Threading
 {
-    /// <summary>
-    /// Reads and dismisses the modal dialog holding the editor. Windows only. Works off the
-    /// editor thread on purpose: a modal is exactly when that thread cannot answer.
-    /// </summary>
     internal static class Win32Dialogs
     {
         internal const string CloseCaption = "Close";
@@ -76,18 +72,11 @@ namespace KitWright.Editor.Threading
 
         private const int CloseWaitMs = 1500;
 
-        // Long enough that a pumping editor always answers, short enough that one that is not
-        // pumping costs a probe a quarter second per window instead of the rest of the session.
         private const uint TextTimeoutMs = 250;
 
-        // A dialog that has not acknowledged a click in five seconds is not going to.
         private const uint ClickTimeoutMs = 5000;
 #endif
 
-        /// <summary>
-        /// The blocking dialog's title, message and buttons, or null when nothing conclusive is visible.
-        /// A progress bar asks nothing, so it is not one.
-        /// </summary>
         public static string BlockingDialog()
         {
             if (!TryDescribeBlockingDialog(out var title, out var message, out var buttons, out var progress) || progress)
@@ -126,10 +115,6 @@ namespace KitWright.Editor.Threading
             return true;
         }
 
-        /// <summary>
-        /// Whether Unity has a progress bar up. Its own method because the main window stays enabled
-        /// under some of them, and the pump stalls all the same.
-        /// </summary>
         internal static bool ProgressBarShowing()
         {
             var showing = false;
@@ -152,7 +137,6 @@ namespace KitWright.Editor.Threading
             return showing;
         }
 
-        /// <summary>Clicks a button by caption. Returns null on success, or why it refused.</summary>
         internal static string ClickBlockingDialogButton(string expectedTitle, string caption)
         {
 #if UNITY_EDITOR_WIN
@@ -165,8 +149,6 @@ namespace KitWright.Editor.Threading
 
             var buttons = ButtonCaptions(dialog);
 
-            // A Unity IMGUI modal draws its buttons rather than owning Win32 ones, so there is
-            // nothing to click; closing the window is the only lever, and it means Cancel.
             if (buttons.Length == 0)
             {
                 if (!string.Equals(caption, CloseCaption, StringComparison.OrdinalIgnoreCase))
@@ -181,16 +163,11 @@ namespace KitWright.Editor.Threading
             if (target == IntPtr.Zero)
                 return $"'{title}' has no button captioned '{caption}'. Buttons: {string.Join(" | ", buttons)}.";
 
-            // Timeout for the same reason TextOf has one: this runs off the editor thread, and a
-            // plain SendMessage waits for the target's thread with no way out. The click is still
-            // delivered; only the wait for its acknowledgement is bounded.
             SendMessageTimeoutPtr(
                 target, BM_CLICK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, ClickTimeoutMs, out _);
             if (WaitUntilClosed(dialog))
                 return null;
 
-            // BM_CLICK can be lost on a dialog that is not active; the command it stands for is not. A dialog
-            // that is disabled meanwhile took the click and is waiting on one of its own.
             if (IsWindowEnabled(dialog))
             {
                 SendMessageTimeoutPtr(dialog, WM_COMMAND, (IntPtr)GetDlgCtrlID(target), target,
@@ -205,18 +182,15 @@ namespace KitWright.Editor.Threading
 #endif
         }
 
-        /// <summary>One titled top-level window of this process, as the picker needs it.</summary>
         internal struct DialogWindow
         {
             public bool IsDialog;
             public bool Visible;
             public bool Enabled;
             public bool OwnerDisabled;
-            // Windows hides the windows a minimized one owns.
             public bool OwnerMinimized;
         }
 
-        /// <summary>Index of the window blocking the editor, or -1 when none can be told for sure.</summary>
         internal static int PickBlockingDialog(IReadOnlyList<DialogWindow> windows)
         {
             var only = -1;
@@ -228,7 +202,6 @@ namespace KitWright.Editor.Threading
                 if (!window.Visible && !window.OwnerMinimized)
                     continue;
 
-                // A native dialog with a disabled owner is modal, however many other windows stayed enabled.
                 if (window.IsDialog && window.Enabled && window.OwnerDisabled)
                     return i;
 
@@ -238,8 +211,6 @@ namespace KitWright.Editor.Threading
                     only = i;
             }
 
-            // Unity's own modal windows are not Win32 dialogs: with a second window enabled, naming one
-            // would be a guess.
             return anyDisabled && enabled == 1 ? only : -1;
         }
 
@@ -311,7 +282,6 @@ namespace KitWright.Editor.Threading
             return false;
         }
 
-        // IsWindowVisible answers for the parents too, which says no to every control of a hidden dialog.
         private static bool IsShownInParent(IntPtr child) => (GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) != 0;
 
         private static bool WaitUntilClosed(IntPtr dialog)
@@ -330,13 +300,11 @@ namespace KitWright.Editor.Threading
         private static string StillOpen(string title, string caption) =>
             $"'{caption}' was sent to '{title}' and it is still open, or opened another dialog. Call get_editor_dialog.";
 
-        // Returning false from the visitor stops the walk, the way EnumChildWindows itself works.
         private static void ForEachChild(IntPtr dialog, Func<IntPtr, bool> visit)
         {
             EnumChildWindows(dialog, (child, _) => visit(child), IntPtr.Zero);
         }
 
-        // The message body sits in a Static or, for Unity's own prompts, an Edit control.
         private static string BodyText(IntPtr dialog)
         {
             var parts = new List<string>();
@@ -356,7 +324,6 @@ namespace KitWright.Editor.Threading
             return parts.Count == 0 ? null : string.Join("\n", parts);
         }
 
-        // Class names are read without a window message, so this answers while the editor thread is busy.
         private static bool HasProgressBar(IntPtr window)
         {
             var found = false;
@@ -398,16 +365,6 @@ namespace KitWright.Editor.Threading
             return name.ToString();
         }
 
-        /// <summary>
-        /// The window title, or empty when the owning thread does not answer in time.
-        /// </summary>
-        /// <remarks>
-        /// Never GetWindowText here. For a window of the calling process it sends WM_GETTEXT and
-        /// waits with no timeout for the owning thread to pump. This runs off the editor thread on
-        /// purpose, and during a domain reload that thread stops pumping -- so the call parks in
-        /// user32, where Mono cannot abort it, and the domain unload waits on that thread pool job
-        /// forever. Editor stuck in "Reloading Domain", nothing in any log. Bound the send instead.
-        /// </remarks>
         private static string TextOf(IntPtr hWnd)
         {
             var text = new StringBuilder(512);

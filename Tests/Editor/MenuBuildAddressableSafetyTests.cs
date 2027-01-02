@@ -122,7 +122,6 @@ namespace KitWright.Editor.Tests
                 parent,
                 Path.GetPathRoot(Root),
                 Path.Combine(Root, "Assets"),
-                // Linux file names are case-sensitive: "assets" is another folder there.
                 Path.Combine(Root, UnityEngine.SystemInfo.operatingSystemFamily == UnityEngine.OperatingSystemFamily.Linux ? "Assets" : "assets", "Sub", "Game.exe"),
                 Path.Combine(Root, "ProjectSettings"),
                 Path.Combine(Root, "Library", "Game"),

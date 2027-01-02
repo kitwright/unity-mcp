@@ -23,7 +23,6 @@ namespace KitWright.Editor.Tests
             var terms = ComponentPropertyFunctions.SplitFilterTerms(" resolution , matchWidth ");
             Assert.AreEqual(new[] { "resolution", "matchWidth" }, terms);
 
-            // Serialized names are m_-prefixed and PascalCase; a lowercase substring must still hit.
             Assert.IsTrue(ComponentPropertyFunctions.MatchesAnyTerm("m_ReferenceResolution", terms));
             Assert.IsTrue(ComponentPropertyFunctions.MatchesAnyTerm("m_MatchWidthOrHeight", terms));
             Assert.IsFalse(ComponentPropertyFunctions.MatchesAnyTerm("m_ScaleFactor", terms));
@@ -37,9 +36,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("GameObject", ComponentSerializer.ExtractPPtrTypeName("PPtr<$GameObject>"));
         }
 
-        // Unity's own SerializedProperty.type drops the $ for an asset-typed PPtr (confirmed
-        // against SpriteRenderer.m_Sprite: "PPtr<Sprite>", not "PPtr<$Sprite>") — only a
-        // component/GameObject field gets the $ this parser was first written to strip.
         [Test]
         public void ExtractPPtrTypeName_ParsesAssetTypeWithNoDollarSign()
         {
@@ -55,9 +51,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(ComponentSerializer.ExtractPPtrTypeName(null));
         }
 
-        // intValue clamps a negative to 0 on an unsigned field, so an "all bits set" mask used to write
-        // as "no bits set" and still report success. MeshRenderer.m_RenderingLayerMask is uint32 and
-        // needs no optional module, so it stands in for PhysicsManager's layer collision matrix.
         [Test]
         public void WriteProperties_NegativeMaskOnAnUnsignedFieldSetsEveryBitNotZero()
         {
@@ -102,8 +95,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A user script with a `long` field is ordinary, and the 64-bit properties Unity ships are
-        // PPtr internals it will not let a test set — hence a fixture type rather than a stock one.
         private sealed class SixtyFourBitFixture : ScriptableObject
         {
             public long Signed;
@@ -157,7 +148,6 @@ namespace KitWright.Editor.Tests
             public Difficulty Level;
         }
 
-        // A failed field is reported as failed; the object must also look like it was never touched.
         [Test]
         public void WriteProperties_ArrayElementRejected_LeavesTheArrayAsItWas()
         {
@@ -201,7 +191,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // 16777217 is the first integer a float cannot hold: it rounds to 16777216.
         [Test]
         public void DoubleFields_KeepThePrecisionAFloatWouldLose()
         {
@@ -239,7 +228,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // -1 still has to mean every bit, which is how a mask is written.
         [Test]
         public void WriteProperties_MinusOneOnAnUnsignedField_SetsEveryBit()
         {
@@ -302,8 +290,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Settings singletons keep writable fields off the inspector, and NextVisible skips exactly
-        // those — so the dump used to omit properties set_project_settings can write.
         [Test]
         public void ReadProperties_IncludeHiddenSurfacesWhatNextVisibleSkips()
         {
@@ -454,8 +440,6 @@ namespace KitWright.Editor.Tests
         }
 #endif
 
-        // get_scriptable_object reads through the same ComponentSerializer.ReadProperties overload
-        // as the component tools, so a signature change there has to keep surfacing every property.
         [Test]
         public void GetScriptableObject_ReportsEveryPropertyReadPropertiesSees()
         {
@@ -485,7 +469,6 @@ namespace KitWright.Editor.Tests
         }
 
 #if KITWRIGHT_ANIMATION
-        // create_asset makes these too, and no other tool reaches their fields.
         [Test]
         public void ScriptableObjectTools_ReadAndWriteAnyNativeAssetButNotAnImportedOne()
         {
@@ -520,7 +503,6 @@ namespace KitWright.Editor.Tests
         }
 #endif
 
-        // The answer said saved, and the next import of the file took the change back.
         [Test]
         public void SetScriptableObjectProperties_RefusesAScriptableObjectAnImporterMakes()
         {
@@ -561,7 +543,6 @@ namespace KitWright.Editor.Tests
                 ComponentSerializer.WriteProperties(asset, new JObject { ["noSuchField"] = 5 });
                 Assert.IsFalse(EditorUtility.IsDirty(asset));
 
-                // An edit the user has not saved yet must not be written out by a call that did nothing.
                 EditorUtility.SetDirty(asset);
                 var response = JObject.FromObject(
                     ScriptableObjectFunctions.SetScriptableObjectProperties(path, "{\"noSuchField\":5}"));
@@ -576,8 +557,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // set_component_property used to be the tool that failed loudly on a bad field name; with it
-        // gone, the plural has to fail too when nothing landed, or a typo reads as success.
         [Test]
         public void SetComponentProperties_NothingApplied_IsAnError()
         {
@@ -645,8 +624,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A .png's main asset is a Texture2D, which a Sprite field wrote as null and reported success:
-        // a match run swapped a header to the right sprite and rendered a blank box.
         [Test]
         public void SpriteFieldFromPngPath_TakesTheSpriteUnderTheTexture()
         {
@@ -662,8 +639,6 @@ namespace KitWright.Editor.Tests
                 AssetDatabase.ImportAsset(path);
                 var importer = (TextureImporter)AssetImporter.GetAtPath(path);
                 importer.textureType = TextureImporterType.Sprite;
-                // Scripted assignment doesn't cascade the inspector's default-filling behavior, so
-                // spriteImportMode is left at None on some Unity versions and no sub-asset is generated.
                 importer.spriteImportMode = SpriteImportMode.Single;
                 importer.SaveAndReimport();
 
@@ -855,9 +830,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // WriteProperties has two callers, so the guard above only half-closed the hole: a typo on
-        // an .asset still came back as success, with "asset saved" attached to a write that landed
-        // nothing.
         [Test]
         public void SetScriptableObjectProperties_NothingApplied_IsAnError()
         {
@@ -889,9 +861,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // NaN/Infinity as a JSON literal, as a string, through the serialized path (m_*) and the
-        // reflection fallback (the public property name), and nested in a Color: each is refused on
-        // its own, and the finite field after them still lands.
         [Test]
         public void WriteProperties_NonFiniteNumbersAreRefusedPerFieldAndALaterFiniteFieldStillApplies()
         {
@@ -928,7 +897,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Members left out were written as 0, so {"a":0.5} made a white light black and answered success.
         [Test]
         public void WriteProperties_AColorWithAMissingOrMisspeltMemberIsRefused()
         {
@@ -1017,7 +985,6 @@ namespace KitWright.Editor.Tests
             public Vector2Int Cell;
         }
 
-        // Each of these was stored as something else (2, (1,2), true) and reported as written.
         [Test]
         public void WriteProperties_AValueTheFieldCannotHoldExactlyIsRefused()
         {
@@ -1200,7 +1167,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Unity logs "Array size must be non-negative", keeps the array and reports nothing.
         [Test]
         public void WriteProperties_ANegativeArraySizeIsRefused()
         {
@@ -1229,7 +1195,6 @@ namespace KitWright.Editor.Tests
             public MaskEnum Mask;
         }
 
-        // Unity's intValue and enumValueIndex both store 0 for a uint enum's high-bit value.
         [Test]
         public void WriteProperties_AnEnumKeepsAHighBitValueOrIsRefused()
         {
@@ -1249,7 +1214,6 @@ namespace KitWright.Editor.Tests
                     Assert.IsTrue(result.Success, $"{value}: {result.Error}");
                     Assert.AreEqual(expected, asset.Mask, value.ToString());
 
-                    // As get_component_properties shows it, which shortens most enums to their name.
                     var read = JObject.FromObject(ComponentPropertyFunctions.Lean(
                         ComponentSerializer.ReadProperties(asset, out _).Single(p => p.Name == "Mask")))["Value"];
                     asset.Mask = (MaskEnum)7;
@@ -1260,7 +1224,6 @@ namespace KitWright.Editor.Tests
                 asset.Mask = MaskEnum.Top;
                 foreach (var name in new[] { "Top", "All" })
                 {
-                    // Refused while Unity cannot select it by name; should it learn to, the value has to be right.
                     var result = Write("Mask", name);
                     if (result.Success)
                         Assert.AreEqual(Enum.Parse(typeof(MaskEnum), name), asset.Mask);
@@ -1291,7 +1254,6 @@ namespace KitWright.Editor.Tests
             public BoundsInt Box;
         }
 
-        // Parsed as floats, anything past 2^24 was rounded on the way in.
         [Test]
         public void WriteProperties_IntVectorsKeepEveryDigit()
         {
@@ -1351,7 +1313,6 @@ namespace KitWright.Editor.Tests
             public float Plain = 1f;
         }
 
-        // A joint's default break force is Infinity: it was shown but could not be written back or restored.
         [Test]
         public void WriteProperties_TakesInfinityForABreakForceAndForAFieldThatHoldsIt()
         {
@@ -1384,7 +1345,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // "color" goes through the property, "m_Color" through the serialized field.
         [TestCase("color")]
         [TestCase("m_Color")]
         public void WriteProperties_TakesAColorAsTextOrArray(string property)

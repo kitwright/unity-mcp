@@ -19,32 +19,22 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    // Compiles in a process of its own (Server~, SnippetServer) that domain reloads leave running, so the first
-    // execute_code after one does not wait for Mono to jit Roslyn again. It has csc's Roslyn and options. Whatever goes
-    // wrong with it hands the snippet to the compilers behind.
     [InitializeOnLoad]
     internal sealed class RoslynServerScriptCompiler : IScriptCompiler
     {
         internal const string CompilerName = "RoslynServer";
-        // "pid|start time|pipe|key|build" of this session's process, to find it again after a domain reload.
         private const string StateKey = "KitWright.SnippetServer";
-        // Set once the process has answered, so that one which never can (no such pipe here) costs no reload anything.
         private const string AnsweredKey = "KitWright.SnippetServerAnswered";
         private const byte PingRequest = 0, CompileRequest = 1;
         private const int StartMilliseconds = 15000;
         private const int ResumeWaitMilliseconds = 2000;
-        // Stops in a row without an answer in between.
         private const int MaxStarts = 3;
         private const int MaxKeptImages = 64;
         private const int MaxAnswerBytes = 64 << 20;
 
-        // A warm process compiles a snippet in well under 0.3 s, so one that answered lately and now takes this long hangs.
-        // One not heard from yet still has its Roslyn to load.
         private const int AnsweredRequestMilliseconds = 1500;
         internal static int RequestMilliseconds = 5000;
-        // The patch server is worth more than one snippet: given up on long before it is taken for hung.
         private const int PatchServerHangs = 30000;
-        // Tests only: a dotnet that is not there, and references of their own.
         internal static string HostOverride;
         internal static Func<string[]> ReferencesOverride;
 
@@ -62,7 +52,6 @@ namespace KitWright.Editor.Tools.Scripting
         private static long _imageStamp;
 
         private static Server _server;
-        // Only the answer to a reload is worth waiting for: a process just started takes longer than a cold compile.
         private static Task _resuming;
         private static Task _confirming;
         private static int _starts;
@@ -73,11 +62,9 @@ namespace KitWright.Editor.Tools.Scripting
         private static string _patchServerState;
         private static Task _askingPatchServer;
 
-        /// <summary>Why the last snippet was compiled without the patches that are in; null when it was not.</summary>
         internal static string MissedPatches { get; private set; }
         private static DateTime _askPatchServerAt;
 
-        // Main-thread only to read, taken once per domain.
         private static readonly string[] Defines = EditorUserBuildSettings.activeScriptCompilationDefines;
         private static readonly string UnityContents = Path.GetFullPath(EditorApplication.applicationContentsPath);
         private static readonly string ProjectRoot = ApplicationPaths.ProjectRoot;
@@ -85,7 +72,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         public string Name => CompilerName;
 
-        /// <summary>The process of this session runs and has answered before: in-process Roslyn need not warm up.</summary>
         internal static bool Serves => IsRunning && SessionState.GetBool(AnsweredKey, false);
 
         internal static bool IsRunning => _server != null && !HasExited(_server.Process);
@@ -96,7 +82,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         static RoslynServerScriptCompiler()
         {
-            // A compile without a reload after it rewrites DLLs a kept image was compiled against.
             UnityEditor.Compilation.CompilationPipeline.compilationFinished += _ => Images.Clear();
             AssemblyReloadEvents.beforeAssemblyReload += EndReads;
 
@@ -116,20 +101,14 @@ namespace KitWright.Editor.Tools.Scripting
                 _resuming = _confirming;
         }
 
-        // A domain's unload waits for its reads from the pipe, and the timer that ends one goes with the domain.
         internal static void EndReads()
         {
             if (_confirming != null && !_confirming.Wait(ResumeWaitMilliseconds))
                 Kill(_server);
-            // One the patch server did not answer in time is read for as long as it may take.
             if (_askingPatchServer != null && !_askingPatchServer.IsCompleted && !_askingPatchServer.Wait(ResumeWaitMilliseconds))
                 Kill(_patchServer);
         }
 
-        /// <summary>
-        /// Whether the next snippet goes to the process. When none runs one is started, and the answer is no: that call
-        /// compiles as it did before there was a process.
-        /// </summary>
         internal static async Task<bool> ReadyAsync()
         {
             if (!IsRunning)
@@ -160,7 +139,6 @@ namespace KitWright.Editor.Tools.Scripting
                 _imageStamp = stamp;
             }
 
-            // Loaded again from the bytes, it is a new assembly with its statics unset, as a new compile would be.
             if (Images.TryGetValue(code, out var kept))
                 return ScriptCompilationResult.Success(CompilerName, Assembly.Load(kept.Image), kept.Warnings);
 
@@ -168,7 +146,6 @@ namespace KitWright.Editor.Tools.Scripting
             var limit = DateTime.UtcNow - _answeredAt < TimeSpan.FromMinutes(10)
                 ? Math.Min(AnsweredRequestMilliseconds, RequestMilliseconds)
                 : RequestMilliseconds;
-            // A request in work is no hang: 2,000 lines take the process over a second, about 10 ms a kilobyte.
             limit += code.Length / 1000 * 50;
             var answer = Ask(server, code, paths, limit, limit, out var silence);
             if (answer == null)
@@ -213,15 +190,11 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static ScriptCompilationResult Failed(Answer answer, string code)
         {
-            // csc stops at a wrong declaration. In-process Roslyn goes on, and where all of its errors can be
-            // trusted its full list is the answer.
             if (!answer.Errors.All(error => InProcessRoslynScriptCompiler.IsConclusive(error, code)))
                 answer.Errors.RemoveAll(answer.PastDeclarations.Contains);
             return ScriptCompilationResult.CompilationFailed(CompilerName, answer.Errors, "The compile process reported compilation errors.");
         }
 
-        // The same by the patch server, which has the source that runs while patches are in: a dll lacks the members they
-        // added and has the constants from before. Its errors stand, since the dll still has what the edits took out.
         internal static ScriptCompilationResult CompileAgainstPatches(string code)
         {
             MissedPatches = null;
@@ -270,7 +243,6 @@ namespace KitWright.Editor.Tools.Scripting
             if (answer.Image == null)
                 return Failed(answer, code);
 
-            // The server can be one patch ahead of this side.
             var assembly = Assembly.Load(answer.Image);
             var loaded = new HashSet<string>(AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name));
             var missing = assembly.GetReferencedAssemblies().FirstOrDefault(a => IsPatch(a.Name) && !loaded.Contains(a.Name));
@@ -293,7 +265,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static string[] References() => ReferencesOverride?.Invoke() ?? InProcessRoslynScriptCompiler.ReferencePaths(MonoLibRoot);
 
-        // Time and size of every reference that is not the Editor's own: a build or a copy can rewrite those in place.
         internal static long StampOf(string[] paths)
         {
             var stamp = 0L;
@@ -341,8 +312,6 @@ namespace KitWright.Editor.Tools.Scripting
                 using (var random = RandomNumberGenerator.Create())
                     random.GetBytes(key);
                 var editor = Process.GetCurrentProcess().Id;
-                // Short: on macOS the pipe is a socket whose path, under $TMPDIR, may not pass 104 characters.
-                // Anyone can list pipe names, so the end of this one comes from no byte of the key.
                 var pipe = $"kw-snip-{Hash128.Compute(ProjectRoot).ToString().Substring(0, 8)}-{editor}-{Guid.NewGuid().ToString("N").Substring(0, 4)}";
                 var info = new ProcessStartInfo(host, $"\"{dll}\" compile {pipe} {editor}")
                 {
@@ -364,7 +333,6 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        // retry: a machine too busy for it now may not be in a minute.
         private static void Disable(string reason, bool retry = false)
         {
             _retryAt = retry ? DateTime.UtcNow.AddMinutes(1) : DateTime.MaxValue;
@@ -378,7 +346,6 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 var parts = state.Split('|');
                 var process = Process.GetProcessById(int.Parse(parts[0], CultureInfo.InvariantCulture));
-                // A pid is given out again once its process has gone, the start time is not.
                 if (process.StartTime.Ticks != long.Parse(parts[1], CultureInfo.InvariantCulture))
                     return null;
 
@@ -401,7 +368,6 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception) { return true; }
         }
 
-        // Which server this is: a process left from before a package update may not speak as this side does.
         private static string Build()
         {
             var dll = new FileInfo(ServerPath());
@@ -414,7 +380,6 @@ namespace KitWright.Editor.Tools.Scripting
             catch (Exception) { }
         }
 
-        // One that does not answer is stopped: it is our own, and the next call starts another.
         private static void Drop(Server server)
         {
             server.Ready = false;
@@ -425,7 +390,6 @@ namespace KitWright.Editor.Tools.Scripting
             SessionState.EraseBool(AnsweredKey);
         }
 
-        // Off the main thread: waits for the process to listen, then has it and this domain do a first compile.
         private static Task ConfirmAsync(Server server, int answerMilliseconds)
         {
             return Task.Run(() =>
@@ -443,7 +407,6 @@ namespace KitWright.Editor.Tools.Scripting
                     catch (IOException) { Thread.Sleep(50); }
                     catch (Exception ex)
                     {
-                        // Named pipes this runtime or platform does not do fail the same way every time.
                         if (_server == server)
                             Disable($"{ex.GetType().Name}: {ex.Message}");
                         Kill(server);
@@ -464,7 +427,6 @@ namespace KitWright.Editor.Tools.Scripting
             });
         }
 
-        // The first real call would otherwise pay for jitting the checks, the wrapping and the pipe.
         private static void FirstCompile(Server server)
         {
             try
@@ -512,8 +474,6 @@ namespace KitWright.Editor.Tools.Scripting
             using (var pipe = new NamedPipeClientStream(".", server.Pipe, PipeDirection.InOut))
             {
                 pipe.Connect(connectMilliseconds);
-                // Nothing else ends a read from a process that hangs, and a thread left in one holds up the next domain
-                // reload for good.
                 using var deadline = new Timer(_ => Kill(server), null, answerMilliseconds, Timeout.Infinite);
                 var bytes = request.ToArray();
                 pipe.Write(bytes, 0, bytes.Length);
@@ -521,7 +481,6 @@ namespace KitWright.Editor.Tools.Scripting
 
                 var reader = new BinaryReader(pipe, Encoding.UTF8);
                 var length = reader.ReadInt32();
-                // Allocated before the signature can be checked, so not on the other side's word alone.
                 if (length < 0 || length > MaxAnswerBytes)
                     throw new IOException($"The answer is too long to be one: {length} bytes.");
                 var payload = reader.ReadBytes(length);
@@ -567,14 +526,12 @@ namespace KitWright.Editor.Tools.Scripting
             return answer;
         }
 
-        // The package the running assembly came from; a copy under Assets belongs to none and its asmdef says where it is.
         private static string ServerPath() => Path.Combine(
             UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(RoslynServerScriptCompiler).Assembly)?.resolvedPath
                 ?? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(UnityEditor.Compilation.CompilationPipeline
                     .GetAssemblyDefinitionFilePathFromAssemblyName("KitWright.Editor")) ?? "", "..")),
             "Server~", "bin", "KitWright.PatchServer.dll");
 
-        /// <summary>Stops this session's process and forgets it, as if execute_code had not been used.</summary>
         internal static void Stop()
         {
             if (_server != null)

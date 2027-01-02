@@ -1,8 +1,4 @@
 // Copyright (C) KitWright. Licensed under MIT.
-//
-// Standalone keepalive broker for KitWright Unity MCP.
-// Compiled on demand with the Unity-bundled Mono C# compiler and run outside
-// Unity's reloadable AppDomain. The broker owns the client-facing HTTP port.
 
 using System;
 using System.Collections.Generic;
@@ -18,20 +14,12 @@ namespace KitWright.UnityMcp.Broker
 {
     internal static class Program
     {
-        // Passed in with --protocol so the editor's MCPBrokerProtocol.Version is the only place the
-        // number lives. Declaring it here too meant a one-sided bump left this broker answering the
-        // old number forever: it failed every health probe, was replaced, and the replacement failed
-        // the same way, while the transport quietly fell back to in-process HTTP.
         private static int ProtocolVersion;
         private const int PullTimeoutMs = 25000;
         private const int RequestReadTimeoutMs = 30000;
-        // Must stay above the editor's largest per-tool budget ([LongRunningTool], currently 1800s
-        // for switch_build_target) so the editor answers first instead of this 504 racing a running build.
         private const long HoldDeadlineMs = 1920000;
         private const long ReloadGraceMs = 45000;
         private const long IdleExitMs = 600000;
-        // Claude Code gives up on a POST whose response headers have not come within 60 s, while a stream it has the
-        // headers of may take as long as the tool does.
         private const long StreamAfterMs = 10000;
         private const long StreamBeatMs = 15000;
         private const int MaxHeaderBytes = 64 * 1024;
@@ -72,8 +60,6 @@ namespace KitWright.UnityMcp.Broker
         private const string UnityPidHeader = "X-KitWright-Broker-Unity-Pid";
         private const string McpSessionHeader = "X-KitWright-Broker-Mcp-Session";
         private const string ClientTokenHeader = "X-KitWright-Broker-Client-Token";
-        // Writes to a client happen under Gate, so one that stops reading would otherwise park the
-        // whole broker once the socket buffer fills.
         private const int SendTimeoutMs = 5000;
         private const string AttachPath = "/_kitwright/broker/attach";
         private const string DetachPath = "/_kitwright/broker/detach";
@@ -86,9 +72,6 @@ namespace KitWright.UnityMcp.Broker
         private static TcpListener Listener;
         private static string Token;
 
-        // Handed over by the editor on every pull and attach rather than on the command line, so a
-        // rotated token takes effect on the next pull. Until the first one there is no backend, and
-        // a client request gets the backend-unavailable answer without reaching anything.
         private static volatile string ClientToken = string.Empty;
         private static string ProjectPin;
         private static long Sequence;
@@ -96,7 +79,6 @@ namespace KitWright.UnityMcp.Broker
         private static long LastActivityMs;
         private static long LastAttachAtMs;
 
-        // The Editor's process, sent with every pull and attach; 0 while no Editor has said, or once it has gone.
         private static int UnityPid;
         private static bool UnityExited;
 
@@ -111,12 +93,8 @@ namespace KitWright.UnityMcp.Broker
             public bool AcceptsSse;
             public bool HeldForReload;
 
-            // When the last byte went out on an answer opened as an event stream; 0 while it is not open.
             public long StreamBeatAt;
 
-            // The client's own Mcp-Session-Id, carried through so Unity keeps per-session state
-            // (negotiated protocol revision, logging level) per client instead of pooling every
-            // broker client into one sessionless slot.
             public string McpSession;
         }
 
@@ -180,8 +158,6 @@ namespace KitWright.UnityMcp.Broker
 
             LastActivityMs = NowMs();
 
-            // A handler can sit in a read for up to RequestReadTimeoutMs, and the pool only grows
-            // slowly past its minimum, so a burst of parallel calls would otherwise queue for threads.
             int workers, completion;
             ThreadPool.GetMinThreads(out workers, out completion);
             ThreadPool.SetMinThreads(Math.Max(workers, 32), completion);
@@ -204,8 +180,6 @@ namespace KitWright.UnityMcp.Broker
                     continue;
                 }
 
-                // A thread per connection took up to ~190 ms to start running on a loaded machine
-                // (p99 ~130 ms on Unity's Mono), on every request; a pool thread starts in microseconds.
                 ThreadPool.QueueUserWorkItem(HandleConnectionThread, client);
             }
 
@@ -243,8 +217,6 @@ namespace KitWright.UnityMcp.Broker
                 return;
             }
 
-            // Any web page the browser visits can POST to this loopback port, so a non-loopback
-            // Origin is a DNS-rebinding attempt, not a client -- refuse before dispatching anything.
             string origin;
             headers.TryGetValue("origin", out origin);
             if (!IsValidOrigin(origin))
@@ -255,8 +227,6 @@ namespace KitWright.UnityMcp.Broker
                 return;
             }
 
-            // Same DNS-rebinding defense that does not depend on Origin: a rebound name resolves to
-            // this loopback port but arrives with a non-loopback Host. This is the client-facing port.
             string host;
             headers.TryGetValue("host", out host);
             if (!IsValidHost(host))
@@ -280,7 +250,6 @@ namespace KitWright.UnityMcp.Broker
 
                 var response = "{\"ok\":true,\"name\":\"kitwright-unity-mcp-broker\",\"protocol\":" +
                                ProtocolVersion + ",\"pid\":" + Process.GetCurrentProcess().Id +
-                               // Unlocked: Gate is held while writing to clients, and a late answer reads as hung.
                                ",\"pending\":" + Pending.Count + "}";
                 WriteResponse(stream, 200, "OK", "application/json", BrokerHeaderLine(), response);
                 SafeClose(client);
@@ -399,11 +368,6 @@ namespace KitWright.UnityMcp.Broker
                 return;
             }
 
-            // The broker owns the port across restarts, so a client config left on a stale port
-            // stays connectable — and the editor attached here belongs to one project only. Without
-            // this the tool call would be executed against the wrong project, which is exactly what
-            // the pin in the URL exists to prevent. A pinless path is accepted: configs written
-            // before pinning are still in the wild.
             var requestPin = ExtractPin(path);
             if (ProjectPin.Length > 0 && requestPin.Length > 0 &&
                 !string.Equals(requestPin, ProjectPin, StringComparison.OrdinalIgnoreCase))
@@ -472,14 +436,9 @@ namespace KitWright.UnityMcp.Broker
                     var responseContentType = string.IsNullOrEmpty(contentType)
                         ? "application/json; charset=utf-8"
                         : contentType;
-                    // An initialize handled in Unity mints the session there, so the id only reaches
-                    // the client if the broker puts it back on the wire under the MCP header name.
                     var extraHeaders = string.IsNullOrEmpty(issuedMcpSession)
                         ? null
                         : "Mcp-Session-Id: " + issuedMcpSession + "\r\n";
-                    // The editor decides the client-facing status for refusals it owns -- a dead
-                    // Mcp-Session-Id has to arrive as 404 or the client never re-initializes. Only
-                    // error codes are honoured, so a malformed header cannot rewrite a good response.
                     var statusCode = 200;
                     var statusReason = "OK";
                     int requestedStatus;
@@ -510,8 +469,6 @@ namespace KitWright.UnityMcp.Broker
                 Attach(session, unityPid);
         }
 
-        // One Editor owns this broker, so a new session means the one before went with its domain, which leaves
-        // without a detach. Kept, it would make a dead backend look attached for good.
         private static void Attach(string session, string unityPid)
         {
             AttachedSessions.Clear();
@@ -538,7 +495,6 @@ namespace KitWright.UnityMcp.Broker
             }
         }
 
-        // A crashed Editor sends no detach: without this a call waited out the whole hold deadline.
         private static void ReleaseCallsOfExitedUnity()
         {
             Log("Unity (pid " + UnityPid + ") has gone; releasing " + Pending.Count + " call(s)");
@@ -549,7 +505,6 @@ namespace KitWright.UnityMcp.Broker
             ReleaseCalls(UnityExitedNotice, UnityNotRunningNotice);
         }
 
-        // Every call held gets an answer: a connection that only closes says nothing about what ran.
         private static void ReleaseCalls(string ranNotice, string notRunNotice)
         {
             if (WaitingPull != null)
@@ -569,7 +524,6 @@ namespace KitWright.UnityMcp.Broker
         {
             try
             {
-                // Redelivered: an earlier session had started it before its domain reloaded.
                 var ran = !string.IsNullOrEmpty(pending.ActiveSession) || pending.Redelivered;
                 Answer(pending, 200, "OK", "application/json; charset=utf-8", BrokerHeaderLine(),
                     BackendUnavailableBody(pending.Body, ran ? ranNotice : notRunNotice, ran));
@@ -654,10 +608,6 @@ namespace KitWright.UnityMcp.Broker
                 var heldForReload = false;
                 if (WaitingPull == null && !HasActiveRequestLocked() && AttachedSessions.Count == 0)
                 {
-                    // A session that attached and then vanished is a domain reload, not a dead
-                    // backend: hold protocol calls (initialize, tools/list) until Unity reattaches,
-                    // because a -32001 there makes the client mark the whole server dead. A
-                    // tools/call still answers immediately -- it already gets benign retry text.
                     heldForReload = ExtractTopLevelLiteral(body, "method") != "\"tools/call\"" &&
                                     LastAttachAtMs != 0 &&
                                     NowMs() - LastAttachAtMs <= ReloadGraceMs;
@@ -688,9 +638,6 @@ namespace KitWright.UnityMcp.Broker
             }
         }
 
-        // The TypeScript SDK cancels with a notification and leaves the POST open, so a call still queued
-        // behind a compile would run after its user had given up on it. Without a session there is no telling
-        // whose request id it is.
         private static bool CancelQueuedCall(string body, string mcpSession)
         {
             if (string.IsNullOrEmpty(mcpSession) ||
@@ -757,7 +704,6 @@ namespace KitWright.UnityMcp.Broker
             Requeue(requeued);
         }
 
-        // Back at the head in arrival order: ids count up, and a dictionary keeps no order of its own.
         private static void Requeue(List<long> ids)
         {
             ids.Sort();
@@ -772,8 +718,6 @@ namespace KitWright.UnityMcp.Broker
             var waiter = WaitingPull;
             WaitingPull = null;
 
-            // A domain reload aborts the pull without a detach, so a waiter can be dead for up to
-            // PullTimeoutMs. Keep the requests for the session that pulls next.
             if (!IsOpen(waiter.Client))
             {
                 SafeClose(waiter.Client);
@@ -839,7 +783,6 @@ namespace KitWright.UnityMcp.Broker
             }
         }
 
-        // Readable with nothing to read is how a socket reports that its peer closed it.
         private static bool IsOpen(TcpClient client)
         {
             try
@@ -861,7 +804,6 @@ namespace KitWright.UnityMcp.Broker
                 lock (Gate)
                 {
                     var now = NowMs();
-                    // A machine that slept is not an Editor that went silent.
                     if (now - lastTick > 60000)
                         LastActivityMs = now;
                     lastTick = now;
@@ -869,12 +811,6 @@ namespace KitWright.UnityMcp.Broker
                     if (UnityPid > 0 && !IsAlive(UnityPid))
                         ReleaseCallsOfExitedUnity();
 
-                    // A live Unity long-polls every ~25s, so total HTTP silence for this long
-                    // means Unity crashed or is gone -- self-terminate instead of orphaning.
-                    // A held request is the exception: Unity went quiet because it is busy with
-                    // the work we handed it, and exiting there throws away the answer the caller
-                    // is still waiting for. Pending always drains -- the two sweeps below expire
-                    // every entry -- so this cannot keep a broker alive forever.
                     if (Pending.Count == 0 && now - LastActivityMs > IdleExitMs)
                     {
                         Log("no HTTP activity for " + (IdleExitMs / 60000) + " min, exiting");
@@ -889,9 +825,6 @@ namespace KitWright.UnityMcp.Broker
                         WaitingPull = null;
                     }
 
-                    // Requests held across a reload wait for the reattach, not for the full hold
-                    // deadline: if Unity never comes back they get the unavailable answer instead
-                    // of sitting on the socket for five minutes.
                     var abandoned = new List<long>();
                     foreach (var item in Pending)
                     {
@@ -1023,8 +956,6 @@ namespace KitWright.UnityMcp.Broker
                 copied += read;
             }
 
-            // A body cut short is not the request: it would run a tool on half its arguments, or
-            // answer a client with half a result.
             if (copied < contentLength)
                 return false;
 
@@ -1032,8 +963,6 @@ namespace KitWright.UnityMcp.Broker
             return true;
         }
 
-        // Null when the body is cut short, malformed or over the limit. .NET's JsonContent sends no
-        // Content-Length, so a client built on it posts every message this way.
         private static byte[] ReadChunkedBody(Stream stream, byte[] head, int offset)
         {
             var body = new MemoryStream();
@@ -1048,7 +977,6 @@ namespace KitWright.UnityMcp.Broker
 
                 if (size == 0)
                 {
-                    // Read through the trailers: closing over unread bytes resets the connection.
                     while (!string.IsNullOrEmpty(line = ReadBodyLine(stream, head, ref offset)))
                     {
                     }
@@ -1073,7 +1001,6 @@ namespace KitWright.UnityMcp.Broker
             }
         }
 
-        // The bytes that came with the header first, then the socket. Null at its end or past 1 KB.
         private static string ReadBodyLine(Stream stream, byte[] head, ref int offset)
         {
             var line = new StringBuilder();
@@ -1109,8 +1036,6 @@ namespace KitWright.UnityMcp.Broker
                          "Content-Type: " + contentType + "\r\n" +
                          "Content-Length: " + bodyBytes.Length + "\r\n" +
                          "Connection: close\r\n" +
-                         // No CORS header: the broker fronts the same editor endpoint, and letting a
-                         // browser page read its answers was the reachable half of that hole.
                          (extraHeaders ?? string.Empty) +
                          "\r\n";
             var headerBytes = Encoding.ASCII.GetBytes(header);
@@ -1136,7 +1061,6 @@ namespace KitWright.UnityMcp.Broker
             }
             catch
             {
-                // The client left. Dispatch drops the request if it is still queued; a push to it fails and is logged.
             }
         }
 
@@ -1161,15 +1085,12 @@ namespace KitWright.UnityMcp.Broker
                 return;
             }
 
-            // The status line went out with the stream, so a refusal has to arrive as the call's own error.
             if (status != 200)
                 body = "{\"jsonrpc\":\"2.0\",\"id\":" + ExtractTopLevelLiteral(pending.Body, "id") +
                        ",\"error\":{\"code\":-32000,\"message\":\"" + EscapeJson("HTTP " + status + " " + reason + ": " + body) + "\"}}";
-            // A line break in JSON is only ever layout, and it would end the event's data line.
             WriteText(pending.Stream, "data: " + body.Replace("\r", "").Replace("\n", "") + "\n\n");
         }
 
-        // A notification has no answer to carry: Streamable HTTP wants 202 and no body.
         private static bool IsNotification(string body)
         {
             return ExtractTopLevelLiteral(body, "method").StartsWith("\"notifications", StringComparison.Ordinal) &&
@@ -1202,9 +1123,6 @@ namespace KitWright.UnityMcp.Broker
         {
             var idLiteral = ExtractTopLevelLiteral(requestBody, "id");
 
-            // A tool call that lands mid-reload is a wait, not a failure, so it comes back as
-            // ordinary tool output telling the agent to retry. Protocol calls (initialize,
-            // tools/list) still error: a fake result for those would corrupt the handshake.
             return ExtractTopLevelLiteral(requestBody, "method") == "\"tools/call\""
                 ? "{\"jsonrpc\":\"2.0\",\"id\":" + idLiteral +
                   ",\"result\":{\"isError\":" + (isError ? "true" : "false") + ",\"content\":[{\"type\":\"text\",\"text\":\"" +
@@ -1352,9 +1270,6 @@ namespace KitWright.UnityMcp.Broker
                    FixedTimeEquals(value, Token);
         }
 
-        // string.Equals returns on the first differing char, so its timing tells a caller how much
-        // of the token it already guessed. Mono's 4.5 profile compiles this broker and has no
-        // CryptographicOperations.FixedTimeEquals, hence the loop.
         private static bool FixedTimeEquals(string candidate, string expected)
         {
             if (candidate == null || expected == null || candidate.Length != expected.Length)
@@ -1372,9 +1287,6 @@ namespace KitWright.UnityMcp.Broker
             return BrokerHeader + ": " + ProtocolVersion + "\r\n";
         }
 
-        // Mirrors HttpMCPTransport.IsValidOrigin: this process cannot reference the package assembly.
-        // Only a browser sends Origin and no MCP client is one, so any Origin at all is refused --
-        // loopback included, because a page the user has open on localhost is still a web page.
         private static bool IsValidOrigin(string origin)
         {
             return string.IsNullOrEmpty(origin);
@@ -1383,7 +1295,7 @@ namespace KitWright.UnityMcp.Broker
         private static bool IsValidHost(string host)
         {
             if (string.IsNullOrEmpty(host))
-                return true; // Absent Host (HTTP/1.0 / native client); the loopback bind already limits reach.
+                return true;
 
             host = host.Trim();
             if (host.StartsWith("["))
@@ -1403,8 +1315,6 @@ namespace KitWright.UnityMcp.Broker
                    string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase);
         }
 
-        // Mirrors HttpMCPTransport.ExtractPin and ServerToken.ExtractToken: this process cannot
-        // reference the package assembly.
         private static string ExtractPin(string path)
         {
             return ExtractSegmentAfter(path, "p");
@@ -1429,7 +1339,6 @@ namespace KitWright.UnityMcp.Broker
             return string.Empty;
         }
 
-        // Mirrors ServerToken.Check and RefusalMessage. Null when the request may pass.
         private static string ClientTokenRefusal(string path)
         {
             var expected = ClientToken;
@@ -1478,7 +1387,6 @@ namespace KitWright.UnityMcp.Broker
 
         private static void BeginShutdown()
         {
-            // Before Stopping: once that is set, the accept loop can end the process.
             lock (Gate)
                 ReleaseCalls(StoppedRunningNotice, StoppedQueuedNotice);
 
@@ -1498,8 +1406,6 @@ namespace KitWright.UnityMcp.Broker
             });
         }
 
-        // Own file, not stderr: this process inherits Unity's handles, so stderr was Editor.log.
-        // Redirecting the pipes instead would block the broker once the editor that read them exits.
         private static readonly object LogLock = new object();
         private static string LogPath;
 

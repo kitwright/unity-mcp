@@ -11,8 +11,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class UpdateCheckerVersionTests
     {
-        // 1.0.0 scripts that were later merged or dropped. A .unitypackage update never deletes a file,
-        // so each must keep shipping under its GUID to overwrite the old copy, or the update breaks the compile.
         [TestCase("2182cb21da35b463ba0302746cdc02bb")]
         [TestCase("3440942aa2a314f4cbd3ccbbdce135ec")]
         [TestCase("46f9d7c4e4544c72936b288266f3c797")]
@@ -23,7 +21,6 @@ namespace KitWright.Editor.Tests
             Assert.That(UnityEditor.AssetDatabase.GUIDToAssetPath(guid), Does.EndWith(".cs"));
         }
 
-        // A captive portal or a proxy answers 200 with its own page; a throw there left the progress bar up.
         [TestCase("<html><body>Sign in to the network</body></html>")]
         [TestCase("{\"tag_name\":\"v1")]
         [TestCase("{\"message\":\"Not Found\"}")]
@@ -58,7 +55,6 @@ namespace KitWright.Editor.Tests
         {
             var text = Filter("Assets/Plugins/unity-mcp", ("aaa/pathname", "Assets/unity-mcp/Editor/X.cs"));
 
-            // One 512-byte header, then the rewritten pathname, whose length the header has to state.
             const string moved = "Assets/Plugins/unity-mcp/Editor/X.cs";
             Assert.AreEqual(moved, text.Substring(512, moved.Length));
             Assert.AreEqual(moved.Length, Convert.ToInt32(text.Substring(124, 11), 8));
@@ -69,7 +65,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(checksum, Convert.ToInt32(text.Substring(148, 6), 8));
         }
 
-        // Runs the updater's filter over a minimal unitypackage and returns the resulting tar as text.
         private static string Filter(string installRoot, params (string name, string content)[] entries)
         {
             var source = Path.GetTempFileName();
@@ -147,7 +142,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ParseComparableVersion_OrdersByNumberNotByText()
         {
-            // The reason this cannot be a string compare: "10" sorts before "9" as text.
             Assert.IsTrue(UpdateChecker.ParseComparableVersion("v0.10.0") >
                           UpdateChecker.ParseComparableVersion("v0.9.0"));
 
@@ -160,11 +154,9 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(0, UpdateChecker.ParseComparableVersion("v1.2.3")
                 .CompareTo(UpdateChecker.ParseComparableVersion("1.2.3")));
 
-            // A release candidate is not newer than the release it precedes.
             Assert.AreEqual(0, UpdateChecker.ParseComparableVersion("v1.2.3-rc1")
                 .CompareTo(UpdateChecker.ParseComparableVersion("v1.2.3")));
 
-            // Unparseable never wins, so a bad tag cannot advertise itself as an update.
             Assert.IsTrue(UpdateChecker.ParseComparableVersion("v0.0.1") >
                           UpdateChecker.ParseComparableVersion("garbage"));
         }

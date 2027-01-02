@@ -17,11 +17,6 @@ using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.WebLink
 {
-    /// <summary>
-    /// The one door of this package that a web page may use: spritelens.com reads whether the Editor is
-    /// playing or compiling and hands over a prefab it built. It is a listener of its own, off by
-    /// default, and never reaches ToolRegistry: the MCP port keeps refusing every browser.
-    /// </summary>
     [InitializeOnLoad]
     internal static class WebLinkServer
     {
@@ -56,14 +51,11 @@ namespace KitWright.Editor.WebLink
 
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += Stop;
-            // The setting is keyed by the project pin, whose first SHA-256 of a domain takes ~5 ms: hashed here off
-            // the editor thread, and read at the first tick.
             var projectRoot = ApplicationPaths.ProjectRoot;
             _ = Task.Run(() => ProjectIdentity.FromProjectPath(projectRoot));
             EditorApplication.update += StartOnFirstTick;
         }
 
-        // Not delayCall: it waits for a GUI tick, which an Editor behind the browser may never get.
         private static void StartOnFirstTick()
         {
             EditorApplication.update -= StartOnFirstTick;
@@ -71,7 +63,6 @@ namespace KitWright.Editor.WebLink
                 Start();
         }
 
-        // Per project: the person connects the page to the project whose Editor opened it.
         internal static string EnabledPref => "KitWright.WebLink.Enabled." + Pin;
 
         internal static string TrustedPref => "KitWright.WebLink.Trusted." + Pin;
@@ -84,7 +75,6 @@ namespace KitWright.Editor.WebLink
 
         internal static int Port { get; private set; }
 
-        /// <summary>When the page last read this Editor's state, in local time; null when it never did.</summary>
         internal static DateTime? LastSeen
         {
             get
@@ -113,7 +103,6 @@ namespace KitWright.Editor.WebLink
             EditorPrefs.DeleteKey(TrustedPref);
         }
 
-        /// <summary>The Studio's address with a one-time code and the project's name, after the hash so the site's server never sees them.</summary>
         internal static string NewConnectUrl()
         {
             var bytes = new byte[16];
@@ -166,7 +155,6 @@ namespace KitWright.Editor.WebLink
             Port = 0;
         }
 
-        // Kept as a hash, so what is stored on this computer cannot be sent back as the key.
         internal static string HashOf(string key)
         {
             using (var sha256 = SHA256.Create())
@@ -197,7 +185,6 @@ namespace KitWright.Editor.WebLink
             return new Reply(200, _stateJson);
         }
 
-        // The port held before a domain reload first, so an open page finds the project where it was.
         private static TcpListener Bind()
         {
             var previous = SessionState.GetInt(PortKey, FirstPort);
@@ -261,7 +248,6 @@ namespace KitWright.Editor.WebLink
                 }
                 catch (SocketException)
                 {
-                    // A peer that reset before it was accepted; the listener itself is still fine.
                     await Task.Delay(50).ConfigureAwait(false);
                     continue;
                 }
@@ -280,7 +266,6 @@ namespace KitWright.Editor.WebLink
                     Request request;
                     Reply reply;
 
-                    // Mono ignores the token of a read already waiting: closing the socket is what ends it.
                     using (var reading = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     using (reading.Token.Register(client.Close))
                     {
@@ -300,17 +285,14 @@ namespace KitWright.Editor.WebLink
                 }
                 catch (Exception ex) when (ex is IOException || ex is SocketException || ex is ObjectDisposedException)
                 {
-                    // The page went away, or the Editor is reloading: nobody is left to answer.
                 }
             }
         }
 
-        // Everything that can be judged from the headers, so a refused page never gets its body read.
         private static Reply Refuse(Request request, int port)
         {
             if (request.Origin != AllowedOrigin)
                 return Reply.Error(403, "origin");
-            // A name rebound to 127.0.0.1 arrives with its own Host.
             if (request.Host != "127.0.0.1:" + port)
                 return Reply.Error(403, "host");
             if (request.Method == "OPTIONS")
@@ -322,7 +304,6 @@ namespace KitWright.Editor.WebLink
                 return Reply.Error(404, "route");
             if (request.Method != (post ? "POST" : "GET"))
                 return Reply.Error(405, "method");
-            // Says nothing about the project to a browser the person has not connected.
             if (request.Key == null || request.Key.Length < MinKeyLength || (!pair && !_trusted.Contains(HashOf(request.Key))))
                 return Reply.Error(401, "pair");
             if (post && request.ContentLength > (pair ? MaxCodeBytes : MaxBodyBytes))

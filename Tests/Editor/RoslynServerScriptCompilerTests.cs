@@ -48,7 +48,6 @@ namespace KitWright.Editor.Tests
 
         private const BindingFlags Private = BindingFlags.Static | BindingFlags.NonPublic;
 
-        // pid|start time|pipe|key|build of the process this session runs.
         private static string[] State() => SessionState.GetString("KitWright.SnippetServer", "").Split('|');
 
         [DllImport("ntdll.dll")]
@@ -115,13 +114,11 @@ namespace KitWright.Editor.Tests
         public IEnumerator ARepeatedSnippetRunsWithoutTheProcessAndWithItsStaticsUnset()
         {
             yield return WaitUntilReady();
-            // Assemblies still loading after a domain reload would make it a new set of references.
             var references = InProcessRoslynScriptCompiler.ReferencePaths();
             RoslynServerScriptCompiler.ReferencesOverride = () => references;
             const string code = "public static class S { static int n; public static object Run() => ++n; }";
             Assert.AreEqual(1, Run(Compile(code)));
 
-            // Any request to the process would now time out.
             RoslynServerScriptCompiler.RequestMilliseconds = 0;
             var again = Compile(code);
 
@@ -196,7 +193,6 @@ namespace KitWright.Editor.Tests
 
             Assert.IsTrue(result.IsHandOff, result.Message);
             Assert.IsTrue(process.WaitForExit(10000), "a process that did not answer was left running");
-            // The other attempts of the same call must not wait for it again, or start another.
             Assert.IsTrue(Compile("public static class S { public static object Run() => 54321; }").IsHandOff);
             Assert.IsFalse(RoslynServerScriptCompiler.IsRunning);
         }
@@ -217,7 +213,6 @@ namespace KitWright.Editor.Tests
             yield return WaitUntilReady();
             Compile("public static class S { public static object Run() => 1; }");
 
-            // Takes the process several seconds.
             var result = Compile("using System.Linq;\npublic static class S { public static object Run() { var x = 0;\n" +
                                  string.Concat(Enumerable.Range(0, 8000).Select(i => $"x += Enumerable.Range(0, {i % 7}).Select(v => v * {i}).Sum(v => v);\n")) +
                                  "return x; } }");
@@ -232,7 +227,6 @@ namespace KitWright.Editor.Tests
                 Assert.Ignore("suspends the process the Windows way");
 
             yield return WaitUntilReady();
-            // The first compile is long over by the time of a reload.
             var settle = Stopwatch.StartNew();
             while (settle.Elapsed.TotalSeconds < 5)
                 yield return null;
@@ -260,7 +254,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A thread left reading from it would hold up the next domain reload.
         [UnityTest]
         public IEnumerator ACompileNobodyWaitsForDoesNotOutliveAHungProcess()
         {
@@ -293,7 +286,6 @@ namespace KitWright.Editor.Tests
             var process = Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value);
             var server = typeof(RoslynServerScriptCompiler).GetField("_server", Private).GetValue(null);
             NtSuspendProcess(process.Handle);
-            // As the next domain finds it.
             server.GetType().GetField("Ready").SetValue(server, false);
             var confirming = (Task)typeof(RoslynServerScriptCompiler).GetMethod("ConfirmAsync", Private).Invoke(null, new[] { server, 15000 });
             typeof(RoslynServerScriptCompiler).GetField("_confirming", Private).SetValue(null, confirming);
@@ -330,7 +322,6 @@ namespace KitWright.Editor.Tests
             var type = typeof(RoslynServerScriptCompiler).GetNestedType("Server", BindingFlags.NonPublic);
             var earlier = Activator.CreateInstance(type, true);
             type.GetField("Process").SetValue(earlier, Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value));
-            // An error of the kind that is not tried again.
             type.GetField("Pipe").SetValue(earlier, "");
             var confirming = (Task)typeof(RoslynServerScriptCompiler).GetMethod("ConfirmAsync", Private).Invoke(null, new[] { earlier, 5000 });
             var ended = confirming.Wait(5000);
@@ -352,7 +343,6 @@ namespace KitWright.Editor.Tests
             var server = typeof(RoslynServerScriptCompiler).GetField("_server", Private).GetValue(null);
             var process = (Process)server.GetType().GetField("Process").GetValue(server);
             var pipe = (string)server.GetType().GetField("Pipe").GetValue(server);
-            // Listening already, so the ping gets through to a process that says nothing for 7 s.
             while (!Directory.GetFiles(@"\\.\pipe\").Any(name => name.EndsWith(pipe)))
                 yield return null;
             NtSuspendProcess(process.Handle);
@@ -448,8 +438,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(process.WaitForExit(10000), "the old process was left running");
         }
 
-        // After a reload the check of the process can be the first to touch the in-process compiler, off the main thread.
-        // A constructor that throws there leaves the class, and execute_code with it, broken until the next reload.
         [Test]
         public void TheInProcessCompilerMayBeTouchedFirstFromTheBackground()
         {

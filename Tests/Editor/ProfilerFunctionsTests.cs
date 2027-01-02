@@ -100,7 +100,6 @@ namespace KitWright.Editor.Tests
                 Assert.That(ProfilerFunctions.GetObjectMemory("Assets/" + objectName), Does.Contain("ASSET_NOT_FOUND"));
                 Assert.That(ProfilerFunctions.GetObjectMemory(objectName + "_missing"), Does.Contain("\"success\":false"));
 
-                // Neither is in the known list, so both resolve through the type search.
                 Assert.That(ProfilerFunctions.GetTopMemoryObjects(type_name: "gameobject", top_n: 1),
                     Does.Contain("Top memory objects: GameObject"));
                 Assert.That(ProfilerFunctions.GetTopMemoryObjects(type_name: "Object", top_n: 1),
@@ -165,7 +164,6 @@ namespace KitWright.Editor.Tests
             var textures = new[] { new Texture2D(4, 4), new Texture2D(8, 8), new Texture2D(16, 16) };
             try
             {
-                // Compared against one whole read: two editor textures can share a name and size.
                 var whole = RankedLines(ProfilerFunctions.GetTopMemoryObjects(type_name: "Texture2D", top_n: 3));
                 Assert.AreEqual(3, whole.Count, "Three textures were just allocated, so three can be ranked.");
 
@@ -188,8 +186,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Rank prefix stripped: it is derived from the cursor separately from the slicing, so
-        // leaving it in would let a page of the wrong objects still compare equal.
         private static System.Collections.Generic.List<string> RankedLines(string response) =>
             response.Split('\n')
                 .Select(line => line.Trim())

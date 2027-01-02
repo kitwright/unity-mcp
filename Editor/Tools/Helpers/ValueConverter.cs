@@ -19,17 +19,12 @@ namespace KitWright.Editor.Tools.Helpers
             return $"{bytes} B";
         }
 
-        // The editor runs under the OS culture, not InvariantCulture, and float.Parse(string) allows
-        // group separators: on a de-DE machine "0.5" reads as 5 with no exception to catch. Tool
-        // arguments arrive as JSON text and are always invariant, so they must be read that way.
         public static bool TryParseFloat(string value, out float result) =>
             float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result);
 
         public static bool TryParseInt(string value, out int result) =>
             int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
 
-        // Reports what it could not read: this used to answer the fallback for "red" and throw a bare
-        // FormatException for "a,b,c", so a material came out white under a reply that said it had the color.
         public static bool TryParseColor(string value, Color fallback, out Color color, out string error)
         {
             color = fallback;
@@ -40,7 +35,6 @@ namespace KitWright.Editor.Tools.Helpers
             var text = value.Trim();
             if (text.StartsWith("#") || text.IndexOf(',') < 0)
             {
-                // '#RRGGBB[AA]', or a name Unity knows such as 'red'.
                 if (ColorUtility.TryParseHtmlString(text, out color))
                     return true;
 
@@ -71,7 +65,6 @@ namespace KitWright.Editor.Tools.Helpers
         public static bool TryFiniteFloat(string text, out float value) =>
             TryParseFloat(text.Trim(), out value) && !float.IsNaN(value) && !float.IsInfinity(value);
 
-        // Enum.TryParse also takes "A,B" flag combinations and bare numbers ("99") and calls them valid.
         public static bool TryParseEnum<T>(string value, out T result) where T : struct, Enum
         {
             result = default;
@@ -80,8 +73,6 @@ namespace KitWright.Editor.Tools.Helpers
             return name != null && Enum.TryParse(name, out result);
         }
 
-        // Replies print a vector as {"x":..} and clients also send [x,y,z]; both become the 'x,y,z' the parsers split.
-        // An object with any other key passes through untouched and is refused by them.
         internal static string VectorText(string value)
         {
             var text = (value ?? string.Empty).Trim();

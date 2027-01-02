@@ -28,7 +28,6 @@ namespace KitWright.Editor.Tests
         [UnityTest]
         public IEnumerator Audit_ScansTheProjectSettingsIntoACsv() => ScanIntoACsv("ProjectSetting");
 
-        // Its module reports from a background thread, unlike the settings one.
         [UnityTest]
         public IEnumerator Audit_ScansTheCodeIntoACsv() => ScanIntoACsv("Code");
 

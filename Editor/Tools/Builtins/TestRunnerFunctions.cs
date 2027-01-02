@@ -12,14 +12,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Unity Test Runner integration with an async job pattern: run_tests starts a run and
-    /// returns a job id immediately (test runs can take minutes and PlayMode runs trigger
-    /// domain reloads, so a synchronous MCP call would time out); get_test_job reports
-    /// status/results, waiting a while for the run to end first. Job state lives in
-    /// SessionState so it survives the domain reloads that PlayMode test runs cause; the
-    /// results callback is re-registered on every domain load via [InitializeOnLoad].
-    /// </summary>
     [ToolProvider("Testing")]
     internal static class TestRunnerFunctions
     {
@@ -44,7 +36,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return Response.Error("INVALID_MODE", new { mode, accepted = new[] { "EditMode", "PlayMode" } });
             }
 
-            // Awaited before the job check, so nothing else can start a run between that check and Execute.
             var staleCode = Interop.KitWrightEngine.IsEnabled && !EditorApplication.isPlayingOrWillChangePlaymode
                 ? await CompilationFunctions.WaitForCodeBeforeRunAsync()
                 : null;
@@ -63,7 +54,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 return Response.Error("EDIT_MODE_REQUIRED", hint: "Call exit_play_mode first, then run_tests.");
 
-            // A patched script stays newer than its dll until Unity compiles, so only the compile errors count then.
             var patching = Interop.KitWrightEngine.IsEnabled || Interop.HotReload.IsPatching;
             var refused = CompileRefusal(
                 CompilationService.IsActuallyCompiling,
@@ -127,8 +117,6 @@ namespace KitWright.Editor.Tools.Builtins
             return staleCode == null ? started : ScriptExecutionFunctions.WithStaleCode(started, staleCode);
         }
 
-        // The Test Framework runs whatever was compiled last and reports it as the result of the files on disk.
-        // A null state means a patch engine owns the newer files.
         internal static object CompileRefusal(bool compiling, bool compileFailed, ScriptChangeState state)
         {
             if (compiling)
@@ -144,8 +132,6 @@ namespace KitWright.Editor.Tools.Builtins
             return state == null ? null : CompilationFunctions.ScriptsNewerThanCompilationError(state);
         }
 
-        // An imported script no assembly claims (excluded by platform or define) stays newer than every dll
-        // and no compile clears it, so only a file Unity has not seen yet counts as pending.
         private static bool IsUnimported(string fullPath) =>
             string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(
                 FileUtil.GetProjectRelativePath(fullPath), AssetPathToGUIDOptions.OnlyExistingAssets));
@@ -182,9 +168,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             job.Remove("leavingPlayMode");
             AnnotateIfPossiblyStuck(job);
-            // A filter that matches nothing still finishes as Passed, which reads as a green run to
-            // anything that only looks at resultState - a misspelt name or the wrong list separator
-            // would silently test nothing at all.
             if (MatchedNothing(job))
                 return Response.Error("NO_TESTS_MATCHED", job, job.Value<bool?>("hasFilters") == true
                     ? "The filter matched no tests, so nothing ran. Test names must be fully qualified " +
@@ -194,17 +177,10 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Test job {job.Value<string>("status")}.", job);
         }
 
-        // Only ever touched on the editor thread, so a waiter's status check and a RunFinished
-        // cannot interleave and strand it on a source nothing will complete. Continuations run
-        // inline on purpose: posted from beforeAssemblyReload, they would never run at all.
         private static TaskCompletionSource<bool> _jobWaiters = new TaskCompletionSource<bool>();
 
-        /// <summary>Answers every waiting get_test_job with the job as it stands. Called when a run
-        /// ends or is cancelled, and before a domain reload, where a waiter left parked would vanish
-        /// with the domain instead of answering.</summary>
         internal static void WakeJobWaiters() => _jobWaiters.TrySetResult(true);
 
-        // No ConfigureAwait(false): reload reads SessionState, which is editor-thread only.
         internal static async Task<JObject> WaitWhileRunningAsync(JObject job, int waitSeconds, Func<JObject> reload)
         {
             if (waitSeconds <= 0 || job.Value<string>("status") != "running")
@@ -217,14 +193,6 @@ namespace KitWright.Editor.Tools.Builtins
             return reload() ?? job;
         }
 
-        // Unity's Test Runner only supports one active run at a time, engine-wide, and this
-        // package has no way to see runs started by other tools/sessions/processes against the
-        // same Editor -- a concurrent caller (or a stale run left over from one) can silently
-        // occupy the engine with no exception and no error surfaced here, leaving a run stuck at
-        // "running" forever. Rather than reflect into Unity's private, version-fragile internal
-        // run-tracking singleton to detect that directly, use a much simpler and more robust
-        // signal we already own: if no ICallbacks activity (RunStarted/TestStarted/TestFinished)
-        // has touched this job in a while, something has stopped progressing.
         internal const int RunnerStuckThresholdSeconds = 30;
         internal const int ActiveTestStuckThresholdSeconds = 120;
 
@@ -294,9 +262,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             var guid = string.IsNullOrEmpty(job_id) ? job.Value<string>("jobId") : job_id;
 
-            // CancelTestRun only exists in com.unity.test-framework 1.3+. Resolve it by reflection
-            // so this file still compiles against the 1.1.x that Unity 2022.3 bundles by default,
-            // and degrade with a clear error there instead of failing the whole package.
             var cancelMethod = typeof(TestRunnerApi).GetMethod("CancelTestRun",
                 System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
             if (cancelMethod == null)
@@ -329,15 +294,10 @@ namespace KitWright.Editor.Tools.Builtins
             if (cancelled)
                 return Response.Success($"Test run {guid} cancelled.");
 
-            // A false here means Unity has no such run, so a record still marked running is
-            // stale -- most often a run whose runner never started. Leaving it would block
-            // every later run_tests with TESTS_ALREADY_RUNNING for the rest of the session.
             return isTrackedJob
                 ? Response.Success($"No active Unity run for {guid}. Cleared the stale job record; run_tests will start a new run.")
                 : (object)Response.Error("CANCEL_FAILED", new { job_id = guid, hint = "No run with that id, and it is not the tracked job. Call cancel_test_run without job_id to clear the tracked one." });
         }
-
-        // -------- Job persistence (survives domain reloads, cleared on editor quit) --------
 
         internal static JObject LoadJob()
         {
@@ -352,7 +312,6 @@ namespace KitWright.Editor.Tools.Builtins
             SessionState.SetString(ActiveJobKey, job.ToString(Newtonsoft.Json.Formatting.None));
         }
 
-        // A run that dies in the runner (a prebuild setup that throws) never reaches RunFinished.
         internal static void MarkFailed(JObject job, string message)
         {
             job["status"] = "failed";
@@ -363,8 +322,6 @@ namespace KitWright.Editor.Tools.Builtins
             job.Remove("currentTestStartedAt");
         }
 
-        // False when the suite only repeats that its tests failed (NUnit's wording) or what one of them
-        // already says, as after a OneTimeSetUp that threw. `from` skips the other suites' entries.
         internal static bool IsSuiteOwnFailure(string message, JArray failures, int from = 0)
         {
             if (string.IsNullOrEmpty(message) || message == "One or more child tests had errors")
@@ -380,12 +337,9 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // RunFinished fires before the runner has left Play Mode and restored the open scenes. A run started
-        // in between takes the runner's temporary scene for the user's and leaves the Editor in it.
         internal static bool IsLeavingPlayMode(JObject job, bool busy) =>
             busy && job.Value<bool?>("leavingPlayMode") == true;
 
-        // Missing before com.unity.test-framework 1.3 or so, where only Play Mode itself is waited for.
         private static readonly System.Reflection.MethodInfo IsRunActive = typeof(TestRunnerApi).GetMethod(
             "IsRunActive", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 
@@ -395,17 +349,14 @@ namespace KitWright.Editor.Tools.Builtins
             job.Value<string>("status") == "finished" &&
             (job.Value<int?>("totalTests") ?? 0) == 0;
 
-        // Every get_test_job answer carries the job, so a long list of names is echoed by its head only.
         internal static JToken FilterEcho(string[] values) =>
             values == null || values.Length == 0 ? JValue.CreateNull()
             : values.Length <= 3 ? new JArray(values)
             : (JToken)new JArray(values[0], values[1], values[2], $"... (+{values.Length - 3} more)");
 
-        // NUnit names an assembly node after its file; the Test Framework filter wants it without the extension.
         internal static string BareAssemblyName(string name) =>
             name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
 
-        // A parameterised test name has commas of its own: Add(1,2), Parse("a,b"), Fixture<int,string>.
         internal static string[] SplitList(string csv)
         {
             var text = csv.Trim();
@@ -446,7 +397,6 @@ namespace KitWright.Editor.Tools.Builtins
                     depth++;
                 else if ((c == ')' || c == '>') && depth > 0)
                     depth--;
-                // Only inside arguments: an apostrophe in a custom test name must not swallow the list.
                 else if (depth > 0 && (c == '"' || c == '\''))
                     quote = c;
                 else if (depth == 0 && c == ',')
@@ -475,19 +425,9 @@ namespace KitWright.Editor.Tools.Builtins
         }
     }
 
-    /// <summary>
-    /// Global Test Runner callback that keeps the active job's SessionState entry up to date.
-    /// Re-registered on every domain load so PlayMode test runs (which reload the domain
-    /// mid-run) still report completion. Unity only allows one test run at a time, so a
-    /// single active-job slot is sufficient.
-    /// </summary>
     [InitializeOnLoad]
     internal static class TestRunnerJobTracker
     {
-        // Instance-based RegisterCallbacks (available since test-framework 1.1, which Unity 2022.3
-        // bundles by default) instead of the static RegisterTestCallback added in 1.3+. Callbacks
-        // are held in the test framework's global holder, so registering on any instance is
-        // equivalent; the instance is kept alive in a static field for safety.
         private static readonly TestRunnerApi Api;
 
         static TestRunnerJobTracker()
@@ -499,7 +439,6 @@ namespace KitWright.Editor.Tools.Builtins
             EditorApplication.playModeStateChanged += ForgetLeavingPlayMode;
         }
 
-        // Cleared once out, so a Play Mode entered later does not turn the finished job back into a running one.
         private static void ForgetLeavingPlayMode(PlayModeStateChange change)
         {
             if (change == PlayModeStateChange.EnteredEditMode)
@@ -532,8 +471,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (job == null || job.Value<string>("status") != "running") return;
                 if (job.Value<bool?>("hasFilters") == true)
                 {
-                    // Unity's callback tree can include unfiltered tests even when ExecutionSettings
-                    // applies test/category/assembly filters, so avoid exposing a misleading total.
                     job.Remove("totalTests");
                 }
                 else
@@ -636,7 +573,6 @@ namespace KitWright.Editor.Tools.Builtins
                     }
                 }
 
-                // A throwing OneTimeTearDown fails the fixture and none of its tests.
                 if (result.TestStatus == TestStatus.Failed && TestRunnerFunctions.IsSuiteOwnFailure(result.Message, failures, first))
                 {
                     failures.Add(new JObject

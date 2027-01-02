@@ -8,10 +8,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class CSharpMemberEditorTests
     {
-        // Deliberately hostile: 'Jump' also appears in a comment, in an attribute's string argument,
-        // and as a call inside another method. Only the declaration should ever be found.
-        // Normalised because a verbatim string carries this file's own line endings, and the
-        // asserts below are written with '\n' -- on a CRLF checkout they would all miss.
         private static readonly string Source = @"using UnityEngine;
 
 public class Player : MonoBehaviour
@@ -69,8 +65,6 @@ public class Player : MonoBehaviour
             StringAssert.Contains("if (health > 0) { Jump(); }", result.Source);
         }
 
-        // The attribute and the comment above a method are part of it; leaving them behind would
-        // duplicate whatever the replacement carries.
         [Test]
         public void ReplaceMethod_TakesTheAttributeAndCommentAboveItToo()
         {
@@ -161,7 +155,6 @@ public class Player : MonoBehaviour
             Assert.IsFalse(result.Source.Contains("landed"), "The original Land survived.");
         }
 
-        // A name cannot pick an overload, so the tool has to say so rather than guess.
         [Test]
         public void OverloadedMethod_IsRejectedWithTheSignatures()
         {
@@ -184,7 +177,6 @@ public class Player : MonoBehaviour
             Assert.AreEqual(2, result.Candidates.Length);
         }
 
-        // A field holding a lambda that calls the method reads like a declaration to a text scan.
         [Test]
         public void FieldInitialiserCallingTheSameName_IsNotMistakenForTheDeclaration()
         {
@@ -251,8 +243,6 @@ public class Trap
             StringAssert.Contains("Edit 2 of 2", result.Message);
         }
 
-        // Edits are assembled with '\n'; on a CRLF file that would leave the edited member as the
-        // only LF lines in it, and every diff tool would flag them.
         [Test]
         public void CrlfFile_StaysCrlfAfterAnEdit()
         {
@@ -283,7 +273,6 @@ public class Trap
                 }
             });
 
-        // A comma or a parenthesis in the header must not make the declaration read as a call.
         [TestCase("Dictionary<string, int> Build() { return null; }", "Build")]
         [TestCase("public (int a, int b) Pair() => (1, 2);", "Pair")]
         [TestCase("Func<int, (int, string)> Make<T>() { return null; }", "Make")]
@@ -326,7 +315,6 @@ public class Trap
             Assert.AreEqual("AMBIGUOUS_METHOD", result.ErrorCode, result.Source);
         }
 
-        // Code sharing a line with the member, and comments and directives around it, stay where they are.
         [TestCase("int hp; void M() { hp = 0; }", "int hp; void New() { }")]
         [TestCase("void M() { } int hp;", "void New() { } int hp;")]
         [TestCase("void P() { } // end of P\n    void M() { }", "void P() { } // end of P\n    void New() { }")]

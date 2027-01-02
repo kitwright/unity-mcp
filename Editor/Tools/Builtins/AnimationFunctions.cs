@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.animation is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_ANIMATION
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using System;
@@ -47,7 +46,6 @@ namespace KitWright.Editor.Tools.Builtins
             var animator = go.GetComponent<Animator>();
             if (animator == null)
             {
-                // A second Animator above the model's own would not drive the rig.
                 var children = AnimatorsBelow(go);
                 if (children.Length > 0)
                     return ToolResultFormatter.Error("CHILD_HAS_ANIMATOR", new { game_object_name, children },
@@ -201,7 +199,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (resolved.Error != null) return resolved.Error;
             var animator = resolved.Animator;
 
-            // Unity knows the listed 'Sub/State' only as 'Layer.Sub.State'.
             var hash = 0;
             bool Has(int l) =>
                 animator.HasState(l, hash = Animator.StringToHash(state)) ||
@@ -239,8 +236,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             animator.Play(hash, resolvedLayer, normalized_time);
 
-            // In Edit Mode the animator doesn't tick on its own -- evaluate once so the pose is visible immediately.
-            // The pose lands in serialized scene data, so the scene has to show as modified.
             if (editMode)
             {
                 animator.Update(0f);
@@ -283,10 +278,6 @@ namespace KitWright.Editor.Tools.Builtins
                     valid = Enum.GetNames(typeof(AnimatorControllerParameterType))
                 });
 
-            // Parsed before the parameter is added, not after. AddParameter writes to the controller
-            // asset, so returning INVALID_DEFAULT_VALUE afterwards left the parameter behind - and
-            // the retry with a corrected value then answered PARAMETER_EXISTS, leaving no way
-            // forward through the tool at all.
             var hasDefault = !string.IsNullOrWhiteSpace(default_value);
             float floatDefault = 0f;
             int intDefault = 0;
@@ -315,7 +306,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (hasDefault)
             {
-                // The property hands back a copy of the array, so the edit only lands on assignment back.
                 var parameters = controller.parameters;
                 var added = parameters[parameters.Length - 1];
                 switch (parameterType)
@@ -342,9 +332,6 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Make this the layer's default (entry) state", Required = false)] bool make_default = false,
             [ToolParam(ClipNameDescription, Required = false)] string clip_name = null)
         {
-            // Unity rewrites every '.' in a state name to '_' and renames an empty one, so the state added
-            // would not be the one named in the reply, and the duplicate check and FindState compare
-            // text that never matches it.
             if (string.IsNullOrWhiteSpace(state_name) || state_name.IndexOf('.') >= 0)
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "state_name", provided = state_name },
                     "state_name must be non-empty and contain no '.': Unity rewrites each '.' to '_', so the state would exist under a different name than the one given.");
@@ -355,9 +342,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (stateMachine.states.Any(s => s.state.name == state_name))
                 return ToolResultFormatter.Error("STATE_EXISTS", new { controller_path, state_name, layer });
 
-            // Loaded before the state exists. AddState writes to the controller, so returning
-            // ANIMATION_CLIP_NOT_FOUND afterwards left the state behind, and the retry with a
-            // corrected clip_path then answered STATE_EXISTS - no way forward through the tool.
             AnimationClip clip = null;
             if (!string.IsNullOrWhiteSpace(clip_path))
             {
@@ -415,9 +399,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return ToolResultFormatter.Error("STATE_NOT_FOUND", new { state = to_state, layer, controller_path });
             }
 
-            // Parsed before anything is created. Applying conditions to a transition that already
-            // existed meant a bad entry halfway down the list left the transition behind carrying
-            // the entries before it - a rule nobody asked for, on a call that reported failure.
             List<ParsedCondition> parsedConditions = null;
             if (!string.IsNullOrWhiteSpace(conditions) &&
                 !TryParseConditions(controller, conditions, out parsedConditions, out var conditionError))
@@ -453,7 +434,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             transition.hasExitTime = has_exit_time;
-            // AddTransition leaves the raw default, which is short of the clip's end.
             if (has_exit_time) transition.exitTime = 1f;
             transition.duration = duration;
 
@@ -468,15 +448,11 @@ namespace KitWright.Editor.Tools.Builtins
                    FormattableString.Invariant($"({conditionCount} condition(s), exitTime={has_exit_time}, duration={duration}).");
         }
 
-        // -------- Helpers --------
-
         internal const string ClipNameDescription = "Which clip, when the file holds several (e.g. an FBX)";
         internal const string ClipNameHint = "data.available lists the clips in the file; pass one as clip_name. If it is empty, that path holds no AnimationClip: create one with create_asset type=AnimationClip, or find one with find_assets.";
 
-        // LoadAssetAtPath hands back whichever clip of a model file comes first, so several need a name.
         internal static AnimationClip ResolveClip(string clipPath, string clipName, out string code, out object detail)
         {
-            // LoadAllAssetsAtPath logs an error when pointed at a scene.
             var clips = string.IsNullOrWhiteSpace(clipPath) || clipPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)
                 ? new AnimationClip[0]
                 : AssetDatabase.LoadAllAssetsAtPath(clipPath).OfType<AnimationClip>()
@@ -516,7 +492,6 @@ namespace KitWright.Editor.Tools.Builtins
             return controller.layers[layer].stateMachine;
         }
 
-        // 'Sub/State' is how get_animator_controller lists a state inside a sub-state machine.
         private static AnimatorState FindState(AnimatorStateMachine stateMachine, string name)
         {
             foreach (var child in stateMachine.states)
@@ -540,12 +515,6 @@ namespace KitWright.Editor.Tools.Builtins
             public string Parameter;
         }
 
-        /// <summary>
-        /// Every condition validated before any of them is written. Applying them straight onto the
-        /// transition meant a list whose second entry named a missing parameter left the first one
-        /// applied and the transition in place - a rule the caller never asked for, on a transition
-        /// the error said had failed.
-        /// </summary>
         private static bool TryParseConditions(
             AnimatorController controller, string conditions, out List<ParsedCondition> result, out string error)
         {
@@ -580,8 +549,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return false;
                 }
 
-                // A condition on a parameter that does not exist is silently dropped by Unity, which
-                // leaves a transition that never fires and no sign of why.
                 if (!controller.parameters.Any(p => p.name == parameter))
                 {
                     error = ToolResultFormatter.Error("PARAMETER_NOT_FOUND", new
@@ -706,7 +673,6 @@ namespace KitWright.Editor.Tools.Builtins
             public object Error;
         }
 
-        // An imported model keeps its Animator on the model object. The first few: below a crowd's root there are hundreds.
         private static object[] AnimatorsBelow(GameObject go) => go.GetComponentsInChildren<Animator>(true).Take(5)
             .Select(a => (object)new { name = a.name, instanceId = ObjectIdCodec.GetSerializableId(a.gameObject) }).ToArray();
 
@@ -734,9 +700,6 @@ namespace KitWright.Editor.Tools.Builtins
             return new ResolvedAnimator { Animator = animator };
         }
 
-        // Best-effort: resolve the current state's display name from the editor-side controller asset.
-        // Returns null when the controller isn't an AnimatorController (e.g. pure override chains we can't unwrap)
-        // or the hash isn't found (state inside a nested sub-state machine, etc).
         private static string ResolveStateName(Animator animator, int layer, int shortNameHash)
         {
             var runtimeController = animator.runtimeAnimatorController;

@@ -16,13 +16,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Keeps Windows from running the editor under EcoQoS while it serves requests. Windows 11
-    /// throttles a process whose window is not in front: its threads move to the efficiency cores at
-    /// a lower clock. That is exactly when the server works, with the user in their agent's window;
-    /// a Sprite Finder scan measured 7.0-8.6 s throttled and 2.1-2.6 s opted out. The opt-out lives
-    /// as long as the process, so an editor that quits hands the decision back to Windows.
-    /// </summary>
     internal static class PowerThrottling
     {
         private const int ProcessPowerThrottling = 4;
@@ -76,7 +69,6 @@ namespace KitWright.Editor.MCP.Server
         [DllImport("kernel32.dll")]
         private static extern bool GetProcessInformation(IntPtr process, int infoClass, ref State info, int size);
 
-        // A Windows older than 10 1709 refuses the class; it has no throttling to opt out of.
         internal static void OptOut()
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
@@ -85,10 +77,6 @@ namespace KitWright.Editor.MCP.Server
             OptOut(GetCurrentProcess());
         }
 
-        // What a compile runs on: the C# compile server, and the ILPP runner that the editor thread asks for an answer as each
-        // compile starts. They have no window, so Windows keeps them on the efficiency cores: compiling one small assembly took
-        // 2.3 s and takes 0.85 s opted out; the runner took up to 58 s to answer and now 0.2 s. Import workers and the shader
-        // compiler were no faster.
         private static readonly string[] Compilers = { "dotnet.exe", "Unity.ILPP.Runner.exe" };
 
         private static volatile bool _compiling;
@@ -109,7 +97,6 @@ namespace KitWright.Editor.MCP.Server
                     return;
 
                 _compiling = true;
-                // The compile server quits when idle, so any compile can be the one that starts it.
                 Task.Run(() =>
                 {
                     for (; _compiling; Thread.Sleep(200))
@@ -118,8 +105,6 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
-        // A player build runs some 450 short-lived programs (il2cpp, clang, the linkers, Java), none with a window: an Android
-        // IL2CPP build took 3.9 minutes and takes 2.7 opted out.
         private sealed class DuringBuilds : IPreprocessBuildWithReport
         {
             public int callbackOrder => int.MinValue;
@@ -138,7 +123,6 @@ namespace KitWright.Editor.MCP.Server
                 });
             }
 
-            // On update, however the build ended: Unity makes no delayCall while the screen is locked.
             private static void EndWithTheBuild()
             {
                 if (BuildPipeline.isBuildingPlayer)
@@ -149,9 +133,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // No names: every program of the folder. `others` holds the programs of elsewhere, which are not looked at again: with the
-        // name, as Windows gives the id of a program that ended to the next one.
-        // Not Process.GetProcessesByName: under Mono that opens every process on the machine, ~170 ms with 640 running.
         internal static void OptOut(string folder, string[] names, HashSet<(int, string)> others = null)
         {
             var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);

@@ -14,17 +14,9 @@ using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Invoke arbitrary editor menu items. This is the cheap-and-broad fallback when no
-    /// dedicated tool exists — Unity itself, all engine modules, and every third-party
-    /// package already publish their commands as menu items, so an agent can drive most
-    /// editor functionality through this without us writing wrappers.
-    /// </summary>
     [ToolProvider("Editor")]
     internal static class MenuItemFunctions
     {
-        // Menu items that quit the editor, open or switch the project, or irreversibly wipe PlayerPrefs or the
-        // saved window layout. Refused whatever allow_modal says: it only vouches that a human is there to click a dialog.
         private static readonly string[] NeverRunMenuPaths =
         {
             "File/Exit",
@@ -37,11 +29,6 @@ namespace KitWright.Editor.Tools.Builtins
             "Window/Layouts/Reset All Layouts",
         };
 
-        // Menu items that open a modal or a file picker. A modal runs its own message loop,
-        // so the editor stops pumping and this very call can never return -- the user has to click
-        // the dialog before anything recovers.
-        // Tool names the MCP tool that does the same job without the dialog; null when none does.
-        // Order matters: the first prefix match wins.
         private static readonly (string Path, string Tool)[] BlockingMenuPaths =
         {
             ("File/New Scene", "create_new_scene"),
@@ -63,16 +50,10 @@ namespace KitWright.Editor.Tools.Builtins
             ("Window/Layouts/Load Layout from File", null),
         };
 
-        // A menu item that opens a modal does not return until a human clicks it, so a long
-        // ExecuteMenuItem is the signal. The curated list above only saves the first hang. A slow item
-        // is not necessarily modal, so what is learned from duration expires.
         private const int ModalSuspicionMs = 10_000;
 
         private const long LearnedTtlTicks = TimeSpan.TicksPerHour;
 
-        // EditorPrefs is per Unity install, not per project, so the key carries the project pin -
-        // a menu item that blocks in one project says nothing about another. v2: entries written before
-        // they could expire were permanent, and abandoning that key drops the ones stuck in it.
         internal static string LearnedKey =>
             "KitWright.MenuItem.LearnedModal.v2." + ProjectIdentity.PinFromProjectPath(ApplicationPaths.ProjectRoot);
 
@@ -81,7 +62,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static void ForgetLearnedModalPaths() => EditorPrefs.DeleteKey(LearnedKey);
 
-        // An entry is "path" or "path<TAB>utc ticks"; one without a stamp never expires.
         internal static string[] LiveLearnedPaths(string raw, DateTime nowUtc)
         {
             var live = new System.Collections.Generic.List<string>();
@@ -116,8 +96,6 @@ namespace KitWright.Editor.Tools.Builtins
             EditorPrefs.SetString(LearnedKey, string.Join("\n", entries));
         }
 
-        // Unity resolves '//File/Exit', 'File//Exit' and 'File/Exit/' to the same item, so a path is
-        // compared with its empty segments dropped.
         internal static string NormalizeMenuPath(string menuPath) =>
             string.Join("/", (menuPath ?? string.Empty).Split('/').Select(segment => segment.Trim()).Where(segment => segment.Length > 0))
                 .TrimEnd('.', '…', ' ');
@@ -161,14 +139,12 @@ namespace KitWright.Editor.Tools.Builtins
             return default;
         }
 
-        // Saving a scene that has no file yet asks for one in a native picker. Prefab Mode saves the prefab instead.
         private static bool SaveWouldAskForAFile() =>
             PrefabStageUtility.GetCurrentPrefabStage() == null &&
             Enumerable.Range(0, SceneManager.sceneCount)
                 .Select(SceneManager.GetSceneAt)
                 .Any(scene => scene.isLoaded && scene.isDirty && string.IsNullOrEmpty(scene.path));
 
-        // The caller's profile may hide the tool that replaces a modal item, so it is only named when exposed.
         internal static object Refusal(string menuPath, bool allowModal, Func<string, bool> isExposed, Func<bool> saveWouldAsk = null)
         {
             var never = MatchNeverRun(menuPath);
@@ -185,10 +161,8 @@ namespace KitWright.Editor.Tools.Builtins
 
             saveWouldAsk = saveWouldAsk ?? SaveWouldAskForAFile;
             var blocking = MatchBlocking(menuPath);
-            // save_scene refuses a new path for a scene that has a file, so it stands in for Save As only before that.
             if (blocking.Tool == "save_scene" && !saveWouldAsk())
                 blocking.Tool = null;
-            // The whole path, not a prefix: 'File/Save Project' asks nothing.
             if (blocking.Path == null &&
                 string.Equals(NormalizeMenuPath(menuPath), "File/Save", StringComparison.OrdinalIgnoreCase) &&
                 saveWouldAsk())
@@ -206,8 +180,6 @@ namespace KitWright.Editor.Tools.Builtins
                 "allow_modal=true if someone is at the editor to click it.");
         }
 
-        // Menu.MenuItemExists is internal in UnityEditor.CoreModule (6000.3); when it cannot be read the
-        // caller keeps the combined "missing or disabled" answer.
         private static readonly MethodInfo MenuItemExistsMethod = typeof(Menu).GetMethod(
             "MenuItemExists", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(string) }, null);
 
@@ -219,9 +191,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal enum MenuNodeKind { Unknown, Leaf, Submenu }
 
-        // MenuItemExists is true for a submenu too, and a submenu has no action, so "exists" alone does not make
-        // an item disabled. Only a path some [MenuItem] method backs, with nothing under it, is proven a leaf;
-        // items the editor draws natively or adds at runtime stay Unknown.
         internal static MenuNodeKind ClassifyMenuNode(string menuPath, string[] scriptMenuPaths)
         {
             var path = NormalizeMenuPath(menuPath);
@@ -284,7 +253,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (refusal != null)
                 return refusal;
 
-            // This refresh raises the dialog about a changed open scene as well.
             if (string.Equals(NormalizeMenuPath(menu_path), "Assets/Refresh", StringComparison.OrdinalIgnoreCase) &&
                 OpenFileSync.Sync(out _) is string changedOnDisk)
                 return changedOnDisk;
@@ -292,7 +260,7 @@ namespace KitWright.Editor.Tools.Builtins
             try
             {
                 var startedAt = DateTime.UtcNow;
-                UnchangedGate.Moved(); // a menu item can do anything
+                UnchangedGate.Moved();
                 var ok = EditorApplication.ExecuteMenuItem(menu_path);
                 var elapsed = DateTime.UtcNow - startedAt;
 
@@ -329,7 +297,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (method == null)
                 return Response.Error("FEATURE_UNAVAILABLE", hint: "This Unity version does not expose its menu list.");
 
-            // GetMenuItems("") lists nothing, so it is asked root by root: Unity's own menus plus every root a [MenuItem] declares.
             var roots = new System.Collections.Generic.HashSet<string>(BuiltInMenuRoots, StringComparer.Ordinal);
             foreach (var declaring in TypeCache.GetMethodsWithAttribute<MenuItem>())
             {
@@ -348,7 +315,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (!(method.Invoke(null, new object[] { root, false, false }) is Array found))
                     continue;
 
-                // Unity 6 returns ScriptingMenuItem[] (a path property); older versions returned string[].
                 foreach (var item in found)
                 {
                     var path = item as string ?? item?.GetType().GetProperty("path")?.GetValue(item) as string;

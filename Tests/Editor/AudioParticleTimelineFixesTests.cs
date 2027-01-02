@@ -179,7 +179,6 @@ namespace KitWright.Editor.Tests
             return path;
         }
 
-        // Master/Music and Master/Music/Music: FindMatchingGroups("Master/Music") returns both.
         private static void AddNestedMusicGroups(Type controllerType, object controller)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

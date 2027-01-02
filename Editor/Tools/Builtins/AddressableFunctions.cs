@@ -30,8 +30,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : Response.Error("ASSET_NOT_ADDRESSABLE", new { path, reason },
                     "Nothing was marked. Pick an asset that ships in the player.");
 
-        // Why a player cannot serve this path, or null. Checked before any group is created, because
-        // Addressables either returns no entry for these or accepts them and fails the build.
         internal static string UnservableReason(string path)
         {
             var normalized = (path ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
@@ -247,8 +245,6 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        // Not FindAssetEntry(guid, true): it leaves a folder's sub-entry in the cache that
-        // CreateOrMoveEntry reads, which then moves that sub-entry around as if it were explicit.
         private static AddressableAssetEntry FindExplicitEntry(AddressableAssetSettings settings, string guid)
         {
             var entry = settings.FindAssetEntry(guid);
@@ -277,7 +273,6 @@ namespace KitWright.Editor.Tools.Builtins
                 "The asset has no entry of its own. Changing the folder changes every asset in it, and one file cannot be unmarked alone. " +
                 "For an address or label, run mark_addressable with an address or group first.");
 
-        // AssetDatabase.SaveAssets would also write every unrelated asset the user has unsaved.
         private static void Save(AddressableAssetSettings settings, params AddressableAssetGroup[] groups)
         {
             AssetDatabase.SaveAssetIfDirty(settings);

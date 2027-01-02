@@ -13,8 +13,6 @@ namespace KitWright.Editor.Tests
 
     public sealed class CompiledCodeGuardTests
     {
-        // The strict source rule anchors on "File." with a (?<![\w.]) lookbehind, or on the literal
-        // "System.IO.File.", so a namespace alias slips past it while still binding to the same method.
         private const string AliasedWrite = @"
 using IO = System.IO;
 
@@ -94,9 +92,6 @@ public class Modal
     }
 }";
 
-        // Any dialog in the editor is one menu path away, so this is the one entry in ModalMembers
-        // that blocks a call which is harmless in every other context -- and therefore the one most
-        // likely to be deleted again by whoever finds their own snippet refused.
         private const string MenuItemHop = @"
 using UnityEditor;
 
@@ -120,9 +115,6 @@ public class Benign
     }
 }";
 
-        // GetMethods() (plural) slips past the source rule's \.GetMethod\s*\( and .Invoke with a var
-        // slips past MethodInfo..Invoke, so the source policy misses this. The compiled snippet still
-        // binds to MethodBase.Invoke, which is where it is caught.
         private const string ReflectedInvokeDelete = @"
 using System;
 using System.Linq;
@@ -137,8 +129,6 @@ public class RInvoke
     }
 }";
 
-        // The type name is built at runtime and resolved through an Assembly instance, so neither the
-        // literal appears in source nor a Process TypeRef in the metadata. Assembly.GetType is the bind.
         private const string RuntimeStringType = @"
 using System;
 using System.Linq;
@@ -157,8 +147,6 @@ public class RString
     }
 }";
 
-        // A raw function pointer plus a marshalled delegate reaches the target through neither
-        // MethodBase.Invoke nor CreateDelegate -- it survived the first reflection block.
         private const string FunctionPointerMarshal = @"
 using System;
 using System.Linq;
@@ -175,8 +163,6 @@ public class FnPtr
     }
 }";
 
-        // [DllImport] calls native code directly and references no blocked managed type or member,
-        // so the ref-table scans are blind to it; the P/Invoke flag on the method is the signal.
         private const string PInvokeNative = @"
 using System;
 using System.Runtime.InteropServices;
@@ -192,8 +178,6 @@ public class Native
     }
 }";
 
-        // A gadget-chain deserializer reaches RCE from a crafted blob without naming a blocked member;
-        // the type itself is the catch, since constructing one is never legitimate in a snippet.
         private const string LegacyDeserializer = @"
 using System.IO;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -253,14 +237,12 @@ public class PropertyWrite
     }
 }";
 
-        // The call instruction's token is a MethodSpec, not the MemberRef the scan reads.
         private const string GenericMethodInstance = @"
 public class GenericActivator
 {
     public static string Run() => System.Activator.CreateInstance<System.Text.StringBuilder>().ToString();
 }";
 
-        // The blocked type appears only as a generic argument, inside a TypeSpec.
         private const string GenericTypeArgument = @"
 public class GenericProcess
 {
@@ -329,8 +311,6 @@ public class EarlyBird
             Assert.That(reason, Does.Contain("more than 2"));
         }
 
-        // The scan runs on an assembly that is already loaded. That is only safe if loading and
-        // scanning it run none of its code, and a module initializer is the code that could.
         [Test]
         public void Guard_ScansASnippetBeforeItsModuleInitializerRuns()
         {
@@ -368,8 +348,6 @@ public class EarlyBird
             Assert.AreEqual("System.IO.File.WriteAllText", reference);
         }
 
-        // Reflection that resolves the member by name is out of reach: the assembly binds to
-        // Type.GetMethod, not to the method it ends up calling. The source rules catch this one.
         [Test]
         public void Guard_DoesNotSeeThroughReflectionDispatch()
         {
@@ -406,8 +384,6 @@ public class EarlyBird
             Assert.IsFalse(CompiledCodeGuard.TryFindViolation(compilation.Assembly, false, out _, out _));
         }
 
-        // A modal dialog hangs the request rather than damaging anything, so it is blocked
-        // regardless of the strict filesystem setting.
         [Test]
         public void Guard_BlocksAModalDialogEvenWhenNotStrict()
         {
@@ -440,8 +416,6 @@ public class EarlyBird
             Assert.IsFalse(CompiledCodeGuard.TryFindViolation(compilation.Assembly, true, out _, out _));
         }
 
-        // Reflection that actually invokes launders a blocked call past both the source rule and the
-        // metadata scan of the target member; the invocation primitive is the enforceable choke point.
         [Test]
         public void Guard_BlocksReflectionInvocation()
         {
@@ -454,8 +428,6 @@ public class EarlyBird
             Assert.AreEqual("System.Reflection.MethodBase.Invoke", reference);
         }
 
-        // A type name built at runtime resolves through Assembly.GetType, leaving no dangerous TypeRef;
-        // blocking the resolver closes the runtime-string path both strict settings share.
         [Test]
         public void Guard_BlocksRuntimeStringTypeResolution()
         {

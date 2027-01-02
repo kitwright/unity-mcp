@@ -22,7 +22,6 @@ namespace KitWright.Editor.Tests
             public void Dispose() => Disposed++;
         }
 
-        // A domain reload calls OnDisable and never OnDestroy, so preview textures leaked each time.
         [Test]
         public void TheWindow_ReleasesItsPanelWhenDisabled()
         {
@@ -78,7 +77,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The log drops old entries at capacity; the panel kept every card and texture it ever made.
         [Test]
         public void LiveEntries_DropTheOldestCardAndItsPreviewWithTheLog()
         {
@@ -104,7 +102,6 @@ namespace KitWright.Editor.Tests
             });
         }
 
-        // The log key is the live editor's own activity, so it is set aside and put back.
         private static void WithActivityPanel(Action<MCPInteractionLog, RecentActivityPanel, VisualElement> body)
         {
             var live = SessionState.GetString(MCPInteractionLog.SessionStateKey, null);

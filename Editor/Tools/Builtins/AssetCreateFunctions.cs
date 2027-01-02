@@ -13,7 +13,6 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Asset")]
     internal static class AssetCreateFunctions
     {
-        // CreateAsset writes YAML over any path, but only logs an error for a file another importer owns.
         private static readonly HashSet<string> NativeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".asset", ".mat", ".anim", ".controller", ".overrideController", ".mask", ".physicMaterial", ".physicsMaterial2D",

@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""Z1: request latency against a live editor, as a client sees it.
-
-Scenarios, in the order the transcripts rank the tools (transcript.py): ping as the floor,
-get_editor_state, execute_code with and without skip_refresh, get_compilation_errors,
-request_recompile with nothing to compile, wait_for_compilation with force_refresh on and off,
-get_console_logs, get_test_job, capture_game_view. Then S3 (8 read-only calls at once) and S4
-(head-of-line: a ping sent while a slow read-only call is in flight).
-
---nudge is Z5: a thread posts WM_NULL to the editor's windows every 2 ms while a call is in flight,
-which says what waking the editor loop from outside the main thread would save (M4c). Windows only.
-
-The URL comes from --url or from the kitwright entry of an MCP config (--config, default
-./.mcp.json), since it carries the project pin and the access token.
-
-Usage: python3 latency.py [--config path/.mcp.json | --url URL] [--label name] [--runs 10] [--nudge] [--json out.json]
-"""
 import argparse
 import ctypes
 import http.client
@@ -49,7 +33,6 @@ class Client:
             headers["Mcp-Session-Id"] = self.session
         started = time.perf_counter()
         connection = http.client.HTTPConnection(self.host, self.port)
-        # Blocking connect: with a timeout already set, Windows returns from it a timer tick late (~16 ms).
         connection.connect()
         connection.sock.settimeout(300)
         connection.request("POST", self.path, body=json.dumps(message).encode(), headers=headers)
@@ -90,8 +73,6 @@ def summary(times):
 
 
 class Nudger:
-    """Posts WM_NULL to every top-level window of the editor process while a call is in flight."""
-
     def __init__(self, port):
         self.windows = self._windows_of(self._pid_listening_on(port)) if sys.platform == "win32" else []
         self._stop = threading.Event()
@@ -190,8 +171,6 @@ def main():
     parallel("S3 8x get_editor_state at once", lambda: client.call("get_editor_state"))
     parallel("S3 8x ping at once", lambda: client.post("ping"))
 
-    # S4: a ping queued behind a slow read-only call. capture_game_view is read-only and takes
-    # hundreds of milliseconds, which is the shape of the wait head-of-line blocking costs.
     slow = threading.Thread(target=lambda: client.call("capture_game_view"))
     slow.start()
     time.sleep(0.05)

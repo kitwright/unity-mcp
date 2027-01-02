@@ -12,8 +12,6 @@ namespace KitWright.Editor.Tests
     {
         private const string ObjectName = "KwPlayModeEditProbe";
 
-        // EditorSceneManager.MarkSceneDirty throws "This cannot be used during play mode", and these tools
-        // called it after the change was already applied: the edit landed and the reply was FUNCTION_FAILED.
         [UnityTest]
         public IEnumerator SceneEditingToolsAnswerInPlayModeInsteadOfFailingAfterTheEdit()
         {

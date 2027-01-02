@@ -15,7 +15,7 @@ Thanks for your interest in contributing! Here's how to get started.
 - C# with 4-space indentation (see `.editorconfig`)
 - All classes are `internal` (editor-only plugin)
 - Use the `KitWright.Editor` namespace family for editor code
-- Comments in Chinese or English are both fine
+- No comments, except links, `TODO`, licence and attribution lines, and `shortcut:` for a known limit. The why goes in the commit message
 
 ## Adding a New Tool
 

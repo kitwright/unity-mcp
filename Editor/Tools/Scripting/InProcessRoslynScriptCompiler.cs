@@ -13,12 +13,6 @@ using UnityEditor;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    // Compiles in the editor with the Roslyn that ships in every Unity install (MonoBleedingEdge/lib/mono/4.5,
-    // 3.7, netstandard2.0). It is reached through reflection, so the package carries no Roslyn of its own and
-    // never clashes with a package that does. Each compilation is derived from the one before, which keeps the
-    // references bound: a warm compile takes a few ms against ~580 ms for spawning csc.
-    // An error newer syntax could cause is handed back to the pipeline so csc (4.3) compiles it again: Roslyn 3.7
-    // is C# 8 plus early C# 9 previews and reports newer syntax as plain parse errors, not as a language-version code.
     internal sealed class InProcessRoslynScriptCompiler : IScriptCompiler
     {
         private const string UsedThisSessionKey = "KitWright.InProcessRoslyn.Used";
@@ -35,15 +29,12 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly Dictionary<string, object> ReferenceCache = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         private const int MaxKeptImages = 64;
 
-        // Both belong to _boundPaths' references and are dropped with them.
         private static readonly Dictionary<string, (byte[] Image, List<ScriptCompilationError> Warnings)> Images =
             new Dictionary<string, (byte[], List<ScriptCompilationError>)>(StringComparer.Ordinal);
         private static IList _boundReferences;
         private static string[] _boundPaths;
         private static Tuple<string[], string[]> _referencePaths;
 
-        // Roslyn 3.7 accepts these and builds something else: it drops what the attributes do, and its preview records
-        // compare by reference and print their type name. csc builds them as the language defines them.
         private static readonly Regex BuiltDifferently = new Regex(
             @"\b(ModuleInitializer|SkipLocalsInit|CallerArgumentExpression|record(?=\s+(class\s+)?\p{Lu}))");
 
@@ -56,8 +47,6 @@ namespace KitWright.Editor.Tools.Scripting
         private static volatile bool _referencesStale;
         private static Task _warmUp = Task.CompletedTask;
 
-        // What snippets are made of. Most of a first compile is Roslyn itself being jitted, and an empty class
-        // left that to the first real snippet.
         internal const string TypicalSnippet = @"
             var names = new List<string>();
             foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
@@ -83,24 +72,15 @@ namespace KitWright.Editor.Tools.Scripting
 
         public string Name => CompilerName;
 
-        // Not the static constructor: the compile process's background check can be the first to touch this class, and
-        // SessionState throws off the main thread, which left every execute_code failing until the next reload.
         [InitializeOnLoadMethod]
         private static void OnLoad()
         {
-            // An agent's edit-recompile-run loop hits the cold compile after every reload, so a session that compiles here
-            // warms it in the background, alongside the rest of the reload; with the compile process serving it, or one that
-            // never used execute_code, loads no Roslyn at all.
             if (SessionState.GetBool(UsedThisSessionKey, false) && !RoslynServerScriptCompiler.Serves)
                 WarmUp();
 
-            // A compile without a domain reload after it (deferred in Play Mode, reloads locked) rewrites DLLs
-            // the cached references were read from.
             UnityEditor.Compilation.CompilationPipeline.compilationFinished += _ => _referencesStale = true;
         }
 
-        // The cold compile takes seconds, so the main thread never waits for it:
-        // until the warm-up is done, or while it holds the lock, csc compiles the snippet instead.
         public ScriptCompilationResult Compile(string code)
         {
             SessionState.SetBool(UsedThisSessionKey, true);
@@ -119,7 +99,6 @@ namespace KitWright.Editor.Tools.Scripting
 
             if (!Monitor.TryEnter(Gate))
                 return ScriptCompilationResult.HandOff(CompilerName, "In-process Roslyn is busy; compiling with csc.");
-            // The editor thread is held while it compiles, like csc's process wait, so it gets the same limit.
             try
             {
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(MainThreadTimeoutSeconds)))
@@ -131,13 +110,11 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        /// <summary>Done when snippets compile in-process, or when that turned out not to work.</summary>
         internal static Task WarmUp()
         {
             if (_warm || _disabledReason != null || !_warmUp.IsCompleted)
                 return _warmUp;
 
-            // EditorApplication.applicationContentsPath, which the paths start from, is main-thread only.
             var directory = DefaultRoslynDirectory();
             var monoLibRoot = RoslynCscScriptCompiler.ResolveMonoLibRoot();
             _defines = UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines;
@@ -155,7 +132,6 @@ namespace KitWright.Editor.Tools.Scripting
             });
         }
 
-        // The same array for as long as the loaded assemblies are the same, which is what says they are still bound.
         internal static string[] ReferencePaths(string monoLibRoot = null)
         {
             var loaded = ScriptCompilerReferences.GetLoadedPaths();
@@ -179,8 +155,6 @@ namespace KitWright.Editor.Tools.Scripting
                 }
                 catch (Exception ex)
                 {
-                    // A Roslyn that will not load or bind (a different System.Collections.Immutable won the
-                    // binding, a missing member) fails the same way on every call, so stop trying until reload.
                     var inner = Builtins.ScriptExecutionFunctions.UnwrapTargetInvocationException(ex);
                     _disabledReason = $"In-process Roslyn disabled until the next domain reload: {inner.GetType().Name}: {inner.Message}";
                     return ScriptCompilationResult.Unavailable(CompilerName, _disabledReason);
@@ -193,7 +167,6 @@ namespace KitWright.Editor.Tools.Scripting
             }
             catch (Exception ex)
             {
-                // One bad or timed-out compile (a reference file mid-write) says nothing about the next one.
                 _boundPaths = null;
                 var inner = Builtins.ScriptExecutionFunctions.UnwrapTargetInvocationException(ex);
                 return ScriptCompilationResult.HandOff(CompilerName, $"In-process compile failed ({inner.GetType().Name}: {inner.Message}); compiling with csc.");
@@ -227,7 +200,6 @@ namespace KitWright.Editor.Tools.Scripting
             }
 
             code = code ?? string.Empty;
-            // Loaded again from the bytes, it is a new assembly with its statics unset, as a new compile would be.
             if (load && Images.TryGetValue(code, out var image))
                 return ScriptCompilationResult.Success(CompilerName, Assembly.Load(image.Image), image.Warnings);
 
@@ -265,8 +237,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         internal static string DefaultRoslynDirectory() => RoslynDirectoryIn(RoslynCscScriptCompiler.GetUnityToolRoots());
 
-        // Some Editors keep MonoBleedingEdge under Resources/Scripting; looked for only at the top, every
-        // snippet there went to the slower csc process.
         internal static string RoslynDirectoryIn(IEnumerable<string> toolRoots)
         {
             var candidates = toolRoots.Select(root => Path.Combine(root, "MonoBleedingEdge", "lib", "mono", "4.5")).ToList();
@@ -279,9 +249,6 @@ namespace KitWright.Editor.Tools.Scripting
             public ScriptCompilationError Error;
         }
 
-        // Wrong names, members, overloads and conversions: what 3.7 rejects here, csc rejects with the same code, so
-        // spawning it only made the caller wait. Syntax, inference, definite assignment and lambdas changed in later
-        // C# versions; those codes stay off this list.
         private static readonly HashSet<string> ConclusiveErrors = new HashSet<string>
         {
             "CS0019", "CS0029", "CS0103", "CS0104", "CS0117", "CS0118", "CS0119", "CS0120", "CS0122", "CS0126", "CS0127",
@@ -289,13 +256,11 @@ namespace KitWright.Editor.Tools.Scripting
             "CS0738", "CS1061", "CS1501", "CS1503", "CS1729", "CS1739", "CS1929", "CS1955", "CS4032", "CS4033", "CS7036"
         };
 
-        // Operands a newer compiler converts where 3.7 cannot, whatever the error code.
         private static readonly string[] NewerConversions = { "method group", "lambda expression", "anonymous method", "InterpolatedStringHandler" };
 
         internal static bool IsConclusive(ScriptCompilationError error, string code) =>
             ConclusiveErrors.Contains(error.code) &&
             !NewerConversions.Any(operand => error.text.Contains(operand)) &&
-            // C# 11 lets an attribute name its method's parameters.
             !(error.code == "CS0103" && code.Contains("nameof("));
 
         private sealed class RoslynApi
@@ -307,7 +272,6 @@ namespace KitWright.Editor.Tools.Scripting
             private MethodInfo _addSyntaxTrees;
             private MethodInfo _removeSyntaxTrees;
             private MethodInfo _emit;
-            // The last compilation without its tree, which still has the references bound.
             private object _bound;
             private Type _referenceListType;
             private Type _syntaxTreeType;
@@ -340,7 +304,6 @@ namespace KitWright.Editor.Tools.Scripting
                     .Single(m => m.Name == "ParseText" && m.GetParameters().Length == 5 &&
                                  m.GetParameters()[0].ParameterType == typeof(string) &&
                                  m.GetParameters()[1].ParameterType == parseOptionsType);
-                // Preview matches csc's -langversion:preview, so the C# 9 that Roslyn 3.7 knows compiles here.
                 api._parseOptions = Invoke(parseOptionsType.GetConstructors().Single(c => c.GetParameters().Length == 4), null,
                     ("languageVersion", Enum.Parse(csharp.GetType("Microsoft.CodeAnalysis.CSharp.LanguageVersion", true), "Preview")),
                     ("preprocessorSymbols", _defines));
@@ -377,8 +340,6 @@ namespace KitWright.Editor.Tools.Scripting
 
             public IList NewReferenceList() => (IList)Activator.CreateInstance(_referenceListType);
 
-            // Without its file path: with one, every emit reads each reference again to list it in the embedded PDB,
-            // which nothing reads. The path stays the name errors give it.
             public object CreateReference(string path)
             {
                 var file = Invoke(_createReference, null, ("path", path));
@@ -390,7 +351,6 @@ namespace KitWright.Editor.Tools.Scripting
 
             public byte[] Compile(string code, IList references, CancellationToken cancellation, out List<Diagnostic> diagnostics)
             {
-                // A path and an encoding are what debug information needs; a runtime stack then names the line.
                 var tree = Invoke(_parse, null, ("text", code), ("options", _parseOptions), ("path", "snippet"),
                     ("encoding", System.Text.Encoding.UTF8), ("cancellationToken", cancellation));
                 var trees = Array.CreateInstance(_syntaxTreeType, 1);
@@ -417,7 +377,6 @@ namespace KitWright.Editor.Tools.Scripting
                 {
                     var type = diagnostic.GetType();
                     var severity = type.GetProperty("Severity").GetValue(diagnostic).ToString();
-                    // Every unused using is a hidden diagnostic, whose message nothing reads.
                     if (severity != "Error" && severity != "Warning")
                         continue;
 
@@ -448,7 +407,6 @@ namespace KitWright.Editor.Tools.Scripting
                 return list;
             }
 
-            // Roslyn's factories take long lists of optional parameters; name the ones that matter, default the rest.
             private static object Invoke(MethodBase method, object target, params (string name, object value)[] arguments)
             {
                 var parameters = method.GetParameters();

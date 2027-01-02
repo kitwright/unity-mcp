@@ -36,8 +36,6 @@ namespace KitWright.Editor.MCP.Server
         private static readonly Color SegmentActive = new Color(0.24f, 0.42f, 0.58f);
         private static readonly Color SegmentInactive = MCPPalette.Surface;
 
-        // Clicks slide, scrolling snaps -- both land in BindRow, and only a recent click can have
-        // opened this window. Wide enough to cover a rebind that waits for the next layout pass.
         private const double SlideWindow = 0.2;
         private double _slideUntil;
         private static readonly Color RowOnBg = new Color(0.17f, 0.21f, 0.17f);
@@ -284,9 +282,6 @@ namespace KitWright.Editor.MCP.Server
             });
             toolsBody.Add(searchContainer);
 
-            // Virtualized: only the rows inside the viewport exist, however many tools there are.
-            // The window wraps every panel in its own ScrollView, so the list has no bounded
-            // parent to grow into and is sized to the window instead (FitListHeight).
             _toolList = new ListView
             {
                 fixedItemHeight = RowHeight,
@@ -329,9 +324,6 @@ namespace KitWright.Editor.MCP.Server
             return label;
         }
 
-        // Moves headerRow onto the foldout's own toggle row so it reads as a header. The toggle's
-        // input holds the fold arrow and defaults to flexGrow:1, which would push the header into
-        // the right half — pin it so the arrow hugs the left and the header fills the rest.
         private static void AttachHeader(Foldout foldout, VisualElement headerRow)
         {
             var toggle = foldout.Q<Toggle>();
@@ -398,8 +390,6 @@ namespace KitWright.Editor.MCP.Server
                 button.style.marginBottom = 0;
                 button.style.marginLeft = 0;
                 button.style.marginRight = 0;
-                // Overflow.Hidden on the group clips to a rectangle, not to its radius, so the end
-                // segments carry the rounding themselves.
                 var outer = ProfileChoices.Count - 1;
                 button.style.borderTopLeftRadius = button.style.borderBottomLeftRadius = i == 0 ? 4 : 0;
                 button.style.borderTopRightRadius = button.style.borderBottomRightRadius = i == outer ? 4 : 0;
@@ -489,8 +479,6 @@ namespace KitWright.Editor.MCP.Server
                 _toolCategories[toolName] = GetToolCategory(toolName);
         }
 
-        // Switching on a tool whose package is missing is a reasonable way to say "I want this
-        // tool", so answer with the install rather than a dead switch.
         private void OfferPackageInstall(string toolName)
         {
             var packageId = ToolPackageGate.MissingPackageFor(toolName);
@@ -511,8 +499,6 @@ namespace KitWright.Editor.MCP.Server
                 if (!ok)
                     EditorUtility.DisplayDialog("Package Install Error", error ?? "Unknown error", "OK");
 
-                // The install triggers a domain reload that rebuilds this window; refresh anyway so
-                // a no-reload outcome (already installed, or a failure) still redraws correctly.
                 if (_root != null)
                     BuildUI();
             });
@@ -554,8 +540,6 @@ namespace KitWright.Editor.MCP.Server
             public bool IsHeader => Tool == null;
         }
 
-        // One recycled row serves both entry kinds; Bind shows the half that applies. Handlers
-        // read Entry at click time rather than capturing it, since the row outlives any one entry.
         private sealed class RowView : VisualElement
         {
             public ListEntry Entry;
@@ -571,8 +555,6 @@ namespace KitWright.Editor.MCP.Server
             public VisualElement Knob;
         }
 
-        // Flat entry list: a header per category, followed by its tools unless it is collapsed.
-        // A typed filter opens every category, as the foldouts used to.
         private void RebuildToolList()
         {
             if (_toolList == null)
@@ -622,8 +604,6 @@ namespace KitWright.Editor.MCP.Server
             RefreshStatus();
         }
 
-        // Same SessionState key the category Foldouts persisted under, so open/closed state
-        // survives the switch to a list.
         private static string CollapseKey(string category) => "KitWright.MCP.Foldout.Category." + category;
 
         private static bool IsCollapsed(string category) => !SessionState.GetBool(CollapseKey(category), true);
@@ -639,7 +619,6 @@ namespace KitWright.Editor.MCP.Server
             var removed = _editingTools.Remove(toolName);
             if (!removed)
             {
-                // Still removable, so a profile saved before the package went missing can be cleaned up.
                 if (ToolPackageGate.IsUnavailable(toolName))
                 {
                     OfferPackageInstall(toolName);
@@ -656,8 +635,6 @@ namespace KitWright.Editor.MCP.Server
         {
             var view = new RowView();
 
-            // Each row paints its slice of the category card: the header the top edge, the last
-            // tool the bottom edge, everything between the sides. Stacked, they read as one card.
             var card = new VisualElement();
             card.style.backgroundColor = new Color(0.165f, 0.165f, 0.17f);
             card.style.borderLeftWidth = card.style.borderRightWidth = 1;
@@ -755,8 +732,6 @@ namespace KitWright.Editor.MCP.Server
             view.Header.style.display = entry.IsHeader ? DisplayStyle.Flex : DisplayStyle.None;
             view.ToolRow.style.display = entry.IsHeader ? DisplayStyle.None : DisplayStyle.Flex;
 
-            // Every row is RowHeight tall; borders, margins and padding are budgeted inside it so
-            // the card edges line up without the fixed-height list clipping a pixel.
             var card = view.Card;
             var top = entry.IsHeader ? 1 : 0;
             var bottom = entry.IsLast ? 1 : 0;
@@ -818,7 +793,6 @@ namespace KitWright.Editor.MCP.Server
             return $"{before}<color=#FFD54F><b>{match}</b></color>{after}";
         }
 
-        // State (track colour, knob side) is applied in BindRow, which also sets the duration.
         private static VisualElement CreateSwitch() => MCPSwitchToggle.CreateTrack();
 
         private Button CreateCategoryButton(string text, Action action)
@@ -834,9 +808,7 @@ namespace KitWright.Editor.MCP.Server
             button.style.unityTextAlign = TextAnchor.MiddleCenter;
             button.style.backgroundColor = new Color(0.24f, 0.24f, 0.26f);
             button.style.color = new Color(0.85f, 0.85f, 0.85f);
-            // Rows are made after the window's ApplyRoundedButtons pass, so round here.
             button.Rounded(6);
-            // Sits inside the category header: stop the click from also collapsing it.
             button.RegisterCallback<ClickEvent>(evt =>
             {
                 evt.StopPropagation();
@@ -883,7 +855,6 @@ namespace KitWright.Editor.MCP.Server
 
         private void UseDefaultTools()
         {
-            // A hand-picked list is written over at once and nothing can bring it back.
             if (IsEditingProfileConfigured() && !EditorUtility.DisplayDialog("Reset tool selection",
                     $"Discard the custom tool list of the '{_editingProfile}' profile and use its defaults?",
                     "Reset", "Cancel"))

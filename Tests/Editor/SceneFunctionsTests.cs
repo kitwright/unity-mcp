@@ -14,8 +14,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class SceneFunctionsTests
     {
-        // Under Temp/ rather than Assets/: the occupancy refusal happens before any scene API runs,
-        // so the probe never has to be a real scene asset, and nothing here can be imported.
         private const string TestFolder = "Temp/__KitWrightSceneTests";
         private const string OccupiedPath = TestFolder + "/Occupied.unity";
 
@@ -35,7 +33,6 @@ namespace KitWright.Editor.Tests
 
         internal const string DiskFolder = "Assets/__KitWrightDiskTests";
 
-        // Written by hand: NewScene cannot add beside the untitled scene a batch run starts with.
         private static void WriteScene(string path, string objectName)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -93,7 +90,6 @@ namespace KitWright.Editor.Tests
 
                 var refusal = OpenFileSync.Sync(out var reloaded);
                 StringAssert.Contains("SCENE_CHANGED_ON_DISK", refusal);
-                // The test runner's scene is open too, and save_scene only reaches the active one.
                 StringAssert.Contains("set_active_scene", refusal);
 
                 Assert.IsNull(reloaded);
@@ -171,7 +167,6 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("Pulled", File.ReadAllText(path));
                 Assert.IsTrue(scene.isLoaded && scene.isDirty);
 
-                // What the refusal says to do for the editor's version, with several scenes open.
                 SceneFunctions.SetActiveScene(path);
                 SceneFunctions.SaveScene();
 
@@ -240,7 +235,6 @@ namespace KitWright.Editor.Tests
             var source = new GameObject("Gone");
             PrefabUtility.SaveAsPrefabAsset(source, path);
             Object.DestroyImmediate(source);
-            // Before the stage: opening a scene over a modified stage raises a dialog.
             var other = OpenFromDisk(DiskFolder + "/Other.unity");
             var stage = PrefabStageUtility.OpenPrefab(path);
             try
@@ -253,14 +247,12 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("file is gone", refusal);
                 StringAssert.Contains("discard_unsaved", refusal);
 
-                // discard_unsaved would drop the other scene's changes too, so it must not be the advice then.
                 EditorSceneManager.MarkSceneDirty(other);
                 refusal = SceneFunctions.UnsavedChangesError(discardUnsaved: false, saveFirst: false);
                 StringAssert.DoesNotContain("file is gone", refusal);
             }
             finally
             {
-                // Unity 6000.3 logs its own NullReferenceException on closing a stage whose file is gone.
                 UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
                 stage.ClearDirtiness();
                 StageUtility.GoToMainStage();
@@ -294,7 +286,6 @@ namespace KitWright.Editor.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             try
             {
-                // Without the refusal Unity opens a file picker, which blocks the Editor.
                 StringAssert.Contains("SCENE_HAS_NO_PATH", SceneFunctions.SaveScene());
                 var result = SceneFunctions.SaveScene(OccupiedPath);
 
@@ -313,8 +304,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void CreateNewScene_SavePathWithoutTrailingSlash_StaysInsideTheFolder()
         {
-            // Plain concatenation turned "Temp/X" + "Occupied.unity" into "Temp/XOccupied.unity",
-            // which missed the occupancy check and then failed to save while reporting success.
             StringAssert.Contains("SCENE_EXISTS", SceneFunctions.CreateNewScene("Occupied", TestFolder).ToString());
         }
 
@@ -328,7 +317,6 @@ namespace KitWright.Editor.Tests
         {
             var open = SceneManager.GetActiveScene();
 
-            // save_first=false: without the fix an unsaved scene stops the call before it is replaced.
             var result = SceneFunctions.CreateNewScene(name, folder, save_first: false);
 
             StringAssert.Contains("INVALID_PATH", result);
@@ -342,7 +330,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(SceneFunctions.CanSaveSceneAt(name, path, Path.GetFullPath(path)));
         }
 
-        // OpenScene throws on such a file, after the open scenes were saved or lost their unsaved changes.
         [Test]
         public void OpenScene_OfAFileThatIsNoSceneIsRefusedFirst()
         {

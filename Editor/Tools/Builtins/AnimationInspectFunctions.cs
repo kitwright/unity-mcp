@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.animation is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_ANIMATION
 using System;
 using System.Collections.Generic;
@@ -47,7 +46,6 @@ namespace KitWright.Editor.Tools.Builtins
             Undo.RecordObject(controller, $"Add layer {name}");
             controller.AddLayer(name);
 
-            // layers hands back a copy, so the weight and blending only land on assignment back.
             var layers = controller.layers;
             var index = layers.Length - 1;
             layers[index].defaultWeight = weight;
@@ -290,7 +288,6 @@ namespace KitWright.Editor.Tools.Builtins
             };
         }
 
-        // A stepped key has an infinite tangent, shown as the string set_animation_curve takes back.
         private static object Tangent(float value) =>
             float.IsInfinity(value) ? (value > 0 ? "Infinity" : "-Infinity") : (object)value;
 

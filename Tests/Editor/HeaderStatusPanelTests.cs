@@ -7,15 +7,10 @@ using UnityEngine.UIElements;
 
 namespace KitWright.Editor.Tests
 {
-    // The Connection row is the only part of the server panel that stays visible when the foldout
-    // is collapsed, so what it says about a broken transport is what most users will ever see.
     public sealed class HeaderStatusPanelTests
     {
         private const string Warn = "⚠";
 
-        // The six cases below test the wording; this one tests that the label reaches the row at
-        // all. Without it, deleting the Add or the RefreshAlert call leaves every wording test
-        // green while the header silently stops reporting anything.
         [Test]
         public void AlertLabelIsMountedAheadOfTheStatusAndStartsHidden()
         {
@@ -44,7 +39,6 @@ namespace KitWright.Editor.Tests
                 brokerError: null, configuredPort: 8765, boundPort: 8765));
         }
 
-        // "Stopped" and "Connecting..." already read on the right of the same row and on the button.
         [Test]
         public void StoppedOrTransitioningShowsNothing()
         {
@@ -73,8 +67,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("Broker not running", withoutReason);
         }
 
-        // Direct HTTP has no broker to be down, so a stale LastError from an earlier broker run
-        // must not surface as a problem the user cannot act on.
         [Test]
         public void DirectTransportIgnoresBrokerState()
         {
@@ -84,8 +76,6 @@ namespace KitWright.Editor.Tests
                 configuredPort: 8765, boundPort: 8765));
         }
 
-        // The port field shows the configured port, so a start that fell forward leaves every
-        // client config pointing at nothing while the row still reads as running.
         [Test]
         public void PortFallForwardNamesBothPorts()
         {

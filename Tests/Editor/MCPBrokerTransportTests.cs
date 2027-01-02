@@ -63,8 +63,6 @@ namespace KitWright.Editor
             }
         }
 
-        // After a reload the server's await resumes a tick after the broker answered: one that went meanwhile must be
-        // started again, not left for the in-process fallback.
         [UnityTest]
         public IEnumerator BrokerProcess_GoneBeforeTheConnectResumesIsStartedAgain()
         {
@@ -79,7 +77,6 @@ namespace KitWright.Editor
                 Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
                 Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var first));
 
-                // Holds back what comes after the probe off the editor thread until the broker is gone.
                 var editor = SynchronizationContext.Current;
                 var held = new HeldContext();
                 Task<MCPBrokerProcessManager.BrokerConnectionInfo> connect;
@@ -352,7 +349,6 @@ namespace KitWright.Editor
                 {
                     totalCalls++;
                     firstReceived.TrySetResult(true);
-                    // Simulate domain reload: the first AppDomain disappears before it can respond.
                 };
 
                 var firstStart = firstTransport.StartAsync();
@@ -390,8 +386,6 @@ namespace KitWright.Editor
             }
         }
 
-        // A domain reload aborts the long poll without a detach, so the broker still holds the dead
-        // pull when the next call comes in.
         [UnityTest]
         public IEnumerator BrokerTransport_KeepsACallForTheNextSessionWhenThePullDiedInAReload()
         {
@@ -449,7 +443,6 @@ namespace KitWright.Editor
             }
         }
 
-        // Claude Code drops a POST that has had no response headers for 60 s, so a slow call gets them early.
         [UnityTest]
         public IEnumerator BrokerTransport_OpensAStreamForACallThatTakesLong()
         {
@@ -488,7 +481,6 @@ namespace KitWright.Editor
                     finish();
                     var body = headers.Result.Content.ReadAsStringAsync();
                     yield return WaitForTask(body);
-                    // A tools/list_changed notification may come first on the same stream.
                     var data = Array.Find(body.Result.Split('\n'), line => line.StartsWith("data: ") && line.Contains("\"id\":\"slow\""));
                     Assert.That(data, Does.Contain("slow result"), body.Result);
                 }
@@ -501,7 +493,6 @@ namespace KitWright.Editor
             }
         }
 
-        // A crashed Editor sends no detach, and its calls used to wait half an hour for it to come back.
         [UnityTest]
         public IEnumerator BrokerTransport_AnswersCallsOnceTheEditorProcessIsGone()
         {
@@ -537,7 +528,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The real deadline is half an hour, so this runs a copy of the broker with a short one.
         [UnityTest]
         public IEnumerator BrokerTransport_SaysWhatHappenedToACallHeldPastTheDeadline()
         {
@@ -597,7 +587,6 @@ namespace KitWright.Editor
                 yield return WaitForTask(transport.StartAsync());
 
                 MCPBrokerProcessManager.Stop(paths);
-                // Twice: the restart the first one asks for is dropped when the editor is blocked at that moment.
                 for (var i = 0; i < 120 && Volatile.Read(ref lost) < 2; i++)
                     yield return new WaitForSecondsRealtime(0.5f);
 
@@ -612,7 +601,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The port used to move by one on a package upgrade, which cut off every client that was connected.
         [Test]
         public void BrokerProcess_OfAnOlderProtocolIsReplacedOnItsOwnPort()
         {
@@ -660,7 +648,6 @@ namespace KitWright.Editor
             }
         }
 
-        // It used to be compiled a second time, on the editor thread and with the older broker already stopped.
         [Test]
         public void BrokerProcess_ThatDoesNotCompileIsTriedOnceWhileTheOlderBrokerStillRuns()
         {
@@ -736,7 +723,6 @@ namespace KitWright.Editor
             }
         }
 
-        // Stands in for Unity's Mono: notes whether an older broker is still recorded, then fails or hangs.
         private static string CreateFakeMono(string root, bool hangs)
         {
             var bin = Path.Combine(root, "mono", "bin");
@@ -763,7 +749,6 @@ namespace KitWright.Editor
             return script;
         }
 
-        // A broker that stops answering still holds the port its clients are configured with.
         [Test]
         public void BrokerProcess_ThatDoesNotAnswerIsReplacedOnItsOwnPort()
         {
@@ -781,7 +766,6 @@ namespace KitWright.Editor
                 Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var first));
                 hung = first.Pid;
 
-                // With the wrong token it answers nothing the editor can use, like a hung one.
                 var lines = File.ReadAllLines(paths.PidFilePath);
                 lines[2] = "unanswered";
                 File.WriteAllLines(paths.PidFilePath, lines);
@@ -790,7 +774,6 @@ namespace KitWright.Editor
                 Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
                 Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var second));
                 Assert.AreNotEqual(first.Pid, second.Pid);
-                // Windows still hands out an exited process while the handle that started it is open.
                 try
                 {
                     using (var old = Process.GetProcessById(first.Pid))
@@ -824,7 +807,6 @@ namespace KitWright.Editor
                 Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
                 Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
 
-                // The pid file as a copy of the project finds it: written by the original.
                 own = File.ReadAllLines(paths.PidFilePath);
                 var foreign = (string[])own.Clone();
                 foreign[4] = "0badc0de";
@@ -850,14 +832,12 @@ namespace KitWright.Editor
             var root = CreateTempRoot();
             var paths = CreateBrokerPaths(root);
 
-            // Bound but not listening: nothing answers there, and the broker cannot bind it either.
             var squatter = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             try
             {
                 Assume.That(!string.IsNullOrEmpty(MCPBrokerProcessManager.ResolveMono(string.Empty)),
                     "Unity-bundled Mono is required for broker process tests.");
 
-                // Mono sets it on every socket, and Linux lets two such sockets share a port nobody listens on.
                 squatter.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, false);
                 squatter.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 var port = ((IPEndPoint)squatter.LocalEndPoint).Port;
@@ -912,7 +892,6 @@ namespace KitWright.Editor
             }
         }
 
-        // .NET's JsonContent, and so the C# MCP SDK, posts chunked: it was read as an empty body.
         [UnityTest]
         public IEnumerator BrokerTransport_ReadsAChunkedBody()
         {
@@ -960,7 +939,6 @@ namespace KitWright.Editor
             }
         }
 
-        // A push cut short used to reach the client as the whole answer, and the call was forgotten.
         [UnityTest]
         public IEnumerator BrokerTransport_KeepsACallWhosePushWasCutShort()
         {
@@ -1015,7 +993,6 @@ namespace KitWright.Editor
             }
         }
 
-        // It came back as 200 with a JSON-RPC result nobody had asked for.
         [UnityTest]
         public IEnumerator BrokerTransport_AcceptsANotificationWithNoBody()
         {
@@ -1049,7 +1026,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The broker owns the port and keeps its own copy of the check the direct transport is tested for.
         [UnityTest]
         public IEnumerator BrokerTransport_RefusesAForeignHost()
         {
@@ -1080,7 +1056,6 @@ namespace KitWright.Editor
             "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n" + extraHeaders +
             "Content-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\n\r\n" + body;
 
-        // Stopping the server cut the connection, and the agent could not tell whether its call had run.
         [UnityTest]
         public IEnumerator BrokerTransport_AnswersARunningCallWhenTheBrokerIsStopped()
         {
@@ -1119,7 +1094,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The call used to stay queued and ran once the editor was back.
         [UnityTest]
         public IEnumerator BrokerTransport_DropsAQueuedCallItsClientCancels()
         {
@@ -1134,7 +1108,6 @@ namespace KitWright.Editor
 
                 Assert.IsTrue(MCPBrokerProcessManager.EnsureRunning(port, string.Empty, paths), MCPBrokerProcessManager.LastError);
                 Assert.IsTrue(MCPBrokerProcessManager.TryGetConnectionInfo(paths, port, out var connection));
-                // A backend that is attached and not asking for work, as during a compile.
                 SendRawAndLeave(port, "POST " + MCPBrokerProtocol.AttachPath + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
                                       MCPBrokerProtocol.TokenHeader + ": " + connection.Token + "\r\n" +
                                       MCPBrokerProtocol.SessionHeader + ": busy\r\nContent-Length: 0\r\n\r\n");
@@ -1172,7 +1145,6 @@ namespace KitWright.Editor
             }
         });
 
-        // A domain reload between dispatch and answer: parallel calls must not come back last to first.
         [UnityTest]
         public IEnumerator BrokerTransport_RedeliversCallsInTheOrderTheyArrived()
         {
@@ -1325,7 +1297,6 @@ namespace KitWright.Editor
 
                 yield return new WaitForSecondsRealtime(0.25f);
 
-                // Exactly what OnBeforeAssemblyReload does: detach, then vanish for the reload.
                 firstTransport.Dispose();
                 firstTransport = null;
 
@@ -1355,10 +1326,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The transport no longer waits for one call before pulling the next, so the request behind
-        // the interrupted one is pulled too - active in the broker, not queued - and a detach hands
-        // both to the next session instead of telling the second to retry. The server answers a
-        // redelivered call as interrupted and not re-run, so neither can be applied twice.
         [UnityTest]
         public IEnumerator BrokerTransport_DetachRedeliversEveryRequestTheInterruptedSessionHadPulled()
         {
@@ -1381,7 +1348,6 @@ namespace KitWright.Editor
                 firstTransport = new MCPBrokerClientTransport(port, connection.Token);
                 firstTransport.OnRequestReceived += (request, sendResponse) =>
                 {
-                    // Never answered: a domain reload lands before either returns.
                     if (Interlocked.Increment(ref received) == 2)
                         bothReceived.TrySetResult(true);
                 };
@@ -1441,14 +1407,11 @@ namespace KitWright.Editor
                 Assert.AreEqual(HttpStatusCode.Forbidden, hostile.Result.StatusCode,
                     "A web page must not be able to drive broker tool calls.");
 
-                // A loopback origin used to be accepted. It is still a web page - anything the user
-                // has open on their own dev server could drive the editor through the broker.
                 var loopback = SendToolCallAsync(port, "execute_code", "http://localhost:" + port);
                 yield return WaitForTask(loopback, 5f);
                 Assert.AreEqual(HttpStatusCode.Forbidden, loopback.Result.StatusCode,
                     "A page served from localhost is a web page too.");
 
-                // Native clients send no Origin at all, and they still get through.
                 var native = SendToolCallAsync(port, "execute_code", null);
                 yield return WaitForTask(native, 5f);
                 Assert.AreEqual(HttpStatusCode.OK, native.Result.StatusCode);
@@ -1460,11 +1423,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The refusal has to be an HTTP 404, not a JSON-RPC error inside a 200: 404 is what makes a
-        // client re-initialize, and a client served 200 keeps the dead id and fails every later call
-        // while the connection still looks healthy. Broker mode could not answer 404 until the editor
-        // was given a way to name the status, so pin the status here rather than the decision --
-        // BrokerSession_InitializeMintsAnIdAndUnknownIdsAreRefused already covers the decision.
         [UnityTest]
         public IEnumerator BrokerTransport_RefusesADeadSessionWithNotFound()
         {
@@ -1513,7 +1471,6 @@ namespace KitWright.Editor
             var root = CreateTempRoot();
             var paths = CreateBrokerPaths(root);
             var port = GetFreeTcpPort();
-            // Built, not written out: a 32-char hex literal trips the secret scanner.
             var token = new string('a', ServerToken.Length);
             var rotated = new string('b', ServerToken.Length);
             MCPBrokerClientTransport firstTransport = null;
@@ -1826,11 +1783,6 @@ namespace KitWright.Editor
                 "broker diagnostics belong in a file beside the broker exe");
         }
 
-        // Both broker calls run on a thread pool thread and read their response with no timeout Mono
-        // honours. Stop() frees them by aborting what Track() recorded, so a call that registers after
-        // AbortInFlight has emptied the set is unabortable -- and domain unload waits for thread pool
-        // jobs with no timeout, so that one job hangs the editor in "Reloading Domain" forever. The
-        // guard is what keeps the window shut, and it was missing from the push side once already.
         [Test]
         public void BrokerCalls_BailOutWhenTheTransportIsAlreadyStopping()
         {
@@ -1838,7 +1790,6 @@ namespace KitWright.Editor
                 Path.GetDirectoryName(ResolveBrokerSourcePath()), "MCPBrokerClientTransport.cs");
             var source = File.ReadAllText(transport);
 
-            // Match the declaration, not a call site: "() => PullOnce()" appears first in the file.
             foreach (var method in new[] { "BrokerPullResult PullOnce(", "void PushOnce(" })
             {
                 var start = source.IndexOf(method, StringComparison.Ordinal);
@@ -1862,8 +1813,6 @@ namespace KitWright.Editor
                 Path.GetDirectoryName(ResolveBrokerSourcePath()), "MCPBrokerProcessManager.cs");
             var source = File.ReadAllText(manager);
 
-            // Reading one redirected pipe to the end first lets the compiler fill the other and block,
-            // which blocks the editor thread, and WaitForExit's timeout is never reached.
             Assert.That(source, Does.Not.Contain("StandardOutput.ReadToEnd()"), "Use ReadToEndAsync: " + manager);
             Assert.That(source, Does.Not.Contain("StandardError.ReadToEnd()"), "Use ReadToEndAsync: " + manager);
         }
@@ -1889,9 +1838,6 @@ namespace KitWright.Editor
 
         private const string ReloadingNotice = "Unity is recompiling scripts, so this tool did not run";
 
-        // Broker protocol v3: a tools/call landing while no backend is attached is a wait, not a
-        // failure, so it comes back as ordinary tool output. Protocol calls still error, because a
-        // fake result for those would corrupt the handshake.
         private static void AssertToolCallToldToRetry(string body)
         {
             Assert.That(body, Does.Contain("\"id\":\"test\""));
@@ -1936,7 +1882,6 @@ namespace KitWright.Editor
                     "application/json");
 
                 var response = await client.SendAsync(request);
-                // Buffered by SendAsync, so the body survives disposing the client below.
                 await response.Content.LoadIntoBufferAsync();
                 return response;
             }
@@ -1977,8 +1922,6 @@ namespace KitWright.Editor
                     catch { return; }
 
                     var head = ReadRequestHead(socket);
-                    // The pull is accepted and then never answered, which is what a healthy
-                    // long poll looks like right up until the editor decides to reload.
                     if (head.Contains(MCPBrokerProtocol.PullPath))
                     {
                         heldPull = socket;
@@ -2006,9 +1949,6 @@ namespace KitWright.Editor
 
                 transport.Stop();
 
-                // Peer-closed shows up as readable-with-zero-bytes. Without the abort the client
-                // stays parked in the socket wait for the full 35s pull timeout, and a thread in
-                // that native wait is one Mono cannot abort for a domain reload.
                 var freed = Stopwatch.StartNew();
                 var closed = false;
                 while (!closed && freed.ElapsedMilliseconds < 5000)
@@ -2028,7 +1968,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The test runner fails a test that logs an error, so a stop that logs its own abort is red here.
         [UnityTest]
         public IEnumerator BrokerTransport_StopDuringAPushLogsNoError()
         {
@@ -2101,9 +2040,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The broker hands one request to each pull and never waits for the one before it, so the
-        // only thing that serialized broker mode was the editor awaiting the handler before pulling
-        // again: a ping sent behind a slow call sat in the broker queue until that call answered.
         [UnityTest]
         public IEnumerator BrokerTransport_PullsTheNextRequestWhileAHandlerIsStillRunning()
         {
@@ -2158,7 +2094,6 @@ namespace KitWright.Editor
 
             var handled = 0;
             var transport = new MCPBrokerClientTransport(port, "token");
-            // Never answers, like a tool that takes its time.
             transport.OnRequestReceived += (request, sendResponse) => Interlocked.Increment(ref handled);
             try
             {
@@ -2250,8 +2185,6 @@ namespace KitWright.Editor
                     "the broker answers under the same lock it holds while writing to other clients, and " +
                     "the response read has no timeout Mono honours -- that is the Reloading Domain hang");
 
-                // The other half of the contract: a stop that is not a reload still notifies the
-                // broker, so the flag cannot quietly turn detach into dead code.
                 MCPBrokerClientTransport.SuppressDetach = false;
                 Assert.IsTrue(stopping.StartAsync().Result, "transport should attach to the fake broker");
                 stopping.Stop();
@@ -2320,7 +2253,6 @@ namespace KitWright.Editor
 
         private static string s_builtBrokerCache;
 
-        // One mcs run for the whole fixture; each test still gets a cache of its own, copied from it.
         private static void SeedBrokerCache(string cache)
         {
             var mono = MCPBrokerProcessManager.ResolveMono(string.Empty);
@@ -2335,7 +2267,6 @@ namespace KitWright.Editor
             }
 
             Directory.CreateDirectory(cache);
-            // A build that failed leaves nothing to copy, and the test then reports it from its own compile.
             foreach (var name in new[] { "keepalive-broker-env.exe", "keepalive-broker.built.txt" })
             {
                 var built = Path.Combine(s_builtBrokerCache, name);
@@ -2352,12 +2283,6 @@ namespace KitWright.Editor
             s_builtBrokerCache = null;
         }
 
-        // These tests read the broker source straight off disk (and via AssetDatabase) so a
-        // running broker/exported package can be verified against the exact same script. The
-        // repo checks this package out at Assets/unity-mcp, but consumers install it as a real
-        // UPM package (embedded, git, or registry) rooted at Packages/<name> or
-        // Library/PackageCache/<name>@version -- resolve through PackageInfo first and only fall
-        // back to the repo's own dev layout.
         private const string BrokerSourceRelativePath = "Editor/MCP/Server/Broker/keepalive-broker.cs.txt";
 
         private static string ResolveBrokerSourcePath()
@@ -2445,7 +2370,6 @@ namespace KitWright.Editor
 
         private static void DeleteTempRoot(string path)
         {
-            // On a busy machine Windows keeps the files of a broker that was just killed locked for a moment.
             for (var attempt = 0; Directory.Exists(path); attempt++)
             {
                 try { Directory.Delete(path, true); }

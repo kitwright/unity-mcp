@@ -11,36 +11,13 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// A ratchet, not a metric. It reads the test sources next to it and asks, for every registered
-    /// tool, whether any test names it at all - by calling the method or by naming the tool in a
-    /// string. Tools nothing names are listed in <see cref="KnownUntestedTools"/>; the test fails when
-    /// a NEW tool joins them, so the surface can only get better covered from here. The baseline is
-    /// also checked for staleness, so it shrinks as tests arrive instead of rotting.
-    /// </summary>
     public sealed class ToolTestCoverageTests
     {
-        // Two kinds of entry. The first block is deliberate: these cannot be run unattended, and
-        // the reason is next to each. The second is work not done yet - delete a line when you
-        // write the test, because TheUntestedBaselineHasNoStaleEntries fails if you do not.
         private static readonly string[] KnownUntestedTools =
         {
-            // The .asmdef writers left this list when their path refusals got tests; a write that
-            // lands still recompiles and reloads the domain, so only the refusals run.
-            // arbitrary code or a script edit, same reason
-            // batch_execute left this list when CoreProfileCoversWhatTheShippedSkillsCall started
-            // naming it; running it in a test is still off the table for the reason above.
-            // minutes of work
             "bake_lightmaps",
-            // pins rendering, or drives the real editor GUI
             "frame_debugger_enable",
-            // replaces the scene the run is in
-            // wipes state that belongs to whoever owns the project
-            // clear_console is named by CoreProfileCoversWhatTheShippedSkillsCall now, so it is off
-            // this list; nothing calls it in a test, and nothing should.
             "delete_all_player_prefs"
-
-            // Nothing is pending here: every other registered tool is named by a test.
         };
 
         private static string ThisFile([CallerFilePath] string path = null) => path;
@@ -58,7 +35,6 @@ namespace KitWright.Editor.Tests
 
             foreach (var file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
             {
-                // Reading this file would make every baselined name count as covered by its own baseline.
                 if (string.Equals(file, self, StringComparison.OrdinalIgnoreCase))
                     continue;
 
@@ -68,8 +44,6 @@ namespace KitWright.Editor.Tests
             return text.ToString();
         }
 
-        // A tool counts as named when a test calls it (Provider.Method) or asks for it by tool name
-        // ("get_hierarchy"). Both are deliberate mentions; prose in a comment is not.
         private static List<string> UncoveredTools(string sources)
         {
             var uncovered = new List<string>();
@@ -131,8 +105,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void TheCoverageReaderFindsTheTestSources()
         {
-            // Guards the reader itself: a path that resolved to an empty folder would report every
-            // tool as untested and, worse, would let the baseline swallow the whole surface.
             var sources = TestSources();
 
             Assert.Greater(sources.Length, 10000, "Read almost no test source, so coverage below is meaningless.");

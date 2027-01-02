@@ -138,7 +138,6 @@ namespace KitWright.Editor.Tests
             Assert.Less(timings[0], 60, "ms: " + string.Join(",", timings));
         }
 
-        // The warm-up falls back to an empty class when this stops compiling, and the first real snippet pays for it.
         [Test]
         public void InProcessRoslyn_WarmsUpOnASnippetThatCompiles()
         {
@@ -155,14 +154,11 @@ namespace KitWright.Editor.Tests
         [Test]
         public void InProcessRoslyn_SyntaxItDoesNotKnow_CompilesWithCsc()
         {
-            // A file-scoped namespace is C# 10 syntax and needs no BCL type, so only the compiler version decides.
-            // Without the compile process, which would take it before in-process saw it.
             var result = ScriptCompilerPipeline.Compile(
                 "namespace NewerSyntax; public class NewerSyntaxRun { public static object Run() => 4; }",
                 new IScriptCompiler[] { new InProcessRoslynScriptCompiler(), new RoslynCscScriptCompiler() });
 
             var errors = result.Errors?.Select(e => e.code + " " + e.text).ToArray() ?? new string[0];
-            // Unity 6000.6's csc parses a file-scoped namespace as the block form ("{ expected").
             if (errors.Any(e => e.StartsWith("CS1514")))
                 Assert.Ignore("This Unity's csc predates C# 10: " + string.Join("; ", errors));
             Assert.AreEqual(ScriptCompilationStatus.Success, result.Status, result.Message + " " + string.Join("; ", errors));
@@ -248,8 +244,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("-preferreduilang:en-US", arguments);
         }
 
-        // Each reference is lengthened with "./" segments, which resolve to the same file, so the list
-        // passes the 32,767-character CreateProcess limit even in a project with few assemblies loaded.
         [Test]
         public void CodeDomCompiler_CompilesWhenTheReferencesOutgrowTheCommandLine()
         {
@@ -288,8 +282,6 @@ namespace KitWright.Editor.Tests
                 });
         }
 
-        // The generated Run() used to be declared `string`, so a bare body returning anything else
-        // failed to compile -- the shortest snippet form only worked for one return type.
         [UnityTest]
         public IEnumerator ExecuteCode_BareBody_ReturnsANonStringValue()
         {
@@ -413,8 +405,6 @@ public class CommandSyntax : IKitWrightCommand
                 });
         }
 
-        // Every other test here passes safety_checks=false, so the settings-to-guard wiring had no
-        // coverage. Omitted on purpose, and a source-rule pattern so the refusal lands before compiling.
         [UnityTest]
         public IEnumerator ExecuteCode_DangerousPattern_IsRefusedWithoutCompiling()
         {
@@ -469,8 +459,6 @@ public class CommandSyntax : IKitWrightCommand
                 });
         }
 
-        // Drives the tool's undo helper directly: compiling a real snippet here would pay a compile
-        // per assert and needs a quiet editor, while the grouping is what this test is about.
         [Test]
         public void UndoGroup_CollapsesSnippetMutationsIntoOneNamedStep()
         {
@@ -489,9 +477,6 @@ public class CommandSyntax : IKitWrightCommand
                 });
 
                 Assert.AreEqual("ok", result);
-                // The group name is the regression guard. Undo.PerformUndo is deliberately not
-                // asserted: undo execution is unproven headless, and a no-op there would fail this
-                // test for a reason that has nothing to do with the grouping.
                 Assert.AreEqual("execute_code: Probe", Undo.GetCurrentGroupName());
             }
             finally
@@ -531,7 +516,6 @@ public class CommandSyntax : IKitWrightCommand
 
                 Assert.IsFalse(scene.isDirty);
 
-                // SaveOpenScenes skips a clean scene, so what ctx records has to dirty it at once.
                 ScriptExecutionFunctions.RunInSingleUndoGroup("execute_code: Save", () =>
                 {
                     new KitWright.Editor.Tools.Scripting.ExecutionContext().RegisterObjectModification(target);
@@ -737,9 +721,6 @@ public class CommandSyntax : IKitWrightCommand
             Assert.AreEqual("ran on the older version", (string)response["stale_code"]);
         }
 
-        // Paths are built with Path.Combine rather than written literally: a backslash is an
-        // ordinary filename character on Linux, so a hardcoded Windows path makes the filter see
-        // one long name and the test pass only on Windows.
         private static string Lib(string file) => System.IO.Path.Combine("lib", file);
 
         [Test]
@@ -778,8 +759,6 @@ public class CommandSyntax : IKitWrightCommand
             Assert.AreEqual(7, result[0].line);
         }
 
-        // Mono loads BCL assemblies lazily, and building the list can itself load one, so the second
-        // call may legitimately rebuild; the cache is broken only if it never settles.
         [Test]
         public void LoadedPaths_AreCachedAndDeduplicatedBySimpleName()
         {
@@ -860,8 +839,6 @@ public class CommandSyntax : IKitWrightCommand
                     .Select(error => error.code + " " + error.text)));
         }
 
-        // A bare body sits under the usings and the wrapper class, so the compiler's line numbers
-        // were the wrapper's: an error on the snippet's third line came back as line 19.
         [UnityTest]
         public IEnumerator CompileErrors_PointAtTheSnippetsOwnLines()
         {
@@ -973,8 +950,6 @@ public class CommandSyntax : IKitWrightCommand
             return sb.ToString();
         }
 
-        // GetCodeDomErrors reads its members reflectively by name, so a duck-typed fake exercises the
-        // real filter without needing System.CodeDom or a compiler run.
         private sealed class FakeCompilerError
         {
             public bool IsWarning { get; set; }

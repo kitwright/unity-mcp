@@ -117,8 +117,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            // Loading into a throwaway texture keeps this independent of import settings: a PNG under
-            // Assets/ would otherwise come back non-readable or resized by its TextureImporter.
             texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             if (!texture.LoadImage(File.ReadAllBytes(resolved)))
             {

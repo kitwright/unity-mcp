@@ -7,8 +7,6 @@ using System.Runtime.InteropServices;
 
 namespace KitWright.PatchServer
 {
-    // Windows 11 runs a process without a window under EcoQoS, on the efficiency cores at a low clock: a build took up to
-    // three times as long. The Editor does the same for itself (Editor/MCP/Server/PowerThrottling.cs).
     internal static class PowerThrottling
     {
         private const int ProcessPowerThrottling = 4;
@@ -30,7 +28,6 @@ namespace KitWright.PatchServer
         {
             if (!OperatingSystem.IsWindows()) return;
             var state = new State { Version = 1, ControlMask = ExecutionSpeed };
-            // A Windows without this has no throttling to opt out of.
             try { SetProcessInformation(Process.GetCurrentProcess().Handle, ProcessPowerThrottling, ref state, Marshal.SizeOf<State>()); }
             catch (EntryPointNotFoundException) { }
         }

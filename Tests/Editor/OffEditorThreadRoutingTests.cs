@@ -7,8 +7,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class OffEditorThreadRoutingTests
     {
-        // Losing the attribute or renaming the tool would queue these behind the very modal they
-        // exist to clear, and they would fail only when someone is already stuck.
         [Test]
         public void DialogToolsBypassTheEditorThread()
         {

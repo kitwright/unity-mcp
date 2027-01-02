@@ -75,7 +75,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // "not run" invites the client to send the call again, so only a call that certainly did not run may get it.
         [Test]
         public void ATimedOutCall_IsReportedAsNotRunOnlyWhenItWasStillQueuedAndNeverRedelivered()
         {

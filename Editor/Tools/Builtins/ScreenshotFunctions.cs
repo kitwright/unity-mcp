@@ -23,10 +23,6 @@ namespace KitWright.Editor.Tools.Builtins
             "With save_to_file: PNG path inside the project; never replaces a file under Assets/ or Packages/. " +
             "Default " + ScreenshotDirRelative + "/<name>-<time>.png.";
 
-        // Threshold on RAW PNG bytes for spilling a capture to disk instead of inlining it.
-        // The transmitted payload is base64 (~1.33x the raw bytes) and a base64 payload around
-        // ~1MB reliably drops the client-side MCP socket, so this raw limit is set well below
-        // that: 512KB raw -> ~683KB base64, leaving headroom under the drop point.
         internal const int MaxInlineScreenshotBytes = 512 * 1024;
 
         private const int ScreenshotsKept = 200;
@@ -47,11 +43,6 @@ namespace KitWright.Editor.Tools.Builtins
             return saveToFile || pngBytes > MaxInlineScreenshotBytes;
         }
 
-        /// <summary>
-        /// Single exit point for all capture tools: base64 data URI by default, or
-        /// write-to-disk + JSON path result when the caller asked for a file (or when the
-        /// payload is too large to send inline, in which case it auto-falls back to a file).
-        /// </summary>
         private static string FinishCapture(byte[] pngBytes, bool saveToFile, string outputPath, string defaultBaseName, string note = null)
         {
             var spillToFile = ShouldSpillScreenshotToFile(pngBytes.Length, saveToFile);
@@ -70,7 +61,6 @@ namespace KitWright.Editor.Tools.Builtins
                 new { path = savedPath, bytes = pngBytes.Length, fell_back_to_file = autoFallback, note }));
         }
 
-        // The note travels as a data URI parameter, the only channel a bare image result has.
         internal static string ImageDataUri(byte[] pngBytes, string note) =>
             (note == null ? ImagePrefix : "data:image/png;note=" + Uri.EscapeDataString(note) + ";base64,") +
             Convert.ToBase64String(pngBytes);
@@ -162,7 +152,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            // Only a caller's path: a Library/ junctioned to another drive must keep taking default captures.
             if (!string.IsNullOrWhiteSpace(outputPath))
             {
                 try
@@ -176,7 +165,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            // The capture tools are read-only: they must never replace a source asset, which has no Undo.
             if (File.Exists(normalizedPath) &&
                 (PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Assets")) ||
                  PathSafety.IsInsideDirectory(normalizedPath, Path.Combine(normalizedRoot, "Packages"))))
@@ -196,8 +184,6 @@ namespace KitWright.Editor.Tools.Builtins
         internal static string AddCompileNote(string note, bool compiling) =>
             compiling ? (note + " Shaders are still compiling, so cyan surfaces are placeholders: capture again.").TrimStart() : note;
 
-        // A view draws only while its tab is selected, so a hidden one still holds an old frame.
-        // Selects it for one synchronous repaint and gives the tab back.
         internal static bool TryRepaintNow(EditorWindow window)
         {
             const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -275,8 +261,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
             {
-                // Both dims = a bounding box; fit inside it preserving the source aspect
-                // so the capture is never stretched.
                 var aspect = sourceWidth / (float)sourceHeight;
                 if (aspect > width / (float)height)
                     height = Mathf.RoundToInt(width / aspect);
@@ -315,12 +299,6 @@ namespace KitWright.Editor.Tools.Builtins
             texture.Apply();
         }
 
-        /// <summary>
-        /// Headless (-nographics, CI): there is no device to allocate a render target on, so
-        /// RenderTexture.Create logs "RenderTexture.Create failed" -- an engine error nobody asked for,
-        /// which the test framework then charges to whichever test is running -- and the readback comes
-        /// back blank. A blank PNG is a worse answer than saying there is no frame.
-        /// </summary>
         internal static void RequireAGraphicsDevice()
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
@@ -341,8 +319,6 @@ namespace KitWright.Editor.Tools.Builtins
                 readableRenderTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
                 readableRenderTexture.Create();
 
-                // Before the Blit, which leaves the target active: read after it, this "restored" the
-                // texture about to be released and Unity warned about releasing the active one.
                 previousActive = RenderTexture.active;
                 Graphics.Blit(sourceTexture, readableRenderTexture);
                 RenderTexture.active = readableRenderTexture;

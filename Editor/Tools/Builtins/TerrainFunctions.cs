@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.terrain is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_TERRAIN
 using System.Collections.Generic;
 using System.IO;
@@ -185,7 +184,6 @@ namespace KitWright.Editor.Tools.Builtins
 
                 layer = new TerrainLayer { diffuseTexture = tex, tileSize = ts, name = tex.name };
 
-                // In Play Mode only a terrain created at runtime gets here; its layer stays in memory like its data.
                 if (!EditorApplication.isPlaying)
                 {
                     var layerPath = AssetDatabase.GenerateUniqueAssetPath($"Assets/{tex.name}.terrainlayer");
@@ -227,7 +225,6 @@ namespace KitWright.Editor.Tools.Builtins
                 for (int x = 0; x < w; x++)
                     maps[y, x, layer_index] = 1f;
 
-            // The weights live in the alphamap textures; registering only the TerrainData does not undo them.
             Undo.RegisterCompleteObjectUndo(d.alphamapTextures.Cast<UnityEngine.Object>().Append(d).ToArray(), "Paint Terrain Layer");
             d.SetAlphamaps(0, 0, maps);
             SaveTerrainData(d);
@@ -332,7 +329,6 @@ namespace KitWright.Editor.Tools.Builtins
             && !name.Contains("..")
             && !IsReservedDeviceName(name);
 
-        // Windows treats CON, NUL, COM1 ... as a device even with an extension, so the name before the first dot decides.
         private static bool IsReservedDeviceName(string name)
         {
             var dot = name.IndexOf('.');
@@ -357,7 +353,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object Vec(Vector3 v) => new { x = v.x, y = v.y, z = v.z };
 
-        // Nothing writes the asset out until Unity decides to, and a batch run that never saves loses the edit.
         private static void SaveTerrainData(TerrainData data)
         {
             if (!EditorUtility.IsPersistent(data)) return;

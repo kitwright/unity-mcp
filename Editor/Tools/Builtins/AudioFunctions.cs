@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.audio is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_AUDIO
 using System;
 using System.Collections.Generic;
@@ -32,12 +31,6 @@ namespace KitWright.Editor.Tools.Builtins
             var go = ObjectsHelper.FindTarget(target);
             if (go == null) return ObjectsHelper.NotFound("target", target);
 
-            // `== null`, never `??`: in the editor GetComponent hands back a stub for a missing
-            // component so that dereferencing it reports "there is no X attached" instead of a bare
-            // NullReferenceException. Unity's == operator calls that stub null; ?? compares references
-            // and does not, so the component was never added and the first write below threw.
-            // Both resolved before the component is added: a typo in either left a bare AudioSource
-            // on an object that had none, on a call whose answer said it had failed.
             AudioClip loadedClip = null;
             if (clip != null)
             {
@@ -197,9 +190,6 @@ namespace KitWright.Editor.Tools.Builtins
             return pick >= 0 ? groups[pick] : null;
         }
 
-        // 'Master/Music/Music' for every group, read from the groups' own child lists: AudioMixerGroup has no
-        // parent, and FindMatchingGroups matches substrings of the path, so 'Master/Music' also returns the
-        // nested 'Master/Music/Music' and a name alone cannot tell them apart.
         internal static string[] GroupPaths(AudioMixerGroup[] groups)
         {
             var parents = new Dictionary<AudioMixerGroup, AudioMixerGroup>();
@@ -232,8 +222,6 @@ namespace KitWright.Editor.Tools.Builtins
             return paths;
         }
 
-        // An exact full path wins, then a path that ends with the given one ('Music' or 'Music/Music'). Index into
-        // paths, -1 for none, AmbiguousGroup when several fit.
         internal static int PickMixerGroupByPath(string[] paths, string groupName)
         {
             if (paths.Length == 0) return -1;
@@ -259,8 +247,6 @@ namespace KitWright.Editor.Tools.Builtins
             return -1;
         }
 
-        // The asset path itself contains slashes ('Assets/Audio/Main.mixer'), so the group part can only
-        // start after the '.mixer' that ends the path.
         internal static void SplitMixerSpec(string spec, out string assetPath, out string groupName)
         {
             assetPath = spec;
@@ -281,8 +267,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal const int AmbiguousGroup = -2;
 
-        // FindMatchingGroups matches by substring of the group path, so 'Music' also returns 'UIMusic'.
-        // Returns an index into names, -1 for none, AmbiguousGroup when several fit and none is exact.
         internal static int PickMixerGroup(string[] names, string groupName)
         {
             if (names.Length == 0) return -1;

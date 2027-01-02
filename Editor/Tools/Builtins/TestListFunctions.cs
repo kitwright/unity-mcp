@@ -65,7 +65,6 @@ namespace KitWright.Editor.Tools.Builtins
                             ["mode"] = testMode.ToString(),
                             ["assembly"] = TestRunnerFunctions.BareAssemblyName(assembly.Name)
                         };
-                        // NUnit files every uncategorised test under this name, which says nothing.
                         if (test.Categories.Any(category => category != "Uncategorized"))
                             row["categories"] = new JArray(test.Categories);
                         tests.Add(row);
@@ -77,8 +76,6 @@ namespace KitWright.Editor.Tools.Builtins
                 new { total, truncated = total > tests.Count, tests });
         }
 
-        // Unity caches its test tree until scripts reload, which drops this too. What it does on every
-        // call is wait editor ticks and wrap the whole tree again.
         private static readonly Dictionary<TestMode, ITestAdaptor> s_lists = new Dictionary<TestMode, ITestAdaptor>();
 
         private static async Task<ITestAdaptor> Retrieve(TestMode mode)

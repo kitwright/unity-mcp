@@ -5,12 +5,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// <summary>
-    /// Build structured payloads describing GameObjects and Components.
-    /// The shape is fixed (anonymous types serialized through Newtonsoft) so MCP
-    /// clients always see the same field names — particularly <c>instanceId</c>,
-    /// which lets agents chain <c>by_id</c> lookups instead of re-resolving by name.
-    /// </summary>
     public static class GameObjectSerializer
     {
         public static object Describe(GameObject go, bool includeComponents = true, bool includeChildren = false)
@@ -52,8 +46,6 @@ namespace KitWright.Editor.Tools.Helpers
             };
         }
 
-        // Describe without the components and children keys, which a list always sent as null: 39 matches
-        // paid for 78 nulls.
         public static List<object> DescribeMany(IEnumerable<GameObject> gos)
         {
             var list = new List<object>();

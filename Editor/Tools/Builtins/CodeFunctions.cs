@@ -49,8 +49,6 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("SHA256 from get_script_sha; patch is rejected with STALE_FILE if the file changed", Required = false)]
             string expected_sha256 = null)
         {
-            // An empty needle matches at every index without advancing, so the count loop below
-            // would spin forever on the main thread.
             if (string.IsNullOrEmpty(old_text))
                 return ToolResultFormatter.Error("EMPTY_OLD_TEXT", new { path },
                     "old_text must be the exact, non-empty text to replace; use write_file to rewrite the whole file.");
@@ -217,9 +215,6 @@ namespace KitWright.Editor.Tools.Builtins
             return parsed;
         }
 
-        // A client sends "\n"; a CRLF file would then never match a multi-line old_text and an
-        // write_file rewrite would leave the file with mixed endings. A file that already mixes them
-        // is left alone, since there is no single ending to match.
         internal static string MatchLineEndings(string text, string reference)
         {
             if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(reference))
@@ -234,7 +229,6 @@ namespace KitWright.Editor.Tools.Builtins
             return hasCrlf ? flat.Replace("\n", "\r\n") : flat;
         }
 
-        // Optimistic-lock check: reject when the caller's snapshot no longer matches the file on disk.
         internal static string CheckPrecondition(string path, string currentContent, string expectedSha256)
         {
             if (string.IsNullOrEmpty(expectedSha256))
@@ -253,11 +247,8 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // Only reject when the edit introduces a problem the original did not have, so files that
-        // were already broken (e.g. mid-refactor) can still be fixed with further edits.
         internal static string CheckSyntaxRegression(string path, string originalContent, string newContent)
         {
-            // Windows opens 'x.cs.' as x.cs.
             if (!path.TrimEnd(' ', '.').EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                 return null;
 

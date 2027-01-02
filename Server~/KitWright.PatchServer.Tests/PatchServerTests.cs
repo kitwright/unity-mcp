@@ -20,7 +20,6 @@ namespace KitWright.PatchServer.Tests
     {
         private static int Main(string[] args)
         {
-            // Stands in for the Editor the served test watches: the server leaves when it is gone.
             if (args.Length > 0) { Thread.Sleep(Timeout.Infinite); return 0; }
             var failed = 0;
             foreach (var test in new Action[]
@@ -50,13 +49,11 @@ namespace KitWright.PatchServer.Tests
             Outcome(dir, 3, "B", patch: true, requires: 2);
             Outcome(dir, 4, "C", patch: true);
             Outcome(dir, 5, "C", patch: true, requires: 3);
-            // A failure does not replace what A is patched to.
             Outcome(dir, 6, "A", "compile_error");
             for (var n = 7; n <= 10; n++) Outcome(dir, n, "D", patch: true);
 
             PatchServer.PruneOutcomes(dir, 3);
 
-            // 1: A's patch. 5: C's patch, which requires 3, which requires 2. 8-10: the last three.
             Same(new[] { 1, 2, 3, 5, 8, 9, 10 }, Numbers(dir, "outcome-*.json"));
             Same(new[] { 1, 2, 3, 5, 8, 9, 10 }, Numbers(dir, "patch-*.dll"));
             Same(new[] { 1, 2, 3, 5, 8, 9, 10 }, Numbers(dir, "patch-*.pdb"));
@@ -86,7 +83,6 @@ namespace KitWright.PatchServer.Tests
             writer.Start();
             PatchServer.WaitForQuiet(wake, 500, 10000);
             writer.Join();
-            // Five events 50 ms apart and then 500 ms of quiet.
             True(sw.ElapsedMilliseconds >= 650, $"returned after {sw.ElapsedMilliseconds} ms");
         }
 
@@ -171,7 +167,6 @@ namespace KitWright.PatchServer.Tests
             True(State() == "busy", "the file is still unanswered");
         });
 
-        // The served thing, on a project of two assemblies: what the Editor settles a wait by.
         private static void EveryOutcomeSaysWhatItReadOfItsFiles() => InTempDir(dir =>
         {
             string At(string relative) => Path.Combine(dir, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -208,7 +203,6 @@ namespace KitWright.PatchServer.Tests
                 }
                 catch (Exception) { return null; }
             }
-            // A file just moved into place may still be held by a virus scanner.
             static string Shared(string path)
             {
                 for (var i = 0; ; i++)
@@ -228,7 +222,6 @@ namespace KitWright.PatchServer.Tests
                 }).ToList();
                 return found;
             }
-            // What one step of the test wrote, once the server has had nothing to do for a while.
             List<(string Assembly, string Verdict, List<string> Read)> Answers()
             {
                 var quiet = Stopwatch.StartNew();
@@ -251,7 +244,6 @@ namespace KitWright.PatchServer.Tests
             {
                 Answers();
 
-                // Two assemblies saved together: never "ready" in between, and each answers for its own file alone.
                 Save(a, A(2));
                 Thread.Sleep(30);
                 Save(b, B(2));
@@ -271,31 +263,26 @@ namespace KitWright.PatchServer.Tests
                 Same(new[] { Stamp(a) }, both[0].Read);
                 Same(new[] { Stamp(b) }, both[1].Read);
 
-                // Saved again while the first was being built: one outcome, of the text that stayed.
                 Save(a, A(3));
                 Thread.Sleep(25);
                 Save(a, A(4));
                 var again = Answers();
                 Same(new[] { Stamp(a) }, again.Single().Read);
 
-                // Taken back before anything was sent: nothing to patch.
                 Save(a, A(5));
                 Thread.Sleep(25);
                 Save(a, A(4));
                 Same(new[] { "same" }, Answers().Select(o => o.Verdict));
 
-                // The same text again: nothing to patch, but the Editor still needs the stamp of what is on disk.
                 Thread.Sleep(20);
                 Save(a, A(4));
                 var same = Answers().Single();
                 Same(new[] { "Assembly-CSharp", "same" }, new[] { same.Assembly, same.Verdict });
                 Same(new[] { Stamp(a) }, same.Read);
 
-                // Windows reports one write more than once, some of them late: nothing of the file changed, so nothing is said.
                 File.SetLastWriteTimeUtc(At(a), File.GetLastWriteTimeUtc(At(a)));
                 Same(new string[0], Answers().Select(o => o.Verdict));
 
-                // A file that never changed since the compile, written again.
                 Thread.Sleep(20);
                 Save(b, B(2));
                 Same(new[] { "same" }, Answers().Select(o => o.Verdict));
@@ -310,8 +297,6 @@ namespace KitWright.PatchServer.Tests
                 True(broken[0].Read.Contains(Stamp(a)), "the good file is not answered for");
                 Same(new[] { Stamp(b) }, broken[1].Read);
 
-                // Saved while Unity compiled: answered for against the old code, older than the dll, and not in it. What the dll
-                // holds is known when the file had that text before, whichever one it was.
                 void UnityCompiles(string assembly, string file, string text)
                 {
                     var source = CSharpSyntaxTree.ParseText(SourceText.From(text, new System.Text.UTF8Encoding(false)), path: At(file));
@@ -332,7 +317,6 @@ namespace KitWright.PatchServer.Tests
                 Same(new[] { "Second", "not_applied" }, new[] { late.Assembly, late.Verdict });
                 Same(new[] { Stamp(b) }, late.Read);
 
-                // The same with a file that Unity had not seen when it began: C.cs is in no response file.
                 UnityCompiles("Assembly-CSharp", a, A(6));
                 True(Answers().Single().Read.Contains(Stamp(c)), "the new file went with the old baseline");
 
@@ -411,7 +395,6 @@ namespace KitWright.PatchServer.Tests
             True(!Edited(null, "public class Made { public int N; public int Get<T>() => Ext.Twice(1); }").Callers, "a generic method is inlined in turn");
         }
 
-        // `new Sub()` holds Sub's constructor and, inside it, Plain's.
         private static void AFieldInitializerReachesTheCodeThatMakesADerivedObject()
         {
             Image Source(int hp) => Compile("public class Plain { public int Hp = " + hp + "; } public class Sub : Plain { } public class Use { public int Get() => new Sub().Hp; }");
@@ -436,8 +419,6 @@ namespace KitWright.PatchServer.Tests
             True(second.Requires.Count == 1 && !second.Detours.Single().Callers, "the loaded copy of Added is missed");
         }
 
-        // `base.V()` and a method that only implements an interface are called without a virtual table, so Mono inlines them. A struct's
-        // is inlined through the interface too, where the caller is not known: the Editor has to look whether it was.
         private static void ADirectCallOfAVirtualMethodIsReached()
         {
             const string shared = "public interface IVal { int V(); } public class Use { public int Class(Impl i) => i.V(); public int Struct(Val v) => v.V(); public int Interface(IVal i) => i.V(); public int Virtual(Base b) => b.V(); }";
@@ -450,7 +431,6 @@ namespace KitWright.PatchServer.Tests
             True(result.Detours.All(d => d.Callers != d.Original.Contains("Val::V")), "every direct caller of a class's method is in the assembly");
         }
 
-        // `Get` holds the field's value and is inlined into `Use`; the static constructor has run and never reads it again.
         private static void TheReadersOfAReadonlyStaticAreCompiledAgain()
         {
             Image Source(int n) => Compile("public class Ro { public static readonly int[] Table = { " + n + ", 2 }; public static int Live = 1; }"
@@ -491,7 +471,6 @@ namespace KitWright.PatchServer.Tests
         {
             var result = PatchBuilder.Build(Compile(before), Compile(after), "Sample", 1, null, usedByOthers, carried: new Carried(ran));
             if (result.Dll == null) return result;
-            // What the patch names in the loaded dll has to be there: Mono finds out only when the code runs.
             using var loaded = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(Compile(before).Pe));
             using (var p = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(result.Dll)))
                 foreach (var m in p.GetMemberReferences().Where(x => x.DeclaringType.GetElementType().Scope is Mono.Cecil.AssemblyNameReference { Name: "Sample" }))
@@ -500,7 +479,6 @@ namespace KitWright.PatchServer.Tests
                     True(m is Mono.Cecil.FieldReference ? type?.Fields.Any(x => x.Name == m.Name) == true : type?.Methods.Any(x => x.Name == m.Name && x.Parameters.Count == ((Mono.Cecil.MethodReference)m).Parameters.Count) == true, "the loaded dll has no " + m.FullName + " for " + after);
                 }
             using var patch = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(result.Dll));
-            // Mono dies in GetParameters() on a parameter that says it has a default and names none.
             foreach (var m in patch.GetTypes().SelectMany(t => t.Methods))
                 True(m.Parameters.All(x => !x.HasDefault || x.HasConstant), m.Name + " has a default without a value");
             return result;
@@ -517,16 +495,13 @@ namespace KitWright.PatchServer.Tests
             True(Edit(before, Lambdas("System.Func<int> a = () => 1; System.Func<int> b = () => 3; Kept = b; return a() + b();")) is var guess && guess.Partial.Single().StartsWith("EditLambdaCapture: ")
                 && guess.Detours.Single().Original.Contains("::Run"), "a delegate made before may run another lambda");
 
-            // An anonymous type with other names is another type.
             string Anonymous(string code) => $"public class Host {{ public string Run() => ({code}).ToString(); }}";
             foreach (var (x, y) in new[] { ("new { a = 1 }", "new { b = 1 }"), ("new { a = 1, b = 2 }", "new { b = 1, a = 2 }") })
                 True(Edit(Anonymous(x), Anonymous(y)) is { Verdict: "applied" } named && named.Detours.Single().Original.Contains("::Run"), $"{x} becomes {y}");
 
-            // Two that change places leave the code around them alike.
             string Two(string a, string b) => Lambdas($"int k = 1; k++; return Sum(() => {a}, () => {b}); }} static int Sum(System.Func<int> a, System.Func<int> b) {{ return a() * 10 + b();");
             foreach (var (a, b) in new[] { ("1", "2"), ("k", "9"), ("k", "-k") })
                 True(Edit(Two(a, b), Two(b, a)).Detours.Any(d => d.Original.Contains("::Run")), $"swapped lambdas {a} and {b} are not seen");
-            // The loaded lambda is a method of another class than the new one: a delegate made from it stays as it was.
             string Field(string code) => $"public class Host {{ int k; public System.Func<int> Kept; public void Run() {{ int n = 5; n++; Kept = () => {code}; }} }}";
             foreach (var (a, b) in new[] { ("1", "k"), ("k", "1"), ("1", "n"), ("n", "1"), ("k", "n"), ("n", "k"), ("k", "k + n"), ("k + n", "k") })
                 Same(new[] { "EditLambdaCapture: System.Void Host::Run()" }, Edit(Field(a), Field(b)).Partial);
@@ -556,7 +531,6 @@ namespace KitWright.PatchServer.Tests
             Same(new[] { "System.Int32", "System.Int64", "System.Object", "System.ValueTuple`2[System.Int32,System.Byte[]]" }, Versions(result, "::Name"));
             Same(new[] { "System.Byte", "System.Object" }, Versions(result, "::Of"));
 
-            // Nobody calls the state machine of an iterator, nor names the type it is closed over.
             string Iterator(string text) => "public class Base<T> { public T V; public System.Collections.IEnumerable Go() { System.Func<string> f = () => V + \"" + text + "\"; yield return f(); yield return \"" + text + "\"; } } public class Sub : Base<int> { public object Run() => Go(); }";
             result = Edit(Iterator("a"), Iterator("b"));
             Same(new[] { "System.Int32", "System.Object" }, Versions(result, "::MoveNext"));
@@ -579,7 +553,6 @@ namespace KitWright.PatchServer.Tests
             string Pool(string text) => "public class A { } public class B { } public class Pool<T> { T[] items; public string S; public virtual T Get(T old) { S = \"" + text + "\"; items[1] = old; return items[0]; } } public class Use { public object Run() => new Pool<A>().Get(null) ?? (object)new Pool<B>().Get(null); }";
             True(Edit(Pool("a"), Pool("b")).Verdict == "applied", "an element of an array of T needs no type argument");
 
-            // Each of its methods is reached from all the others.
             string Node(int n) => "public class Node<T> { " + string.Concat(Enumerable.Range(0, 12).Select(i => $"public virtual int M{i}(Node<T> o) {{ var next = new Node<T>(); return next.M{(i + 1) % 12}(o) + {n}; }} ")) + "} public class Leaf : Node<int> { }";
             Same(new[] { "System.Int32", "System.Object" }, Versions(Edit(Node(1), Node(2)), "::M7"));
         }
@@ -714,12 +687,10 @@ namespace KitWright.PatchServer.Tests
                 True(result.Detours.All(d => !d.Original.Contains("MoveNext")), "the one that runs is sent to the new code");
             }
 
-            // Mono inlined Steps into Run, which would go on making the old coroutine.
             string Started(string code) => "public class Host { object Run() => Steps(); System.Collections.IEnumerator Steps() { yield return null; " + code + " } }";
             Same(new[] { "Host::Run", "Host::Steps" }, Edit(Started(""), Started("yield return null;")).Detours.Select(d => d.Original.Split(' ')[1].Split('(')[0]).OrderBy(x => x, StringComparer.Ordinal));
         }
 
-        // The loaded types have no slot for it, so its calls go to a method that asks the object for its type.
         private static void ANewVirtualMethodIsDispatched()
         {
             string Host(string face, string top, string sub, string use) => "public interface IFace { int A(); " + face + " } public abstract class Top : IFace { public int A() => 1; " + top + " } "
@@ -741,7 +712,6 @@ namespace KitWright.PatchServer.Tests
             True(Edit(before, before.Replace("struct Val { }", "struct Val { public override int GetHashCode() => 1; }")) is { Verdict: "partial" }, "the loaded struct has no override");
         }
 
-        // The body a new slot stands for is there, but not where a dispatcher would find it: the edit has to wait for a compile.
         private static void ANewVirtualMethodWithAHiddenBodyIsRefused()
         {
             string Hold(string members, string use) => "public interface IHold { " + members + " } public class Pool<T> { public T Get() => default; public T Same(T t) => t; } public class Mine : Pool<int>, IHold { } public class Use { public int Run(IHold i) => 0" + use + "; }";
@@ -758,12 +728,10 @@ namespace KitWright.PatchServer.Tests
             Refused(Sub("", "", ""), Sub("int V();", "int ITop.V() => 2;", " + i.V()"));
             Refused(Sub("", "", ""), Sub("int V() => 1;", "int ITop.V() => 2;", " + i.V()"));
 
-            // `C` overrides the method of `A` in the loaded code and the one of `B` after a compile.
             string Middle(string b, string use) => "public class A { public virtual int V() => 1; } public class B : A { " + b + " } public class C : B { public override int V() => 3; } public class Use { public int Run(B b) => 0" + use + "; }";
             Refused(Middle("", ""), Middle("public new virtual int V() => 2;", " + b.V()"));
         }
 
-        // `C` names only `J`, yet has the method that `I` gains; `E` overrides one through a class nobody edited.
         private static void SlimDispatchesToClassesInOtherFiles() => InTempDir(dir =>
         {
             void Dispatches(string[] files, string[] edits, string to)
@@ -782,7 +750,6 @@ namespace KitWright.PatchServer.Tests
                 new[] { "public class Top { public int Run() => V(); protected virtual int V() => 1; }", "public class E : Mid { protected override int V() => 2; }" }, "E");
         });
 
-        // A closure with one more variable has no slot for it in the loaded one, nor has what keeps it in a field.
         private static void ACapturedVariableMayBeAdded()
         {
             string Host(string returns, string code) => "public class Host { public static " + returns + " Run() { int a = 1, b = 2; " + code + " } }";
@@ -832,7 +799,6 @@ namespace KitWright.PatchServer.Tests
                 True(patch.GetMemberReferences().All(m => m.Name != "Extra"), "the loaded assembly has no such field");
             Same(new[] { "Fresh is new in another assembly, which Unity has not compiled yet" }, Use("Fresh.N").Unsupported);
 
-            // The dispatcher of a new virtual method is in the patch of its own assembly, which knows no class of this one.
             var top = Compile("public class Top { public int Run() => V(); protected virtual int V() => 1; } public interface IFace { int B() => 1; }", "Lib");
             dependencies["Lib"] = PatchBuilder.Build(Compile("public class Top { public int Run() => 1; } public interface IFace { }", "Lib"), top, "Lib", 1, null);
             PatchResult Sub(string code) => PatchBuilder.Build(Compile("public class Sub : Top, IFace { }", "Sample", top), Compile("public class Sub : Top, IFace { " + code + " }", "Sample", top), "Sample", 1, null, dependencies: dependencies);
@@ -840,7 +806,6 @@ namespace KitWright.PatchServer.Tests
             True(Sub("public int B() => 2;").Verdict == "not_applied", "an implementation nobody calls is said to run");
         }
 
-        // Runs each snippet for real, beside the baseline and the patch and not the edited assembly. No detour is in.
         private static void ASnippetReachesWhatAPatchAdded()
         {
             const string was = "namespace N { public class Host { public int A; public static int Old() => 1; public class In { } } public struct Pair { public int X; } public class Box<T> { public T V; } public enum Mode { On } }";
@@ -892,14 +857,12 @@ namespace KitWright.PatchServer.Tests
                 throw new Exception("not refused: " + code);
             }
 
-            // Renamed: the loaded type has the field under its old name.
             baseline = Compile("namespace N { public class Host { public int A; } }", "Sample");
             source = Compilation("namespace N { public class Host { public int B; } }", "Sample");
             patch = PatchBuilder.Build(baseline, Compile("namespace N { public class Host { public int B; } }", "Sample"), "Sample", 1, null);
             True(patch.Dll == null || Equals(Run("var h = new Host(); h.B = 2; return h.B;"), 2), "a renamed field is not found");
         }
 
-        // The class a patch makes bare objects with is in Mono's core library, and here in another.
         private static byte[] OnThisRuntime(byte[] dll)
         {
             using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(dll));
@@ -933,7 +896,6 @@ namespace KitWright.PatchServer.Tests
             new[] { "public class Host { public int V; public Host(long x) { V = 1; } }", "public class Use { public int Get() => new Host(5).V; }" },
             "public class Host { public int V; public Host(long x) { V = 1; } public Host(int x) { V = 2; } }", "Use::Get");
 
-        // The debug info of a new type names types as well: here the edited class, which the patch does not carry.
         private static void NewTypeMayNameAnEditedTypeInItsDebugInfo()
         {
             var after = "using static Host; using Kind = Host.Mode;"
@@ -1083,7 +1045,6 @@ namespace KitWright.PatchServer.Tests
                 File.WriteAllBytes(Path.ChangeExtension(file, ".pdb"), image.Pdb);
             }
             var unity = Compile(use + " " + other);
-            // Its debug info names one file with both texts, so only the time says that these two are in it.
             for (var i = 0; i < 2; i++) File.SetLastWriteTimeUtc(At(dir, i), DateTime.UtcNow.AddHours(-1));
 
             Write(built, unity);
@@ -1093,7 +1054,6 @@ namespace KitWright.PatchServer.Tests
             Write(loaded, unity);
             var baseline = build.UnityBaseline();
             True(baseline != null, "Unity's dll is not taken");
-            // Unity's dll names no friend, and the edited file still has to reach the internals of the others.
             build.SetSource(At(dir, 0), "public class Use { public int Get() => Other.One() + 1; }");
             var result = Slim(dir, build, baseline, out var note);
             True(result != null && result.Members.Any(m => m.Contains("Use::Get")), note);
@@ -1101,14 +1061,13 @@ namespace KitWright.PatchServer.Tests
             File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
             True(build.UnityBaseline() == null, "a source was saved after the compile");
 
-            // Saved again with the text it was compiled from.
             Write(built, Baseline(dir, new[] { use, other }).baseline);
             File.WriteAllText(At(dir, 0), use, System.Text.Encoding.UTF8);
             File.WriteAllText(At(dir, 1), other, System.Text.Encoding.UTF8);
             File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(5));
             Same(Array.Empty<string>(), AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
             File.WriteAllText(At(dir, 1), other + " ");
-            foreach (var seconds in new[] { 5, -5 }) // the second: saved after the compiler had read it
+            foreach (var seconds in new[] { 5, -5 })
             {
                 File.SetLastWriteTimeUtc(At(dir, 1), File.GetLastWriteTimeUtc(built).AddSeconds(seconds));
                 Same(new[] { At(dir, 1) }, AssemblyBuild.NotIn(built, new[] { At(dir, 0), At(dir, 1) }));
@@ -1139,7 +1098,6 @@ namespace KitWright.PatchServer.Tests
             True(result.Verdict == "applied", string.Join("; ", result.Unsupported));
             Same(result.Detours.Select(d => d.Original), result.Detours.Select(d => ((Mono.Cecil.MethodDefinition)now.LookupToken(d.Token)).FullName));
 
-            // As Mirror does with a synced field: what writes it calls something else.
             void Sync(Mono.Cecil.ModuleDefinition module)
             {
                 var set = module.GetType("C").Methods.Single(m => m.Name == "Set").Body;
@@ -1164,7 +1122,6 @@ namespace KitWright.PatchServer.Tests
             True(result.Members.Any(m => m.Contains(member)), $"{member} is not in the patch: {string.Join("; ", result.Members)}");
         });
 
-        // Builds the files as one assembly, edits the first ones (null deletes the file) and compiles the edits alone.
         private static void SlimCompiles(string[] files, params string[] edits) => InTempDir(dir =>
         {
             var (build, baseline) = Baseline(dir, files);

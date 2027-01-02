@@ -14,17 +14,9 @@ using UnityEngine.Rendering;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// The Unity CLI's typed settings tools that do more than a property write (set_ time, quality, player, graphics, input,
-    /// tags_layers, build, runtime_pipeline), under its names and parameter shapes. Reading a page, and writing physics or audio,
-    /// is get_project_settings / set_project_settings by property path. Every set_ tool here needs confirm=true and offers
-    /// dry_run, and none of them is undoable.
-    /// </summary>
     [ToolProvider("ProjectSettings")]
     internal static class UnityCliSettingsFunctions
     {
-        // ---- Time ----
-
         [Description("Change the project's Time settings (TimeManager): {fixedDeltaTime, maximumDeltaTime, timeScale} as a JSON object. " +
                      "Edit Mode only; in Play Mode use set_time_scale for the running game. Needs confirm=true; dry_run previews. Not undoable.")]
         public static object SetTimeSettings(
@@ -32,13 +24,10 @@ namespace KitWright.Editor.Tools.Builtins
             [ToolParam("Apply the change", Required = false)] bool confirm = false,
             [ToolParam("Preview without applying", Required = false)] bool dry_run = false)
         {
-            // In Play Mode Time.* is the running game's copy, reset when Play Mode ends, so the project setting would not change.
             if (EditorApplication.isPlaying)
                 return Response.Error("EDIT_MODE_REQUIRED", new { settings },
                     "Call exit_play_mode first to change the project's Time settings, or set_time_scale to change the running game only.");
 
-            // Fixed Timestep is a compound property in Unity 6, so the Time API is the one writing that works on every version;
-            // in Edit Mode it writes the TimeManager page.
             if (!TryParse(settings, out var json, out var error,
                     ("fixedDeltaTime", Number), ("maximumDeltaTime", Number), ("timeScale", Number))) return error;
 
@@ -63,8 +52,6 @@ namespace KitWright.Editor.Tools.Builtins
             AssetDatabase.SaveAssets();
             return Response.Success($"Applied {changes.Count} change(s).", new { applied = changes });
         }
-
-        // ---- Quality ----
 
         [Description("Change QualitySettings: {level, vSyncCount, antiAliasing} as a JSON object. Needs confirm=true; dry_run previews. Not undoable.")]
         public static object SetQualitySettings(
@@ -98,8 +85,6 @@ namespace KitWright.Editor.Tools.Builtins
             AssetDatabase.SaveAssets();
             return Response.Success($"Applied {changes.Count} change(s).", new { applied = changes });
         }
-
-        // ---- Player ----
 
         [Description("Read PlayerSettings: company, product, bundle version, scripting backend and API compatibility level of the selected platform.")]
         [ReadOnlyTool]
@@ -158,8 +143,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Applied {changes.Count} change(s).", new { applied = changes });
         }
 
-        // ---- Graphics ----
-
         [Description("Set the default render pipeline asset: {renderPipelineAsset: '<path or guid>'}; null or '' " +
                      "there means built-in. Needs confirm=true; dry_run previews. Not undoable.")]
         public static object SetGraphicsSettings(
@@ -193,8 +176,6 @@ namespace KitWright.Editor.Tools.Builtins
             AssetDatabase.SaveAssets();
             return Response.Success("Applied 1 change.", new { applied = new[] { change } });
         }
-
-        // ---- Input (legacy Input Manager) ----
 
         [Description("Tune a legacy Input Manager axis by name: {axis, sensitivity, gravity, dead} as a JSON object; omitted numbers stay. " +
                      "Every axis of that name changes. Needs confirm=true; dry_run previews. Not undoable.")]
@@ -243,8 +224,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Applied {changes.Count} change(s).", new { applied = changes });
         }
 
-        // ---- Tags and layers ----
-
         [Description("Read the project's tags and its named layers. include_empty_layers lists all 32 layer slots, an unused one with name null.")]
         [ReadOnlyTool]
         public static object GetTagsLayers(
@@ -276,7 +255,6 @@ namespace KitWright.Editor.Tools.Builtins
             var tagManager = Singleton("TagManager", out var singletonError);
             if (tagManager == null) return singletonError;
 
-            // TagManager's tags array holds only the custom tags; InternalEditorUtility.tags adds the built-in ones.
             var allTags = InternalEditorUtility.tags;
             var tagsProperty = tagManager.FindProperty("tags");
             var customTags = Enumerable.Range(0, tagsProperty.arraySize).Select(i => tagsProperty.GetArrayElementAtIndex(i).stringValue).ToList();
@@ -324,7 +302,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (layers.Count > 0)
             {
-                // The tag calls above wrote TagManager behind this SerializedObject's back.
                 tagManager.Update();
                 slots = tagManager.FindProperty("layers");
                 foreach (var layer in layers)
@@ -339,8 +316,6 @@ namespace KitWright.Editor.Tools.Builtins
                     : $"GameObjects, camera culling masks and the collision matrix refer to layer slots ({string.Join(", ", renamed)}) by " +
                       "number, so they keep pointing at the renamed or cleared slot; they are not cleaned up.");
         }
-
-        // ---- Build settings ----
 
         [Description("Set EditorUserBuildSettings fields: {developmentBuild, allowDebugging, connectWithProfiler, buildScriptsOnly, " +
                      "symlinkSources, il2CppCodeGeneration: OptimizeSpeed|OptimizeSize} as a JSON object. Scenes are modify_build_scenes, " +
@@ -383,7 +358,7 @@ namespace KitWright.Editor.Tools.Builtins
             foreach (var flag in flags)
                 if (Bool(json, flag.name) is bool wanted)
                     flag.write(wanted);
-#pragma warning disable CS0618 // symlinkSources was renamed in Unity 6; the old name still works on every version
+#pragma warning disable CS0618
             if (Bool(json, "symlinkSources") is bool link) EditorUserBuildSettings.symlinkSources = link;
 #pragma warning restore CS0618
             if (generationText != null) PlayerSettings.SetIl2CppCodeGeneration(SelectedTarget(), generation);
@@ -391,8 +366,6 @@ namespace KitWright.Editor.Tools.Builtins
             AssetDatabase.SaveAssets();
             return Response.Success($"Applied {changes.Count} change(s).", new { applied = changes });
         }
-
-        // ---- Pipeline runtime settings (com.unity.pipeline) ----
 
         [Description("Read the Unity Pipeline package's runtime settings (enableInBuilds, port, requestTimeoutMs, enableAuditLogging, " +
                      "autoStart, maxWorkItemsPerFrame). Needs com.unity.pipeline.")]
@@ -414,8 +387,6 @@ namespace KitWright.Editor.Tools.Builtins
             var inputType = PipelineType("Unity.Pipeline.Editor.Commands.ProjectSettings.RuntimePipelineSettingsInput");
             return InvokePipeline("Set", new[] { inputType != null ? json.To(inputType) : null, confirm, dry_run });
         }
-
-        // ---- shared ----
 
         private static SerializedObject Singleton(string name, out object error)
         {
@@ -458,7 +429,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Refuses a key the tool does not know and a value it cannot read: both used to be skipped, with a success answer.
         private static bool TryParse(string text, out JObject json, out object error, params (string name, Func<JToken, bool> accepts)[] fields)
         {
             if (!TryParse(text, out json, out error)) return false;

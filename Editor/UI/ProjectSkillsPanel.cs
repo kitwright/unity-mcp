@@ -149,9 +149,6 @@ namespace KitWright.Editor.MCP.Server
         {
             var (section, foldout) = MCPSection.Create("Installed Files", "InstalledFiles");
 
-            // The section header already reserves its trailing edge for a badge, and the foldout
-            // title's own label carries flex-grow, so a button dropped there sits at the right of
-            // the header without a layout of its own.
             _rewriteButton = CreateRewriteButton();
             _rewriteButton.style.display = DisplayStyle.None;
             foldout.Q<Toggle>()?.Add(_rewriteButton);
@@ -239,9 +236,6 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrEmpty(currentPlatformId))
                 return;
 
-            // The toggle is the whole control surface here, so it applies as it is flipped. Every
-            // exit refreshes: a declined overwrite or a failed write leaves the switch showing what
-            // is on disk rather than what was clicked.
             try
             {
                 var manifest = ProjectSkillsManager.LoadManifest(projectRoot);
@@ -320,9 +314,6 @@ namespace KitWright.Editor.MCP.Server
                     _generatedFilesContainer.Add(row);
                 }
 
-                // The platform switch writes as it is flipped, so an edited, deleted or hand-owned
-                // file has no state change to ride along with. This is the one action for that, and
-                // it exists only while there is something to repair.
                 if (upgradeStatus.Files.Any(file => file.Missing || file.Unmanaged || file.RequiresUpgrade))
                     _rewriteButton.style.display = DisplayStyle.Flex;
             }
@@ -355,8 +346,6 @@ namespace KitWright.Editor.MCP.Server
             button.style.color = Color.white;
             button.tooltip = "Write the KitWright-managed skill files for this platform again, replacing what is on disk.";
 
-            // The button lives inside the foldout's own toggle, which collapses the section on any
-            // click it sees.
             button.RegisterCallback<PointerDownEvent>(evt => evt.StopPropagation());
             return button;
         }
@@ -377,9 +366,6 @@ namespace KitWright.Editor.MCP.Server
             if (status.Unmanaged)
                 return $"Conflict  {status.Path}  (not KitWright-managed)";
 
-            // A stale file needs no word of its own: it is the only row that loses its check mark
-            // while the header is showing a Rewrite button, and Missing and Conflict are the states
-            // that survive a rewrite and so still have to name themselves.
             return status.Path;
         }
 
@@ -413,8 +399,6 @@ namespace KitWright.Editor.MCP.Server
             return row;
         }
 
-        // A missing file cannot be selected, so the walk up to the nearest folder that exists is
-        // what makes the row still worth double-clicking: it opens where the file should have been.
         private static void Reveal(string path)
         {
             var target = path;

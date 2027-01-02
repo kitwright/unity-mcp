@@ -9,11 +9,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Read and write ScriptableObject assets through the same SerializedObject
-    /// machinery used for components — picks up [SerializeField] private fields,
-    /// supports Object references, returns per-field success.
-    /// </summary>
     [ToolProvider("Asset")]
     internal static class ScriptableObjectFunctions
     {
@@ -52,7 +47,6 @@ namespace KitWright.Editor.Tools.Builtins
             var resolved = LoadScriptableObject(ref asset_path);
             if (resolved.Error != null) return resolved.Error;
 
-            // A .uss, an .inputactions: a ScriptableObject its importer builds anew from the file.
             if (!AssetDatabase.IsNativeAsset(resolved.Asset))
                 return Response.Error("IMPORTED_ASSET",
                     new { asset_path, importer = AssetImporter.GetAtPath(asset_path)?.GetType().Name },
@@ -85,8 +79,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
         }
 
-        // -------- Helpers --------
-
         private struct ResolvedScriptableObject
         {
             public UnityEngine.Object Asset;
@@ -106,7 +98,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (obj == null)
                 return new ResolvedScriptableObject { Error = Response.Error("ASSET_NOT_FOUND", new { asset_path = assetPath }) };
 
-            // An imported asset is rebuilt from its file, so a write here would not last.
             if (!(obj is ScriptableObject) && !AssetDatabase.IsNativeAsset(obj))
                 return new ResolvedScriptableObject
                 {

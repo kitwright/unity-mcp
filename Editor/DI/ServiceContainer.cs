@@ -129,7 +129,6 @@ namespace KitWright.Editor.DI
                 _disposables.Clear();
             }
 
-            // Outside the lock: a Dispose may wait for a thread that is asking this container for a service.
             for (var i = disposables.Length - 1; i >= 0; i--)
             {
                 try { disposables[i].Dispose(); } catch { }

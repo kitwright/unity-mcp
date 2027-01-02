@@ -21,8 +21,6 @@ namespace KitWright.Editor.Tests
 
         private string _root;
 
-        // Under Temp/, not Assets/: nothing here needs an import, and a link created inside Assets
-        // would be picked up by the asset database.
         [SetUp]
         public void SetUp()
         {
@@ -180,8 +178,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(expected, File.ReadAllBytes(second));
         }
 
-        // The Unix branch of HasMultipleHardLinks runs the system stat tool; this drives that same process
-        // and parsing chain with whatever GNU stat the host has (a Windows machine with Git for Windows has one).
         [Test]
         public void LinkCountFromStat_ReadsTheCountOfARealHardLinkedFile()
         {
@@ -264,8 +260,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The temp name is 13 characters longer than the file's, so a path a few characters under the
-        // limit used to fail where the direct write it replaced succeeded.
         [Test]
         public void WriteAllText_ToAPathJustUnderTheLimit_StillWrites()
         {
@@ -334,8 +328,6 @@ namespace KitWright.Editor.Tests
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateHardLinkW(string newFileName, string existingFileName, IntPtr securityAttributes);
 
-        // Needs NTFS but no privilege. Not Windows: the stat tool the writer runs there is not run by a
-        // test that makes a link, so only ParseLinkCount is covered on macOS/Linux.
         private static bool TryHardLink(string link, string existing)
         {
             try
@@ -354,7 +346,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Both OSes can refuse: Windows needs the symlink privilege (or Developer Mode) for a file link.
         private static bool TryLink(string link, string target, bool junction)
         {
             try

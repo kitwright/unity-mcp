@@ -78,14 +78,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            // The awaits below are the only places a reload can cut this call short: the run itself is synchronous. The
-            // broker's redelivery then runs it from the start; a client connected without the broker reads the progress.
             State.DomainReloadHandler.SetWaiting(callKey, true);
             RecordProgress("The snippet had not run: the reload came first, so call it again.");
 
-            // The refresh can trigger an import and a domain reload, which tears down Play Mode
-            // and never returns to the caller. The parameter doc has always promised this is
-            // skipped while playing; only the check was missing.
             string[] reloaded = null;
             string staleCode = null;
             var besideCompile = !OutlivesTheCall.IsMatch(code ?? string.Empty);
@@ -123,13 +118,11 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (!await RoslynServerScriptCompiler.ReadyAsync())
             {
-                // csc, which compiles until Roslyn is warm, takes longer than the rest of the warm-up and holds the editor meanwhile.
                 var warmUp = InProcessRoslynScriptCompiler.WarmUp();
                 if (!warmUp.IsCompleted)
                     await Task.WhenAny(warmUp, Task.Delay(WarmUpWaitMilliseconds));
             }
 
-            // Named by its text, so the same snippet is the same source and its compiled bytes are found again.
             var className = "TempScript_" + Hash128.Compute(code ?? string.Empty).ToString().Substring(0, 8);
             var fullCode = BuildCodeForCompilation(
                 code,
@@ -137,7 +130,6 @@ namespace KitWright.Editor.Tools.Builtins
                 ResolveProjectNamespaceInjection(),
                 out var actualClassName);
 
-            // The client was told at the cancel that a call still waiting did not run.
             if (cancellation.IsCancellationRequested)
                 return Response.Error("CANCELLED", hint: "The call was given up on while it waited for the compile, so the snippet did not run.");
 
@@ -178,13 +170,11 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                // Assets that depend on it are reimported by the next refresh, with no file changed.
                 if (code.Contains("RegisterCustomDependency"))
                     UnchangedGate.Moved();
             }
         }
 
-        // What a reload a moment later would cut short, or Unity refuses while it compiles: such a snippet waits for the compile.
         // shortcut: told by name, so a task from a method not called ...Async is missed; its type is known only once it ran.
         internal static readonly Regex OutlivesTheCall = new Regex(
             @"\b(await|async|\w*(?<!String)Build\w*|delayCall|update|isCompiling|isUpdating|isPlaying|TestRunnerApi|ExecuteMenuItem|ContinueWith|Awaitable|Thread|Timer|" +
@@ -211,7 +201,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (JsonException)
             {
-                // A return value Json.NET cannot walk is described by the invoker; the note is not worth losing it.
                 return result;
             }
         }
@@ -227,7 +216,6 @@ namespace KitWright.Editor.Tools.Builtins
             return exception;
         }
 
-        // message is the outermost exception's only; the cause is often the one that says what to fix.
         private static string ExceptionChain(Exception exception)
         {
             var chain = exception.GetType().Name;
@@ -236,7 +224,6 @@ namespace KitWright.Editor.Tools.Builtins
             return chain;
         }
 
-        // The frames under the snippet's last one are how it was started, hundreds of bytes of nothing.
         internal static string CutBelowSnippet(string stack, IEnumerable<string> snippetTypes)
         {
             if (stack == null)
@@ -253,7 +240,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (last >= 0)
                 return JoinFrames(lines.Take(last + 1).ToList());
 
-            // A returned task can fault without one snippet frame; what is left then is how its result was read.
             var own = Array.FindIndex(lines, line => line.Contains("System.Reflection.RuntimeMethodInfo.InternalInvoke") ||
                                                      line.Contains("KitWright.Editor.Tools.Builtins.ScriptExecutionFunctions"));
             if (own < 0)
@@ -261,7 +247,6 @@ namespace KitWright.Editor.Tools.Builtins
             return own == 0 ? null : string.Join("\n", lines.Take(own)).TrimEnd();
         }
 
-        // A recursion's thousands of frames all say the same.
         private static string JoinFrames(List<string> lines)
         {
             const int head = 20, tail = 10;
@@ -278,7 +263,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static string SnippetStack(Exception exception, Assembly snippet) =>
             CutBelowSnippet(exception.StackTrace, GetLoadableTypes(snippet).Where(t => !t.IsNested).Select(t => t.FullName));
 
-        // The code request_recompile and wait_for_compilation already answer for the same condition.
         internal static object RefreshDidNotStartCompilationError(EditorRefreshDidNotStartCompilationException exception)
         {
             return Response.Error(RefreshDidNotStartCompilationCode, new
@@ -366,14 +350,11 @@ namespace KitWright.Editor.Tools.Builtins
             var before = index.ids.Count;
             foreach (var id in index.ids)
                 SessionState.EraseString(HistoryEntryKey(id));
-            // lastId stays, so an id handed out before the clear is never given to a new entry.
             index.ids.Clear();
             SessionState.SetString(HistorySessionKey, ServerJson.Serialize(index));
             return Response.Success($"Cleared {before} history entr{(before == 1 ? "y" : "ies")}.",
                 new { cleared = before });
         }
-
-        // ---- History helpers ----------------------------------------------------
 
         private static bool ResolveSafetyChecksDefault()
         {
@@ -404,22 +385,17 @@ namespace KitWright.Editor.Tools.Builtins
             public int lastId;
         }
 
-        // HistorySessionKey holds the ids and each entry has a key of its own: one string of all 50, up to 1.6 MB of
-        // code, was copied in and out of SessionState on every call.
         [Serializable]
         internal class HistoryIndex
         {
             public List<int> ids = new List<int>();
             public int lastId;
-            // Only in what the version before wrote: all of it under the one key.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public List<HistoryEntry> entries;
         }
 
         private static string HistoryEntryKey(int id) => HistorySessionKey + "." + id.ToString(CultureInfo.InvariantCulture);
 
-        // 2026-01-01 UTC. A new history starts numbering from the clock, so an id a client kept from
-        // before an Editor restart (or from a history that could not be read back) matches nothing.
         private const long HistoryIdEpochSeconds = 1767225600L;
 
         private static HistoryBox NewHistoryBox() =>
@@ -437,7 +413,6 @@ namespace KitWright.Editor.Tools.Builtins
                     {
                         foreach (var entry in index.entries)
                         {
-                            // Entries written before ids existed all read as 0, which would make them share one id.
                             if (entry.id <= 0)
                                 entry.id = ++index.lastId;
                             SessionState.SetString(HistoryEntryKey(entry.id), ServerJson.Serialize(entry));
@@ -484,8 +459,6 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 id = ++box.lastId,
                 timestamp = DateTime.UtcNow.ToString("o"),
-                // SessionState holds up to 50 of these, so a generated 200 KB snippet is not kept. Too large to keep
-                // means too large to replay, which the replay tool already answers for an empty entry.
                 code = code != null && code.Length <= HistoryMaxCodeChars ? code : string.Empty,
                 success = success,
                 summary = Preview(summary, 200)
@@ -514,7 +487,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (Exception ex)
             {
-                // Swallow — history is best-effort, must never break real execution.
                 Debug.LogWarning($"[KitWright] Failed to append execute_code history: {ex.Message}");
             }
         }
@@ -544,15 +516,10 @@ namespace KitWright.Editor.Tools.Builtins
             return s.Substring(0, max) + "…";
         }
 
-        // One snippet has to be one Ctrl+Z: a snippet that touches ten objects otherwise registers ten
-        // undo entries, so the first undo leaves the project reverted by a tenth. Incrementing first keeps
-        // unrelated earlier edits out of the group, and no undo record means no entry, so a read-only
-        // snippet still leaves nothing behind.
         internal static object RunInSingleUndoGroup(string groupName, Func<object> execute)
         {
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
-            // A record still pending when the snippet saves its scene marks it dirty again when flushed later.
             UnityEditor.SceneManagement.EditorSceneManager.SceneSavingCallback flush = (_, __) => Undo.FlushUndoRecordObjects();
             UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += flush;
             try
@@ -561,8 +528,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                // RecordObject entries are finalized at end of frame, so without the flush every
-                // component mutation the snippet made lands in a group created after the collapse.
                 UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= flush;
                 Undo.FlushUndoRecordObjects();
                 NameUndoGroup(groupName);
@@ -574,8 +539,6 @@ namespace KitWright.Editor.Tools.Builtins
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, null,
             new[] { typeof(List<string>), typeof(List<string>) }, null);
 
-        // Naming a group that recorded nothing still empties the redo stack. A group that did record has emptied it already,
-        // so a redo stack with entries means there is nothing to name.
         internal static void NameUndoGroup(string name)
         {
             var redo = new List<string>();
@@ -596,7 +559,6 @@ namespace KitWright.Editor.Tools.Builtins
             return "execute_code: " + Preview(firstLine, 60);
         }
 
-        // The first class the snippet declares; null for a bare body, also one that only mentions the word.
         internal static string DeclaredClassName(string code)
         {
             var match = Regex.Match(CSharpMemberEditor.Mask(code ?? string.Empty), @"\bclass\s+(\w+)");
@@ -607,14 +569,9 @@ namespace KitWright.Editor.Tools.Builtins
         private const int MaxReturnedValues = 10000;
         private const int MaxReturnedDepth = 8;
 
-        // What a bare body without a return hands back, told apart from a null the snippet returned.
         private const string NothingSource = "global::System.Reflection.Missing.Value";
         private static readonly object Nothing = System.Reflection.Missing.Value;
 
-        /// <summary>
-        /// What a snippet returned, as something to read: a collection or a plain data object would otherwise come back
-        /// as its type name. Everything with a text of its own, Unity objects included, stays that text.
-        /// </summary>
         internal static object DescribeReturnValue(object value)
         {
             if (value == Nothing)
@@ -626,19 +583,16 @@ namespace KitWright.Editor.Tools.Builtins
             return token is JContainer ? token : (object)TextOf(value);
         }
 
-        // ctx.ReturnValue has always come back as JSON, so a snippet's own type keeps its members even when it overrides ToString.
         internal static object DescribeCommandValue(object value) =>
             value == Nothing ? null
             : value == null || value is string || value.GetType().IsPrimitive
                 ? value
                 : new ReturnValueReader(ownTextFirst: false).Read(value);
 
-        // Invariant: on a comma-decimal system 1.5 otherwise reads "1,5".
         private static string TextOf(object value)
         {
             if (value is UnityEngine.Object obj && obj != null)
             {
-                // A TextAsset (a MonoScript is one) prints its whole file.
                 var text = obj is TextAsset ? $"{obj.name} ({obj.GetType().FullName})" : obj.ToString();
                 return $"{text} instanceId={ObjectIdCodec.GetSerializableId(obj)}";
             }
@@ -646,10 +600,6 @@ namespace KitWright.Editor.Tools.Builtins
             return value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
         }
 
-        /// <summary>
-        /// Reads a returned object into JSON. Not Json.NET's own walk: that one follows a Unity object into the whole
-        /// scene, blocks the editor on the Result of an unfinished task, and gives up on the first getter that throws.
-        /// </summary>
         private sealed class ReturnValueReader
         {
             private readonly bool _ownTextFirst;
@@ -707,7 +657,6 @@ namespace KitWright.Editor.Tools.Builtins
                         break;
                     }
 
-                    // Two keys can print alike (same-named objects), and setting one again would drop an entry.
                     var text = TextOf(entry.Key);
                     var key = text;
                     for (var n = 2; result.Property(key) != null; n++)
@@ -737,7 +686,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             private bool HasOwnText(object value, Type type)
             {
-                // The generated ToString of an anonymous type prints the type names of the lists in it.
                 if (type.Name.Contains("Anon") && type.IsDefined(typeof(CompilerGeneratedAttribute), false))
                     return false;
 
@@ -810,8 +758,6 @@ namespace KitWright.Editor.Tools.Builtins
                 };
                 if (addedUsings.Count > 0)
                     data["added_usings"] = addedUsings;
-                // The attempts only say something when one compiler failed over to another; a lone
-                // Roslyn attempt repeated what "compiler" already says, on every compile error.
                 if (compilation.Attempts.Count > 1)
                     data["compiler_attempts"] = compilation.Attempts;
                 return Response.Error("COMPILATION_FAILED", data,
@@ -831,9 +777,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (safetyChecks &&
                 CompiledCodeGuard.TryFindViolation(compilation.Assembly, strict: true, out var reference, out var guardReason))
             {
-                // A modal call is a liveness hazard, not a safety preference: retrying it with
-                // safety_checks=false freezes the editor and hangs the very request that would
-                // report the freeze, so that escape hatch is not advertised for those.
                 var modal = CompiledCodeGuard.IsModalMember(reference);
                 return Response.Error("SAFETY_CHECK_BLOCKED", new
                 {
@@ -871,8 +814,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private const int MaxUsingRounds = 3;
 
-        // A name with one possible namespace does not cost the caller a round trip. More than one round because a name is
-        // looked for in the members of a type only once that type is found.
         private static ScriptCompilationResult CompileAddingUsings(
             ref string source, ref SnippetPlacement placement, out List<string> added)
         {
@@ -893,7 +834,6 @@ namespace KitWright.Editor.Tools.Builtins
                     usings = "using Object = UnityEngine.Object;\n" + usings;
                 var retry = ScriptCompilerPipeline.Compile(usings + source);
 
-                // An added using can make a name the snippet already had ambiguous (Debug, Random): keep the one it meant.
                 var aliases = string.Concat(retry.Errors.Select(e => AliasFor(e, namespaces)).Where(alias => alias != null).Distinct());
                 if (aliases.Length > 0)
                 {
@@ -917,11 +857,9 @@ namespace KitWright.Editor.Tools.Builtins
             return compilation;
         }
 
-        // A guard clause's bare `return;` does not compile in the wrapper's Run(), which returns object.
         private static string ReturnNothing(string source, IEnumerable<ScriptCompilationError> errors)
         {
             var lines = source.Split('\n');
-            // Only where object is wanted: in an int function the added value would replace the error with a wrong one.
             foreach (var error in errors.Where(e => e.code == "CS0126" && e.text.Contains("object'")).OrderByDescending(e => e.column))
             {
                 if (error.line < 1 || error.line > lines.Length || error.column < 1 || error.column > lines[error.line - 1].Length)
@@ -961,8 +899,6 @@ namespace KitWright.Editor.Tools.Builtins
             public List<string> AddedUsings;
             public List<ScriptCompilationError> Warnings;
 
-            // Only what has something to say: a clean command's answer carried seven empty fields on every call.
-            // A JToken is what the snippet returned, where an empty list is an answer.
             public Dictionary<string, object> Data(params (string, object)[] fields)
             {
                 var data = new Dictionary<string, object>();
@@ -984,7 +920,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static object ExecuteCompiledAssembly(string className, CompiledSnippet snippet)
         {
-            // Prefer IKitWrightCommand path: any class in the compiled assembly that implements it
             Type commandType = null;
             try
             {
@@ -994,12 +929,10 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (ReflectionTypeLoadException)
             {
-                // Fall through to legacy Run() path
             }
             if (commandType != null)
                 return ExecuteAsCommand(commandType, snippet);
 
-            // Legacy path: class with `static Run()`. The first class may be a helper, with Run() in a later one or in a namespace.
             var method = GetLoadableTypes(snippet.Assembly).Prepend(snippet.Assembly.GetType(className))
                 .Select(t => t?.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null))
                 .FirstOrDefault(m => m != null && !m.ContainsGenericParameters);
@@ -1017,7 +950,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("RUNTIME_ERROR", snippet.Data(("message", inner.Message), ("exception", ExceptionChain(inner)), ("stack", snippet.Placement.ToSnippetStack(SnippetStack(inner, snippet.Assembly)))));
             }
 
-            // Answering is inside the try too: a returned LINQ query runs the snippet's code when it is read.
             try
             {
                 var returned = method.Invoke(null, null);
@@ -1029,7 +961,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        /// <summary>A snippet whose work goes on after it returned: what to wait for, and how to answer then.</summary>
         internal sealed class PendingRun
         {
             public Task<object> Work;
@@ -1043,7 +974,6 @@ namespace KitWright.Editor.Tools.Builtins
             return work == null ? answer(returned) : new PendingRun { Work = work, Answer = answer, Fail = fail };
         }
 
-        // Task, ValueTask, Awaitable and UniTask are all awaited through this shape; null for anything else.
         private static Task<object> AsTask(object returned)
         {
             var awaiter = returned?.GetType().GetMethod("GetAwaiter", Type.EmptyTypes)?.Invoke(returned, null);
@@ -1057,7 +987,6 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     var getResult = awaiter.GetType().GetMethod("GetResult", Type.EmptyTypes);
                     var result = getResult.Invoke(awaiter, null);
-                    // VoidTaskResult is what an `async Task` method hands back through its Task<VoidTaskResult>.
                     completion.TrySetResult(getResult.ReturnType == typeof(void) || result?.GetType().Name == "VoidTaskResult"
                         ? Nothing
                         : result);
@@ -1075,25 +1004,21 @@ namespace KitWright.Editor.Tools.Builtins
             return completion.Task;
         }
 
-        // Awaited, never read: the task's own continuations need the main thread that reading its Result would hold.
         internal static async Task<object> FinishAsync(PendingRun run, TimeSpan limit, TimeSpan loopBudget,
             System.Threading.CancellationToken cancellation)
         {
-            // Again on every editor update: a loop that awaits may go on, one that holds the editor still runs into its budget.
             void RenewLoopBudget() => LoopBudgetGuard.Begin(loopBudget, cancellation);
             RenewLoopBudget();
             EditorApplication.update += RenewLoopBudget;
             Task unfinished = null;
             try
             {
-                // Not linked to the client's cancel: the call's end frees the edit gate, and the snippet may still be running.
                 using (var timer = new System.Threading.CancellationTokenSource())
                 {
                     var timeout = Task.Delay(limit, timer.Token);
                     try
                     {
                         object value = null;
-                        // `return F();` in a body that awaits hands over F's task, not its result.
                         for (var work = run.Work; work != null; work = AsTask(value))
                         {
                             if (await Task.WhenAny(work, timeout) != work)
@@ -1125,8 +1050,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // A task answered as timed out goes on in the editor, so its loops stay guarded until it ends. Not by the call's
-        // cancel: the guard is shared, and a task that never ends would stop every later loop as cancelled.
         // shortcut: one guard for all runs, so this budget also covers an execute_code_file entry's later awaits; per-run state if that bites.
         internal static void EndLoopGuard(Task unfinished, TimeSpan loopBudget)
         {
@@ -1145,7 +1068,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }
 
                 EditorApplication.update -= Renew;
-                // Armed again since by a later run: that one's to end.
                 if (LoopBudgetGuard.Deadline == armed)
                     LoopBudgetGuard.End();
             }
@@ -1154,7 +1076,6 @@ namespace KitWright.Editor.Tools.Builtins
             EditorApplication.update += Renew;
         }
 
-        // Up to the call ceiling but not over it, so the caller hears that the task goes on instead of a bare timeout.
         internal static TimeSpan TaskLimitFor(int timeoutSeconds, TimeSpan elapsed)
         {
             var left = MCP.Server.MCPServerService.ToolCallTimeoutMs / 1000 - 10 - elapsed.TotalSeconds;
@@ -1209,8 +1130,6 @@ namespace KitWright.Editor.Tools.Builtins
         internal static List<ScriptCompilationError> Capped(List<ScriptCompilationError> warnings) =>
             warnings.Count > MaxWarnings ? warnings.GetRange(0, MaxWarnings) : warnings;
 
-        // A snippet that only logs errors still ran, so success stays true — but the message has to
-        // say so up front, or the caller reads "Command executed." and assumes a clean run.
         internal static string DescribeCommandOutcome(
             IReadOnlyList<ExecutionContext.LogEntry> logs, out int errorCount, out string firstError)
         {
@@ -1255,12 +1174,6 @@ namespace KitWright.Editor.Tools.Builtins
             return WrapCode(code, className, projectUsings);
         }
 
-        /// <summary>
-        /// Where the caller's snippet sits in the source that was compiled. The compiler reports lines
-        /// of that source: a bare body starts on line 18, under the usings and the wrapper class, and
-        /// its first line is indented 8. Reported as-is, an error on the snippet's line 3 read as line
-        /// 19, and the agent spent a round trip finding the line it had written.
-        /// </summary>
         internal readonly struct SnippetPlacement
         {
             private readonly int _linesBefore;
@@ -1293,12 +1206,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             internal SnippetPlacement Below(int lines) => new SnippetPlacement(_linesBefore + lines, _firstLineIndent, _snippetLines);
 
-            // The wrapper adds code after a bare body too (its trailing return is unreachable behind the
-            // snippet's own return, CS0162), so a mapped line past the snippet is not the caller's either.
             internal bool IsInSnippet(ScriptCompilationError mapped) =>
                 mapped.line >= 1 && (_snippetLines == 0 || mapped.line <= _snippetLines);
 
-            // A stack names lines of the compiled source, which starts above the snippet with the wrapper and its usings.
             internal string ToSnippetStack(string stack)
             {
                 if (stack == null || _snippetLines == 0)
@@ -1306,7 +1216,6 @@ namespace KitWright.Editor.Tools.Builtins
 
                 var linesBefore = _linesBefore;
                 var snippetLines = _snippetLines;
-                // In-process Roslyn names the source "snippet"; csc names the file it read.
                 return Regex.Replace(stack, @" in (?:snippet|[^\r\n]*?[\\/]KwExec[\\/]\w+[\\/]Snippet\.cs):(\d+)", match =>
                 {
                     var line = int.Parse(match.Groups[1].Value) - linesBefore;
@@ -1314,7 +1223,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            // Lines inside the generated wrapper come back as 0: there is no snippet line to point at.
             internal ScriptCompilationError ToSnippet(ScriptCompilationError error)
             {
                 var line = error.line - _linesBefore;
@@ -1331,8 +1239,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Regex LeadingUsings = new Regex(
             @"\A(?:\s+|//[^\n]*|/\*.*?\*/|(?<directive>using\s+(?:static\s+[\w.:]+|\w+\s*=\s*[^;(]+|[\w.:]+)\s*;))*", RegexOptions.Singleline);
 
-        // A bare body may open with using directives, as a script does. Inside the wrapper's method they do not compile, so
-        // they move above its class; spaces take their place, which leaves every line and column where the caller wrote it.
         internal static string WithoutLeadingUsings(string body, out List<string> directives)
         {
             directives = new List<string>();
@@ -1357,7 +1263,6 @@ namespace KitWright.Editor.Tools.Builtins
             var objectAlias = directives.Any(directive => Regex.IsMatch(directive, @"^using Object\s*="))
                 ? string.Empty
                 : "using Object = UnityEngine.Object;";
-            // The mask blanks the holes of an interpolated string with its text; a false hit only makes Run async for nothing.
             var awaits = Regex.IsMatch(CSharpMemberEditor.Mask(code), @"\bawait\b") ||
                          Regex.IsMatch(code, @"\$@?""[^""\n]*\{[^{}""\n]*\bawait\b");
             return $@"{string.Join("\n", CompileErrorHelp.CommonNamespaces.Select(ns => $"using {ns};"))}
@@ -1374,7 +1279,6 @@ public static class {className}
 }}";
         }
 
-        // Project script assemblies only change with a domain reload, which also clears this.
         private static string s_projectNamespaceUsings;
 
         internal static string GetReachableProjectNamespaceUsings()
@@ -1500,8 +1404,6 @@ public static class {className}
             return $"using {KitWrightScriptingNamespace};\n";
         }
 
-        // Only the exact case that would otherwise be CS0104, so a snippet that means System.Object
-        // without importing UnityEngine keeps its meaning.
         internal static bool NeedsObjectAlias(string code)
         {
             return Regex.IsMatch(code, @"(?<![\w.])Object(?!\w)") &&

@@ -7,23 +7,10 @@ using System.Text.RegularExpressions;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    /// <summary>
-    /// Wraps every loop condition in a snippet with <see cref="LoopBudgetGuard"/>.Check before the
-    /// snippet reaches the compiler, so a loop that never exits throws instead of hanging the editor.
-    /// </summary>
-    /// <remarks>
-    /// Only the condition expression is rewritten -- never a loop body -- so a braced body and a
-    /// single-statement body need no different treatment and the snippet's structure is untouched.
-    /// foreach has no condition to wrap and is left alone; an endless iterator still hangs.
-    /// <see cref="GuardRecursion"/> does the same for bodies that can recurse.
-    /// The scanner tracks strings, chars and comments so a `while` inside a literal is not rewritten.
-    /// </remarks>
     internal static class LoopGuardInjector
     {
         private const string CheckOpen = "global::KitWright.Editor.Tools.Scripting.LoopBudgetGuard.Check(";
 
-        // `x is T t` and `out var t` assign t only when the condition is true, and a call's argument has no
-        // "when true": wrapped like any other condition, the loop body failed with CS0165 on t.
         private static readonly Regex DeclaresVariable = new Regex(@"\b(?:is|out)\b");
 
         public static string Inject(string source)
@@ -74,11 +61,6 @@ namespace KitWright.Editor.Tools.Scripting
             "is", "and", "or", "not", "case", "return", "in", "await", "else", "throw", "async", "static"
         };
 
-        /// <summary>
-        /// The source with the recursion check, then without the check in lambdas (their delegate may return nothing, which
-        /// the text does not always tell), then as it is. The first that compiles is the one to run; the errors of the last
-        /// are the source's own.
-        /// </summary>
         public static IEnumerable<string> CompileOrder(string source)
         {
             var guarded = GuardRecursion(source);
@@ -88,10 +70,6 @@ namespace KitWright.Editor.Tools.Scripting
             if (bodiesOnly != source) yield return source;
         }
 
-        /// <summary>
-        /// Puts a stack check at the start of every body that can recurse. Found by text, so the result may not
-        /// compile: see <see cref="CompileOrder"/>. Adds no line.
-        /// </summary>
         public static string GuardRecursion(string source, bool lambdas = true)
         {
             if (string.IsNullOrEmpty(source)) return source;
@@ -111,7 +89,6 @@ namespace KitWright.Editor.Tools.Scripting
                 return StartsMember(before);
             }
 
-            // The '(', '[' or '<' that the token at i closes, or -1.
             int Open(int i)
             {
                 var closer = At(i);
@@ -124,10 +101,8 @@ namespace KitWright.Editor.Tools.Scripting
                 return -1;
             }
 
-            // The name in front of a parameter list, over its type arguments.
             int NameBefore(int open) => At(open - 1) == ">" ? Open(open - 1) - 1 : open - 1;
 
-            // The token that ends the expression starting at i.
             int EndOf(int i)
             {
                 for (var depth = 0; i < tokens.Count; i++)
@@ -140,7 +115,6 @@ namespace KitWright.Editor.Tools.Scripting
                 return -1;
             }
 
-            // The token that ends a signature in front of its where clauses, if it has any.
             int BeforeConstraints(int i)
             {
                 for (var j = i; j > 0 && !(At(j) is "{" or "}" or ";" or "=" or "=>"); j--)
@@ -177,8 +151,6 @@ namespace KitWright.Editor.Tools.Scripting
                 var property = open < 0 && !IsAccessor(k - 1);
                 if (At(end) == ";" && (IsAccessor(k - 1) || (IsName(At(member)) && IsType(At(member - 1)))))
                 {
-                    // Nothing to return from a setter, a void, a constructor (a modifier where a type would be) or an async
-                    // Task, UniTask or Awaitable: one with a result ends in '>'.
                     var type = member - 1;
                     while (At(type - 1) == ".") type -= 2;
                     var returns = !(At(k - 1) is "set" or "init") &&
@@ -190,7 +162,6 @@ namespace KitWright.Editor.Tools.Scripting
                     continue;
                 }
 
-                // A lambda's return type is unknown here, so only one that calls itself by the name it is assigned to.
                 var before = (open >= 0 ? open : k - 1) - 1;
                 if (At(before) == "async" || At(before) == "static") before--;
                 var self = At(before - 1);
@@ -215,7 +186,6 @@ namespace KitWright.Editor.Tools.Scripting
             return builder.ToString();
         }
 
-        // Words and punctuation outside comments and literals; "=>" is one token.
         private static List<(string Text, int Offset)> Tokenize(string source)
         {
             var tokens = new List<(string, int)>();
@@ -224,7 +194,6 @@ namespace KitWright.Editor.Tools.Scripting
                 var start = i;
                 if (TrySkipTrivia(source, ref i))
                 {
-                    // A literal is a value, a comment is nothing.
                     if (source[start] != '/' && source[start] != '#') tokens.Add(("\"\"", start));
                     continue;
                 }

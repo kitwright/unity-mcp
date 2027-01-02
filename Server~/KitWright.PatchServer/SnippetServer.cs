@@ -18,14 +18,10 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace KitWright.PatchServer
 {
-    // Compiles execute_code snippets for one Editor in a process its domain reloads leave running, with the Roslyn and
-    // the options of the csc it stands in for. It only compiles; checking, loading and running stay in the Editor.
-    // The patch server listens as well, for the snippets that run while its patches are in.
     internal static class SnippetServer
     {
         private const byte CompileRequest = 1;
 
-        // Both are only touched under the lock on References.
         private static readonly Dictionary<string, (long Time, long Size, MetadataReference Reference)> References =
             new Dictionary<string, (long, long, MetadataReference)>(StringComparer.Ordinal);
         private static CSharpCompilation bound;
@@ -33,7 +29,6 @@ namespace KitWright.PatchServer
 
         public static int Run(string pipeName, int editorPid)
         {
-            // Every answer is signed with it, so the Editor never loads what another process put on this pipe name.
             var key = Convert.FromBase64String(Environment.GetEnvironmentVariable("KW_SNIPPET_KEY") ?? "");
             Process editor;
             try { editor = Process.GetProcessById(editorPid); }
@@ -47,18 +42,15 @@ namespace KitWright.PatchServer
             return 0;
         }
 
-        // edited: the assemblies that run ahead of their dll, by name; null in the process that knows of no patches.
         public static void Listen(string pipeName, byte[] key, Func<IReadOnlyDictionary<string, EditedAssembly>> edited)
         {
             while (true)
             {
-                // Keep the handle synchronous: an asynchronous one now and then left a request unread for seconds.
                 var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
                 try { pipe.WaitForConnection(); }
                 catch (IOException)
                 {
-                    // Whoever connected has left already.
                     pipe.Dispose();
                     continue;
                 }
@@ -88,7 +80,6 @@ namespace KitWright.PatchServer
                         }
                         catch (Exception e)
                         {
-                            // A reference half written, or one that went: this snippet goes to the Editor's own compilers.
                             body.SetLength(0);
                             writer.Write(false);
                             writer.Write(e.GetType().Name + ": " + e.Message);
@@ -114,8 +105,6 @@ namespace KitWright.PatchServer
                 }
                 catch (Exception)
                 {
-                    // The Editor gave up on the call or reloaded in the middle of it, or the request is not one.
-                    // Unhandled on a pool thread, either would take the process down.
                 }
             }
         }
@@ -148,7 +137,6 @@ namespace KitWright.PatchServer
                     new KeyValuePair<string, ReportDiagnostic>("CS1702", ReportDiagnostic.Suppress)
                 }));
             using var image = new MemoryStream();
-            // As csc: with a syntax error it says nothing about the rest.
             var parsed = compilation.GetParseDiagnostics();
             var found = parsed;
             var success = false;
@@ -158,7 +146,6 @@ namespace KitWright.PatchServer
                 (success, found) = (result.Success, result.Diagnostics);
             }
 
-            // csc stops here too when a declaration is wrong. The Editor knows when its own compiler did not.
             var declarations = success ? parsed : parsed.AddRange(compilation.GetDeclarationDiagnostics());
             var stopped = !success && declarations.Any(d => d.Severity == DiagnosticSeverity.Error);
             bound = compilation.RemoveAllSyntaxTrees();
@@ -167,7 +154,6 @@ namespace KitWright.PatchServer
             writer.Write(true);
             writer.Write(dll.Length);
             writer.Write(dll);
-            // The parser can say an error twice, csc prints it once.
             var said = new HashSet<(string, TextSpan, string)>();
             var diagnostics = found
                 .Where(d => (d.Severity == DiagnosticSeverity.Error || d.Severity == DiagnosticSeverity.Warning)
@@ -186,8 +172,6 @@ namespace KitWright.PatchServer
             }
         }
 
-        // Read again whenever time or size changed: a DLL rewritten without a domain reload is what Unity compiles
-        // while reloads are locked or in Play Mode. The bytes are read at once, so no handle stops the next rewrite.
         private static MetadataReference[] Resolve(string[] paths)
         {
             var listed = new Dictionary<string, FileInfo>(StringComparer.Ordinal);

@@ -11,12 +11,7 @@ using UnityEditor;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Project Auditor scans, in their own assembly so the package builds without com.unity.project-auditor.
-    /// A scan builds the player's code and can run for minutes, so audit returns at once and audit_status reports.
-    /// </summary>
 #if UNITY_6000_4_OR_NEWER
-    // The auditor is an Editor module here, and without the rules it has nothing to run: 6000.4 completes empty.
     [RequiresPackage("com.unity.project-auditor-rules")]
 #endif
     [ToolProvider("Profiling")]
@@ -58,7 +53,6 @@ namespace KitWright.Editor.Tools.Builtins
                 ["startedUtc"] = DateTime.UtcNow.ToString("o")
             });
 
-            // The Code module finishes on its own analysis thread, where SessionState throws.
             var editorThread = SynchronizationContext.Current;
             try
             {

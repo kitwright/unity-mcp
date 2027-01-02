@@ -115,7 +115,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath));
             File.Copy(source, absolutePath, true);
-            // The copy takes the source's read-only flag; a destination that was read-only already refused the copy.
             File.SetAttributes(absolutePath, File.GetAttributes(absolutePath) & ~FileAttributes.ReadOnly);
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
 
@@ -178,7 +177,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (compilation.Status != ScriptCompilationStatus.CompilationFailed)
                     break;
             }
-            // Check(...) hides from C# what a condition assigns and that a loop never ends, so a valid file can fail only when guarded.
             // shortcut: such a file runs with no loop guard at all; a guard that keeps the compiler's analysis would lift this.
             var unguarded = "";
             if (compilation.Status == ScriptCompilationStatus.CompilationFailed)
@@ -205,7 +203,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             var placement = ScriptExecutionFunctions.SnippetPlacement.Of(file, source);
             object result;
-            // Armed across the await too: a loop after the first await runs on the main thread just the same.
             var loopBudget = ScriptExecutionFunctions.LoopBudgetFor(timeoutMs / 1000);
             LoopBudgetGuard.Begin(loopBudget, cancellation);
             Task unfinished = null;
@@ -229,7 +226,6 @@ namespace KitWright.Editor.Tools.Builtins
                         return Response.Error("RUN_TIMEOUT", new { timeout_ms = timeoutMs }, "The entry's task is still running detached.");
                     }
 
-                    // A faulted non-generic Task has no Result to throw from, so it would otherwise read as a success.
                     if (task.IsFaulted)
                         return RunFailed(task.Exception.GetBaseException(), placement);
                     if (task.IsCanceled)

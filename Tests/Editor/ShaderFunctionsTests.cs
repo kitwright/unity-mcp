@@ -15,9 +15,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class ShaderFunctionsTests
     {
-        // Guards only: importing a .shader compiles its variants, which left the editor still updating
-        // for the next fixture (7 EDITOR_BUSY failures) and pushed the suite from 45s to 888s. What is
-        // worth pinning is that create_shader does not touch the disk when it refuses.
         [Test]
         public void CreateShader_RejectsANameThatWouldNotCompileWithoutWritingAFile()
         {
@@ -28,7 +25,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(File.Exists(ShaderFunctions.ResolvePaths("9Lives", "Shaders").fullPath));
         }
 
-        // Compiled from memory: no .shader is imported.
         [Test]
         public void CompileErrors_NamesTheLineOfAShaderThatDoesNotCompile()
         {

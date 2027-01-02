@@ -13,9 +13,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    // The JSON files are the interface — nothing in the package reads them back, they exist for a
-    // person or an agent pointing an MCP client at the right port. So the assertions read the
-    // directory the same way that reader would.
     public sealed class MCPInstanceRegistryTests
     {
         private const string ProjectA = "C:/Projects/Alpha";
@@ -88,8 +85,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(8766, (int)Entries().Single()["port"]);
         }
 
-        // A crashed editor never runs Remove, so the file it left behind must not survive the
-        // next write — otherwise the registry keeps naming a port nothing is listening on.
         [Test]
         public void EntryFromADeadProcessIsPrunedOnNextPublish()
         {
@@ -125,7 +120,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(1, Directory.GetFiles(missing, "*.json").Length);
         }
 
-        // The server publishes off the editor thread, so a stop can arrive before the file is written.
         [Test]
         public void StoppingWhileTheEntryIsStillBeingPublishedLeavesNone()
         {
@@ -161,7 +155,6 @@ namespace KitWright.Editor.Tests
                 });
         }
 
-        // A service in the state a start leaves it in: running, its publish on a pool thread.
         private static void WithPublishingServer(System.Action publish, System.Action<MCPServerService, Task> test)
         {
             var services = new ServiceCollection();

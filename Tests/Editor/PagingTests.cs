@@ -81,8 +81,6 @@ namespace KitWright.Editor.Tests
             Assert.That(suffix, Does.Not.Contain("pass cursor="));
         }
 
-        // Page clamps internally and says nothing about it, so a caller that echoed the raw cursor
-        // into the text printed "Showing 0-" or worse. Two tools guarded it by hand; eight did not.
         [Test]
         public void SuffixClampsANegativeCursorInsteadOfCountingFromIt()
         {

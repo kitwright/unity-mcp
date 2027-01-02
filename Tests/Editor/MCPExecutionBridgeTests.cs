@@ -19,7 +19,6 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    // Two tools that stay mid-call until the test lets them go, one of them read-only.
     [ToolProvider("Test")]
     public static class ToolGateProbeProvider
     {
@@ -47,17 +46,8 @@ namespace KitWright.Editor.Tests
         }
     }
 
-    /// <summary>
-    /// Integration tests that exercise <see cref="FunctionInvoker"/> end-to-end
-    /// with manual tool registration, unknown function handling, parameter validation,
-    /// and result serialization (structured object vs legacy string).
-    /// </summary>
     public sealed class MCPExecutionBridgeTests
     {
-        // ------------------------------------------------------------------
-        //  1. Unknown function → UNKNOWN_FUNCTION error
-        // ------------------------------------------------------------------
-
         [Test]
         public void Invoke_UnknownFunction_ReturnsUnknownFunctionError()
         {
@@ -101,10 +91,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("\"code\":\"FUNCTION_NAME_REQUIRED\"", result);
         }
 
-        // ------------------------------------------------------------------
-        //  2. Invalid typed parameter → INVALID_PARAM error
-        // ------------------------------------------------------------------
-
         [TestCase("not-a-number", "depth")]
         [TestCase("abc", "depth")]
         [TestCase("1.5.3", "depth")]
@@ -137,10 +123,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("\"code\":\"INVALID_PARAM\"", result);
             StringAssert.Contains($"\"param\":\"{paramName}\"", result);
         }
-
-        // ------------------------------------------------------------------
-        //  3. Manual tool registration → invoke → structured response
-        // ------------------------------------------------------------------
 
         [Test]
         public void ManualTool_RegisterAndInvoke_ReturnsStructuredSuccessResponse()
@@ -197,7 +179,6 @@ namespace KitWright.Editor.Tests
             {
                 var invoker = new FunctionInvoker();
 
-                // Send only alpha, missing beta
                 var result = invoker.Invoke(new FunctionCall
                 {
                     FunctionName = toolName,
@@ -261,7 +242,6 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                // A warning: Error Pause would stop the game on a failure the client already has.
                 LogAssert.Expect(LogType.Warning, $"[KitWright] Manual tool '{toolName}' failed: boom");
 
                 var invoker = new FunctionInvoker();
@@ -281,14 +261,9 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // ------------------------------------------------------------------
-        //  4. Tool returning object (via Response.Success) → serialized JSON
-        // ------------------------------------------------------------------
-
         [Test]
         public void Invoke_GetHierarchy_DefaultParams_ReturnsSuccessEnvelope()
         {
-            // get_hierarchy returns a string that gets wrapped via WrapLegacyStringResult
             var invoker = new FunctionInvoker();
             var result = invoker.Invoke(new FunctionCall
             {
@@ -298,10 +273,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("\"success\":true", result);
             StringAssert.Contains("\"message\":", result);
         }
-
-        // ------------------------------------------------------------------
-        //  5. WrapLegacyStringResult edge cases
-        // ------------------------------------------------------------------
 
         [Test]
         public void WrapLegacyStringResult_NullInput_ReturnsSuccessOK()
@@ -366,10 +337,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("\"success\":true", result);
         }
 
-        // ------------------------------------------------------------------
-        //  6. ToolResultFormatter integration
-        // ------------------------------------------------------------------
-
         [Test]
         public void ToolResultFormatter_ErrorWithData_ContainsCodeAndData()
         {
@@ -404,10 +371,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(ToolResultFormatter.IsError("{broken json"));
         }
 
-        // ------------------------------------------------------------------
-        //  7. Manual tool registration edge cases
-        // ------------------------------------------------------------------
-
         [Test]
         public void ManualTool_RegisterWithNullParams_ReturnsSuccess()
         {
@@ -416,7 +379,6 @@ namespace KitWright.Editor.Tests
             {
                 name = toolName,
                 description = "Tool with null parameters def"
-                // parameters intentionally null
             };
 
             ToolRegistry.Register(toolName, definition, parameters => "null-params-ok");
@@ -480,8 +442,6 @@ namespace KitWright.Editor.Tests
                 ToolRegistry.Register("some_tool", new ToolDefinition(), null));
         }
 
-        // A comma-decimal locale formatting 1.5 as "1,5" survives the round trip only because both
-        // ends speak invariant: the parser reads that comma as a group separator, so 1.5 lands as 15.
         [Test]
         public void ConvertArgumentToString_CommaDecimalLocale_RoundTripsThroughInvoker()
         {
@@ -504,9 +464,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Broker mode used to run one call at a time, so nothing could interleave with a mutating
-        // tool that awaits - batch_execute collapsing its undo group, say. Serving calls side by side
-        // keeps that for everything not marked [ReadOnlyTool], and only for that.
         [UnityTest]
         public IEnumerator MutatingToolsRunOneAtATimeWhileReadOnlyToolsDoNotWait()
         {
@@ -520,7 +477,6 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                // The ambient scan leaves test assemblies out, so the probes are scanned deliberately.
                 ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
                 var bridge = new MCP.Server.MCPExecutionBridge(
                     threadHelper, new SettingsController(tempRoot), new StateController(), new FunctionInvoker(), null);
@@ -556,7 +512,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // What a reload leaves for the next domain to run: the call that still waits for its turn, and only that one.
         [UnityTest]
         public IEnumerator AMutatingCallCountsAsNotStartedOnlyUntilItStarts()
         {
@@ -615,7 +570,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The choice persists, so the hint names the smallest list that has the tool, and no list that lacks it.
         [Test]
         public void NotExposedHint_NamesTheSmallestProfileThatHasTheTool()
         {
@@ -706,7 +660,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // What a foreground wait is waiting for is usually brought about by a changing call sent after it.
         [UnityTest]
         public IEnumerator AForegroundWaitDoesNotHoldBackTheCallThatWouldSatisfyIt()
         {
@@ -719,7 +672,6 @@ namespace KitWright.Editor.Tests
             try
             {
                 ToolRegistry.ScanAssemblies(new[] { typeof(ToolRegistry).Assembly, typeof(ToolGateProbeProvider).Assembly });
-                // wait_for is outside the default core profile.
                 var settings = new SettingsController(tempRoot) { MCPToolExportProfile = "full" };
                 var bridge = new MCP.Server.MCPExecutionBridge(
                     threadHelper, settings, new StateController(), new FunctionInvoker(), null);
@@ -785,8 +737,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("tools/list", error);
         }
 
-        // The default numeric format keeps 15 significant digits, so a double the client sent in full
-        // came back rounded - a silent edit of the caller's own value.
         [Test]
         public void ConvertArgumentToString_ADoubleNeedingEveryDigit_SurvivesTheRoundTrip()
         {

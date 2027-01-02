@@ -57,14 +57,12 @@ namespace KitWright.Editor.Tools.Builtins
                         {
                             var tex = mat.GetTexture(pName);
                             var texturePath = tex != null ? AssetDatabase.GetAssetPath(tex) : null;
-                            // The path alone names the main asset, which is another texture.
                             value = string.IsNullOrEmpty(texturePath) || AssetDatabase.IsMainAsset(tex)
                                 ? (object)texturePath
                                 : new { assetPath = texturePath, subAsset = tex.name };
                             break;
                         }
                         default:
-                            // ShaderPropertyType.Int (and any future kinds) — read as integer.
                             value = mat.GetInteger(pName);
                             break;
                     }
@@ -83,9 +81,6 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // -------- Helpers --------
-
-        // Prefer an asset-path resolution; only fall back to a scene GameObject's Renderer.sharedMaterial.
         internal static Material ResolveMaterial(string target, out string source)
         {
             source = null;

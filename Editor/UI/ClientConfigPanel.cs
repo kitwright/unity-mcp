@@ -173,8 +173,6 @@ namespace KitWright.Editor.MCP.Server
             _configResultLabel.style.display = DisplayStyle.None;
             body.Add(_configResultLabel);
 
-            // Deferred: the snippet build's first Newtonsoft call after a domain reload pays
-            // the JIT cost (~40ms), lengthening the blank-window flash on Play.
             body.schedule.Execute(() => AddManualConfigurationSection(body, selectedTarget));
 
             RefreshStatus();
@@ -273,8 +271,6 @@ namespace KitWright.Editor.MCP.Server
             parent.Add(foldout);
         }
 
-        // A client can expose a project config, a global one, or both; the button for a scope the
-        // selected client has no config file for stays disabled rather than writing a guessed path.
         private Button MakeScopeButton(MCPConfigTarget target, string text, bool global)
         {
             var isActive = target.ProjectScoped != global;
@@ -304,8 +300,6 @@ namespace KitWright.Editor.MCP.Server
             return button;
         }
 
-        // The TextField's inner elements carry the same flex-shrink:0 default, so shrinking
-        // only the field itself is not enough.
         private static void MakeShrinkable(TextField field)
         {
             field.Shrinkable();
@@ -349,8 +343,6 @@ namespace KitWright.Editor.MCP.Server
             if (target.IsToml)
                 return CreateTomlSection(target);
 
-            // Built by the same merge the Configure button writes, so what the user copies is byte
-            // for byte what lands in the file.
             return MergeJsonConfig(null, target.EffectiveRootKey, ServerEntryName, CreateHttpEntry(target), target.SchemaUrl, target.ConfigPath);
         }
 
@@ -374,11 +366,6 @@ namespace KitWright.Editor.MCP.Server
 
             var liveUrl = _server != null && _server.Port > 0 ? BuildServerUrl(_server.Port) : null;
 
-            // The client reads the files it reads regardless of the scope this panel happens to be
-            // showing, so a broken entry in the other scope still breaks the connection -- and for a
-            // client that merges the global file over the project one it is the only entry that
-            // counts. The selected scope speaks first because its path is the one on screen; only
-            // when it is clean does the other one get to, and then it names the file it means.
             var otherPath = target.ProjectScoped ? target.GlobalConfigPath : target.ProjectConfigPath;
             var problem = DescribeStatusProblem(target, configText, ReadConfigText(otherPath), liveUrl, out var inOther);
             var problemPath = inOther ? otherPath : target.ConfigPath;
@@ -404,7 +391,6 @@ namespace KitWright.Editor.MCP.Server
                 if (problem != ForeignEntryProblem)
                     return problem;
 
-                // A project file is this project's whatever it is pinned to: the folder was moved or copied.
                 return target.ProjectScoped
                     ? StaleUrlProblem
                     : "Entry belongs to another project - Configure moves it here";
@@ -416,7 +402,6 @@ namespace KitWright.Editor.MCP.Server
             {
                 if (!otherIsGlobal)
                     problem = StaleUrlProblem;
-                // A sibling's global entry is in nobody's way unless this client lets it override the project file.
                 else if (!target.GlobalShadowsProject)
                     problem = null;
             }
@@ -428,8 +413,6 @@ namespace KitWright.Editor.MCP.Server
             return $"{(otherIsGlobal ? "Global" : "Project")} config: {problem}";
         }
 
-        // Display only: an unreadable file reads as absent here, which is fine for a status label and
-        // never for a write. Anything that writes goes through ReadExistingConfig.
         private static string ReadConfigText(string path)
         {
             try
@@ -442,10 +425,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Null means the file is not there. A file that is there but cannot be read (locked by the
-        // client, no access) throws, because treating it as missing would make the caller write a
-        // fresh config over everything in it. Bytes that are not UTF-8 throw too: decoding them
-        // lossily and writing the text back would corrupt what the user wrote.
         internal static string ReadExistingConfig(string path)
         {
             if (string.IsNullOrEmpty(path))
@@ -485,18 +464,11 @@ namespace KitWright.Editor.MCP.Server
                 "Nothing was written. Convert the file to UTF-8, then configure again.");
         }
 
-        // Writes nothing when the text is unchanged. Otherwise the first overwrite keeps the original
-        // as <file>.bak and later ones leave that copy alone: a copy made on every write would, from
-        // the second Configure on, hold our own previous output instead of what the user had. A merge
-        // cannot carry everything the file held (comments do not survive a JObject round trip), so the
-        // original has to stay somewhere.
         internal static void WriteConfig(string path, string existing, string content)
         {
             if (content == existing)
                 return;
 
-            // ~/.claude.json is rewritten by its own client all the time; a write over what was read
-            // would drop whatever it saved in between.
             if (ReadExistingConfig(path) != existing)
                 throw new IOException(
                     $"{path} changed while it was being edited. Nothing was written, so that change is " +
@@ -526,9 +498,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // The file existing said nothing: one holding other MCP servers and no entry of ours read as
-        // configured. The quoted key covers text that is not JSON, and the TOML finder the table
-        // spellings Codex accepts.
         internal static bool ConfigHasOurEntry(string configText, string rootKey = null)
         {
             if (string.IsNullOrEmpty(configText))
@@ -541,8 +510,6 @@ namespace KitWright.Editor.MCP.Server
                    TryFindMcpServerTable(configText, ServerEntryName, out _, out _);
         }
 
-        // False when the text is not a JSON object. In one, only the entry under a servers key counts:
-        // ~/.claude.json also names this server, with other URLs, inside its "projects" map.
         private static bool TryFindJsonEntry(string configText, string rootKey, out JObject entry)
         {
             entry = null;
@@ -555,7 +522,6 @@ namespace KitWright.Editor.MCP.Server
             return true;
         }
 
-        // Returns the problem without a marker; callers prefix "⚠ " and name the file.
         internal static string DescribeConfigProblem(string configText, string liveUrl, string rootKey = null)
         {
             if (!ConfigHasOurEntry(configText, rootKey) || string.IsNullOrEmpty(liveUrl))
@@ -567,10 +533,6 @@ namespace KitWright.Editor.MCP.Server
             if (configText.Contains(liveUrl))
                 return null;
 
-            // One entry name, one global file, many projects: an entry pinned to a sibling project
-            // is that project's, and the background sweep deliberately leaves it alone. Sending the
-            // user to Configure would point it at this editor and break the sibling, so name the
-            // fix that actually applies.
             return PinnedToAnotherProject(configText, liveUrl) ? ForeignEntryProblem : StaleUrlProblem;
         }
 
@@ -602,11 +564,8 @@ namespace KitWright.Editor.MCP.Server
             var project = GetProjectRootPath();
             var targets = new[]
             {
-                // A project-scoped file holds entries for this project alone, so the entry keeps the
-                // plain "kitwright" name and no suffix is needed to separate sibling projects.
                 new MCPConfigTarget
                 {
-                    // Claude Code drops an HTTP call that stays silent for five minutes; builds and long waits do.
                     DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 },
                     Name = "Claude Code",
                     ProjectConfigPath = Path.Combine(project, ".mcp.json"),
@@ -664,7 +623,6 @@ namespace KitWright.Editor.MCP.Server
                     GlobalConfigPath = GetClineConfigPath(homePath),
                     IncludeTypeField = true,
                     HttpTypeValue = "streamableHttp",
-                    // Seconds, unlike the others.
                     DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
                 new MCPConfigTarget
@@ -684,8 +642,6 @@ namespace KitWright.Editor.MCP.Server
                 },
                 new MCPConfigTarget
                 {
-                    // Rider hosts two separate assistants: Copilot (above, IDE-level config) and
-                    // JetBrains Junie, which reads a workspace file instead.
                     Name = "Rider (Junie)",
                     ProjectConfigPath = Path.Combine(project, ".junie", "mcp", "mcp.json"),
                     IncludeTypeField = true,
@@ -705,27 +661,17 @@ namespace KitWright.Editor.MCP.Server
                     ProjectConfigPath = Path.Combine(project, ".qwen", "settings.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".qwen", "settings.json"),
                     IncludeTypeField = true,
-                    // "url" is legacy SSE to Qwen Code.
                     HttpUrlProperty = "httpUrl",
-                    // Qwen Code drops a call after 10 minutes by default.
                     DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
                 {
-                    // Antigravity 2.0 and Antigravity IDE are separate apps that coexist on one
-                    // machine and share these files, so one entry configures either. Verified by
-                    // probe: a uniquely named server placed in .agents/ shows up in the IDE, while
-                    // the same probe under <project>/.gemini/ never does — that directory only
-                    // works as the global location.
                     Name = "Antigravity",
                     ProjectConfigPath = Path.Combine(project, ".agents", "mcp_config.json"),
                     GlobalConfigPath = Path.Combine(homePath, ".gemini", "config", "mcp_config.json"),
                     IncludeTypeField = true,
                     HttpUrlProperty = "serverUrl",
-                    // timeoutSeconds: Antigravity drops a call after 180 seconds by default.
                     DefaultFields = new Dictionary<string, object> { ["disabled"] = false, ["timeoutSeconds"] = 1800 },
-                    // Probed: with the project file naming the live port and the global file a dead
-                    // one, Antigravity dials the global URL -- the global entry wins the name.
                     GlobalShadowsProject = true
                 },
                 new MCPConfigTarget
@@ -736,7 +682,6 @@ namespace KitWright.Editor.MCP.Server
                     RootKey = "mcp",
                     HttpTypeValue = "remote",
                     SchemaUrl = "https://app.kilo.ai/config.json",
-                    // Kilo drops a call after 30 seconds by default.
                     DefaultFields = new Dictionary<string, object> { ["enabled"] = true, ["timeout"] = 1800000 }
                 },
                 new MCPConfigTarget
@@ -752,8 +697,6 @@ namespace KitWright.Editor.MCP.Server
                 },
                 new MCPConfigTarget
                 {
-                    // A workspace config needs trust prompts or an env flag to be picked up, so the
-                    // home file is the one that works unattended.
                     Name = "GitHub Copilot CLI",
                     GlobalConfigPath = Path.Combine(homePath, ".copilot", "mcp-config.json"),
                     IncludeTypeField = true
@@ -761,7 +704,6 @@ namespace KitWright.Editor.MCP.Server
                 new MCPConfigTarget
                 {
                     Name = "CodeBuddy CLI",
-                    // The same file and entry format as Claude Code's.
                     ProjectConfigPath = Path.Combine(project, ".mcp.json"),
                     IncludeTypeField = true
                 },
@@ -771,7 +713,6 @@ namespace KitWright.Editor.MCP.Server
                     ProjectConfigPath = Path.Combine(project, ".roo", "mcp.json"),
                     IncludeTypeField = true,
                     HttpTypeValue = "streamable-http",
-                    // Seconds; Roo Code drops a call after 60 by default.
                     DefaultFields = new Dictionary<string, object> { ["timeout"] = 1800 }
                 },
             };
@@ -826,7 +767,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // No RefreshStatus here: the button handlers call it on every path, error included.
         private void ShowConfigResult(string message)
         {
             if (_configResultLabel == null)
@@ -838,13 +778,11 @@ namespace KitWright.Editor.MCP.Server
             _configResultLabel.text = message;
             _configResultLabel.style.display = DisplayStyle.Flex;
 
-            // ~40ms a character: the variant reporting a removed global entry is 5x the short one.
             _configResultLabel.schedule
                 .Execute(() => _configResultLabel.style.display = DisplayStyle.None)
                 .ExecuteLater(Mathf.Clamp(message.Length * 40, 3000, 9000));
         }
 
-        /// <summary>Writes the config and returns a note for the result line, empty when there is nothing to add.</summary>
         private string WriteMCPConfigurationForTarget(MCPConfigTarget target)
         {
             var dir = Path.GetDirectoryName(target.ConfigPath);
@@ -869,8 +807,6 @@ namespace KitWright.Editor.MCP.Server
             var backupNote = TrustNote(target) +
                              (File.Exists(backup) ? $" The original file is kept at {backup}." : string.Empty);
 
-            // Only after the project file is on disk: if this threw, the user still has whatever
-            // the global file gave them.
             try
             {
                 return backupNote + ClearShadowingGlobalEntry(target) + RepairProjectEntriesInGlobal(target);
@@ -887,12 +823,6 @@ namespace KitWright.Editor.MCP.Server
                 ? " Codex reads the project file only in a trusted folder."
                 : string.Empty;
 
-        // Antigravity merges the global file over the project one, so a global entry of ours wins
-        // however correct the project file is. One global slot cannot serve every project that
-        // writes the same entry name -- repointing it at whichever project clicked Configure last
-        // just moves the breakage to a sibling. Removing it lets each project fall back to its own
-        // file, so the entry goes. Clients with no project config are left alone: there the global
-        // file is the only one they read, and the background sweep keeps its URL fresh.
         private static string ClearShadowingGlobalEntry(MCPConfigTarget target)
         {
             if (!target.GlobalShadowsProject || !target.ProjectScoped)
@@ -911,8 +841,6 @@ namespace KitWright.Editor.MCP.Server
                    "shadowing this project; re-run Configure in any other project that relied on it.";
         }
 
-        // Claude Code reads this project's own entry in ~/.claude.json before the one Configure writes, so a
-        // stale one kept the client on a dead port under a "Configured" result.
         private string RepairProjectEntriesInGlobal(MCPConfigTarget target)
         {
             if (!target.GlobalHoldsProjectEntries || !File.Exists(target.GlobalConfigPath))
@@ -924,7 +852,6 @@ namespace KitWright.Editor.MCP.Server
                 : null;
         }
 
-        // JSON only: the sole client that shadows is Antigravity, and Codex is the only TOML target.
         private static bool RemoveOurEntries(string path, string text, MCPConfigTarget target)
         {
             if (!TryParseConfig(text, out var root))
@@ -936,8 +863,6 @@ namespace KitWright.Editor.MCP.Server
             return true;
         }
 
-        // Every name this plugin has ever written, so a rename or a version bump does not leave a
-        // second entry behind pointing at the same editor.
         private static bool RemoveOurNames(JObject servers)
         {
             var removed = servers.Remove(ServerEntryName);
@@ -946,8 +871,6 @@ namespace KitWright.Editor.MCP.Server
             return removed;
         }
 
-        // Every name but the current one: a product name with no usable characters collapses to the
-        // plain entry name, and removing that would delete the entry being kept.
         internal static IEnumerable<string> StaleServerEntryNames()
         {
             var names = new List<string> { PinnedServerEntryName(), ProductServerEntryName() };
@@ -983,7 +906,6 @@ namespace KitWright.Editor.MCP.Server
             var existing = ReadExistingConfig(path);
             var json = MergeJsonConfig(existing, rootKey, serverName, entry, schemaUrl, path);
 
-            // Rewriting a file that already says this would only drop its comments and formatting.
             if (existing != null && TryParseConfig(existing, out var before) &&
                 TryParseConfig(json, out var after) && JToken.DeepEquals(before, after))
                 return;
@@ -991,7 +913,6 @@ namespace KitWright.Editor.MCP.Server
             WriteConfig(path, existing, InStyleOf(existing, json));
         }
 
-        // The serializer writes this platform's newline and none at the end; the file keeps its own.
         private static string InStyleOf(string existing, string json)
         {
             if (string.IsNullOrWhiteSpace(existing))
@@ -1027,8 +948,6 @@ namespace KitWright.Editor.MCP.Server
                 root[rootKey] = servers;
             }
 
-            // A pinned or legacy entry is ours too: carry its user keys over instead of dropping them
-            // with the entry.
             var existing = servers[serverName] as JObject ?? FirstStaleEntryWithUrl(servers);
             RemoveOurNames(servers);
             servers[serverName] = MergeEntry(existing, ServerJson.ObjectFrom(entry));
@@ -1052,8 +971,6 @@ namespace KitWright.Editor.MCP.Server
                 .FirstOrDefault(entry => entry != null && UrlProperties.Any(name => entry.Property(name) != null));
         }
 
-        // Comments loaded into the tree are written back only in part, and an array hole is written
-        // as the literal "undefined" -- neither is JSON any client reads.
         private static bool IsStrictJson(string json)
         {
             try
@@ -1075,9 +992,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Keys the user added to our entry (alwaysAllow, autoApprove, timeout, headers, a "disabled"
-        // they flipped) survive; only what makes the connection work is rewritten. An entry with no
-        // URL is not one of ours (a stdio launcher), and merging into it would make a hybrid.
         private static JObject MergeEntry(JObject existing, JObject fresh)
         {
             if (existing == null || !UrlProperties.Any(name => existing.Property(name) != null))
@@ -1100,9 +1014,6 @@ namespace KitWright.Editor.MCP.Server
             return existing;
         }
 
-        // A file we cannot parse that still has content holds servers we cannot see. Rewriting it
-        // would drop every one of them, so stop and let the user fix it. A blank file carries
-        // nothing, so it starts a fresh root.
         private static JObject ParseConfigRoot(string existingJson, string configPath)
         {
             if (string.IsNullOrWhiteSpace(existingJson))
@@ -1130,8 +1041,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Comments are loaded so a commented file (VS Code, opencode) parses the way its client reads it;
-        // dates stay text so an ISO timestamp in some other server's entry is not rewritten.
         private static bool TryParseConfig(string json, out JObject root)
         {
             try
@@ -1161,9 +1070,6 @@ namespace KitWright.Editor.MCP.Server
             WriteConfig(path, existing, MergeTomlConfig(existing, url, path));
         }
 
-        // A table of ours that already exists keeps every key the user put in it (timeouts, headers,
-        // enabled_tools...) and only has its url replaced, as the JSON merge does; a table with no url
-        // is not ours to keep and is replaced.
         internal static string MergeTomlConfig(string existing, string url, string configPath)
         {
             var content = existing ?? string.Empty;
@@ -1186,7 +1092,6 @@ namespace KitWright.Editor.MCP.Server
             }
             else
             {
-                // Only with the table itself: a lone sub-table is completed by the one appended below.
                 if (found)
                     content = RemoveTomlSection(content, ServerEntryName);
                 if (content.Length > 0 && !content.EndsWith("\n"))
@@ -1206,7 +1111,6 @@ namespace KitWright.Editor.MCP.Server
             return TomlUrlLine.Replace(section, match => match.Groups[1].Value + "\"" + url + "\"", 1);
         }
 
-        // The `url` key of the table itself: `base_url = ...` or a commented line is not it.
         internal static string TomlUrlValue(string section)
         {
             var match = TomlUrlLine.Match(section);
@@ -1216,9 +1120,6 @@ namespace KitWright.Editor.MCP.Server
             return match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value;
         }
 
-        // Header lines are told apart from array rows (`[1,2],`) and from text inside a multi-line
-        // string by tracking both across lines; a comment line directly above the next table belongs
-        // to that table, so the section ends above it.
         internal static bool TryFindMcpServerTable(string content, string serverName, out int start, out int end)
         {
             var headers = ScanToml(content).Headers;
@@ -1242,9 +1143,6 @@ namespace KitWright.Editor.MCP.Server
             return parts.Length >= 2 && parts[0] == "mcp_servers" && parts[1] == serverName;
         }
 
-        // The entry as a dotted key (`mcp_servers.kitwright.url = ...`) or inside an inline table
-        // (under a plain [mcp_servers], or `mcp_servers = { ... }`): there is no header to edit, and
-        // appending one is a duplicate table.
         private static bool HasUnparsedTomlEntry(string content, string serverName)
         {
             return ScanToml(content).Keys.Any(key =>
@@ -1355,8 +1253,6 @@ namespace KitWright.Editor.MCP.Server
             return layout;
         }
 
-        // Carries string and bracket state to the next line: only a line that starts outside both can
-        // be a header.
         private static void SkipTomlValue(string line, ref string multiline, ref int depth)
         {
             var i = 0;
@@ -1403,8 +1299,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Sub-tables too ([mcp_servers.x.env]): one left behind still defines the server, now with no
-        // transport, and Codex rejects the whole file.
         internal static string RemoveTomlSection(string content, string serverName)
         {
             var headers = ScanToml(content).Headers;
@@ -1455,8 +1349,6 @@ namespace KitWright.Editor.MCP.Server
             return AddTomlTimeouts($"[mcp_servers.{ServerEntryName}]\nurl = \"{url}\"\n");
         }
 
-        // Codex gives a tool call 60 s and a server start 10 s by default; a recompile with its domain
-        // reload passes both. A value the user set stays.
         private static string AddTomlTimeouts(string section)
         {
             var keys = ScanToml(section).Keys;
@@ -1474,15 +1366,6 @@ namespace KitWright.Editor.MCP.Server
             return section.Insert(urlEnd + 1, missing);
         }
 
-        // Per-project entry name so configuring from two Unity editors does not overwrite each
-        // other's entry in the client's MCP config. productName alone is not unique — a clone or a
-        // second checkout of the same project carries the same one — so the project-path pin is
-        // what actually keeps the entries apart.
-        // Both halves of the written URL are local to this machine and this folder: the port comes
-        // from UserSettings (per-machine) and the pin from the absolute project path. A teammate who
-        // commits and checks out this file gets a URL that resolves to nothing they own — the pin
-        // guard answers 404 rather than letting it reach a sibling project, but the config is still
-        // useless to them. Keep it out of version control.
         private static string ProjectScopedNote(MCPConfigTarget target)
         {
             if (!target.ProjectScoped)
@@ -1492,29 +1375,20 @@ namespace KitWright.Editor.MCP.Server
                        "machine's port and this folder's project pin). Add it to .gitignore rather " +
                        "than committing it; teammates run Configure to generate their own.";
 
-            // Configure clears the shadowing global entry itself for these clients, so telling the
-            // user to go delete it would send them after a file that is already clean.
             return target.GlobalShadowsProject
                 ? note
                 : note + "\n\nIf you configured this client before, its old entry in your home " +
                          "directory is now unused and can be deleted.";
         }
 
-        // One name for both scopes. A global config is shared by every project, so the entry there
-        // is rewritten by whichever project configures last — which is what a dev working on one
-        // project at a time wants.
         internal const string ServerEntryName = "kitwright";
 
-        // The pinned name written by 0.6.x, kept so configuring can drop the stale entry left
-        // behind instead of leaving it pointed at a port nobody answers on.
         private static string PinnedServerEntryName()
         {
             return ProductServerEntryName() + "-" +
                    ProjectIdentity.PinFromProjectPath(GetProjectRootPath());
         }
 
-        // Entries written under the pre-rename brand. Configuring drops them so an upgraded user
-        // is not left with a duplicate server pointing at whatever port answered back then.
         private static IEnumerable<string> LegacyServerEntryNames()
         {
             yield return LegacyBrand;
@@ -1550,16 +1424,8 @@ namespace KitWright.Editor.MCP.Server
             return BuildServerUrl(port);
         }
 
-        // The pin says which project this URL was written for. Without it a config left on a stale
-        // port reaches whichever sibling editor now owns that port, and that editor answers —
-        // applying the edits to the wrong project. HttpMCPTransport refuses a mismatched pin with a
-        // 404, but only if the client actually sends one, which is what this path segment is for.
         internal static string BuildServerUrl(int port)
         {
-            // The token segment is what stops any other process on the machine from driving this
-            // editor. It travels in the URL because the config auto-rewrite already repairs URLs,
-            // so an existing install picks it up with no user action and no client needs header
-            // support. Loopback-bound and closed to browsers, so the URL goes nowhere else.
             return $"http://127.0.0.1:{port}/p/{ProjectIdentity.PinFromProjectPath(GetProjectRootPath())}" +
                    $"/{ServerToken.Marker}/{ServerToken.Get()}/";
         }
@@ -1580,10 +1446,8 @@ namespace KitWright.Editor.MCP.Server
                 case "Cursor":
                     return "cursor";
                 case "Kiro":
-                    // The Kiro IDE loads .kiro/skills only.
                     return "kiro";
                 default:
-                    // Every other IDE/agent reads the open .agents/skills/ standard (Antigravity, Windsurf, Gemini CLI...)
                     return "agents";
             }
         }
@@ -1610,9 +1474,6 @@ namespace KitWright.Editor.MCP.Server
                 "OK");
         }
 
-        // Where a desktop client keeps its per-user config: %APPDATA% (or %LOCALAPPDATA%) on Windows,
-        // ~/Library/Application Support on macOS, ~/.config on Linux. An empty Windows folder path
-        // also falls through to ~/.config rather than producing a rooted-nowhere path.
         private static string AppConfigRoot(string homePath, bool localAppData = false)
         {
             if (Application.platform == RuntimePlatform.WindowsEditor)
@@ -1632,15 +1493,12 @@ namespace KitWright.Editor.MCP.Server
 
         internal static string GetRiderConfigPath(string homePath, RuntimePlatform platform)
         {
-            // Copilot for JetBrains keeps to ~/.config on macOS too, not Application Support.
             var root = platform == RuntimePlatform.WindowsEditor
                 ? AppConfigRoot(homePath, localAppData: true)
                 : Path.Combine(homePath, ".config");
             return Path.Combine(root, "github-copilot", "intellij", "mcp.json");
         }
 
-        // One file shared by Cline's extensions and CLI, resolved with Cline's own overrides; it has no
-        // workspace config.
         private static string GetClineConfigPath(string homePath)
         {
             var file = Environment.GetEnvironmentVariable("CLINE_MCP_SETTINGS_PATH")?.Trim();
@@ -1651,7 +1509,6 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrEmpty(data))
             {
                 var cline = Environment.GetEnvironmentVariable("CLINE_DIR")?.Trim();
-                // Cline takes HOME before the profile folder, and on Windows the two can differ.
                 var home = Environment.GetEnvironmentVariable("HOME")?.Trim();
                 if (string.IsNullOrEmpty(home) || home == "~")
                     home = homePath;
@@ -1672,19 +1529,12 @@ namespace KitWright.Editor.MCP.Server
             public string SchemaUrl;
             public Dictionary<string, object> DefaultFields;
 
-            // A client may offer a config inside the workspace, one in the home directory, or both;
-            // an empty path means it has no config file for that scope (or none that works
-            // unattended), and the selected scope falls back to the one it does have.
             public string ProjectConfigPath;
             public string GlobalConfigPath;
             public bool UseGlobal;
 
-            // Set only for a client verified to merge its global file over the project one, where a
-            // global entry of ours wins however correct the project file is. Most clients do the
-            // opposite, and there a global entry is the user's deliberate all-projects setup.
             public bool GlobalShadowsProject;
 
-            /// <summary>The global file also keeps per-project entries (projects/&lt;path&gt;) that win over every other scope.</summary>
             public bool GlobalHoldsProjectEntries;
 
             public bool Supports(bool global)

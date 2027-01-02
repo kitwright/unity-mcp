@@ -9,11 +9,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// <summary>
-    /// O(1) type lookup for UnityEngine.Object-derived types (components, assets, scriptable objects).
-    /// Built once from <see cref="TypeCache"/> on first access — replaces per-call AppDomain scans.
-    /// Names lookup is case-insensitive.
-    /// </summary>
     public static class TypeResolver
     {
         private static Dictionary<string, List<Type>> s_byName;
@@ -58,10 +53,6 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        /// <summary>
-        /// Resolve a type name (short or fully qualified) to a UnityEngine.Object-derived <see cref="Type"/>.
-        /// Returns null if not found, or if a short name is shared by types no preference rule settles between.
-        /// </summary>
         public static Type Resolve(string typeName)
         {
             if (string.IsNullOrEmpty(typeName))
@@ -76,14 +67,10 @@ namespace KitWright.Editor.Tools.Helpers
                 if (sameName.Count == 1)
                     return sameName[0];
 
-                // Same preference rules as reflect_api (top-level over nested, Unity's own type over
-                // a namesake) rather than a third copy of them; a pick from outside this index — it
-                // covers every public type, not just UnityEngine.Object ones — settles nothing here.
                 var picked = ReflectionFunctions.Resolve(typeName, out _, out var ambiguous);
                 return !ambiguous && picked != null && sameName.Contains(picked) ? picked : null;
             }
 
-            // UnityEngine.X shorthand
             if (!typeName.Contains("."))
             {
                 if (s_byFullName.TryGetValue("UnityEngine." + typeName, out t))
@@ -97,7 +84,6 @@ namespace KitWright.Editor.Tools.Helpers
             return null;
         }
 
-        /// <summary>The first loaded type with this full name, of any kind, or null.</summary>
         internal static Type FindType(string fullName)
         {
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -110,20 +96,12 @@ namespace KitWright.Editor.Tools.Helpers
             return null;
         }
 
-        /// <summary>
-        /// Resolve a Component type by name. Returns null if the name resolves to a non-Component type.
-        /// </summary>
         public static Type ResolveComponent(string typeName)
         {
             var type = Resolve(typeName);
             return type != null && typeof(Component).IsAssignableFrom(type) ? type : null;
         }
 
-        /// <summary>
-        /// The error for a name <see cref="Resolve"/> returned null for. A short name shared by
-        /// several loaded types is refused as ambiguous with the full names listed, so the caller
-        /// is not told a type it can see in its own project does not exist.
-        /// </summary>
         internal static object UnresolvedError(string typeName, string notFoundCode, string paramName)
         {
             var candidates = AmbiguousCandidates(typeName);
@@ -138,10 +116,6 @@ namespace KitWright.Editor.Tools.Helpers
             return Response.Error(notFoundCode, new { param = paramName, value = typeName });
         }
 
-        /// <summary>
-        /// The full names a short name is shared by, or null when it is unambiguous or unknown.
-        /// For callers that cannot return a <see cref="Response"/> and have to raise instead.
-        /// </summary>
         internal static string[] AmbiguousCandidates(string typeName)
         {
             EnsureBuilt();

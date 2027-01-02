@@ -48,7 +48,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, SceneFunctions.EnterPlayModeReply(isPlaying, willChange, scriptCompilationFailed: false));
         }
 
-        // With the patch engine on, Unity never compiles the broken file, so its own flag stays false.
         [Test]
         public void EngineRefusal_RefusesOnlyAScriptThatDoesNotCompile()
         {
@@ -65,8 +64,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void EnterPlayModeReply_RefusesWhileAnExitIsStillInFlight()
         {
-            // isPlaying lags one tick and isPlayingOrWillChangePlaymode is already false once an exit is
-            // requested: that pair is what batch_execute [exit_play_mode, enter_play_mode] sees.
             var reply = SceneFunctions.EnterPlayModeReply(isPlaying: true, isPlayingOrWillChange: false, scriptCompilationFailed: false);
             Assert.AreEqual("PLAY_MODE_TRANSITION_PENDING", CodeOf(reply));
         }
@@ -365,7 +362,6 @@ namespace KitWright.Editor.Tests
                 Assert.IsNotNull(ToolRegistry.GetMethod(name), name + " is not a tool");
             }
 
-            // These write the profile asset, which Play Mode does not take back.
             foreach (var name in new[] { "add_volume_override", "set_volume_override_property", "remove_volume_override" })
                 Assert.IsFalse(ToolRegistry.SceneEditingTools.Contains(name), name);
 

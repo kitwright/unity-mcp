@@ -8,22 +8,11 @@ using UnityObject = UnityEngine.Object;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    /// <summary>
-    /// Injected into <see cref="IKitWrightCommand.Execute"/> by <c>execute_code</c>.
-    ///
-    /// Use the Register/Destroy methods instead of touching <c>Undo</c> directly — that way
-    /// every snippet automatically participates in editor Undo and the host returns a
-    /// structured changelog (created/modified/destroyed instance ids) to the agent.
-    ///
-    /// Logs gathered through <see cref="Log"/>/<see cref="LogWarning"/>/<see cref="LogError"/>
-    /// are returned verbatim in the tool response. They do NOT also go to the Unity console
-    /// unless the snippet explicitly calls <c>Debug.Log</c>.
-    /// </summary>
     public sealed class ExecutionContext
     {
         public sealed class LogEntry
         {
-            public string Level; // "info" / "warning" / "error"
+            public string Level;
             public string Message;
         }
 
@@ -37,10 +26,7 @@ namespace KitWright.Editor.Tools.Scripting
         public IReadOnlyList<object> ModifiedInstanceIds => _modified;
         public IReadOnlyList<object> DestroyedInstanceIds => _destroyed;
 
-        /// <summary>Object that the snippet returns explicitly (optional). Serialized into the response.</summary>
         public object ReturnValue { get; set; }
-
-        // ----- Undo + tracking -----
 
         public void RegisterObjectCreation(UnityObject obj)
         {
@@ -53,7 +39,6 @@ namespace KitWright.Editor.Tools.Scripting
         {
             if (obj == null) return;
             Undo.RecordObject(obj, "execute_code: modify");
-            // RecordObject dirties only when flushed, so a save in the snippet that skips clean scenes and assets would miss it.
             EditorUtility.SetDirty(obj);
             _modified.Add(ObjectIdCodec.GetSerializableId(obj));
         }
@@ -64,8 +49,6 @@ namespace KitWright.Editor.Tools.Scripting
             _destroyed.Add(ObjectIdCodec.GetSerializableId(obj));
             Undo.DestroyObjectImmediate(obj);
         }
-
-        // ----- Logging -----
 
         public void Log(string format, params object[] args)
             => _logs.Add(new LogEntry { Level = "info", Message = Format(format, args) });

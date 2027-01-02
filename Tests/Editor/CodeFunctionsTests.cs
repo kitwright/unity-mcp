@@ -10,8 +10,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class CodeFunctionsTests
     {
-        // Under Temp/ rather than Assets/: a .cs dropped into Assets/ triggers a compile and
-        // domain reload, which kills the test run this assertion is in.
         private const string Folder = "Temp/__KitWrightCodeFunctionsTests";
 
         private const string Sound = "public class Probe { void A() { } }";
@@ -124,7 +122,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void WriteFile_RejectsAnIntroducedNonBraceErrorInAScript_ButNotAPreexistingOne()
         {
-            // Braces balance in all three versions, so a brace count alone cannot tell them apart.
             var sound = "public class Probe { void A() { B(1); } }";
             var broken = "public class Probe { void A() { B(1; } }";
 
@@ -140,7 +137,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(stillBroken, Read("Broken.cs"));
         }
 
-        // Only C# is checked: a shader or a text file that is not C# would trip the checker on sound content.
         [Test]
         public void WriteFile_DoesNotSyntaxCheckAFileThatIsNotCSharp()
         {
@@ -178,8 +174,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("SYNTAX_REGRESSION", CodeFunctions.PatchScript(upper, "{ } }", "{ }"));
         }
 
-        // Both problems blank the rest of the file when masked, so a brace count would report the
-        // wrong line; the payload has to name the literal that is still open.
         [Test]
         public void PatchScript_RefusesAnUnterminatedStringOrCharLiteral_AndNamesIt()
         {
@@ -211,8 +205,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(call, Read("Bracket.cs"));
         }
 
-        // The rule is a regression check, not an absolute one: an edit that leaves a file no more
-        // broken than it found it still has to go through, or a mid-refactor file cannot be fixed.
         [Test]
         public void PatchScript_WritesAnEditThatLeavesAnAlreadyBrokenFileEquallyBroken()
         {
@@ -225,8 +217,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("public class Probe { void A() { B(2; } }", Read("AlreadyBroken.cs"));
         }
 
-        // A patch whose replacement equals what it matched is not special-cased: it reports the
-        // replacement it made and rewrites the same bytes.
         [Test]
         public void PatchScript_ANoOpEditIsReportedAsAppliedAndLeavesTheBytesIdentical()
         {

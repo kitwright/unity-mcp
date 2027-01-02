@@ -8,7 +8,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class NoThrottleLeaseTests
     {
-        // These are the user's real, user-wide prefs, so they are put back exactly as found.
         private bool _hadInteractionMode;
         private int _savedInteractionMode;
         private bool _hadIdleTime;
@@ -39,7 +38,6 @@ namespace KitWright.Editor.Tests
                 EditorPrefs.DeleteKey(NoThrottleLease.ApplicationIdleTimeKey);
         }
 
-        // An older version that crashed mid-lease left No Throttling on for every editor of the user.
         [Test]
         public void ALeaseLeftActiveByAnOlderVersionIsPutBack()
         {

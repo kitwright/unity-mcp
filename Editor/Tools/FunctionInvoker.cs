@@ -12,15 +12,8 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools
 {
-    /// <summary>
-    /// Invokes tool functions via reflection.
-    /// Handles snake_case to PascalCase parameter mapping and type conversion.
-    /// </summary>
     internal class FunctionInvoker
     {
-        /// <summary>For tools that answer without awaiting. A tool whose body awaits resumes on
-        /// EditorApplication.update, which blocking here stops, so it refuses instead of hanging the
-        /// editor for good. Everything else calls <see cref="InvokeAsync"/>.</summary>
         public string Invoke(FunctionCall functionCall)
         {
             var pending = InvokeAsync(functionCall);
@@ -39,7 +32,6 @@ namespace KitWright.Editor.Tools
             if (string.IsNullOrWhiteSpace(functionCall.FunctionName))
                 return ToolResultFormatter.Error("FUNCTION_NAME_REQUIRED");
 
-            // Check manually registered tools first
             if (ToolRegistry.ManualTools.TryGetValue(functionCall.FunctionName, out var manualTool))
             {
                 try
@@ -84,8 +76,6 @@ namespace KitWright.Editor.Tools
                 return ToolResultFormatter.Error(pex.Code,
                     new { param = pex.ParamName, provided = pex.Provided, expected = pex.Expected });
             }
-            // An async tool throws out of the await rather than through reflection, so both shapes
-            // land here and the policy errors below stay reachable either way.
             catch (Exception ex) when (ex is TargetInvocationException || ex is PathOutsideProjectException
                                        || ex is AmbiguousTargetException || ex is AmbiguousTypeException)
             {
@@ -135,9 +125,6 @@ namespace KitWright.Editor.Tools
             {
                 await task;
 
-                // The declared type, not the runtime one: an `async Task` method hands back a
-                // Task<VoidTaskResult>, whose Result serialized to "{}" - no envelope, so a batch
-                // read a tool that finished cleanly as a failure.
                 if (declaredReturnType == typeof(Task))
                     return SerializeResult(null);
 
@@ -148,10 +135,6 @@ namespace KitWright.Editor.Tools
             return SerializeResult(result);
         }
 
-        // Tools may return either a plain string (backward-compatible behavior) or a structured
-        // object (e.g. via Response.Success/Error) which we JSON-encode for the client. An object
-        // that is not already an envelope is wrapped as its data, as a JSON string already is, so
-        // every caller - the client, a batch, a parent batch - reads success the same way.
         internal static string SerializeResult(object value)
         {
             if (value == null)
@@ -165,7 +148,6 @@ namespace KitWright.Editor.Tools
             catch (Exception ex)
             {
                 Debug.LogWarning($"[KitWright] Failed to serialize tool result: {ex.Message}");
-                // A Vector3 in an error's data lands here, and must not turn the error into a success.
                 if (EnvelopeMember(value, "success") is false)
                     return ToolResultFormatter.Error(EnvelopeMember(value, "code") as string ?? "FUNCTION_FAILED",
                         new { result = value.ToString(), serialization_error = ex.Message });
@@ -178,7 +160,6 @@ namespace KitWright.Editor.Tools
                 ? dict.TryGetValue(name, out var member) ? member : null
                 : envelope.GetType().GetProperty(name)?.GetValue(envelope);
 
-        // Response builds its envelopes as anonymous objects, so this reads the shape, not a type.
         private static bool IsEnvelopeObject(object value)
         {
             switch (value)
@@ -192,13 +173,6 @@ namespace KitWright.Editor.Tools
             }
         }
 
-        // Legacy tools return a bare human-readable string on success and only switch to a
-        // structured {success:false,...} JSON on failure, so callers can't uniformly branch on a
-        // `success` field. Wrap a bare success string in the standard envelope so EVERY tool
-        // response is parseable as {success, message}. Two things pass through untouched:
-        //   (a) image data URIs ("data:...") -- MCPRequestHandler renders these as image content;
-        //   (b) strings that are ALREADY a {success:...} envelope (ToolResultFormatter.Error, or a
-        //       tool that hand-built one via JsonConvert) -- so we never double-wrap.
         internal static string WrapLegacyStringResult(string s)
         {
             if (s == null)
@@ -209,13 +183,9 @@ namespace KitWright.Editor.Tools
                 return s;
             if (TryParseJsonPayload(s, out var payload))
                 return ServerJson.Serialize(Response.Success("OK", payload));
-            // AppendLine writes CRLF on Windows: a wasted token on every line the agent reads.
             return ServerJson.Serialize(Response.Success(s.Replace("\r\n", "\n")));
         }
 
-        // A legacy tool that hand-builds JSON without a `success` field would otherwise have its
-        // payload escaped into `message`, forcing clients to parse the response twice. Keep it
-        // structured under `data` instead.
         private static bool TryParseJsonPayload(string s, out JToken payload)
         {
             payload = null;
@@ -259,9 +229,6 @@ namespace KitWright.Editor.Tools
             return null;
         }
 
-        // A method's parameter list, snake_case names, [ToolParam] flags and expected-format hints are
-        // all fixed for the domain, but BuildArguments runs on every tool call — reflecting them per
-        // request is pure overhead. Resolve once per MethodInfo and cache the flattened plan.
         private sealed class ParamPlan
         {
             public string OriginalName;
@@ -303,9 +270,6 @@ namespace KitWright.Editor.Tools
             });
         }
 
-        // A name with no slot was dropped in silence, so the tool ran on its defaults and reported
-        // success: test_filter for test_names read back as "ran the whole suite, all green". Checked
-        // before MISSING_PARAM so a misspelling is named as one, not as the slot it failed to fill.
         private static void RejectUnknownParameters(ParamPlan[] plans, Dictionary<string, string> parameters)
         {
             if (parameters == null || parameters.Count == 0)
@@ -338,7 +302,6 @@ namespace KitWright.Editor.Tools
             ThrowUnknownParameters(unknown, accepted);
         }
 
-        // A manual tool that declares nothing has no list to check against, so it still takes anything.
         private static void RejectUnknownManualParameters(
             ToolRegistry.ManualToolEntry manualTool, Dictionary<string, string> parameters)
         {
@@ -432,7 +395,6 @@ namespace KitWright.Editor.Tools
                 var plan = plans[i];
 
                 string value = null;
-                // Try snake_case name first, then original name
                 if (parameters != null)
                 {
                     if (!parameters.TryGetValue(plan.SnakeName, out value))
@@ -476,7 +438,6 @@ namespace KitWright.Editor.Tools
             if (targetType == typeof(string))
                 return value;
 
-            // Handle nullable: empty or "null" -> null; otherwise unwrap and parse the underlying.
             var underlying = Nullable.GetUnderlyingType(targetType);
             if (underlying != null)
             {
@@ -485,15 +446,10 @@ namespace KitWright.Editor.Tools
                 targetType = underlying;
             }
 
-            // NOTE: parse failures -- INCLUDING an explicit empty string for a non-string type --
-            // are intentionally NOT swallowed here. They propagate to BuildArguments, which
-            // rethrows them as a ToolArgumentException so the caller gets an INVALID_PARAM error
-            // instead of a silent default(T) / zero-vector / false / zeroth-enum wrong write.
             if (targetType == typeof(int))
                 return int.Parse(value, CultureInfo.InvariantCulture);
             if (targetType == typeof(long))
                 return long.Parse(value, CultureInfo.InvariantCulture);
-            // NumberStyles.Float, not the default: that one also allows group separators, so "0,5" read as 5.
             if (targetType == typeof(float))
             {
                 var f = float.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -508,7 +464,6 @@ namespace KitWright.Editor.Tools
                     throw new FormatException($"'{value}' is not a finite number");
                 return d;
             }
-            // Convert.ChangeType reads decimals with group separators allowed, so "0,5" came back as 5.
             if (targetType == typeof(decimal))
                 return decimal.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
             if (targetType == typeof(bool))
@@ -524,10 +479,8 @@ namespace KitWright.Editor.Tools
             if (targetType.IsEnum)
                 return ParseEnum(value, targetType);
 
-            // Vector3: "x,y,z" or "(x,y,z)"
             if (targetType == typeof(Vector3))
                 return ParseVector3(value);
-            // Vector2
             if (targetType == typeof(Vector2))
                 return ParseVector2(value);
             if (targetType == typeof(Vector4))
@@ -542,7 +495,6 @@ namespace KitWright.Editor.Tools
                     throw new FormatException($"'{value}' is the zero quaternion, which is not a rotation (0,0,0,1 is no rotation)");
                 return new Quaternion(c[0], c[1], c[2], c[3]);
             }
-            // Color: "r,g,b,a" or "r,g,b" or "#hex"
             if (targetType == typeof(Color))
                 return ParseColor(value);
             if (IsListType(targetType))
@@ -564,7 +516,6 @@ namespace KitWright.Editor.Tools
             type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort) ||
             type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong);
 
-        // ToObject rounds 1.5 to 2 and reads "3" as 3. A float token with no fractional part (3.0) is still an integer.
         private static void RequireIntegerElements(JArray array)
         {
             for (var i = 0; i < array.Count; i++)
@@ -586,8 +537,6 @@ namespace KitWright.Editor.Tools
 
         private static bool IsFlagsEnum(Type type) => type.IsDefined(typeof(FlagsAttribute), false);
 
-        // Enum.Parse reads "A,B" on any enum as the OR of both, so a plain enum with C = A|B took it as C.
-        // Only a [Flags] enum takes a list, and only of names it defines.
         private static object ParseEnum(string value, Type enumType)
         {
             var names = Enum.GetNames(enumType);
@@ -608,8 +557,6 @@ namespace KitWright.Editor.Tools
                 return Enum.Parse(enumType, string.Join(",", picked));
             }
 
-            // Enum.Parse accepts unmapped NUMERIC strings (e.g. "999" -> (T)999) without
-            // throwing, so validate the result is a defined member.
             var parsed = Enum.Parse(enumType, value, ignoreCase: true);
             if (!Enum.IsDefined(enumType, parsed))
                 throw new FormatException($"'{value}' is not a defined {enumType.Name} value (one of [{string.Join(", ", names)}])");
@@ -648,8 +595,6 @@ namespace KitWright.Editor.Tools
                 : throw new FormatException(error);
         }
 
-        // Human-readable expected-format hint for an INVALID_PARAM error, so the caller knows
-        // what shape the value should have taken.
         private static string DescribeExpectedFormat(Type type)
         {
             var t = Nullable.GetUnderlyingType(type) ?? type;
@@ -670,8 +615,6 @@ namespace KitWright.Editor.Tools
         }
     }
 
-    // Thrown when a tool argument string cannot be converted to the parameter's type. Carries
-    // enough context for the invoker to return a structured INVALID_PARAM error.
     internal sealed class ToolArgumentException : Exception
     {
         public string Code { get; }

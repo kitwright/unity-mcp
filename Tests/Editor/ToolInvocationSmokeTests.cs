@@ -13,19 +13,8 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// Calls tools for real, through the same FunctionInvoker a client request goes through, and in
-    /// bulk rather than one named tool at a time. Three sweeps, split by what is safe to run unattended:
-    /// every tool is called with no arguments at all - which for a tool that requires one is answered
-    /// before its body runs, so it mutates nothing - every tool whose schema demands an argument has to
-    /// refuse that call rather than substitute a default, and every read-only tool that needs no
-    /// arguments is actually executed. A tool that throws internally shows up here as FUNCTION_FAILED
-    /// with its name, which is the only way an untested tool's first exception gets found by us.
-    /// </summary>
     public sealed class ToolInvocationSmokeTests
     {
-        // Codes the invoker produces when it caught something it did not expect. Every other failure
-        // code - PLAY_MODE_REQUIRED, NOT_FOUND, NOT_INSTALLED - is a tool answering properly.
         private static readonly HashSet<string> CrashCodes = new HashSet<string>(StringComparer.Ordinal)
         {
             "FUNCTION_FAILED",
@@ -34,7 +23,6 @@ namespace KitWright.Editor.Tests
             "UNKNOWN_FUNCTION"
         };
 
-        // Read-only and argument-free, but not runnable unattended. Anything not listed here IS run.
         private static readonly Dictionary<string, string> NotRunUnattended = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["show_dialog"] = "opens a modal dialog, which owns the editor loop until someone clicks it",
@@ -48,8 +36,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void IgnoreToolLogging()
         {
-            // A tool that answers an error also logs one, and the test framework fails a test on any
-            // unexpected LogError. The assertions below read the returned envelope instead.
             LogAssert.ignoreFailingMessages = true;
         }
 
@@ -59,8 +45,6 @@ namespace KitWright.Editor.Tests
             LogAssert.ignoreFailingMessages = false;
         }
 
-        // True when the invoker refuses the call before the tool body runs: no compile-time default,
-        // and not marked optional. That refusal is what makes calling every tool here safe.
         private static bool RefusesAnEmptyCall(MethodInfo method) =>
             method.GetParameters().Any(parameter =>
                 !parameter.HasDefaultValue &&
@@ -103,14 +87,6 @@ namespace KitWright.Editor.Tests
                 "and a tool that ran anyway did so on its defaults");
         }
 
-        /// <summary>
-        /// The schema is what the client obeys, so an argument listed under `required` there has to be
-        /// one the tool genuinely will not run without. Some are enforced by the invoker and answer
-        /// MISSING_PARAM. ToolSchemaBuilder no longer lists a parameter with a compile-time default as
-        /// required, so what is left here is a safety net: a schema that demands an argument the tool
-        /// quietly substitutes a default for would make the client always send it, and the one time it
-        /// does not, it gets a plausible answer computed from something it never asked for.
-        /// </summary>
         [UnityTest]
         public IEnumerator EveryToolThatDeclaresARequiredArgumentRefusesACallWithoutIt()
         {
@@ -123,8 +99,6 @@ namespace KitWright.Editor.Tests
                 if (required.Count == 0)
                     continue;
 
-                // The invoker refuses these before the body runs, and the test above already pins the
-                // code it answers with.
                 if (RefusesAnEmptyCall(entry.Value))
                     continue;
                 if (NotRunUnattended.ContainsKey(entry.Key))
@@ -170,8 +144,6 @@ namespace KitWright.Editor.Tests
 
                 invoked.Add(entry.Key);
 
-                // A screenshot answers with a data URI, which MCPRequestHandler renders as an image
-                // and which is deliberately not an envelope.
                 if (answer.StartsWith("data:", StringComparison.Ordinal))
                     continue;
 
@@ -191,7 +163,6 @@ namespace KitWright.Editor.Tests
             AssertNone(violations, "read-only tool(s) that failed on a plain call");
         }
 
-        // A rename would otherwise turn a skip into a tool nobody runs and nobody notices.
         [Test]
         public void EveryToolSkippedByThisSweepStillExists()
         {
@@ -225,8 +196,6 @@ namespace KitWright.Editor.Tests
 
             if (task.Exception != null)
             {
-                // Reaching here means the invoker let an exception escape instead of turning it into
-                // an error envelope, which is a transport-level failure rather than a tool failure.
                 violations.Add($"{tool} threw out of InvokeAsync: {task.Exception.GetBaseException().Message}");
                 yield break;
             }

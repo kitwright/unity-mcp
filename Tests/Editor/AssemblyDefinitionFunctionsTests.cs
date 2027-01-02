@@ -50,11 +50,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(new[] { "Definitely.Not.An.Assembly" }, result);
         }
 
-        // Source assert rather than an end-to-end write: CreateAssemblyDef only accepts paths under
-        // Assets/ and calls AssetDatabase.ImportAsset, so writing a real .asmdef reloads the domain
-        // mid-run - which cost three reloads, seven EDITOR_BUSY failures and 14 minutes when tried.
-        // AtomicFileTests covers the swap itself; what needs pinning here is that the write tools
-        // still route through it.
         [Test]
         public void WriteTools_RouteEveryWriteThroughAtomicFile()
         {
@@ -68,7 +63,6 @@ namespace KitWright.Editor.Tests
                 var file = Path.Combine(OptionalModuleGuardTests.PackageRoot(), relative);
                 Assert.IsTrue(File.Exists(file), "Missing source file: " + file);
 
-                // Negative lookbehind, or the pattern matches AtomicFile.WriteAllText itself.
                 Assert.IsFalse(Regex.IsMatch(File.ReadAllText(file), @"(?<!Atomic)File\.WriteAllText"),
                     relative + " writes directly instead of through AtomicFile.WriteAllText.");
             }
@@ -124,9 +118,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Temp/ is inside the project root but never imported, so reading from it reloads nothing.
-        // Pins that the edit tools stop at the project root rather than Assets/, which keeps an
-        // embedded package's asmdef under Packages/ reachable.
         [Test]
         public void GetAssemblyDefInfo_ReadsAnAsmdefInsideTheProjectButOutsideAssets()
         {
@@ -145,7 +136,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // It wrote Sub.asmdef beside the folder, which made the parent folder the assembly.
         [TestCase("")]
         [TestCase("/")]
         public void CreateAssemblyDef_RefusesAFolderAndNamesTheFileInIt(string end)

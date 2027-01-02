@@ -6,8 +6,6 @@ using UnityEngine.UIElements;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// The colours the window reuses across panels. Named here so a theme change is one edit
-    /// instead of hunting the same literal through thirteen files.
     internal static class MCPPalette
     {
         public static readonly Color TextMuted = new Color(0.7f, 0.7f, 0.7f);
@@ -78,9 +76,6 @@ namespace KitWright.Editor.MCP.Server
             return e.Rounded(6).Border(1, MCPPalette.BorderDark).Padding(8, 10, 8, 10);
         }
 
-        // UITK defaults Label/TextField to flex-shrink:0, so a long string (a config path) keeps
-        // its full width, pushes the row's trailing buttons out of the window, and never gets
-        // squeezed enough for Ellipsis to trigger.
         public static VisualElement Shrinkable(this VisualElement e)
         {
             e.style.flexShrink = 1;
@@ -161,8 +156,6 @@ namespace KitWright.Editor.MCP.Server
             if (dropdown == null)
                 return;
 
-            // PopupField/DropdownField carry default left/right margins that push the control
-            // out of alignment with sibling rows. Zero them so it lines up flush.
             dropdown.style.marginLeft = 0;
             dropdown.style.marginRight = 0;
 

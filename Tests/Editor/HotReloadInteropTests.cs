@@ -15,7 +15,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tests
 {
-    // The engine's namespace KitWright.HotReload would otherwise win over the core's HotReload class.
     using HotReload = KitWright.Editor.Interop.HotReload;
 
     public sealed class HotReloadInteropTests
@@ -26,8 +25,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(HotReload.ResolveSuppression(false, true, true));
         }
 
-        // The case that used to be wrong: the server is up but the user left
-        // disableCompilingFromEditorScripts off, so nothing is detoured and Unity still compiles.
         [Test]
         public void Suppression_FollowsTheDetourNotTheServerHealth()
         {
@@ -67,7 +64,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(HotReload.ClassifyOutcome(new HotReload.TimelineEntry[0], Edit));
         }
 
-        // A failed patch writes Child details under a Parent outcome; the details must not decide it.
         [Test]
         public void Outcome_SkipsChildDetails()
         {
@@ -76,7 +72,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("partial", HotReload.ClassifyOutcome(newestFirst, Edit));
         }
 
-        // A compile error gets Error entries and no outcome entry; an Error without "error CS" is an unsupported change.
         [Test]
         public void Outcome_IsACompileErrorOnlyWhenAnErrorQuotesCsc()
         {
@@ -117,7 +112,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(Edit, state.NewestChangeUtc);
         }
 
-        // A source with no built output used to carry no write time, so Play Mode answered "no script changed".
         [Test]
         public void ScriptChangeState_SourceWithNoBuiltOutput_KeepsItsWriteTime()
         {
@@ -186,8 +180,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEquivalent(new[] { "Assets/Old.cs", "Assets/NoTime.cs", "Assets/New.cs" }, state.PendingScripts);
         }
 
-        // Canary: the detour flag is a private field of a third-party package, so a plugin update
-        // that renames it silently drops us back to guessing from server health.
         [Test]
         public void DetourFieldIsStillWhereWeReflectOnIt()
         {
@@ -227,7 +219,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(KitWrightEngine.PatchResult.CompileError, KitWrightEngine.Classify(Verdicts("not_applied", "compile_error")));
         }
 
-        // The engine itself does not recompile for a partial patch that only misses calls already running.
         [Test]
         public void EngineVerdicts_APartialPatchTheEngineIsSatisfiedWithCountsAsPatched()
         {
@@ -246,8 +237,6 @@ namespace KitWright.Editor.Tests
                 })),
             }.ToString());
 
-        // A.cs was saved with an error, then a file of another assembly was edited and patched: asking about the newest
-        // edit alone answered "the running code matches the file".
         [Test]
         public void EngineOutcomes_AnErrorLeftInAnotherAssemblyStillCounts()
         {
@@ -273,7 +262,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(new[] { "partial" }, KitWrightEngine.Summarize(after).Verdicts);
         }
 
-        // The server never sees a file: package: its pending script must not ride on another assembly's patch.
         [Test]
         public void EngineOutcomes_APendingAssemblyWithNoVerdictIsNotPatched()
         {
@@ -363,8 +351,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(new[] { "applied" }, KitWrightEngine.Summarize(current).Verdicts);
         }
 
-        // Canary for what request_recompile's verdict reads: a renamed member turns every verdict into
-        // HOT_RELOAD_NO_OUTCOME, or stops the full recompile it falls back to.
         [Test]
         public void VerdictMembersAreStillWhereWeReflectOnThem()
         {
@@ -386,7 +372,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(Find("HotReloadRunTab")?.GetMethod("Recompile", any, null, Type.EmptyTypes, null), "HotReloadRunTab.Recompile()");
         }
 
-        // What unity-mcp-pro's HotReloadEngine.OutcomesSince writes (JsonUtility of its history).
         private const string EngineOutcomes =
             "{\"items\":[" +
             "{\"seq\":1,\"verdict\":\"applied\",\"message\":\"\",\"assembly\":\"Assembly-CSharp\",\"created_at\":\"2026-11-10T09:00:05.1234567Z\",\"details\":[]}," +

@@ -10,16 +10,8 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Skills contributed by whatever is installed: any package - or any folder directly under
-    /// Assets/ - holding "Skills~/&lt;id&gt;/SKILL.md" adds that skill to the catalog. An add-on
-    /// ships skills by shipping files, so nothing here names a specific package and removing the
-    /// package removes its skills.
-    /// </summary>
     internal static class PackageSkillCatalog
     {
-        // Not cached: Skills~ is invisible to the AssetDatabase, so an edited SKILL.md triggers no
-        // reload, and a domain-lifetime cache kept writing the old body on Rewrite.
         internal static IReadOnlyList<ProjectSkillsManager.SkillDefinition> Discover()
         {
             return Scan();
@@ -59,9 +51,6 @@ namespace KitWright.Editor.MCP.Server
             return found;
         }
 
-        // Skills~ has a trailing tilde so Unity never imports it and AssetDatabase cannot see it;
-        // every lookup here is a plain disk read. The Assets/ pass is one level deep on purpose -
-        // it covers an Asset Store package unpacked to Assets/<Vendor>/ without walking the tree.
         private static IEnumerable<string> SkillRoots()
         {
             UnityEditor.PackageManager.PackageInfo[] packages;
@@ -106,8 +95,6 @@ namespace KitWright.Editor.MCP.Server
                 sourceDirectory);
         }
 
-        // Every file under a skill's folder, as a path relative to it. A skill file beside SKILL.md (scripts/,
-        // references/...) is installed with it.
         internal static List<string> RelativeFiles(string directory)
         {
             var files = new List<string>();
@@ -121,16 +108,10 @@ namespace KitWright.Editor.MCP.Server
             return files;
         }
 
-        // Bump when the rendered skill document or Cursor rule changes (front matter, quoting, body): the version
-        // marker of an installed copy comes from this hash, so an old render only reads as outdated if it moves.
         internal const int RendererVersion = 2;
 
-        // The skill file is the source of truth, so its content hash is the version: an edited
-        // SKILL.md, or an edited file beside it, reports an available update with no version field to
-        // remember to bump. A skill with nothing beside SKILL.md hashes as it always did.
         private static string ContentVersion(string markdown, string sourceDirectory)
         {
-            // CRLF hashes as LF: the version is committed, and a Windows and a Mac checkout must agree on it.
             var input = new List<byte>(Encoding.UTF8.GetBytes(RendererVersion + "\n" + (markdown ?? string.Empty).Replace("\r\n", "\n")));
             try
             {
@@ -207,8 +188,6 @@ namespace KitWright.Editor.MCP.Server
             return found;
         }
 
-        // `description: >-` and a value wrapped onto indented lines are as common as a one-line value; reading
-        // only the first line made the skill's description ">-".
         private static string ReadScalar(string first, List<string> continuation)
         {
             var more = continuation.Where(line => line.Length > 0);
@@ -228,8 +207,6 @@ namespace KitWright.Editor.MCP.Server
         private static readonly HashSet<string> WrittenFrontMatterKeys =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "name", "description", "version", "platform" };
 
-        // What the author declared beyond the four keys the installed copy writes itself (allowed-tools,
-        // disable-model-invocation...) decides how an agent may load the skill, so it travels with it.
         internal static string FrontMatterExtras(string markdown)
         {
             var lines = SplitLines(markdown);
@@ -257,8 +234,6 @@ namespace KitWright.Editor.MCP.Server
             return string.Join("\n", kept);
         }
 
-        // A description is free text; written bare, a ": " or " #" in it makes the front matter invalid YAML
-        // and a strict loader skips the skill.
         internal static string YamlScalar(string value)
         {
             value = value ?? string.Empty;

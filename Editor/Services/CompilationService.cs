@@ -20,7 +20,6 @@ namespace KitWright.Editor.Services
         private static readonly List<CompilerMessage> LatestMessages = new List<CompilerMessage>();
         private static TaskCompletionSource<bool> _compilationFinishedTcs = CreateCompletionSource();
         private static bool _subscribed;
-        // The reload after a successful compile drops LatestMessages, and the warnings with it.
         private const string WarningsKey = "KitWright.Compilation.Warnings";
         private static string _savedWarnings;
         private static volatile bool _pipelineCompilationRunning;
@@ -29,27 +28,18 @@ namespace KitWright.Editor.Services
 
         public static CompilationService Instance { get; private set; }
 
-        /// <summary>When the last compile without an error began, in this Editor session: it read every script written
-        /// before that, also those whose assembly it left as it was.</summary>
         internal static DateTime LastGoodCompileUtc =>
             DateTime.TryParse(SessionState.GetString(GoodCompileKey, string.Empty), CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind, out var utc) ? utc : default;
 
-        /// <summary>When the last compile began, if it failed on a line of a script: until an edit it fails on that again.
-        /// Default if it did not (a locked dll may be free the next time) and after a reload, which drops the errors.</summary>
         internal static DateTime FailedCompileUtc { get; private set; }
 
         public bool IsCompiling => IsActuallyCompiling;
         public EditorRefreshResult LastRefreshResult { get; private set; }
 
-        /// <summary>Test seam: when set, stands in for the resolved flag so the gates that only run
-        /// while compiling are reachable without a real compile. Always null in production.</summary>
         internal static bool? IsCompilingOverride;
 
-        /// <summary>Adapted from CoplayDev/unity-mcp MCPForUnity/Editor/Services/EditorStateCache.cs (MIT).
-        /// EditorApplication.isCompiling stays true with nothing compiling whenever an assembly reload is
-        /// deferred (LockReloadAssemblies, Recompile-After-Finished-Playing), so gates that wait for it to
-        /// clear would never release. The event-tracked pipeline flag is authoritative there.</summary>
+        // Adapted from CoplayDev/unity-mcp, MCPForUnity/Editor/Services/EditorStateCache.cs (MIT).
         internal static bool IsActuallyCompiling =>
             IsCompilingOverride ?? ResolveIsCompiling(EditorApplication.isCompiling, _pipelineCompilationRunning);
 
@@ -82,7 +72,6 @@ namespace KitWright.Editor.Services
                 if (LastRefreshResult.ScriptChangesStillPending)
                     return false;
 
-                // Nothing stale means nothing will compile, so skip waiting for a start.
                 if (!LastRefreshResult.CompilationOrImportStarted &&
                     (!LastRefreshResult.LatestScriptState.HasPendingScriptChanges ||
                      !await WaitForCompilationToStartAsync(timeoutSeconds).ConfigureAwait(false)))
@@ -90,9 +79,6 @@ namespace KitWright.Editor.Services
                     return true;
                 }
 
-                // What the pipeline saw start may have been an import, which queues the compile it
-                // triggers a few frames later with the raw flag clear in between. Polling it here
-                // waits for a compile about to begin instead of reporting it as already finished.
                 if (!EditorApplication.isCompiling)
                     await WaitForCompilationToStartAsync(timeoutSeconds).ConfigureAwait(false);
             }
@@ -102,12 +88,6 @@ namespace KitWright.Editor.Services
                 TaskCompletionSource<bool> waitSource;
                 lock (SyncRoot)
                 {
-                    // Raw flag on purpose: this await is timeout-bounded, so a compile queued in a fresh
-                    // domain (where compilationStarted never fired) must still be waited out.
-                    // Checked inside the lock so a compile that finishes between here and the lock
-                    // cannot leave a fresh TCS nothing will complete.
-                    // An import fires no compilationFinished, so a refresh that only imported has to
-                    // answer here rather than spend the whole timeout on a source nothing completes.
                     if (!RawIsCompiling)
                         return true;
 
@@ -132,8 +112,6 @@ namespace KitWright.Editor.Services
             return true;
         }
 
-        // compilationFinished also fires with the next compile queued, the raw flag staying set until that one starts.
-        // The grace ends the wait on a flag that a held-back reload leaves set with nothing to come.
         private static async Task<bool> QueuedCompileStartsAsync()
         {
             var waitUntil = DateTime.UtcNow.AddSeconds(5);
@@ -148,8 +126,6 @@ namespace KitWright.Editor.Services
             return false;
         }
 
-        // For a caller that ran the refresh itself: it saw an import or compile start, but the compile
-        // an import queues begins a few frames later with the raw flag clear in between.
         public async Task<bool> WaitAfterRefreshAsync(int timeoutSeconds)
         {
             if (!EditorApplication.isCompiling)
@@ -188,7 +164,6 @@ namespace KitWright.Editor.Services
 
             var lines = filtered.Select(message =>
             {
-                // Unity's own message already opens with "path(line,column): ".
                 var location = string.IsNullOrEmpty(message.file) || message.message.StartsWith(message.file, StringComparison.Ordinal)
                     ? string.Empty
                     : $" ({message.file}:{message.line})";
@@ -214,7 +189,6 @@ namespace KitWright.Editor.Services
             RestoreWarnings();
         }
 
-        // Parsed only when somebody asks: this runs on every reload, and Json.NET's first use in a domain is slow.
         internal static void RestoreWarnings() => _savedWarnings = SessionState.GetString(WarningsKey, string.Empty);
 
         private static void ReadSavedWarnings()
@@ -252,9 +226,6 @@ namespace KitWright.Editor.Services
                 _savedWarnings = null;
                 SessionState.EraseString(WarningsKey);
 
-                // A waiter that got here first is holding the current source, and only the source
-                // live when compilationFinished fires is completed - replacing it would leave that
-                // waiter timing out on a compile that in fact finished.
                 if (_compilationFinishedTcs == null || _compilationFinishedTcs.Task.IsCompleted)
                     _compilationFinishedTcs = CreateCompletionSource();
             }
@@ -284,7 +255,6 @@ namespace KitWright.Editor.Services
                 SessionState.SetString(WarningsKey, ServerJson.Serialize(
                     LatestMessages.Where(message => message.type == CompilerMessageType.Warning).ToArray()));
 
-                // A player build compiles none of the Editor's assemblies.
                 if (!BuildPipeline.isBuildingPlayer)
                 {
                     var errors = LatestMessages.Where(message => message.type == CompilerMessageType.Error).ToArray();

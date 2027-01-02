@@ -24,8 +24,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(MCPToolListChangeNotifier.TryConsumePending());
         }
 
-        // One flag used to be consumed by whichever client asked first; every other client on the
-        // editor kept a stale list until it reconnected.
         [Test]
         public void EverySessionIsToldOnceAboutAChange()
         {
@@ -58,7 +56,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A client keeps calling by the schema it listed, so a new parameter under an old name is a change.
         [Test]
         public void CheckForChanges_NotifiesWhenOnlyASchemaChanged()
         {

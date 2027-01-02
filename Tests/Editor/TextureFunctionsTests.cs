@@ -20,14 +20,6 @@ namespace KitWright.Editor.Tests
                 AssetDatabase.DeleteAsset(Folder);
         }
 
-        /// <summary>
-        /// The paint callbacks used to close over the caller's own width and height, which Generate
-        /// never clamped - it clamped only the locals it built the Texture2D from. At the top end that
-        /// meant a request for 8192 allocated 67M Color32 for a 4096 texture and threw; the same line
-        /// is reachable from the bottom end for the price of one pixel, because the clamp floor is 1.
-        /// Reverting the fix turns this red as TEXTURE_WRITE_FAILED: SetPixels32 gets an empty array
-        /// for a 1x1 texture.
-        /// </summary>
         [Test]
         public void GenerateFillsTheTextureItActuallyMadeNotTheSizeThatWasAskedFor()
         {
@@ -85,8 +77,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(255, palette[1].r);
         }
 
-        // A gradient that never reaches 0 loses the first colour of the palette outright: black to
-        // white renders as grey to white.
         [TestCase(0f, 0f, 0.5f, 0f)]
         [TestCase(0f, 1f, 0.5f, 1f)]
         [TestCase(180f, 0f, 0.5f, 1f)]
@@ -130,7 +120,6 @@ namespace KitWright.Editor.Tests
         public void PatternColor_CheckerboardAlternates()
         {
             var p = new List<Color32> { new Color32(0, 0, 0, 255), new Color32(255, 255, 255, 255) };
-            // size 1: (0,0)->idx0, (1,0)->idx1
             Assert.AreEqual(0, TextureFunctions.PatternColor(0, 0, "checkerboard", p, 1).r);
             Assert.AreEqual(255, TextureFunctions.PatternColor(1, 0, "checkerboard", p, 1).r);
         }
@@ -146,7 +135,6 @@ namespace KitWright.Editor.Tests
         public void PatternColor_StripesHorizontalVsVertical()
         {
             var p = new List<Color32> { new Color32(0, 0, 0, 255), new Color32(255, 255, 255, 255) };
-            // stripes_v keys off x, stripes_h off y
             Assert.AreEqual(0, TextureFunctions.PatternColor(0, 5, "stripes_v", p, 4).r);
             Assert.AreEqual(255, TextureFunctions.PatternColor(5, 0, "stripes_v", p, 4).r);
             Assert.AreEqual(0, TextureFunctions.PatternColor(5, 0, "stripes_h", p, 4).r);

@@ -32,8 +32,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly PropertyInfo DisabledInBackground =
             typeof(InputDevice).GetProperty("disabledWhileInBackground", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        // What this tool last wrote, by control. An event is seeded from whichever state buffer the editor tick
-        // is on, which does not hold what the game was sent, so every event restates these.
         private static readonly Dictionary<InputControl<float>, float> Written = new Dictionary<InputControl<float>, float>();
         private static readonly HashSet<int> TouchesDown = new HashSet<int>();
         private static int inputUpdates;
@@ -41,8 +39,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static int idleFrom;
         private static bool leased;
 
-        // One gesture at a time per pointer: two on one interleave into a path neither call asked for. Two touch ids
-        // stay independent, which is how a pinch is made.
         private static readonly SemaphoreSlim MouseDragGate = new SemaphoreSlim(1, 1);
         private static readonly Dictionary<int, SemaphoreSlim> TouchDragGates = new Dictionary<int, SemaphoreSlim>();
 
@@ -125,7 +121,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (keyNames.Length == 0)
                     return ToolResultFormatter.ErrorMessage("INVALID_PARAM", "keys is empty; pass comma-separated key names such as 'W,LeftShift'.");
 
-                // All of them before any is pressed: a typo used to press the rest and report the lot held.
                 var unknown = keyNames.Where(name => FindKey(keyboard, name) == null).ToArray();
                 if (unknown.Length > 0)
                     return ToolResultFormatter.ErrorMessage("KEY_NOT_RECOGNIZED",
@@ -191,11 +186,9 @@ namespace KitWright.Editor.Tools.Builtins
                         return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_LOST", "Play Mode ended or the mouse device went away mid-drag.");
 
                     var t = (float)i / steps;
-                    // The last step is the release.
                     QueueState(mouse, Vector2.Lerp(from, to, t), (control, i < steps ? 1f : 0f));
                 }
 
-                // The release has to be read before the reply, or the next gesture's press lands in the same frame.
                 await NextFrameAfter(0f);
 
                 return FormattableString.Invariant($"Mouse drag from ({from.x:0.#},{from.y:0.#}) to ({to.x:0.#},{to.y:0.#}) over {duration:F2}s ({steps} steps)") + UiNote() + DeliveryNote();
@@ -391,7 +384,6 @@ namespace KitWright.Editor.Tools.Builtins
 
                 QueueState(gamepad, null, writes.ToArray());
 
-                // From what was sent, not from the device: the game has not read the event yet.
                 if (target == null)
                     return FormattableString.Invariant($"Gamepad updated (left stick {new Vector2(Sent(gamepad.leftStick.x), Sent(gamepad.leftStick.y))}, ") +
                            FormattableString.Invariant($"right stick {new Vector2(Sent(gamepad.rightStick.x), Sent(gamepad.rightStick.y))}, ") +
@@ -415,8 +407,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // Updating in FixedUpdate, the Input System has no update at timeScale 0, and an extra one leaves every event
-        // in the queue: it takes only those older than fixedUnscaledTime.
         private static bool GameReadsNoInput() =>
             InputSystem.settings.updateMode == InputSettings.UpdateMode.ProcessEventsInFixedUpdate && Time.timeScale == 0f;
 
@@ -436,7 +426,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (device == null)
                 return ToolResultFormatter.ErrorMessage("INPUT_DEVICE_NOT_FOUND", $"No {kind} device found in Input System");
 
-            // Off in the frontend alone it still sends, which is how TouchSimulation reads the mouse.
             if (device.enabled || !(DisabledInFrontend?.GetValue(device) is true && DisabledInRuntime?.GetValue(device) is true))
                 return null;
 
@@ -445,8 +434,6 @@ namespace KitWright.Editor.Tools.Builtins
                 (device is Mouse ? " The Device Simulator does that while it is open: use simulate_touch_drag." : string.Empty));
         }
 
-        // StandaloneInputModule polls the old Input Manager, which no queued event reaches. By reflection: this
-        // assembly does not reference uGUI.
         private static string UiNote()
         {
             var eventSystem = Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI")
@@ -474,8 +461,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!touchscreen.added || !Lease(touchscreen))
                 return;
 
-            // A touch id of 0 is "no touch" to the Input System, so a caller passing 0 would queue
-            // events the Touchscreen device drops on the floor.
             touchId = touchId <= 0 ? 1 : touchId;
             if (phase == UnityEngine.InputSystem.TouchPhase.Ended)
                 TouchesDown.Remove(touchId);
@@ -495,12 +480,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static void QueueKeys(Keyboard keyboard, bool pressed, params KeyControl[] keys) =>
             QueueState(keyboard, null, keys.Select(key => ((InputControl<float>)key, pressed ? 1f : 0f)).ToArray());
 
-        /// <summary>
-        /// Writes only what the caller named, on top of what was written before: moving a stick does not release a
-        /// held button, and a second press in the same tick does not undo the first. Writing through the controls
-        /// also keeps <c>GamepadState</c>'s 32-bit button bitmask out of it, which matters because LeftTrigger and
-        /// RightTrigger sit outside that mask.
-        /// </summary>
         private static void QueueState(InputDevice device, Vector2? position, params (InputControl<float> control, float value)[] writes)
         {
             if (!device.added || !Lease(device))
@@ -526,18 +505,14 @@ namespace KitWright.Editor.Tools.Builtins
             WakePlayerLoop();
         }
 
-        // Only the player loop's own input update makes wasPressedThisFrame true for the game: an extra
-        // InputSystem.Update() from the editor tick is a frame of its own that no script ever runs in.
         private static void WakePlayerLoop()
         {
             queuedAt = Time.realtimeSinceStartupAsDouble;
             EditorApplication.QueuePlayerLoopUpdate();
         }
 
-        // Held from the first event until everything is released and read.
         private static bool Lease(InputDevice device)
         {
-            // A release scheduled before Play Mode ended must not lift the focus rules again in Edit Mode.
             if (!EditorApplication.isPlaying || !EditorApplication.isPlayingOrWillChangePlaymode)
                 return false;
 
@@ -550,9 +525,6 @@ namespace KitWright.Editor.Tools.Builtins
                 EditorApplication.update += EndLeaseWhenIdle;
             }
 
-            // Losing Game view focus, or having no display, leaves keyboard and pointers off, and lifting the rules does
-            // not bring them back. What someone turned off with DisableDevice stays off. The flag is asked as well because
-            // `enabled` answers true in an Editor update, where this runs, for a device that is off for want of focus.
             if ((!device.enabled || DisabledInBackground?.GetValue(device) is true) && DisabledInFrontend?.GetValue(device) is false)
                 InputSystem.EnableDevice(device);
 
@@ -562,8 +534,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static void CountInputUpdate()
         {
             var type = InputState.currentUpdateType;
-            // A fixed update takes only events older than itself, and a long frame is made up for by several from
-            // before the event: counted as reads, they let a tap go before the game saw it.
             if (type == InputUpdateType.Fixed && Time.fixedUnscaledTime <= queuedAt)
                 return;
             if (type == InputUpdateType.Dynamic || type == InputUpdateType.Fixed || type == InputUpdateType.Manual)
@@ -586,9 +556,6 @@ namespace KitWright.Editor.Tools.Builtins
             RestoreFocusRules();
         }
 
-        // The game reads a simulated keyboard or pointer only while it has focus, which in a run driven from
-        // outside the editor it has not. The two settings together give it focus regardless. Never SetDirty:
-        // this is the user's settings asset.
         internal static void LiftFocusRules()
         {
             var settings = InputSystem.settings;
@@ -608,8 +575,6 @@ namespace KitWright.Editor.Tools.Builtins
             SetFocusRules((InputSettings.EditorInputBehaviorInPlayMode)int.Parse(saved[0]), (InputSettings.BackgroundBehavior)int.Parse(saved[1]));
         }
 
-        // Every settings change makes the Input System set touch simulation to its own editor option: off, even when
-        // the game turned it on.
         private static void SetFocusRules(InputSettings.EditorInputBehaviorInPlayMode behavior, InputSettings.BackgroundBehavior background)
         {
             var simulation = TouchSimulation.instance;
@@ -636,35 +601,23 @@ namespace KitWright.Editor.Tools.Builtins
             };
 
             AssemblyReloadEvents.beforeAssemblyReload += RestoreFocusRules;
-            // A reload that beforeAssemblyReload did not get to leaves the lifted rules behind.
             RestoreFocusRules();
         }
 
-        // GamepadButton already aliases the vendor names (A/B/X/Y, Cross/Circle/Square/Triangle) onto
-        // South/East/West/North, so parsing the enum covers them without a mapping table of our own
-        // that could contradict Unity's.
         internal static GamepadButton? FindGamepadButton(string name)
         {
             var wanted = (name ?? string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty).Trim();
 
-            // Enum.TryParse accepts an ordinal, so "3" would resolve to whichever button happens to
-            // sit at 3 and the caller would never learn its name was not understood.
             if (wanted.Length == 0 || char.IsDigit(wanted[0]) || wanted[0] == '-')
                 return null;
 
             return Enum.TryParse<GamepadButton>(wanted, true, out var parsed) ? parsed : (GamepadButton?)null;
         }
 
-        /// <summary>
-        /// Resumes once the player loop has read what was queued, and not before <paramref name="seconds"/>. EventSystem
-        /// reads the pointer once a frame, so a drag queued faster than frames run reaches uGUI as a single
-        /// position. A frame per step is what makes 'duration' mean what its name says.
-        /// </summary>
         private static Task NextFrameAfter(float seconds)
         {
             var tcs = new TaskCompletionSource<bool>();
             var read = inputUpdates + 1;
-            // A paused or stalled player loop must not keep the call from ever returning.
             var giveUp = EditorApplication.timeSinceStartup + seconds + 0.5;
             Schedule(seconds,
                 () => inputUpdates >= read || EditorApplication.isPaused || GameReadsNoInput() ||
@@ -675,12 +628,10 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static void ReleaseAfter(float seconds, Action release)
         {
-            // The game has to have read the press before it is lifted, however short the hold.
             var read = inputUpdates + 2;
             Schedule(seconds, () => inputUpdates >= read || !EditorApplication.isPlaying, release);
         }
 
-        // EditorApplication.update is the only tick a tool can schedule against while Play Mode runs.
         private static void Schedule(float seconds, Func<bool> ready, Action run)
         {
             var deadline = EditorApplication.timeSinceStartup + seconds;
@@ -697,8 +648,6 @@ namespace KitWright.Editor.Tools.Builtins
             EditorApplication.update += callback;
         }
 
-        // A virtual device added for a simulation outlives Play Mode, so a gamepad or touchscreen the
-        // machine never had stayed in the Input System's device list, visible to the next session.
         private static TDevice AddTrackedDevice<TDevice>() where TDevice : InputDevice
         {
             var device = InputSystem.AddDevice<TDevice>();

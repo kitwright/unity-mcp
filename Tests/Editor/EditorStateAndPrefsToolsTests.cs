@@ -8,13 +8,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The mutating half of the editor-state, prefs and undo tools, driven through FunctionInvoker the
-    /// way a client drives them. Their readers were tested and their writers were not, which is the
-    /// wrong way round: a reader that breaks returns nothing, a writer that breaks leaves a project
-    /// changed. Everything here undoes itself - a tag is added and removed, a pref is set and deleted -
-    /// so the run leaves the project as it found it.
-    /// </summary>
     public sealed class EditorStateAndPrefsToolsTests
     {
         private const string Tag = "KwSweepTag";
@@ -36,8 +29,6 @@ namespace KitWright.Editor.Tests
         [TearDown]
         public void RestoreEditorState()
         {
-            // Every test is meant to clean up after itself; these run anyway, because a failed
-            // assertion leaves the tail of a test unexecuted and the leftover in the project.
             SetTagsLayers("{\"removeTags\":[\"" + Tag + "\"]}");
             var layer = LayerMask.NameToLayer(Layer);
             if (layer >= 8)
@@ -57,8 +48,6 @@ namespace KitWright.Editor.Tests
         private static void AssertFailed(JObject answer) =>
             Assert.IsFalse((bool)answer["success"], answer.ToString());
 
-        // The reader is the check: it is the same list a client sees, so a write that only landed in
-        // memory and never in TagManager.asset shows up as a miss here.
         private static bool Lists(string readerTool, string value) =>
             Call(readerTool).ToString().Contains(value);
 
@@ -71,7 +60,6 @@ namespace KitWright.Editor.Tests
             AssertSuccess(SetTagsLayers("{\"addTags\":[\"" + Tag + "\"]}"));
             Assert.IsTrue(Lists("get_tags_layers", Tag), "get_tags_layers should report a tag that was just added.");
 
-            // Adding it twice is documented as a no-op rather than an error.
             AssertSuccess(SetTagsLayers("{\"addTags\":[\"" + Tag + "\"]}"));
 
             AssertSuccess(SetTagsLayers("{\"removeTags\":[\"" + Tag + "\"]}"));
@@ -144,8 +132,6 @@ namespace KitWright.Editor.Tests
             AssertSuccess(read);
             StringAssert.Contains("hello", read.ToString());
 
-            // Deliberately not delete_all_player_prefs: that one wipes whatever the project itself
-            // keeps there, and no test is worth that.
             AssertSuccess(Call("delete_player_pref", "key", PrefKey));
             Assert.IsFalse(PlayerPrefs.HasKey(PrefKey));
         }
@@ -166,8 +152,6 @@ namespace KitWright.Editor.Tests
                 Assert.AreEqual(second, Selection.activeGameObject, "A second call replaces the selection.");
                 Assert.AreEqual(1, Selection.objects.Length);
 
-                // A name that resolves to nothing is refused and the selection is left as it was, so a
-                // mistyped name cannot wipe what the user had selected; notFound names what was missing.
                 var missed = Call("set_selection", "targets", "KwSweepNothingCalledThis", "find_method", "by_name");
                 AssertFailed(missed);
                 Assert.AreEqual("NO_TARGETS_RESOLVED", (string)missed["code"], missed.ToString());
@@ -198,8 +182,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void UndoAndRedoStepThroughTheUndoStack()
         {
-            // Its own group, so the undo below takes back this creation and not whatever the previous
-            // test happened to leave at the top of the stack.
             Undo.IncrementCurrentGroup();
             var created = new GameObject("KwSweepUndoTarget");
             Undo.RegisterCreatedObjectUndo(created, "KitWright sweep");

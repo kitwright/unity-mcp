@@ -34,7 +34,6 @@ namespace KitWright.Editor.Tests
             Selection.objects = _selection;
         }
 
-        // Unity raises hierarchyChanged a tick after the change, and a client's next request can come first.
         [Test]
         public void ARead_ShowsWhatChangedSinceTheReadBefore()
         {

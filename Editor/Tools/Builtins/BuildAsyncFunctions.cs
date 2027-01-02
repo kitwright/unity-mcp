@@ -14,11 +14,6 @@ using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// A player build that does not hold the call: build queues it, build_status reports it. BuildPipeline.BuildPlayer pins the
-    /// editor thread, so build_status reads plain in-memory state and runs off the editor thread to keep answering. The finished
-    /// result is also kept in SessionState, so a domain reload during the build does not lose it.
-    /// </summary>
     [ToolProvider("Build")]
     [InitializeOnLoad]
     internal static class BuildAsyncFunctions
@@ -130,7 +125,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success("Queued the build. Poll build_status.", plan);
         }
 
-        // BuildPlayer raises a dialog for a modified stage or scene, and reads the files from disk.
         internal static string UnsavedBuildRefusal()
         {
             var refusal = PrefabFunctions.DirtyStageRefusal() ?? OpenFileSync.Sync(out _);
@@ -150,7 +144,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : ToolResultFormatter.Error("SCENE_HAS_UNSAVED_CHANGES", new { scenes = dirty },
                     SceneManager.sceneCount == 1
                         ? "Nothing was built. Call save_scene first."
-                        // save_scene reaches only the active scene.
                         : "Nothing was built. save_scene saves the active scene; for another, close_scene (saves it), " +
                           "then open_scene with additive=true.");
         }
@@ -202,7 +195,6 @@ namespace KitWright.Editor.Tools.Builtins
         internal static void RecordSwitchRequest(BuildTarget target) =>
             SessionState.SetString(SwitchKey, target + "|" + DateTime.UtcNow.Ticks);
 
-        // A request older than the give-up time, so the status answers failed at once.
         internal static void RecordSwitchFailure(BuildTarget target) =>
             SessionState.SetString(SwitchKey, target + "|0");
 
@@ -292,7 +284,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // BuildProfile keeps its platform internal.
         internal static BuildTarget ProfileTarget(UnityEngine.Object profile, BuildTarget fallback)
         {
             var property = new SerializedObject(profile).FindProperty("m_BuildTarget");

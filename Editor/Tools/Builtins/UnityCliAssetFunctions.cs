@@ -11,10 +11,6 @@ using UnityEngine.Rendering;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// The Unity CLI-named tools that do something KitWright's own tools do not: the typed multi-property material write, the curve
-    /// write with tangents and the Unity Search query.
-    /// </summary>
     [ToolProvider("Asset")]
     internal static class UnityCliAssetFunctions
     {
@@ -123,7 +119,6 @@ namespace KitWright.Editor.Tools.Builtins
             foreach (var write in writes) write();
             foreach (var keyword in enable) target.EnableKeyword(keyword);
             foreach (var keyword in disable) target.DisableKeyword(keyword);
-            // The read shows the effective queue: writing that back must not pin it on an inheriting material.
             if (renderQueue != null && renderQueue.Value != target.renderQueue) target.renderQueue = renderQueue.Value;
 
             EditorUtility.SetDirty(target);
@@ -135,8 +130,6 @@ namespace KitWright.Editor.Tools.Builtins
                     note = $"Edited the material asset '{path}'; every renderer using it changed too." });
             }
 
-            // A scene-embedded material has no asset to save: the scene has to show as modified, or the edit vanishes on reload.
-            // Only a scene object's renderer leads to such a material; its scene (additive or prefab stage) need not be the active one.
             var owner = ObjectsHelper.FindTarget(material);
             var playing = EditorApplication.isPlaying;
             if (owner != null && !playing)
@@ -148,7 +141,6 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 #if KITWRIGHT_ANIMATION
-        // An edit to a clip imported from a model is gone at the next reimport.
         internal static object ReadOnlyClipError(AnimationClip clip, string path) =>
             AssetImporter.GetAtPath(path) is ModelImporter || !MaterialFunctions.IsEditableMaterial(path, true,
                 (clip.hideFlags & HideFlags.NotEditable) != 0, MaterialFunctions.IsWritablePackageAsset(path))
@@ -227,7 +219,6 @@ namespace KitWright.Editor.Tools.Builtins
             var curve = new AnimationCurve(frames);
             if (linear)
             {
-                // AnimationCurve sorts its keys by time, so the explicit flags are matched back by time, not by index.
                 for (var i = 0; i < curve.length; i++)
                 {
                     var original = Array.FindIndex(frames, f => f.time == curve.keys[i].time);
@@ -246,14 +237,12 @@ namespace KitWright.Editor.Tools.Builtins
                 new { clip = clipPath, property, keys = curve.length, length = animation.length, warning });
         }
 
-        // A warning, not a refusal: some properties only exist on an object set up a certain way.
         private static string UnknownPropertyWarning(Type type, string property)
         {
             if (!typeof(Component).IsAssignableFrom(type) || property.StartsWith("material.", StringComparison.Ordinal) ||
                 property.StartsWith("blendShape.", StringComparison.Ordinal))
                 return null;
 
-            // Inactive, so no Awake or OnEnable of the type runs.
             var probe = new GameObject("KitWrightCurveProbe") { hideFlags = HideFlags.HideAndDontSave };
             try
             {
@@ -274,7 +263,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // An infinite tangent steps; get_animation_clip shows it as a string.
         private static bool TryTangent(JToken token, out float tangent)
         {
             tangent = 0f;
@@ -309,17 +297,13 @@ namespace KitWright.Editor.Tools.Builtins
                 var items = all.Take(limit)
                     .Select(i => new { id = i.id, label = i.GetLabel(context, true), description = i.GetDescription(context, true), provider = i.provider?.id }).ToArray();
                 var message = items.Length < all.Count ? $"Showing {items.Length} of {all.Count} result(s)." : $"{items.Length} result(s).";
-                // "Assets" is the project's default index; a name no index has reads as ready.
                 if (context.providers.Any(p => p.id == "asset") && !UnityEditor.Search.SearchService.IsIndexReady("Assets"))
                     message += " The search index may be incomplete; use find_assets.";
-                // The scene provider learns of new objects on the next editor tick, which a batch_execute has not reached.
                 if (all.Count == 0 && context.providers.Any(p => p.id == "scene"))
                     message += " Just-made scene objects may be missing; use find_game_objects.";
                 return Response.Success(message, new { count = items.Length, results = items });
             }
         }
-
-        // ---- helpers ----
 
         private static string AssetPath(string reference)
         {
@@ -337,7 +321,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static bool IsNumber(JToken token) =>
             token != null && (token.Type == JTokenType.Integer || token.Type == JTokenType.Float);
 
-        // Read as double: 1e40 read as float is already Infinity, and that would be stored.
         private static bool IsFinite(JToken token) =>
             IsNumber(token) && Math.Abs(token.Value<double>()) <= float.MaxValue;
 
@@ -351,13 +334,11 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(subAsset))
                 return AssetDatabase.LoadAssetAtPath<Texture>(AssetPath(reference));
 
-            // A built-in resource's path is not one under Assets/.
             var builtIn = reference == "Resources/unity_builtin_extra" || reference == "Library/unity default resources";
             return ComponentSerializer.TryPickSubAsset(builtIn ? reference : AssetPath(reference), subAsset, a => a is Texture, false,
                 out var picked, out _) ? (Texture)picked : null;
         }
 
-        // get_material_properties shows a color and a vector as objects.
         private static JToken AsArray(JToken value, string keys) =>
             value is JObject members && members.Count <= keys.Length && keys.Take(members.Count).All(k => members[k.ToString()] != null)
                 ? new JArray(keys.Take(members.Count).Select(k => members[k.ToString()]))
@@ -388,7 +369,6 @@ namespace KitWright.Editor.Tools.Builtins
             Response.Error("INVALID_PARAM", new { param, provided }, "Pass a JSON array of keyword names, e.g. [\"_EMISSION\"].");
     }
 
-    /// <summary>Asset paths as the Unity CLI writes them: the Assets/ prefix and the extension are optional, bare paths follow the authoring root.</summary>
     internal static class UnityCliPaths
     {
         internal static bool Resolve(string path, string extension, out string assetPath, out string absolutePath, out object error)

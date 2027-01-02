@@ -9,8 +9,6 @@ using System.Text;
 
 namespace KitWright.PatchServer
 {
-    // The csc arguments Bee writes for one assembly. Paths stay as written (mostly project-relative);
-    // Resolve turns them into absolute ones.
     internal sealed class Rsp
     {
         public string ProjectRoot;
@@ -111,14 +109,12 @@ namespace KitWright.PatchServer
         {
             if (token.StartsWith("-")) return true;
             if (!token.StartsWith("/")) return false;
-            // An absolute path on macOS/Linux also starts with '/'.
             return !File.Exists(token);
         }
 
         private static IEnumerable<string> Split(string value) =>
             (value ?? "").Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(v => v.Trim());
 
-        // Bee writes the Editor build of each assembly into a dag folder whose name ends in "E".
         public static string FindEditorRsp(string projectRoot, string assemblyName)
         {
             var artifacts = Path.Combine(projectRoot, "Library", "Bee", "artifacts");
@@ -127,7 +123,6 @@ namespace KitWright.PatchServer
                 .Select(dir => (isDebug: dir.EndsWith("Dbg.dag", StringComparison.Ordinal), rsp: Path.Combine(dir, assemblyName + ".rsp")))
                 .Where(c => File.Exists(c.rsp))
                 .ToList();
-            // Reading the dll of each of a few hundred assemblies held a cold start up for half a minute, so only when there is a choice.
             var debug = candidates.Any(c => c.isDebug) && candidates.Any(c => !c.isDebug) && LoadedIsDebug(projectRoot, assemblyName);
             return candidates
                 .OrderByDescending(c => c.isDebug == debug)
@@ -136,8 +131,6 @@ namespace KitWright.PatchServer
                 .FirstOrDefault();
         }
 
-        // Debug and Release code optimization keep separate Bee dags whose rsp differ only in /optimize, and the
-        // state machines they emit differ in shape (class vs struct), so the baseline must follow the loaded build.
         private static bool LoadedIsDebug(string projectRoot, string assemblyName)
         {
             try

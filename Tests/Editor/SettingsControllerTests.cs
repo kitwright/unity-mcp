@@ -183,9 +183,6 @@ namespace KitWright.Editor
             }
         }
 
-        // An existing file holding 8765 is indistinguishable from a user who typed 8765, so it is
-        // left alone. This is the assertion that fails if the derivation is ever moved back onto
-        // the load path.
         [Test]
         public void Port_IsNeverDerivedForAProjectThatAlreadyHasSettings()
         {

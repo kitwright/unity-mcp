@@ -11,11 +11,6 @@ using UnityEngine.Animations;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The three leftovers that each add or remove something on a live object: the LOD group builder,
-    /// the constraint adder, and the NavMesh wipe. Grouped because each needs one GameObject and a
-    /// component to read back.
-    /// </summary>
     public sealed class LodConstraintAndNavMeshToolsTests
     {
         private const string Subject = "KwLodSubject";
@@ -62,7 +57,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(3, group.GetLODs().Length);
             Assert.AreEqual(1, group.GetLODs()[0].renderers.Length);
 
-            // Called twice, an agent must get the same component back reconfigured, not a second one.
             Ok("create_lod_group", "target", Subject, "levels", "2");
             Assert.AreEqual(1, subject.GetComponents<LODGroup>().Length);
             Assert.AreEqual(2, subject.GetComponent<LODGroup>().GetLODs().Length);
@@ -110,8 +104,6 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("INVALID_CONSTRAINT_TYPE", Code("add_constraint", "target", Subject, "type", "wobble"));
 
-            // The source used to be resolved after the component was added, so a typo left a dead
-            // constraint on the object next to an answer that said the call had failed.
             Assert.AreEqual("SOURCE_NOT_FOUND",
                 Code("add_constraint", "target", Source, "type", "position", "source", "KwNothingCalledThis"));
             Assert.IsNull(source.GetComponent<PositionConstraint>(),
@@ -120,7 +112,6 @@ namespace KitWright.Editor.Tests
 #endif
 
 #if KITWRIGHT_ANIMATION
-        // Left alone Unity computes the offset in its next editor loop, and a scene saved before that holds none.
         [TestCase("position", "m_TranslationOffset")]
         [TestCase("rotation", "m_RotationOffset")]
         [TestCase("scale", "m_ScaleOffset")]
@@ -142,7 +133,6 @@ namespace KitWright.Editor.Tests
             Assert.AreNotEqual(type == "scale" ? Vector3.one : Vector3.zero, stored, "the offset is not there yet");
             Assert.AreEqual(pose, Pose());
 
-            // A second source moves the average: the pose is kept again.
             Ok("add_constraint", "target", Subject, "type", type, "source", "KwLodChild");
             Assert.AreEqual(2, subject.GetComponent<IConstraint>().sourceCount);
             Assert.AreEqual(pose, Pose());

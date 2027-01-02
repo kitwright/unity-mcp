@@ -19,21 +19,16 @@ namespace KitWright.Editor.MCP.Server
     [InitializeOnLoad]
     internal static class MCPBrokerProcessManager
     {
-        // Both waits are off the editor thread and end as soon as they can: the limits only have to outlast a
-        // machine out of CPU and memory, where the compile, about a second otherwise, took over 40.
         private const int CompileTimeoutMs = 120000;
         private const int StartTimeoutMs = 30000;
         private const int StartProbeDelayMs = 125;
         private const int ProbeTimeoutMs = 500;
-        // A live broker on a loaded machine can take seconds to answer, and replacing it cuts the calls it holds.
         private static readonly int[] PatientProbeTimeoutsMs = { ProbeTimeoutMs, 1500, 3000 };
         private static readonly object Gate = new object();
         private static readonly string ProjectRoot;
         private static readonly string RuntimeDirectory;
         private static MCPBrokerRuntimePaths _defaultPaths;
 
-        // The asset database cannot be queried from the static constructor, so the broker
-        // source path is resolved on first real use and cached only once it is found.
         private static MCPBrokerRuntimePaths DefaultPaths
         {
             get
@@ -65,11 +60,6 @@ namespace KitWright.Editor.MCP.Server
             return ConnectAsync(port, monoPathOverride, DefaultPaths);
         }
 
-        /// <summary>
-        /// The broker to attach to, started if needed; null when none can be had. The probe that found it is from
-        /// before the await resumed, up to a tick ago after a reload: one that has gone since is started again, and
-        /// one still there is not asked a second time on the editor thread.
-        /// </summary>
         internal static async Task<BrokerConnectionInfo> ConnectAsync(
             int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
@@ -88,21 +78,11 @@ namespace KitWright.Editor.MCP.Server
             return null;
         }
 
-        /// <summary>
-        /// Spawns the broker if needed, then waits for its health probe off the editor thread: a
-        /// blocking sleep would freeze the editor UI, including the Connect button's own progress indicator.
-        /// </summary>
         internal static async Task<bool> EnsureRunningAsync(
             int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
-            // The first launch after an install or upgrade compiles the broker. Off the editor thread, which it
-            // would freeze, and before SpawnBroker stops an older broker: until then that one holds its clients'
-            // calls. The await returns to the editor thread, which SpawnBroker still needs; the synchronous
-            // EnsureRunning below enters through Task.Run precisely so that return has no blocked thread to wait for.
             LastError = null;
             var mono = ResolveMono(monoPathOverride);
-            // After a reload the broker is normally still up, and asking it here spares the editor thread the ~10 ms
-            // SpawnBroker would block on the same question. A silent one is left to SpawnBroker and its patient probes.
             var (answering, brokerExe) = await Task.Run(() =>
                 IsAnsweringOn(port, paths) ? (true, (string)null)
                 : (false, string.IsNullOrEmpty(mono) ? null : EnsureBrokerExe(paths, mono))).ConfigureAwait(true);
@@ -139,13 +119,8 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        /// <summary>Synchronous wrapper for callers that cannot await (tests).</summary>
         internal static bool EnsureRunning(int port, string monoPathOverride, MCPBrokerRuntimePaths paths)
         {
-            // Task.Run so the async method runs with no synchronization context: any await
-            // inside that wanted the editor thread back would deadlock against this
-            // GetResult(), which already owns it. Mono is resolved here because that lookup
-            // is the one part that needs editor APIs.
             var mono = ResolveMono(monoPathOverride);
             return Task.Run(() => EnsureRunningAsync(port, mono, paths)).GetAwaiter().GetResult();
         }
@@ -177,8 +152,6 @@ namespace KitWright.Editor.MCP.Server
                         return BrokerSpawn.AlreadyRunning;
                     }
 
-                    // Ours, but on the wrong port (the setting changed), of another protocol (package upgrade)
-                    // or hung: replace it, on the same port when that is the one asked for.
                     if (!TryStopRecorded(existing))
                     {
                         LastError = "The previous broker (pid " + existing.Pid + ") could not be stopped.";
@@ -218,13 +191,10 @@ namespace KitWright.Editor.MCP.Server
                         FileName = mono,
                         Arguments = BuildSpawnArguments(brokerExe, port,
                             ProjectIdentity.PinFromProjectPath(ApplicationPaths.ProjectRoot)),
-                        // A process's working directory cannot be deleted on Windows, and this one outlives a
-                        // crashed Editor: not inside the Library folder its user may be about to delete.
                         WorkingDirectory = Path.GetTempPath(),
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
-                    // Not an argument: every user of the machine can list those.
                     startInfo.EnvironmentVariables[TokenVariable] = spawnToken;
                     process = Process.Start(startInfo);
                     if (process == null)
@@ -298,8 +268,6 @@ namespace KitWright.Editor.MCP.Server
             Stop(DefaultPaths);
         }
 
-        // A -batchmode editor (our own CI runs -batchmode -runTests) shares the broker with any
-        // interactive editor on the same project, so its exit must not take the broker down.
         internal static bool ShouldStopOnQuit(bool isBatchMode) => !isBatchMode;
 
         private static void StopOnQuit()
@@ -320,19 +288,12 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// <summary>
-        /// Whether the port is held by the broker this project started, of whatever protocol version and whether or
-        /// not it answers right now. One left from before a package upgrade, or hung, is replaced on its port, where
-        /// every client expects it.
-        /// </summary>
         internal static bool HoldsPort(int port) => HoldsPort(DefaultPaths, port);
 
         internal static bool HoldsPort(MCPBrokerRuntimePaths paths, int port) =>
             TryReadState(paths.PidFilePath, out var state) && state.Port == port &&
             (IsBrokerProcess(state) || TryReadHealth(port, state.Token, out _));
 
-        // The recorded pid, still the broker: a pid handed on to another process belongs to one that started
-        // after the file was written.
         private static bool IsBrokerProcess(BrokerProcessState state)
         {
             try
@@ -365,7 +326,6 @@ namespace KitWright.Editor.MCP.Server
             return false;
         }
 
-        // False when the broker is still running: its pid file is then the only way back to its port.
         private static bool TryStopRecorded(BrokerProcessState state)
         {
             if (!IsBrokerProcess(state) &&
@@ -478,11 +438,7 @@ namespace KitWright.Editor.MCP.Server
 
                 Directory.CreateDirectory(paths.CacheDirectory);
                 var cacheSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.cs");
-                // Not keepalive-broker.exe: 1.1.0 reuses that name by date and passes a token argument this
-                // broker does not read, so after a downgrade it would never start.
                 var cacheExe = Path.Combine(paths.CacheDirectory, "keepalive-broker-env.exe");
-                // The source the exe was built from, written only after a good build. Not the file dates: a package
-                // unpacked before this exe was built carries an older date than the exe of the version it replaces.
                 var builtSource = Path.Combine(paths.CacheDirectory, "keepalive-broker.built.txt");
 
                 if (File.Exists(cacheExe) && File.Exists(builtSource) &&
@@ -519,8 +475,6 @@ namespace KitWright.Editor.MCP.Server
                         return null;
                     }
 
-                    // Drained concurrently: a compiler that filled the stderr buffer blocked, so
-                    // stdout never hit EOF and the sequential read hung past the timeout below.
                     var stdoutRead = process.StandardOutput.ReadToEndAsync();
                     var stderrRead = process.StandardError.ReadToEndAsync();
 
@@ -531,8 +485,6 @@ namespace KitWright.Editor.MCP.Server
                         return null;
                     }
 
-                    // Bounded: EOF needs every writer to close, and a diagnostic is not worth
-                    // blocking the editor for if one does not.
                     try { Task.WaitAll(new Task[] { stdoutRead, stderrRead }, 2000); } catch { }
                     var stdout = stdoutRead.Status == TaskStatus.RanToCompletion ? stdoutRead.Result : string.Empty;
                     var stderr = stderrRead.Status == TaskStatus.RanToCompletion ? stderrRead.Result : string.Empty;
@@ -554,8 +506,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // A package kept in Perforce is read-only and a copy keeps the flag, so the next package version could not
-        // write its broker over the last one's.
         private static void CopyOverReadOnly(string from, string to)
         {
             if (File.Exists(to))
@@ -601,9 +551,6 @@ namespace KitWright.Editor.MCP.Server
             {
             }
 
-            // Installed from the Asset Store the package lives under Assets/ at a path
-            // the buyer can rename or move, so PackageInfo returns null and guessing
-            // folder names cannot work. Ask the asset database where the file actually is.
             try
             {
                 foreach (var guid in AssetDatabase.FindAssets("keepalive-broker"))
@@ -648,7 +595,6 @@ namespace KitWright.Editor.MCP.Server
         private static void WriteState(string pidFilePath, BrokerProcessState state)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(pidFilePath));
-            // The token in it runs tools: narrowed while the file is still empty.
             File.WriteAllText(pidFilePath, string.Empty);
             AtomicFile.RestrictToOwner(pidFilePath);
             File.WriteAllText(pidFilePath,
@@ -668,7 +614,6 @@ namespace KitWright.Editor.MCP.Server
                     return false;
 
                 var lines = File.ReadAllLines(pidFilePath);
-                // A copied or cloned project brings the original's file along in Library: not our broker.
                 if (lines.Length < 4 ||
                     lines.Length > 4 && lines[4] != ProjectIdentity.PinFromProjectPath(ProjectRoot))
                 {
@@ -691,9 +636,6 @@ namespace KitWright.Editor.MCP.Server
                     WrittenAtUtc = File.GetLastWriteTimeUtc(pidFilePath)
                 };
 
-                // Keep stale protocol records readable so upgrades can shut down a
-                // previously started broker with its recorded token before starting
-                // the new protocol version.
                 return state.Pid > 0 &&
                        state.Port > 0 &&
                        !string.IsNullOrEmpty(state.Token);
@@ -767,9 +709,6 @@ namespace KitWright.Editor.MCP.Server
 
         internal const string TokenVariable = "KITWRIGHT_BROKER_TOKEN";
 
-        // The broker reads its protocol version from here rather than declaring its own, so a bump
-        // touches one file. Dropping the argument would make it answer 0 and fail every health
-        // probe, which is the same silent fallback-to-HTTP a mismatched constant used to cause.
         internal static string BuildSpawnArguments(string brokerExe, int port, string pin)
         {
             return Quote(brokerExe) + " --port " + port +

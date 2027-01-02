@@ -15,11 +15,6 @@ using UnityEditor.Animations;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The tools that create, copy and delete assets by path: every one used to take a name or a path
-    /// that left the folder it was meant for, or replaced an asset that was already there, and reported
-    /// success. Each test names a call that must refuse and then checks that nothing was written.
-    /// </summary>
     public sealed class AssetCreationSafetyTests
     {
         private const string FolderName = "__KitWrightAssetCreationSafetyTests";

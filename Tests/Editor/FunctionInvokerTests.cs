@@ -18,7 +18,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class FunctionInvokerTests
     {
-        // A game may set these; JsonConvert reads them even when it is given settings of its own.
         [Test]
         public void TheProjectsJsonDefaults_ChangeNoAnswerAndNoArgument()
         {
@@ -362,8 +361,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A third-party attribute may derive from ToolProviderAttribute and fail to construct
-        // (stale DLL, missing base assembly). Reading it must not cost us the rest of the scan.
         [AttributeUsage(AttributeTargets.Class)]
         private sealed class ExplodingToolProviderAttribute : ToolProviderAttribute
         {
@@ -380,7 +377,6 @@ namespace KitWright.Editor.Tests
                 () => typeof(BoomProvider).GetCustomAttribute<ToolProviderAttribute>(),
                 "Raw attribute reads on this type throw; the registry must not do a raw read.");
 
-            // BoomProvider lives in this assembly, so a raw read anywhere in the scan throws here.
             Assert.DoesNotThrow(() => ToolRegistry.ScanAssemblies());
         }
 

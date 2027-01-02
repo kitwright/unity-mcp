@@ -61,8 +61,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryFindCamera(game_object_name, out var camera, out var cameraError))
                 return cameraError;
 
-            // Anything that was not "ortho..." used to mean perspective, so a typo or a third value
-            // silently switched the camera to the projection the caller did not ask for.
             bool ortho;
             switch ((projection ?? string.Empty).Trim().ToLowerInvariant())
             {
@@ -211,10 +209,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Camera '{camera.gameObject.name}' cullingMask updated: {CullingMaskToString(camera.cullingMask)}";
         }
 
-        // --- Helpers ---
-
-        // An unknown or empty name used to be skipped (and "" resolved to the first blank built-in
-        // slot), so a typo became a different mask under a success reply.
         internal static bool TryParseLayerNames(string layers, out int mask, out string[] invalid)
         {
             mask = 0;
@@ -245,8 +239,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static string[] NamedLayers() =>
             Enumerable.Range(0, 32).Select(i => LayerMask.LayerToName(i)).Where(n => !string.IsNullOrEmpty(n)).ToArray();
 
-        // No name: the Main Camera, else the only camera in the scene. Falling back to "any camera"
-        // edited an arbitrary one (an overlay or UI camera) when the Main Camera was inactive.
         internal static Camera PickDefaultCamera(Camera main, Camera[] all) =>
             main != null ? main : all.Length == 1 ? all[0] : null;
 

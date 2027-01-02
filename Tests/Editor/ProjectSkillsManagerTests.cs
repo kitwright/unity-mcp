@@ -23,12 +23,10 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual("match", skill.Id);
             Assert.AreEqual("Match", skill.Title);
-            // Split on the FIRST colon only, or a description containing one loses its tail.
             Assert.AreEqual("Align Unity output: to a target image", skill.Description);
             Assert.AreEqual("# Match\n\nBody line.", skill.Body);
             Assert.IsFalse(skill.IsBuiltIn);
 
-            // Version tracks content, so an edited skill file reports an update.
             Assert.AreNotEqual(skill.Version, PackageSkillCatalog.Parse("match", markdown + "more\n").Version);
         }
 
@@ -88,9 +86,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // request_recompile and wait_for_compilation already return the compile errors, and
-        // tools/list is the whole catalog: guidance that chains an error read or probes with it
-        // costs every project a round-trip per edit and tens of KB per probe.
         [Test]
         public void ApplyConfiguration_GuidanceDropsTheErrorReadAndProbesWithPing()
         {
@@ -114,7 +109,6 @@ namespace KitWright.Editor.Tests
                     StringAssert.Contains("`ping`", content, path);
                     StringAssert.Contains("Safe Mode", content, path);
                     StringAssert.Contains("wait=true", content, path);
-                    // A Cursor rule that is always applied costs sessions that never touch Unity.
                     StringAssert.DoesNotContain("alwaysApply: true", content, path);
                     StringAssert.DoesNotContain("\"method\":\"tools/list\"", content, path);
                     StringAssert.DoesNotContain("rejected while Unity is in Play Mode", content, path);
@@ -128,7 +122,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A tool outside the default profile answers TOOL_NOT_EXPOSED, whose hint loads the whole catalog.
         [Test]
         public void WorkflowSkill_NamesOnlyCoreTools()
         {
@@ -139,7 +132,6 @@ namespace KitWright.Editor.Tests
                 CollectionAssert.Contains(MCPToolExportPolicy.DefaultCoreTools, match.Groups[1].Value);
         }
 
-        // Only known modal items are refused; a promise that every '...' path is would let an agent hang the editor.
         [Test]
         public void WorkflowSkill_DoesNotPromiseThatDialogPathsAreRefused()
         {
@@ -150,7 +142,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("only known ones are refused (MENU_ITEM_OPENS_MODAL)", rules);
         }
 
-        // Claude Code already lists every .claude/skills description, so the block would repeat each one.
         [Test]
         public void ApplyConfiguration_ClaudeBlockDoesNotRepeatSkillDescriptions()
         {
@@ -172,8 +163,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Skill and instruction files are meant to be committed, and the access token is what keeps
-        // other processes out of the editor.
         [Test]
         public void ApplyConfiguration_WritesTheAccessTokenIntoNoGeneratedFile()
         {
@@ -444,7 +433,6 @@ namespace KitWright.Editor.Tests
         {
             var installed = ProjectSkillsManager.GetInstalledSkills().Select(skill => skill.Id).ToArray();
 
-            // No manifest, no toggles: a package that ships a skill is a project that has it.
             CollectionAssert.IsSupersetOf(installed, ProjectSkillsManager.GetBuiltInSkills().Select(skill => skill.Id));
             CollectionAssert.IsSupersetOf(installed, ProjectSkillsManager.GetPackageSkills().Select(skill => skill.Id));
             CollectionAssert.AllItemsAreUnique(installed);
@@ -465,8 +453,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(string.Empty, ProjectSkillsManager.ShortDescription(null));
         }
 
-        // Antigravity and Claude Code list `.agents/skills/<folder>` as `/<folder>`, so the folder
-        // is the skill id. A legacy `kitwright-<id>` folder is ours by its marker and is cleaned up.
         [Test]
         public void ApplyConfiguration_NamesSkillFolderAfterTheSkillAndRemovesLegacyPrefixedFolder()
         {
@@ -680,7 +666,6 @@ namespace KitWright.Editor.Tests
             Assert.Throws<DecoderFallbackException>(() => ManagedTextFile.Decode(new byte[] { 0x61, 0xFF, 0x62 }, out _, out _));
         }
 
-        // The manifest is per machine and often not committed; without it nothing is known to be turned off.
         [Test]
         public void ApplyConfiguration_WithoutAManifestKeepsTheOtherPlatformsFiles()
         {

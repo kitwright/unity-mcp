@@ -19,9 +19,7 @@ namespace KitWright.HotReload.Editor
         public string original;
         public string holder;
         public string[] instantiations = new string[0];
-        // The server detoured every caller the JIT may have inlined this method into, so none keeps its old code.
         public bool callers;
-        // Its code holds the value of a `static readonly` field the patch sets.
         public bool reads;
     }
 
@@ -34,17 +32,13 @@ namespace KitWright.HotReload.Editor
         public string assembly;
         public string baseline;
         public string created_at;
-        // slim, full, verified or corrected: how the server built the patch.
         public string mode;
-        // Written here, not by the server: how long the outcome waited for the Editor, and how long applying it took.
         public long delay_ms;
-        // Written here too: whether the running code still differs from the file once the patch is in.
         public bool needs_recompile;
         public long apply_ms;
         public string patch;
         public string holder;
         public string[] files = new string[0];
-        // "write time\tlength\tfile" of each of this assembly's files, as the server read it.
         public string[] read = new string[0];
         public string[] members = new string[0];
         public string[] partial = new string[0];
@@ -54,41 +48,28 @@ namespace KitWright.HotReload.Editor
         public string[] field_initializers = new string[0];
         public string[] field_carry_overs = new string[0];
         public string[] unity_messages = new string[0];
-        // "method\tholder" of each method the patch adds to an existing type.
         public string[] new_methods = new string[0];
-        // "assembly\tfile" of each earlier patch whose new types this one's code uses.
         public string[] requires = new string[0];
         public DetourInfo[] detours = new DetourInfo[0];
     }
 
-    /// <summary>
-    /// Loads a patch assembly and points each edited method of the loaded assembly at its new body. A newer patch of
-    /// the same assembly replaces the older one as a whole: every patch is relative to the baseline, not to the
-    /// previous patch.
-    /// </summary>
     internal static class PatchApplier
     {
         private const string HarmonyId = "kitwright.hotreload";
         private static readonly Harmony harmony = new Harmony(HarmonyId);
         private static readonly Dictionary<MethodBase, MethodInfo> targets = new Dictionary<MethodBase, MethodInfo>();
-        // The detour Harmony itself makes, without the copy of the method it builds first: that copy only forwarded, and
-        // cost 5 ms a method with a few hundred patched, 30 ms with thousands. Null when Harmony's insides have changed.
         private static readonly Type detourFactory = typeof(Harmony).Assembly.GetType("MonoMod.Core.DetourFactory");
         private static readonly object factory = detourFactory?.GetProperty("Current")?.GetValue(null);
         private static readonly MethodInfo createDetour = detourFactory?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .FirstOrDefault(m => m.Name == "CreateDetour" && m.GetParameters().Length == 4);
         private static readonly Dictionary<MethodBase, IDisposable> detours = new Dictionary<MethodBase, IDisposable>();
-        // Kept for good: a thread that is inside an older patch still returns through its stub.
         private static readonly List<DynamicMethod> stubs = new List<DynamicMethod>();
         private static readonly Dictionary<string, HashSet<MethodBase>> patchedByAssembly = new Dictionary<string, HashSet<MethodBase>>();
         private static readonly HashSet<MethodBase> everPatched = new HashSet<MethodBase>();
         private static readonly HashSet<MethodBase> inlinedOnce = new HashSet<MethodBase>();
-        // Static initializers this domain has run, by assembly and field, with the hash of the code that ran.
         private static readonly Dictionary<string, string> initsRun = new Dictionary<string, string>();
-        // Every copy the patches of an assembly made of a new method, by method: a delegate made from one keeps calling it.
         private static readonly Dictionary<string, Dictionary<string, List<MethodInfo>>> newMethodCopies = new Dictionary<string, Dictionary<string, List<MethodInfo>>>();
 
-        // The first Harmony patch JITs its whole stack, seconds the first real edit would otherwise wait for.
         public static void Warm()
         {
             var id = HarmonyId + ".warm";
@@ -102,8 +83,6 @@ namespace KitWright.HotReload.Editor
 
         private static void WarmTo() { }
 
-        // Through a stub that only calls the new body: a detour compiles its target at once, and compiling the new body
-        // runs the static initializers of the types it touches, which must wait until somebody calls it.
         private static IDisposable Detour(MethodBase from, MethodInfo to)
         {
             if (factory == null || createDetour == null) return null;
@@ -124,11 +103,8 @@ namespace KitWright.HotReload.Editor
             yield return new CodeInstruction(OpCodes.Ret);
         }
 
-        /// <summary>Returns the originals the JIT had already inlined somewhere: their callers keep the old code.</summary>
         public static List<string> Apply(Outcome outcome)
         {
-            // Flushed to the system and not to the disk: that survives the Editor dying. Opening the file for every
-            // line took 1 to 2 ms a method.
             using (trace = TraceFile == null ? null : new StreamWriter(new FileStream(TraceFile, FileMode.Append, FileAccess.Write, FileShare.Read)))
                 return ApplyTraced(outcome);
         }
@@ -145,7 +121,6 @@ namespace KitWright.HotReload.Editor
                 if (tab > 0) FieldStore.SetDefault(entry.Substring(0, tab), entry.Substring(tab + 1));
             }
             foreach (var key in outcome.field_carry_overs) FieldStore.SetCarryOver(key);
-            // After a domain reload only the newest patch comes back, and it may use types an earlier one declared.
             foreach (var entry in outcome.requires)
             {
                 var tab = entry.IndexOf('\t');
@@ -184,17 +159,14 @@ namespace KitWright.HotReload.Editor
                     var at = d.original.IndexOf("::", StringComparison.Ordinal) + 2;
                     if (at < 2 || d.original.Substring(at, d.original.IndexOf('(', at) - at) != from.Name)
                         throw new InvalidOperationException($"Token {d.token} is {from.Name} in the loaded {outcome.assembly}, not {d.original}");
-                    // No holder: the method's own code stands, it only has to be compiled again so it stops inlining the original it calls.
                     var recompileOnly = string.IsNullOrEmpty(d.holder);
                     MethodInfo to = null;
                     if (!recompileOnly && !copies.TryGetValue(d.holder, out to)) throw new MissingMethodException(outcome.holder, d.holder);
                     foreach (var (closedFrom, closedTo) in Versions(from, to, d.instantiations))
                     {
                         Step("detour " + d.original);
-                        // Once patched the method is NoInlining, so the bit only speaks of the JIT before the first patch.
                         if (!d.callers)
                         {
-                            // The callers that inlined the original keep it for good, so every later patch of it says so too.
                             if (inlinedOnce.Contains(closedFrom)) inlined.Add(d.original);
                             else if (!targets.ContainsKey(closedFrom) && !everPatched.Contains(closedFrom) && MonoMethodFlags.WasInlined(closedFrom))
                             {
@@ -226,11 +198,9 @@ namespace KitWright.HotReload.Editor
                     if (initsRun.TryGetValue(key, out var ran) && ran == parts[1]) continue;
                     var type = parts[0].Substring(0, parts[0].IndexOf("::", StringComparison.Ordinal));
                     var owner = original.GetType(type.Replace('/', '+'));
-                    // First access would run the loaded static constructor in the middle of the new one, or after it.
                     RuntimeHelpers.RunClassConstructor(owner.TypeHandle);
                     KeepReadonlyObjects(owner);
                     holder.GetMethod(parts[2], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
-                    // The whole static constructor and one of its initializers undo each other, so running either makes the other new again.
                     foreach (var other in initsRun.Keys.Where(k => k.StartsWith($"{outcome.assembly}:{type}::", StringComparison.Ordinal) && IsWhole(k) != IsWhole(key)).ToList())
                         initsRun.Remove(other);
                     initsRun[key] = parts[1];
@@ -249,7 +219,6 @@ namespace KitWright.HotReload.Editor
                 throw;
             }
 
-            // Every patch is relative to the baseline, so the newest one brings the whole list of messages to call.
             UnityMessageBridge.Clear(outcome.assembly);
             foreach (var entry in outcome.unity_messages)
             {
@@ -262,14 +231,10 @@ namespace KitWright.HotReload.Editor
             return inlined;
         }
 
-        // No target: the method keeps its own code and is only compiled again.
         private static void Point(MethodBase from, MethodInfo to)
         {
             if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
-            // Harmony for what a plain detour cannot do: compile the method again, handle generics and `ref` returns (no
-            // DynamicMethod has one), and keep the patches put on through this Harmony. One of the project's own keeps its patches
-            // to itself: a detour lets them come back when it is taken off, Harmony's would not.
             // shortcut: a patch put on later, by any Harmony, replaces the edit until the next compile; look for one at each save if
             // a project that patches its own code while it runs ever asks.
             var detour = to == null || to.ReturnType.IsByRef || from.IsGenericMethod || from.DeclaringType.IsGenericType || Harmony.GetPatchInfo(from)?.Owners.Count > 0
@@ -289,8 +254,6 @@ namespace KitWright.HotReload.Editor
             else harmony.Unpatch(from, HarmonyPatchType.Transpiler, HarmonyId);
         }
 
-        // Half of a patch mixes two versions of the code, so a patch that failed goes out as a whole. The one before it comes back, not
-        // the compiled code: it made the objects alive now, and the slot of a field whose type it changed is empty in them.
         private static void GoBack(string assembly, HashSet<MethodBase> now, Dictionary<MethodBase, MethodInfo> last)
         {
             foreach (var m in now.Where(m => last == null || !last.ContainsKey(m))) Restore(m);
@@ -310,8 +273,6 @@ namespace KitWright.HotReload.Editor
 
         private static bool IsWhole(string initializer) => initializer.EndsWith("::.cctor", StringComparison.Ordinal);
 
-        // Mono compiles the object of a `static readonly` field into the code that reads it, where the garbage collector does
-        // not look: code that is running, or that no patch reaches, would go on with freed memory once the field has a new one.
         private static readonly List<object> replacedObjects = new List<object>();
 
         private static void KeepReadonlyObjects(Type type)
@@ -320,7 +281,6 @@ namespace KitWright.HotReload.Editor
                 if (field.IsInitOnly && !field.FieldType.IsValueType && !field.FieldType.IsPointer) replacedObjects.Add(field.GetValue(null));
         }
 
-        // Set by the engine to its applying flag: the last line left there names the step an Editor that died inside Apply was on.
         internal static string TraceFile;
         private static StreamWriter trace;
 
@@ -337,8 +297,6 @@ namespace KitWright.HotReload.Editor
             return File.Exists(pdb) ? Assembly.Load(File.ReadAllBytes(dll), File.ReadAllBytes(pdb)) : Assembly.Load(File.ReadAllBytes(dll));
         }
 
-        // A delegate made from a new method before this patch still points at the copy an earlier patch made of it, so
-        // every earlier copy hands over to this patch's.
         private static List<(MethodInfo older, MethodInfo current)> EarlierCopiesOfNewMethods(Outcome outcome, Type holder)
         {
             var pairs = new List<(MethodInfo, MethodInfo)>();
@@ -351,15 +309,12 @@ namespace KitWright.HotReload.Editor
                 if (current == null || current.IsGenericMethodDefinition) continue;
                 var key = entry.Substring(0, tab);
                 if (!byMethod.TryGetValue(key, out var copies)) byMethod[key] = copies = new List<MethodInfo>();
-                // A method that stopped or started being static has the same name and one argument more or less: its copy keeps its own code.
                 foreach (var older in copies.Where(c => c.GetParameters().Length == current.GetParameters().Length)) pairs.Add((older, current));
                 copies.Add(current);
             }
             return pairs;
         }
 
-        // A generic method has no code of its own: each closed version (and Mono's shared reference-type code,
-        // reached through the System.Object one) is detoured to the holder closed over the same arguments.
         private static IEnumerable<(MethodBase from, MethodInfo to)> Versions(MethodBase from, MethodInfo to, string[] instantiations)
         {
             var typeArity = from.DeclaringType.IsGenericTypeDefinition ? from.DeclaringType.GetGenericArguments().Length : 0;
@@ -398,21 +353,16 @@ namespace KitWright.HotReload.Editor
             return null;
         }
 
-        // The files are back to what the loaded assembly was compiled from: the original bodies are current again.
         public static void Revert(string assembly)
         {
             UnityMessageBridge.Clear(assembly);
-            // Once the original is back, a callers' inlined copy of it is the original too: nothing is stale any more.
             inlinedOnce.RemoveWhere(m => m.Module.Assembly.GetName().Name == assembly);
-            // An edit made again after the files went back to the baseline is a new edit: its initializer runs again.
             foreach (var key in initsRun.Keys.Where(k => k.StartsWith(assembly + ":", StringComparison.Ordinal)).ToList()) initsRun.Remove(key);
             if (!patchedByAssembly.TryGetValue(assembly, out var patched)) return;
             foreach (var m in patched) Restore(m);
             patchedByAssembly.Remove(assembly);
         }
 
-        // Harmony rebuilds a method to unpatch it, so the one it could not patch throws here again: that must not
-        // leave the rest of the patch standing, nor hide the error that started the revert.
         private static void Restore(MethodBase method)
         {
             try { Unpoint(method); }
@@ -422,7 +372,6 @@ namespace KitWright.HotReload.Editor
 
         private static IEnumerable<CodeInstruction> Unchanged(IEnumerable<CodeInstruction> instructions) => instructions;
 
-        // The new body takes `this` first, so forwarding the arguments in order is the whole method.
         private static IEnumerable<CodeInstruction> Forward(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
             var to = targets[original];
@@ -433,10 +382,6 @@ namespace KitWright.HotReload.Editor
         }
     }
 
-    /// <summary>
-    /// Bits of Mono's _MonoMethod (class-internals.h): the word after flags, iflags, token, klass, signature and
-    /// name holds inline_info (bit 0) and skip_visibility (bit 13). Mono only, which is all the Editor runs.
-    /// </summary>
     internal static unsafe class MonoMethodFlags
     {
         private const ushort InlineInfo = 1 << 0;
@@ -445,8 +390,6 @@ namespace KitWright.HotReload.Editor
 
         private static ushort* Bits(MethodBase m) => (ushort*)((byte*)m.MethodHandle.Value + Offset);
 
-        // Writing at a wrong offset corrupts the runtime, so the fields that sit before the bits are read back first;
-        // the name pointer is only followed once the two plain fields in front of it have matched.
         public static string SelfTest()
         {
             var probe = typeof(MonoMethodFlags).GetMethod(nameof(SelfTestProbe), BindingFlags.Static | BindingFlags.NonPublic);
@@ -460,7 +403,6 @@ namespace KitWright.HotReload.Editor
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SelfTestProbe() { }
 
-        // Patch code reaches private members of the original assembly; Mono checks access when it JITs a method.
         public static void SkipVisibility(Assembly assembly)
         {
             const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -473,7 +415,6 @@ namespace KitWright.HotReload.Editor
 
         public static bool WasInlined(MethodBase m) => (*Bits(m) & InlineInfo) != 0;
 
-        // iflags (offset 2) NoInlining: callers JIT-compiled from now on call the method instead of copying its old IL.
         public static void DisableInlining(MethodBase m) => *(ushort*)((byte*)m.MethodHandle.Value + 2) |= (ushort)MethodImplAttributes.NoInlining;
     }
 }

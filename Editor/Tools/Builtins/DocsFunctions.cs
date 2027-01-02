@@ -21,7 +21,6 @@ namespace KitWright.Editor.Tools.Builtins
         private const int MinChars = 500;
         private const int MaxChars = 20000;
 
-        // Pages are immutable per Unity version, so one fetch per domain reload is enough.
         private static readonly Dictionary<string, DocPage> PageCache =
             new Dictionary<string, DocPage>(StringComparer.OrdinalIgnoreCase);
 
@@ -46,10 +45,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static readonly Regex BlankLinesRegex = new Regex(@"\n{3,}");
 
         [Description("Unity docs for this Editor version as markdown, code examples kept. Use reflect_api to check a member exists.")]
-        // Returns plain text, not the usual JSON envelope: the payload is mostly prose and code, so
-        // JSON would escape every newline and quote in it, and a client that linkifies the raw result
-        // swallows the closing quote and the next field into the URL. On its own line, a URL ends
-        // where the line ends.
         [ReadOnlyTool]
         public static async Task<string> FetchDocs(
             [ToolParam("Up to 10, comma-separated: ScriptReference names ('Physics.Raycast') or 'manual:<slug>'.")] string pages,
@@ -73,8 +68,6 @@ namespace KitWright.Editor.Tools.Builtins
             var found = 0;
             var failed = 0;
 
-            // All requested at once: the pages are independent, and one at a time a five-page call
-            // waited out five round trips in a row.
             var fetches = requested.Select(entry =>
             {
                 var pageName = PageName(entry, out var manual);
@@ -115,15 +108,10 @@ namespace KitWright.Editor.Tools.Builtins
 
                 found++;
                 var truncated = page.Text.Length > limit;
-                // Angle-bracketed: the result reaches the client inside a JSON envelope, and a client
-                // that linkifies the raw text runs a bare URL straight into the escaped characters
-                // that follow it. '>' is not a URL character, so the link ends where it should.
                 report.Append($"\n## {entry}\n<{url}>\n\n")
                     .Append(truncated ? page.Text.Substring(0, limit) : page.Text)
                     .Append(truncated ? $"\n[truncated to {limit} chars; raise max_chars for the rest]\n" : "\n");
 
-                // Repeated after the prose so a caller after a working snippet does not have to find
-                // the code inside it -- and so the examples survive truncation, which cuts prose first.
                 for (var i = 0; i < page.Examples.Length; i++)
                     report.Append($"\n### Example {i + 1}\n```csharp\n{page.Examples[i]}\n```\n");
             }
@@ -158,7 +146,6 @@ namespace KitWright.Editor.Tools.Builtins
             return (null, urls[0], null);
         }
 
-        // Only a 404 says the page does not exist: offline, a proxy, a timeout or a 5xx say nothing about the API.
         internal static string FetchFailure(long responseCode, string error) =>
             responseCode == 404 ? null : $"{error} (HTTP {responseCode})";
 
@@ -194,12 +181,9 @@ namespace KitWright.Editor.Tools.Builtins
             return (page, null);
         }
 
-        // docs.unity.com (Unity 6) renders one <span> per line of code with no newline between them.
         private static string BreakCodeLines(string html) =>
             html.Replace("<span class=\"MuiSkeleton-root", "\n<span class=\"MuiSkeleton-root");
 
-        // 2022.3 wraps every runnable snippet in <pre class="codeExampleCS">; Unity 6 marks every code
-        // block alike, signature declarations included, so only the ones longer than a line are examples.
         internal static string[] ExtractExamples(string html)
         {
             if (string.IsNullOrEmpty(html)) return new string[0];
@@ -214,7 +198,6 @@ namespace KitWright.Editor.Tools.Builtins
                 .ToArray();
         }
 
-        // Properties, fields and constructors are filed as Type-member; enum values and nested types keep the dot.
         internal static string[] ScriptReferenceCandidates(string symbol)
         {
             var page = symbol.Trim().Replace("UnityEngine.", "").Replace("UnityEditor.", "");
@@ -245,8 +228,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"https://docs.unity3d.com/{DocVersion()}/Documentation/ScriptReference/30_search.html?q={encoded}";
         }
 
-        // Docs pages put the nav ahead of the article and the legal boilerplate after it, so the
-        // first <h1> and the copyright line bound the part worth sending to a model.
         internal static string HtmlToText(string html)
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
@@ -257,9 +238,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (headingIndex > 0)
                 body = body.Substring(headingIndex);
 
-            // ScriptReference pages wedge the "Leave feedback" suggestion form between the heading and
-            // the first subsection. Both anchors sit at the same offset inside a <div ...> tag, so
-            // splicing them together leaves valid markup. Manual pages carry no such form.
             var feedbackIndex = body.IndexOf("class=\"scrollToFeedback", StringComparison.OrdinalIgnoreCase);
             if (feedbackIndex > 0)
             {
@@ -268,8 +246,6 @@ namespace KitWright.Editor.Tools.Builtins
                     body = body.Remove(feedbackIndex, resumeIndex - feedbackIndex);
             }
 
-            // Cut at the '<' that opens the footer element, not at the class attribute inside it:
-            // stopping mid-tag leaves a "<div " fragment that the tag stripper cannot match.
             var footerIndex = body.IndexOf("class=\"footer", StringComparison.OrdinalIgnoreCase);
             if (footerIndex > 0)
             {
@@ -277,7 +253,6 @@ namespace KitWright.Editor.Tools.Builtins
                 body = body.Substring(0, tagStart > 0 ? tagStart : footerIndex);
             }
 
-            // Unity 6 pages: the copyright, terms and "On this page" list all start at a <footer> element.
             var muiFooterIndex = body.IndexOf("<footer", StringComparison.OrdinalIgnoreCase);
             if (muiFooterIndex > 0)
                 body = body.Substring(0, muiFooterIndex);

@@ -9,10 +9,6 @@ using System.Text;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// One request to the broker over a loopback socket. Not HttpWebRequest: on Unity's Mono it costs tens of
-    /// milliseconds a hop on a busy machine, and every tool call takes two.
-    /// </summary>
     internal static class MCPBrokerHttp
     {
         internal sealed class Reply
@@ -24,10 +20,6 @@ namespace KitWright.Editor.MCP.Server
             public string Header(string name) => Headers.TryGetValue(name, out var value) ? value : null;
         }
 
-        /// <summary>
-        /// Sends the request on a fresh <paramref name="client"/>; closing that from another thread ends the call.
-        /// Throws <see cref="SocketException"/> only when nothing took the connection.
-        /// </summary>
         internal static Reply Send(TcpClient client, int port, string method, string path, int timeoutMs,
             byte[] body, params (string Name, string Value)[] headers)
         {
@@ -59,7 +51,6 @@ namespace KitWright.Editor.MCP.Server
             return Read(stream);
         }
 
-        // The broker gives every answer a Content-Length, so a connection that ends before it is a lost answer.
         private static Reply Read(Stream stream)
         {
             var raw = new MemoryStream();

@@ -8,10 +8,6 @@ using Newtonsoft.Json.Linq;
 
 namespace KitWright.Editor
 {
-    /// <summary>
-    /// The server's own JSON. A project's JsonConvert.DefaultSettings applies to JsonConvert, FromObject and ToObject
-    /// even when settings are passed, and would rewrite every answer; JsonSerializer.Create does not read it.
-    /// </summary>
     internal static class ServerJson
     {
         private static JsonSerializer New() => JsonSerializer.Create();

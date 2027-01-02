@@ -17,13 +17,6 @@ using Object = UnityEngine.Object;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// set_material_property used to edit and save a package's shared material and a forced type that
-    /// disagreed with the shader, and to store Infinity for 1e40 (set_material_properties, which replaced it,
-    /// keeps those refusals); set_parent answered success for a
-    /// reparent Unity refuses. Each test names a call that must now refuse or say what it did, and checks
-    /// that nothing changed.
-    /// </summary>
     public sealed class MaterialAndParentSafetyTests
     {
         private const string FolderName = "__KitWrightMaterialAndParentSafetyTests";
@@ -117,7 +110,6 @@ namespace KitWright.Editor.Tests
             if (AssetDatabase.GetAssetPath(shared).StartsWith("Assets/", StringComparison.Ordinal))
                 Assert.Ignore("This project's default material is a project asset.");
 
-            // A property no shader declares: if the refusal is missing the call cannot edit the shared material.
             var answer = Refused("set_material_properties", "material", cube.name, "properties", "{\"_KwNoSuchProperty\":1}");
 
             Assert.AreEqual("MATERIAL_READ_ONLY", (string)answer["code"]);
@@ -152,7 +144,6 @@ namespace KitWright.Editor.Tests
                 var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 cube.name = Unique("Cube");
                 SceneManager.MoveGameObjectToScene(cube, additive);
-                // Not earlier: opening a scene destroys a material nothing uses yet.
                 cube.GetComponent<Renderer>().sharedMaterial = material = new Material(Shader.Find("Sprites/Default"));
                 Assert.IsTrue(EditorSceneManager.SaveScene(additive, Folder + "/Additive.unity"));
                 SceneManager.SetActiveScene(active);

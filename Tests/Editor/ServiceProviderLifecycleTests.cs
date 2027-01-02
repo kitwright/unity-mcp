@@ -27,8 +27,6 @@ namespace KitWright.Editor
             CollectionAssert.AreEqual(new[] { "second", "first" }, disposeEvents);
         }
 
-        // MCPServerService.Dispose waits for the registry publish, and a publish that fails logs through the
-        // container. The wait is bounded, so a container that holds its lock fails here instead of hanging the run.
         [Test]
         public void Dispose_LetsAServiceWaitForAThreadThatAsksTheContainer()
         {

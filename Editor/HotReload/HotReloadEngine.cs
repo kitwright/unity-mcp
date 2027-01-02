@@ -16,11 +16,6 @@ using Debug = UnityEngine.Debug;
 
 namespace KitWright.HotReload.Editor
 {
-    /// <summary>
-    /// KitWright's code patcher. A patch server (Server~/KitWright.PatchServer, run on the Editor's own dotnet)
-    /// compiles every saved script edit and writes the outcome to Library/KitWright/HotReload; this side applies
-    /// the patch to the loaded code and keeps the verdicts. Always on once the server is built.
-    /// </summary>
     [InitializeOnLoad]
     public static class HotReloadEngine
     {
@@ -35,16 +30,12 @@ namespace KitWright.HotReload.Editor
         private const long SlowMs = 3000;
         private static readonly string[] AutoRefreshKeys = { "kAutoRefresh", "kAutoRefreshMode" };
 
-        // One file per Editor process, not an EditorPrefs list: an Editor keeps returning the string it last read or wrote there.
         private static readonly string HoldersDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KitWright", "AutoRefreshHolders");
 
         private static readonly string OutDir = Path.GetFullPath(Path.Combine("Library", "KitWright", "HotReload"));
         private static readonly string AssembliesDir = Path.Combine("Library", "ScriptAssemblies");
-        // Taken at domain load: Unity can write a dll again without loading it (a reload lock), and a patch built against
-        // that one must not go into the code that still runs.
         private static readonly Dictionary<string, string> loadedStamps = StampsIn(AssembliesDir);
-        // What ReapplyAfterReload put in before its outcome was handled, by assembly: Handle must not apply that or an older one again.
         private static readonly Dictionary<string, (int seq, List<string> inlined)> reapplied = new Dictionary<string, (int, List<string>)>();
         private static readonly List<Outcome> history = new List<Outcome>();
         private static readonly object applyLock = new object();
@@ -55,7 +46,6 @@ namespace KitWright.HotReload.Editor
         private static volatile bool reloading;
         private static volatile bool recompileWanted;
         private static long recompileDueTicks;
-        // The compile is for nothing but new scripts, which the patches already run.
         private static volatile bool wantedForNewScriptsOnly;
         private static volatile bool compilesNewScriptsOnly;
 
@@ -65,10 +55,8 @@ namespace KitWright.HotReload.Editor
         private static readonly string ApplyingFlag = Path.Combine(OutDir, "applying.flag");
         private static volatile string whyOff;
 
-        // Without the built server nothing would be patched, so the core must not stop compiling on its behalf.
         public static bool Enabled => whyOff == null && File.Exists(ServerPath());
 
-        // A flag left behind means the Editor died inside Apply: the next session stays off rather than crash on the same patch.
         private static string CheckOff()
         {
             if (EditorPrefs.GetBool(OffKey, false)) return $"EditorPrefs {OffKey} is set.";
@@ -95,8 +83,6 @@ namespace KitWright.HotReload.Editor
             try
             {
                 var inlined = PatchApplier.Apply(outcome);
-                // A job compiled by Burst runs native code a detour cannot reach. Without the job compiler the job system runs the
-                // managed method, which the patch replaced; the compile this edit asks for turns Burst back on.
                 if (EditsBurstCode(outcome)) JobsUtility.JobCompilerEnabled = false;
                 return inlined;
             }
@@ -110,17 +96,14 @@ namespace KitWright.HotReload.Editor
         private static bool EditsBurstCode(Outcome outcome) =>
             outcome.partial.Any(p => p.StartsWith("EditBurstCompiled:", StringComparison.Ordinal));
 
-        /// <summary>Raised for every verdict with (verdict, a one-line description, UTC time of the edit).</summary>
         public static event Action<string, string, string> OutcomeRecorded;
 
         static HotReloadEngine()
         {
-            // A worker does not see the package folder, so it would take the server for missing and hand Auto Refresh back under the Editor.
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             whyOff = CheckOff();
             if (whyOff != null)
             {
-                // Every domain reload comes here: said once a session, and never about the user's own switch.
                 if (!EditorPrefs.GetBool(OffKey, false) && SessionState.GetString(WarnedOffKey, "") != whyOff)
                 {
                     SessionState.SetString(WarnedOffKey, whyOff);
@@ -129,7 +112,6 @@ namespace KitWright.HotReload.Editor
                 ReleaseAutoRefresh();
                 return;
             }
-            // A new Editor session starts past the outcomes on disk; ReapplyAfterReload below already used them.
             lastSeq = SessionState.GetInt(LastSeqKey, -1);
             if (lastSeq < 0) lastSeq = LatestSeqOnDisk();
             SessionState.SetInt(LastSeqKey, lastSeq);
@@ -152,16 +134,10 @@ namespace KitWright.HotReload.Editor
             CompilationPipeline.compilationFinished += CompileEnded;
             var mine = ++generation;
             var wake = written = OutcomeWritten();
-            // Where the server can signal, the clock only backs the signal up.
             var idleMs = Application.platform == RuntimePlatform.WindowsEditor ? 1000 : 50;
             new Thread(() => BackgroundLoop(mine, wake, idleMs)) { IsBackground = true }.Start();
         }
 
-        /// <summary>
-        /// Turns the engine on or off at once, without a domain reload; the choice is kept in EditorPrefs for the next session.
-        /// Off hands edits back to Unity: patches already applied stay until the compile that Unity then runs replaces them.
-        /// Returns why the engine is still off, or null when it runs.
-        /// </summary>
         public static string SetEnabled(bool on)
         {
             if (on)
@@ -170,7 +146,6 @@ namespace KitWright.HotReload.Editor
                 if (running) return null;
                 whyOff = CheckOff();
                 if (whyOff != null) return whyOff;
-                // What was saved while the engine was off is Unity's to compile, not the server's to patch.
                 lastSeq = LatestSeqOnDisk();
                 SessionState.SetInt(LastSeqKey, lastSeq);
                 reloading = false;
@@ -209,7 +184,6 @@ namespace KitWright.HotReload.Editor
             SessionState.SetBool(ServerGaveUpKey, false);
         }
 
-        /// <summary>Every verdict recorded at or after <paramref name="sinceUtcIso"/>, oldest first, as {"items":[...]}; null while none.</summary>
         public static string OutcomesSince(string sinceUtcIso)
         {
             var since = ParseUtc(sinceUtcIso);
@@ -219,10 +193,6 @@ namespace KitWright.HotReload.Editor
             return hits.Count == 0 ? null : JsonUtility.ToJson(new HistoryData { items = hits });
         }
 
-        /// <summary>
-        /// The patch server's "pid|pipe|key", to compile a snippet against the source that runs; null while every assembly
-        /// runs as its dll has it, as far as this side knows.
-        /// </summary>
         public static string SnippetServer()
         {
             lock (historyLock)
@@ -237,8 +207,6 @@ namespace KitWright.HotReload.Editor
 
         public static string ServerState() => ReadServerState(Path.Combine(OutDir, "server.json"));
 
-        // The server replaces this file; Windows can refuse a read that meets the swap. Taken for "no server", that read ends a
-        // wait for a patch still being built. No File.Exists first: it says false for a file it may not open.
         internal static string ReadServerState(string path)
         {
             try { return OnlyIfServerAlive(File.ReadAllText(path)); }
@@ -246,7 +214,6 @@ namespace KitWright.HotReload.Editor
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return "{\"state\":\"busy\"}"; }
         }
 
-        // A server that died mid-build leaves "busy" behind, and whoever waits for "ready" would wait for nothing.
         internal static string OnlyIfServerAlive(string json)
         {
             if (string.IsNullOrEmpty(json)) return json;
@@ -268,10 +235,6 @@ namespace KitWright.HotReload.Editor
             public string last_at;
         }
 
-        /// <summary>
-        /// JSON for the core's get_code_patching_status: status is off, idle, busy, patched, needs_recompile or compile_error.
-        /// The last verdict counts only while Unity has not compiled since: a compile makes the loaded code the file again.
-        /// </summary>
         public static string Status()
         {
             Outcome last;
@@ -298,7 +261,6 @@ namespace KitWright.HotReload.Editor
 
         private static void Poll()
         {
-            // The background thread saw the next outcome: a patch does not wait for the tick below.
             if (outcomeSeen) { outcomeSeen = false; ProcessOutcomes(); }
             if (EditorApplication.timeSinceStartup < nextPoll) return;
             nextPoll = EditorApplication.timeSinceStartup + PollSeconds;
@@ -315,17 +277,14 @@ namespace KitWright.HotReload.Editor
 
         private static bool NextOutcomeExists() => File.Exists(NextOutcomePath());
 
-        // Whether the server has written an outcome that is not in the history yet.
         public static bool OutcomePending()
         {
             if (!running) return false;
-            // lastSeq moves on before the outcome is handled.
             if (!Monitor.TryEnter(applyLock)) return true;
             try { return NextOutcomeExists(); }
             finally { Monitor.Exit(applyLock); }
         }
 
-        // An unfocused Editor runs update a few times a second; this asks it for one now. Null when this Unity has no such method.
         private static readonly Action signalTick = (Action)typeof(EditorApplication)
             .GetMethod("SignalTick", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null)
             ?.CreateDelegate(typeof(Action));
@@ -335,8 +294,6 @@ namespace KitWright.HotReload.Editor
         private const string ServerRestartsKey = "KitWright.HotReload.ServerRestarts";
         private const string ServerGaveUpKey = "KitWright.HotReload.ServerGaveUp";
 
-        // The server is started once per Editor session; without this a crash would leave every later edit unpatched.
-        // The count is the session's, not the domain's, or a server that dies on start would be started again after every reload.
         private static void KeepServerAlive()
         {
             if (EditorApplication.timeSinceStartup < nextServerCheck) return;
@@ -356,7 +313,6 @@ namespace KitWright.HotReload.Editor
             EnsureServer();
         }
 
-        // Nothing answers for a script saved while the server was down, so only a compile brings it into the running code.
         private static void RecompileIfSavedUnanswered()
         {
             long.TryParse(SessionState.GetString(ServerStartKey, ""), out var started);
@@ -378,10 +334,6 @@ namespace KitWright.HotReload.Editor
             recompileWanted = true;
         }
 
-        /// <summary>
-        /// Has Unity compile now what is due a second after the last edit, or a script it has not seen yet.
-        /// False when nothing is due, or nothing may be compiled now.
-        /// </summary>
         internal static bool CompileNow(bool unseenScript)
         {
             if (unseenScript) recompileWanted = true;
@@ -391,13 +343,10 @@ namespace KitWright.HotReload.Editor
             return !recompileWanted;
         }
 
-        // A change the engine cannot patch leaves the loaded code behind the file, and the server then refuses every
-        // later edit of that assembly until Unity has compiled it. Play Mode keeps its session and waits.
         private static void RecompileIfWanted()
         {
             if (!recompileWanted || Stopwatch.GetTimestamp() < Volatile.Read(ref recompileDueTicks)) return;
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-            // Someone who wants to choose when Unity compiles leaves the want standing: status then reads needs_recompile.
             if (!EditorPrefs.GetBool(AutoRecompileKey, true)) return;
             recompileWanted = false;
             SessionState.SetBool(RecompileWantedKey, false);
@@ -407,33 +356,23 @@ namespace KitWright.HotReload.Editor
             compilesNewScriptsOnly = newScriptsOnly && EditorApplication.isCompiling;
         }
 
-        /// <summary>
-        /// Whether Unity compiles nothing but new scripts that are patched in, and the loaded code is still that from before:
-        /// what runs then is what the files hold, if the patch of every later edit is in. Other files are not imported meanwhile.
-        /// </summary>
         internal static bool CompilesNewScriptsOnly()
         {
             if (!compilesNewScriptsOnly || (recompileWanted && !wantedForNewScriptsOnly) || AssetChanges.ImportsWait()) return false;
-            // A dll already replaced is not the one that runs, and its scripts no longer read as edited. Each file is asked, as
-            // the folder's own listing is behind for a moment.
             return loadedStamps.All(d => StampOnDisk(d.Key) == d.Value);
         }
 
-        // An unfocused Editor updates a few times a second, or not at all for a while: each outcome asks for an update at once.
         private static void BackgroundLoop(int mine, WaitHandle written, int idleMs)
         {
             try { PatchApplier.Warm(); }
             catch (Exception) { }
             while (!reloading && mine == generation)
             {
-                // An outcome still there is signalled again every 50 ms: the main thread may go to sleep before taking it in.
                 written.WaitOne(NextOutcomeExists() ? 50 : idleMs);
                 if (NextOutcomeExists()) { outcomeSeen = true; signalTick?.Invoke(); }
             }
         }
 
-        // Set by the server with each outcome. Where two processes cannot name an event nobody sets it, and the wait is a
-        // sleep: a patch then waits up to 50 ms for the thread to see it.
         private static EventWaitHandle written;
 
         private static EventWaitHandle OutcomeWritten() => Application.platform == RuntimePlatform.WindowsEditor
@@ -442,8 +381,6 @@ namespace KitWright.HotReload.Editor
 
         private static long nextListingTicks;
 
-        // Listing a hundred files takes over a millisecond, ten times a second for as long as the Editor is open. The next numbers
-        // are asked for by name instead; one that skipped further ahead is found by the listing each second still makes.
         private static bool WorthListing()
         {
             if (Enumerable.Range(lastSeq + 1, 3).Any(seq => File.Exists(Path.Combine(OutDir, $"outcome-{seq:D6}.json")))) return true;
@@ -453,8 +390,6 @@ namespace KitWright.HotReload.Editor
             return true;
         }
 
-        // Never from another thread: putting a patch in compiles the edited method, which runs the static initializers of the types
-        // it uses. One that calls a Unity API of the main thread throws anywhere else, and its class is then broken until the next reload.
         private static void ProcessOutcomes()
         {
             if (!WorthListing()) return;
@@ -468,14 +403,11 @@ namespace KitWright.HotReload.Editor
                     catch (ArgumentException) { }
                     if (outcome == null)
                     {
-                        // The server moves a whole file into place, so this one never reads better and would hold up every later one.
                         lastSeq = seq;
                         stateDirty = true;
                         Debug.LogWarning($"[KitWright Hot Reload] Skipped {Path.GetFileName(path)}, which cannot be read; call request_recompile to be sure the running code matches the files.");
                         continue;
                     }
-                    // For a dll that the reload about to come loads: it is put in then, and refused now it would cost one more compile.
-                    // Not for long, as isCompiling stays true while something holds that reload back.
                     if (EditorApplication.isCompiling && outcome.baseline != BaselineStamp(outcome.assembly) && outcome.baseline == StampOnDisk(outcome.assembly) &&
                         DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromSeconds(5)) return;
                     lastSeq = seq;
@@ -505,10 +437,8 @@ namespace KitWright.HotReload.Editor
             PersistState();
         }
 
-        // The server's answer to a save of the text it already answered for: kept for its `read`, and otherwise silent.
         public const string SameText = "same";
 
-        // Nothing new to patch, so what the Editor found out about the assembly's last patch still holds.
         private static void TakeOver(Outcome same)
         {
             Outcome last;
@@ -518,11 +448,9 @@ namespace KitWright.HotReload.Editor
                 (last.verdict, last.message, last.details, last.partial, last.mode, last.baseline, last.needs_recompile);
         }
 
-        // The silent ones are capped apart: saving unchanged files must not push real verdicts out.
         private static void Remember(Outcome outcome)
         {
             bool Like(Outcome o) => (o.verdict == SameText) == (outcome.verdict == SameText);
-            // Only the apply reads these, one per method, and every question about recent outcomes serializes the history.
             outcome.detours = new DetourInfo[0];
             lock (historyLock)
             {
@@ -542,7 +470,6 @@ namespace KitWright.HotReload.Editor
             var started = Stopwatch.GetTimestamp();
             outcome.delay_ms = (long)(DateTime.UtcNow - ParseUtc(outcome.created_at)).TotalMilliseconds;
             reapplied.TryGetValue(outcome.assembly ?? "", out var done);
-            // Older than what is already in: applying or reverting it would undo the newer patch.
             var superseded = outcome.seq < done.seq;
             if (!superseded && !string.IsNullOrEmpty(outcome.patch))
             {
@@ -580,8 +507,6 @@ namespace KitWright.HotReload.Editor
             }
             else if (!superseded && outcome.verdict == "no_change" && outcome.baseline == BaselineStamp(outcome.assembly))
                 PatchApplier.Revert(outcome.assembly);
-            // The check of a fast patch found that the whole assembly does not build (or not against the loaded code):
-            // the patch that was applied on the strength of the fast build must not stay.
             else if (!superseded && outcome.mode == "corrected" && (outcome.verdict == "compile_error" || outcome.verdict == "not_applied"))
                 PatchApplier.Revert(outcome.assembly);
             outcome.apply_ms = (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency;
@@ -597,14 +522,8 @@ namespace KitWright.HotReload.Editor
             catch (Exception) { }
         }
 
-        // An async method or coroutine already running, or a delegate already made, keeps the old code while every later
-        // one runs the new, which is not worth a domain reload.
         private static readonly string[] LimitsOfRunningCalls = { "EditAsyncMethod:", "EditCoroutine:", "EditLambdaCapture:" };
 
-        /// <summary>
-        /// Whether the running code differs from the file somewhere the patch could not reach; Unity compiles it once
-        /// that is safe (Play Mode waits for its end).
-        /// </summary>
         internal static bool NeedsRecompile(Outcome outcome) => outcome.verdict switch
         {
             "not_applied" => true,
@@ -630,7 +549,6 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        // "System.String Foo::Bar()" reads as "Foo::Bar()".
         private static string ShortMember(string member)
         {
             var scope = member.IndexOf("::", StringComparison.Ordinal);
@@ -647,7 +565,6 @@ namespace KitWright.HotReload.Editor
             _ => o.verdict,
         };
 
-        // Entering Play Mode reloads the domain from the compiled assemblies: put the newest patch back.
         private static void ReapplyAfterReload()
         {
             var latest = new Dictionary<string, Outcome>();
@@ -655,10 +572,8 @@ namespace KitWright.HotReload.Editor
             {
                 try
                 {
-                    // The newest outcome decides, so a later no_change (files back to the baseline) means no patch.
                     var o = JsonUtility.FromJson<Outcome>(File.ReadAllText(path));
                     if (o.baseline != BaselineStamp(o.assembly)) continue;
-                    // A correction that says the edits do not build takes the earlier fast patch of that assembly back.
                     if (o.mode == "corrected" && (o.verdict == "compile_error" || o.verdict == "not_applied")) { latest.Remove(o.assembly); continue; }
                     if (o.verdict == "compile_error" || o.verdict == "not_applied") continue;
                     if (string.IsNullOrEmpty(o.patch) || File.Exists(o.patch)) latest[o.assembly] = o;
@@ -668,7 +583,6 @@ namespace KitWright.HotReload.Editor
             var patches = latest.Values.Where(o => !string.IsNullOrEmpty(o.patch)).ToList();
             if (patches.Count > 0 && Debugger.IsAttached)
             {
-                // Same reason as in Handle: the compile is what puts the edit into the code that runs.
                 recompileWanted = true;
                 return;
             }
@@ -703,7 +617,6 @@ namespace KitWright.HotReload.Editor
         private static string BaselineStamp(string assembly) =>
             assembly != null && loadedStamps.TryGetValue(assembly, out var stamp) ? stamp : "";
 
-        // The patch server stamps its baseline the same way: the write time of the dll, in ticks.
         internal static Dictionary<string, string> StampsIn(string dir) => Directory.Exists(dir)
             ? new DirectoryInfo(dir).EnumerateFiles("*.dll").ToDictionary(
                 f => Path.GetFileNameWithoutExtension(f.Name), f => f.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), StringComparer.OrdinalIgnoreCase)
@@ -713,7 +626,6 @@ namespace KitWright.HotReload.Editor
         {
             var pid = SessionState.GetInt(ServerPidKey, 0);
             if (pid != 0 && IsAlive(pid)) return;
-            // A server of this session that is gone without StopServer died.
             if (pid != 0) RecompileIfSavedUnanswered();
 
             var root = Path.GetFullPath(".");
@@ -723,20 +635,17 @@ namespace KitWright.HotReload.Editor
             };
             var key = new byte[32];
             using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) random.GetBytes(key);
-            // Short: on macOS the pipe is a socket whose path may not pass 104 characters.
             var pipe = $"kw-edit-{Process.GetCurrentProcess().Id}-{Guid.NewGuid().ToString("N").Substring(0, 8)}";
             info.EnvironmentVariables["KW_SNIPPET_PIPE"] = pipe;
             info.EnvironmentVariables["KW_SNIPPET_KEY"] = Convert.ToBase64String(key);
             SessionState.SetString(SnippetPipeKey, pipe + "|" + Convert.ToBase64String(key));
             SessionState.SetString(ServerStartKey, DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture));
             Process process = null;
-            // The static constructor comes through here: thrown on, this would fail every tool that asks whether hot reload is on.
             try { process = Process.Start(info); }
             catch (System.ComponentModel.Win32Exception e) { Debug.LogWarning("[KitWright Hot Reload] Cannot start the patch server: " + e.Message); }
             SessionState.SetInt(ServerPidKey, process?.Id ?? 0);
         }
 
-        // On macOS, Unity 6000.3 moved its tools into Contents/Resources/Scripting.
         internal static string FindDotnet(string contents) => new[] { "", Path.Combine("Resources", "Scripting") }
             .Select(dir => Path.Combine(contents, dir, "NetCoreRuntime", Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet"))
             .FirstOrDefault(File.Exists);
@@ -748,25 +657,19 @@ namespace KitWright.HotReload.Editor
                 ?? RootAbove(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("KitWright.HotReload.Editor")),
             "Server~", "bin", "KitWright.PatchServer.dll");
 
-        // A copy under Assets belongs to no package; its asmdef says where it is.
         internal static string RootAbove(string asmdef) => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(asmdef) ?? "", "..", ".."));
 
-        // Process 0 is Windows' idle process, and a pid is reused once its process has gone: the name has to match, by default the server's host.
         private static bool IsAlive(int pid, string name = "dotnet")
         {
             if (pid <= 0) return false;
             try
             {
                 using (var process = Process.GetProcessById(pid))
-                    // On Linux, Mono can answer with the whole path (it does for this very process).
                     return !process.HasExited && Path.GetFileName(process.ProcessName).StartsWith(name, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) { return false; }
         }
 
-        // Unity's own refresh would compile the saved file and reload the domain under the patch.
-        // The prefs are machine-wide, so the user's values are kept and handed back on quit; a crash
-        // skips the quit, and the kept values survive to the next start instead of being read as 0.
         private static void DisableAutoRefresh()
         {
             if (!EditorPrefs.HasKey(SavedAutoRefreshKey))
@@ -780,7 +683,6 @@ namespace KitWright.HotReload.Editor
             EditorApplication.quitting += ReleaseAutoRefresh;
         }
 
-        // Another open Editor still patches under the same machine-wide prefs: the last one to let go hands them back.
         private static void ReleaseAutoRefresh()
         {
             if (Directory.Exists(HoldersDir))
@@ -815,7 +717,6 @@ namespace KitWright.HotReload.Editor
                 return;
             for (var i = 0; i < saved.Length; i++)
             {
-                // A value the user changed since is theirs.
                 if (EditorPrefs.GetInt(AutoRefreshKeys[i]) != 0)
                     continue;
                 if (saved[i] == "-")

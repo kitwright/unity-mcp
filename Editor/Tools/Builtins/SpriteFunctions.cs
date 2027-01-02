@@ -14,8 +14,6 @@ namespace KitWright.Editor.Tools.Builtins
     {
         private const int MaxSliceCells = 10000;
 
-        // Unity 6000.6 reports one entry for a sheet that was only switched to Multiple: "<name>_0" over the
-        // whole texture, with no border. Nobody cut that, so it is not a slice to protect.
         internal static int SlicedSpriteCount(TextureImporter importer)
         {
 #pragma warning disable CS0618
@@ -91,9 +89,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (cell_width <= 0 || cell_height <= 0)
                 return Response.Error("INVALID_CELL_SIZE", new { cell_width, cell_height });
 
-            // Padding is added to the step on both axes, so anything at or below -cell leaves the step
-            // at zero or walking backwards - the loop then never ends and adds a SpriteMetaData per
-            // turn until the editor runs out of memory. Overlapping cells (a small negative) are fine.
             var smallestCell = Math.Min(cell_width, cell_height);
             if (padding <= -smallestCell)
                 return Response.Error("INVALID_PADDING", new { padding, cell_width, cell_height },
@@ -115,9 +110,6 @@ namespace KitWright.Editor.Tools.Builtins
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
             if (tex == null) return Response.Error("TEXTURE_LOAD_FAILED", new { path });
 
-            // The source image's size, not the imported Texture2D's: spritesheet rects live in source
-            // pixels, while the imported texture is whatever maxTextureSize allowed. A 128x128 png
-            // imported at 32 reported a texture too small for its own 64px cells.
             ti.GetSourceTextureWidthAndHeight(out var texW, out var texH);
 
             var cells = GridCells(texW, texH, cell_width, cell_height, padding, off, MaxSliceCells);
@@ -154,7 +146,6 @@ namespace KitWright.Editor.Tools.Builtins
                 ti.spritePixelsPerUnit = pixels_per_unit.Value;
             ti.spritesheet = metas.ToArray();
 #pragma warning restore CS0618
-            // The setter does not mark the importer dirty; with nothing else changed SaveAndReimport writes and imports nothing.
             EditorUtility.SetDirty(ti);
             ti.SaveAndReimport();
 
@@ -192,15 +183,11 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // Null when the grid holds more than limit cells. long: padding or offset near int.MaxValue
-        // wrapped an int step negative, so x never left the texture and the inner loop ran until
-        // memory ran out. Padding must already be above -min(cell), or the step does not advance.
         internal static List<Rect> GridCells(int texW, int texH, int cellW, int cellH, int padding, Vector2Int offset, int limit)
         {
             var cells = new List<Rect>();
             long stepX = (long)cellW + padding, stepY = (long)cellH + padding;
 
-            // Unity texture space is bottom-left origin; iterate rows top-down so index 0 is top-left.
             for (long y = (long)texH - offset.y - cellH; y >= 0; y -= stepY)
             {
                 for (long x = offset.x; x + cellW <= texW; x += stepX)

@@ -28,7 +28,6 @@ namespace KitWright.Editor.MCP.Server
             };
         }
 
-        /// <summary>Null when the server has no such prompt.</summary>
         public Dictionary<string, object> GetPrompt(string name, Dictionary<string, object> arguments)
         {
             string text;
@@ -79,7 +78,6 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrWhiteSpace(value))
                 return missing;
 
-            // Claude Code splits what follows a slash command on spaces, so only the first word may arrive.
             return value.Contains(" ")
                 ? $"{key}: {value}"
                 : $"{key}: {value}\n(The client may have cut this at the first space: confirm with the user if it looks partial.)";

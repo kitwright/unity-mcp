@@ -4,10 +4,6 @@ using System.Collections.Generic;
 
 namespace KitWright.HotReload.Editor
 {
-    /// <summary>
-    /// Why the patch server gives `partial` for an edit, one entry per key of PatchBuilder's Partial list
-    /// (Tests~/parity/check_reasons.py keeps the two in step).
-    /// </summary>
     internal static class HotReloadReasons
     {
         private static readonly Dictionary<string, string> Why = new Dictionary<string, string>
@@ -38,7 +34,6 @@ namespace KitWright.HotReload.Editor
             ["EditAttributes"] = "attributes are read from metadata, which a patch does not carry",
         };
 
-        /// <summary>"Key: subject" becomes "subject (why)"; a line with no entry in the table comes back as it was.</summary>
         public static string Explain(string line)
         {
             var at = line.IndexOf(':');

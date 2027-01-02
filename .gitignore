@@ -1,4 +1,3 @@
-# Unity
 [Ll]ibrary/
 [Tt]emp/
 [Oo]bj/
@@ -9,7 +8,6 @@
 [Uu]serSettings/
 [Uu]serSettings.meta
 
-# IDE
 .idea/
 .vs/
 .vscode/
@@ -28,30 +26,24 @@
 *.opendb
 *.VC.db
 
-# OS
 .DS_Store
 Thumbs.db
 !Documentation~/
 
-# Builds
 *.apk
 *.aab
 *.unitypackage
 *.unitypackage.meta
 *.app
 
-# Local private release/agent files
 .mcpregistry_*_token
 .codegraph/
 CLAUDE.md
 CLAUDE.md.meta
 
-# internal docs (not shipped)
 docs/
 docs.meta
 
-# Patch server (Unity skips folders ending in ~). Server~/bin is committed on purpose: a package installed
-# from git has no .NET SDK to build it, and without it the engine stays off.
 Server~/KitWright.PatchServer/bin/
 Server~/KitWright.PatchServer.Tests/bin/
 Server~/bin/*
@@ -61,6 +53,5 @@ Server~/bin/*
 !Server~/bin/Mono.Cecil.Rocks.dll
 !Server~/bin/source.sha
 
-# python tooling
 __pycache__/
 __pycache__.meta

@@ -34,8 +34,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Scope selection is a display-time choice, so a target must resolve to a real path in
-        // whichever scope it is asked for, and fall back when it only supports one.
         [Test]
         public void EveryTargetResolvesAPathInBothScopes()
         {
@@ -56,9 +54,6 @@ namespace KitWright.Editor.Tests
                 "The dropdown selects a target by name, so duplicates would be unreachable.");
         }
 
-        // The sweep used to visit only the project-scoped file, so a client configured in the
-        // global file kept pointing at a port the server had already left. Sweeping both is only
-        // safe because a config without our entry must come back untouched.
         [Test]
         public void RewriteJson_RepairsTheGlobalFileAndLeavesAForeignOneAlone()
         {
@@ -85,8 +80,6 @@ namespace KitWright.Editor.Tests
                     "The global file holds the stale entry and must be repaired.");
                 StringAssert.Contains("8765", File.ReadAllText(globalPath));
 
-                // One global file, one entry name, several projects: an entry already pinned to a
-                // sibling project belongs to that project's editor.
                 var foreignPinned =
                     "{\"mcpServers\":{\"kitwright\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:8766/p/deadbeef/\"}}}";
                 File.WriteAllText(globalPath, foreignPinned);
@@ -106,7 +99,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Claude Code reads projects/<path>/mcpServers before the entry Configure writes, so a stale port there won.
         [Test]
         public void RewriteJson_RepairsThisProjectsLocalEntriesUnderEverySpelling()
         {
@@ -139,7 +131,6 @@ namespace KitWright.Editor.Tests
             });
         }
 
-        // The codec reads no comments, so writing back the tree it parsed dropped every key after one.
         [Test]
         public void RewriteJson_ChangesOnlyTheUrlAndKeepsCommentsAndLaterKeys()
         {
@@ -260,15 +251,11 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("claude-mem", merged, "merging must not drop somebody else's server");
             StringAssert.Contains("8975", merged);
 
-            // The 0-byte file Antigravity chokes on: nothing to lose, so rebuild it.
             var rebuilt = ClientConfigPanel.MergeJsonConfig(
                 string.Empty, "mcpServers", "kitwright", entry, null, "cfg.json");
             StringAssert.Contains("kitwright", rebuilt);
             Assert.IsFalse(string.IsNullOrWhiteSpace(rebuilt), "a write must never produce an empty file");
 
-            // Truncated but not empty: servers we cannot see are still in there. The lenient reader
-            // returns a partial dictionary for these rather than null, so a null check alone misses
-            // them and the servers past the cut get dropped on write.
             foreach (var corrupt in new[]
                      {
                          "{\"mcpServers\":{\"claude-mem\"",
@@ -532,7 +519,6 @@ namespace KitWright.Editor.Tests
         private static int Occurrences(string text, string value)
             => text.Split(new[] { value }, System.StringSplitOptions.None).Length - 1;
 
-        // The second Configure used to copy the already-merged file over the only copy of the original.
         [Test]
         public void ConfigureJsonFile_KeepsTheFirstBakAndWritesNothingWhenNothingChanges()
         {

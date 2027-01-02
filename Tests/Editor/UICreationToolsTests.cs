@@ -14,14 +14,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The uGUI builders: a canvas and the button, text and image that go under it, plus the rect
-    /// transform tool that positions them. None had a test, and between them they are how an agent
-    /// builds a screen - a canvas made without its scaler, or a child anchored to nothing, is a screen
-    /// that looks right in the inspector and wrong on a device.
-    /// The types are matched by name rather than referenced, so this compiles with or without a direct
-    /// reference to UnityEngine.UI.
-    /// </summary>
     public sealed class UICreationToolsTests
     {
         private const string Canvas = "KwUiCanvas";
@@ -37,7 +29,6 @@ namespace KitWright.Editor.Tests
             if (ToolRegistry.GetMethod("create_canvas") == null)
                 Assert.Ignore("The uGUI tools are compiled out without the com.unity.ugui package.");
 
-            // The canvas tool adds one on demand; left behind, it stops every later test that needs a scene without one.
             _preexistingEventSystem = Object.FindAnyObjectByType<EventSystem>();
         }
 
@@ -103,7 +94,6 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(EditorSceneManager.SaveScene(active, folder + "/Active.unity"));
                 var other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                 SceneManager.MoveGameObjectToScene(new GameObject(Canvas, typeof(RectTransform), typeof(UnityEngine.Canvas)), other);
-                // Without one the tool adds an EventSystem to the active scene, which rightly dirties it.
                 SceneManager.MoveGameObjectToScene(new GameObject("KwUiEvents", typeof(EventSystem)), other);
                 SceneManager.SetActiveScene(active);
 
@@ -143,7 +133,6 @@ namespace KitWright.Editor.Tests
             {
                 PrefabUtility.SaveAsPrefabAsset(root, path);
                 Object.DestroyImmediate(root);
-                // A scene that is already dirty cannot show that a tool dirtied it.
                 if (!wasDirty || Application.isBatchMode)
                 {
                     HierarchyFunctionsTests.ClearSceneDirtiness(behind);
@@ -165,7 +154,6 @@ namespace KitWright.Editor.Tests
             finally
             {
                 if (root != null) Object.DestroyImmediate(root);
-                // A failed assert leaves the stage dirty, and a dirty stage stays open under every later test.
                 var left = PrefabStageUtility.GetCurrentPrefabStage();
                 if (left != null) left.ClearDirtiness();
                 StageUtility.GoToMainStage();
@@ -184,7 +172,6 @@ namespace KitWright.Editor.Tests
             ComponentNamed(canvas, "GraphicRaycaster");
         }
 
-        // The Import TMP Essentials menu item opens a window no tool can press.
         [Test]
         public void LegacyTextNote_NamesTheCallThatImportsTheTmpEssentials()
         {
@@ -199,7 +186,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(System.IO.File.Exists(FileUtil.GetPhysicalPath(path)), note);
         }
 
-        // TextMeshPro once the project has its Essential Resources, legacy Text before.
         private static string LabelType => Resources.Load("TMP Settings") != null ? "TextMeshProUGUI" : "Text";
 
         [Test]

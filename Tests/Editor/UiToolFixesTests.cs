@@ -35,8 +35,6 @@ namespace KitWright.Editor.Tests
             _selectionBefore = Selection.objects;
             _eventSystemsBefore = ObjectsHelper.FindObjectsByTypeUnsorted<EventSystem>(FindObjectsInactive.Include);
 
-            // With every EventSystem of the scene inactive, a creator adds none and warns; a test that needs
-            // "none at all" assumes the scene had none to begin with.
             foreach (var eventSystem in ObjectsHelper.FindObjectsByTypeUnsorted<EventSystem>(FindObjectsInactive.Exclude))
             {
                 eventSystem.gameObject.SetActive(false);

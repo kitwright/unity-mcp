@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.ai is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_AI
 using System;
 using System.Collections.Generic;
@@ -13,11 +12,9 @@ using UnityEngine.AI;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>The Unity CLI's typed NavMesh settings write (navmesh, one word); KitWright's own are bake_nav_mesh and its family.</summary>
     [ToolProvider("NavMesh")]
     internal static class UnityCliNavMeshFunctions
     {
-        // Legacy agent settings live in the NavMeshProjectSettings page, whose first entry is the default agent.
         private static readonly (string name, string path)[] Fields =
         {
             ("agentRadius", "m_Settings.Array.data[0].agentRadius"),

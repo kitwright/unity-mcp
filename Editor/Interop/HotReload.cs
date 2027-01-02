@@ -12,12 +12,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Interop
 {
-    /// <summary>
-    /// Reflection-only integration with SingularityGroup Hot Reload.
-    /// It detours AssetDatabase.Refresh / RequestScriptCompilation into no-ops and
-    /// patches method bodies in-memory, so while loaded: sources always look newer
-    /// than assemblies and MCP must never force a script reload.
-    /// </summary>
     internal static class HotReload
     {
         public const string DisplayName = "Hot Reload (SingularityGroup)";
@@ -29,20 +23,13 @@ namespace KitWright.Editor.Interop
         private const string TimelineRelativePath = "Library/com.singularitygroup.hotreload/eventEntries.json";
         private const int MaxTimelineEntries = 20;
 
-        // Values of SingularityGroup.HotReload.Editor.AlertEntryType.
         private static readonly string[] AlertEntryTypeNames =
         {
             "Error", "Failure", "InlinedMethod", "PatchApplied", "PartiallySupportedChange", "UndetectedChange"
         };
 
-        // Values of SingularityGroup.HotReload.Editor.EntryType.
         private static readonly string[] EntryTypeNames = { "Parent", "Child", "Standalone", "Foldout" };
 
-        /// <summary>
-        /// Plugin assemblies are present, so it detours the refresh/compile pipeline. Naming every assembly costs a
-        /// millisecond, and Unity loads the project's before any code runs, so one look a domain will do. Not AssemblyLoad: Mono
-        /// raises it under its loader lock, and a handler that needs a class another thread initializes hangs both.
-        /// </summary>
         public static bool IsLoaded { get; } = AppDomain.CurrentDomain.GetAssemblies().Any(IsPlugin);
 
         private static bool IsPlugin(Assembly assembly)
@@ -58,13 +45,6 @@ namespace KitWright.Editor.Interop
             }
         }
 
-        /// <summary>
-        /// True only while the detour is actually installed. The plugin applies it from
-        /// <c>EditorCodePatcher.CheckAssetDatabaseRefresh</c> when its own
-        /// <c>disableCompilingFromEditorScripts</c> setting is on AND the server is healthy, so a
-        /// healthy server on its own proves nothing — with that setting off Unity still compiles
-        /// normally. Falls back to the old guess only when the field cannot be read.
-        /// </summary>
         public static bool IsSuppressingCompilation =>
             IsLoaded && ResolveSuppression(true, TryGetDetourInstalled(), TryGetServerHealthy());
 
@@ -86,23 +66,14 @@ namespace KitWright.Editor.Interop
             };
         }
 
-        /// <summary>The plugin is loaded and its server is up, so it patches edited methods, Play Mode included.</summary>
         public static bool IsPatching => IsLoaded && TryGetServerHealthy() == true;
 
         public const string Applied = "applied";
         public const string NoChange = "no_change";
         public const string CompileError = "compile_error";
 
-        /// <summary>
-        /// The verdict on the script edits made since <paramref name="sinceUtc"/>, or null while the plugin has
-        /// not answered for them yet (see <see cref="ClassifyOutcome"/>).
-        /// </summary>
         public static string OutcomeSince(DateTime sinceUtc) => ClassifyOutcome(ReadEntries(), sinceUtc);
 
-        /// <summary>
-        /// The error text of the entries created since <paramref name="sinceUtc"/>: the "error CS" lines only, or
-        /// every reason a patch failed (which can name another file changed at the same time).
-        /// </summary>
         public static string[] ErrorsSince(DateTime sinceUtc, bool compileErrorsOnly) =>
             (ReadEntries() ?? new List<TimelineEntry>())
                 .Where(e => e.CreatedAtUtc >= sinceUtc && !string.IsNullOrEmpty(e.Error) && (!compileErrorsOnly || IsCompileError(e)))
@@ -110,7 +81,6 @@ namespace KitWright.Editor.Interop
                 .Distinct()
                 .ToArray();
 
-        /// <summary>EditorCodePatcher.patchStatus is Compiling or Patching; null when it cannot be read.</summary>
         public static bool? TryGetBusy()
         {
             try
@@ -126,10 +96,6 @@ namespace KitWright.Editor.Interop
             }
         }
 
-        /// <summary>
-        /// Why the plugin is holding patches back right now (its compile detour stays on, so Unity does not
-        /// compile either), or null. Mirrors the early returns of EditorCodePatcher.OnIntervalMainThread.
-        /// </summary>
         public static string PausedReason()
         {
             if (System.Diagnostics.Debugger.IsAttached && EditorPrefs.GetBool("HotReloadWindow.DebuggerCompatibilityEnabled", true))
@@ -157,10 +123,6 @@ namespace KitWright.Editor.Interop
             }
         }
 
-        /// <summary>
-        /// The plugin's own Recompile button: drops the compile detour and asks Unity to compile. It also
-        /// ends Play Mode, so callers use it only outside Play Mode or when asked to leave it.
-        /// </summary>
         public static bool TryRequestFullRecompile()
         {
             try
@@ -183,7 +145,6 @@ namespace KitWright.Editor.Interop
         {
             public DateTime? CreatedAtUtc;
             public string Type;
-            // EntryType: a patch's outcome is a Parent or Standalone entry; its Child entries are the details.
             public string Role;
             public string Title;
             public string Error;
@@ -191,15 +152,6 @@ namespace KitWright.Editor.Interop
             public string[] PatchedMembers;
         }
 
-        /// <summary>
-        /// The newest outcome among entries created at or after <paramref name="sinceUtc"/>:
-        /// <c>compile_error</c> (an Error entry quoting "error CS"; a compile error gets no outcome entry),
-        /// <c>applied</c> (PatchApplied), <c>no_change</c> (UndetectedChange: the edit changed no code, such as a
-        /// comment, or put back what was already patched), or, where the running code does not match the file,
-        /// <c>partial</c> (PartiallySupportedChange), <c>not_applied</c> (Failure: an unsupported change or a
-        /// failed patch), <c>inlined</c> (InlinedMethod).
-        /// Null while no entry that new decides it.
-        /// </summary>
         internal static string ClassifyOutcome(IEnumerable<TimelineEntry> newestFirst, DateTime sinceUtc)
         {
             var recent = (newestFirst ?? Enumerable.Empty<TimelineEntry>())
@@ -230,7 +182,6 @@ namespace KitWright.Editor.Interop
         private static bool IsCompileError(TimelineEntry entry) =>
             entry.Type == "Error" && entry.Error != null && entry.Error.Contains("error CS");
 
-        /// <summary>CompileMethodDetourer.detouredMethod via reflection; null when unavailable.</summary>
         private static bool? TryGetDetourInstalled()
         {
             try
@@ -246,7 +197,6 @@ namespace KitWright.Editor.Interop
             }
         }
 
-        /// <summary>ServerHealthCheck.I.IsServerHealthy via reflection; null when unavailable.</summary>
         private static bool? TryGetServerHealthy()
         {
             try
@@ -269,11 +219,6 @@ namespace KitWright.Editor.Interop
             return assembly?.GetType(fullName, false);
         }
 
-        /// <summary>
-        /// Patch history: live in-memory timeline via reflection first
-        /// (HotReloadTimelineHelper.EventsTimeline), falling back to the persisted JSON
-        /// (only written before assembly reloads, and cleared when the plugin restarts).
-        /// </summary>
         private static object ReadTimeline()
         {
             var source = "live";
@@ -307,7 +252,6 @@ namespace KitWright.Editor.Interop
 
         private static List<TimelineEntry> ReadEntries() => ReadLiveEntries() ?? ReadPersistedEntries(out _);
 
-        // Newest first, as the plugin keeps them; null when its list cannot be read.
         private static List<TimelineEntry> ReadLiveEntries()
         {
             try
@@ -330,7 +274,6 @@ namespace KitWright.Editor.Interop
                     entries.Add(new TimelineEntry
                     {
                         CreatedAtUtc = createdAt?.ToUniversalTime(),
-                        // alertData.alertEntryType is the outcome; the entry's own alertType only picks its icon.
                         Type = Data("alertEntryType")?.ToString(),
                         Role = Data("entryType")?.ToString(),
                         Title = entryType.GetField("title", instance)?.GetValue(entry) as string,
@@ -369,7 +312,6 @@ namespace KitWright.Editor.Interop
             }
         }
 
-        // The plugin writes its enums as numbers.
         internal static List<TimelineEntry> ParsePersistedEntries(string json)
         {
             string Name(string[] names, int? index) =>

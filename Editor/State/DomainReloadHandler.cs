@@ -10,10 +10,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.State
 {
-    /// <summary>
-    /// Saves and restores running state across Unity domain reloads (triggered by script recompilation).
-    /// Uses SessionState (persists within editor session, cleared on editor restart).
-    /// </summary>
     internal static class DomainReloadHandler
     {
         private const string StateKey = "KitWright_ReloadState";
@@ -35,9 +31,6 @@ namespace KitWright.Editor.State
         private static DateTime _deferredCompletionStartedAt;
         private static StateController _deferredCompletionStateController;
 
-        /// <summary>
-        /// Register to receive reload events. Call once (idempotent).
-        /// </summary>
         public static void Register(StateController stateController)
         {
             if (_registered) return;
@@ -63,8 +56,6 @@ namespace KitWright.Editor.State
             SavePending(functionCall.FunctionName, null);
         }
 
-        // Only the call that owns the marker may say how far it got: a batch's sub-commands and a
-        // read-only call running beside it would overwrite what recovery has to report.
         public static void SetPendingProgress(string progress, params string[] owners)
         {
             var pending = ParsePendingFunction(SessionState.GetString(PendingFunctionKey, ""));
@@ -89,10 +80,6 @@ namespace KitWright.Editor.State
 
         public static void CompletePendingFunction(StateController stateController)
         {
-            // The tool has returned, so it is no longer pending: clear the marker now, before
-            // any deferral. A domain reload wipes the deferred callback below but not
-            // SessionState, so a marker left set makes recovery report a finished tool as
-            // "interrupted" and invite the caller to run it a second time.
             ClearPendingFunction();
 
             if (ShouldDeferPendingCompletion())
@@ -104,8 +91,6 @@ namespace KitWright.Editor.State
             stateController?.ReturnToPreviousState();
         }
 
-        // A call that has changed nothing yet. Only that is recorded: a mark left behind costs nothing, while a
-        // missed "started" one would let a redelivery run the call twice.
         public static void SetWaiting(string callKey, bool waiting)
         {
             if (callKey == null)
@@ -120,7 +105,6 @@ namespace KitWright.Editor.State
         public static bool IsWaiting(string callKey) =>
             callKey != null && SessionState.GetBool(WaitingKeyPrefix + callKey, false);
 
-        /// <summary>Counts one more compile asked for by a call, which the reload after it sends in again.</summary>
         public static bool MayCompileAgain(string callKey)
         {
             if (callKey == null)
@@ -181,9 +165,6 @@ namespace KitWright.Editor.State
             }
         }
 
-        /// <summary>
-        /// Checks whether auto-resume is allowed based on the consecutive resume counter.
-        /// </summary>
         public static bool CanAutoResume()
         {
             var count = SessionState.GetInt(ResumeCountKey, 0);
@@ -222,11 +203,6 @@ namespace KitWright.Editor.State
             SessionState.EraseString(LastResumeTimestampKey);
         }
 
-        /// <summary>
-        /// Checks if there was an interrupted operation before the last domain reload.
-        /// Returns the state that was active, or null if nothing was running.
-        /// Clears the saved state after reading (one-shot).
-        /// </summary>
         public static InterruptedState ConsumeInterruptedState()
         {
             var stateStr = SessionState.GetString(StateKey, "");
@@ -234,7 +210,6 @@ namespace KitWright.Editor.State
             var pendingFunctionStr = SessionState.GetString(PendingFunctionKey, "");
             var pendingFunction = ParsePendingFunction(pendingFunctionStr);
 
-            // Clear after reading
             SessionState.EraseString(StateKey);
             SessionState.EraseString(TimestampKey);
             SessionState.EraseString(PendingFunctionKey);
@@ -247,12 +222,9 @@ namespace KitWright.Editor.State
             if (state == KitWrightState.Initialized && pendingFunction == null)
                 return null;
 
-            // A tool that has returned clears its marker first; only the state reset waits behind Play Mode.
-            // Nothing was running at the reload, and calling it interrupted invites a rerun of finished work.
             if (state == KitWrightState.ExecutingFunction && pendingFunction == null)
                 return null;
 
-            // Discard if too old (> 120 seconds)
             var reloadedAt = DateTime.MinValue;
             if (TryParseUtc(timestampStr, out var ts))
             {
@@ -270,9 +242,6 @@ namespace KitWright.Editor.State
             };
         }
 
-        // Stored UTC so two stamps either side of a DST fall-back still order correctly; a record a
-        // previous domain wrote in local time (offset included) reads as the same instant. Anything
-        // unparsable stays DateTime.MinValue, which never counts as recorded.
         internal static bool TryParseUtc(string text, out DateTime utc)
         {
             if (DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
@@ -286,8 +255,6 @@ namespace KitWright.Editor.State
             return false;
         }
 
-        // The new domain's own recovery code may already have recorded this tool's outcome, with
-        // data (Play Mode errors) that the generic interrupted record would overwrite.
         internal static bool IsRecordedSince(RecoveryInfo info, string toolName, DateTime since)
         {
             return info != null &&
@@ -392,7 +359,6 @@ namespace KitWright.Editor.State
             public string ToolName;
             public string Status;
             public string Summary;
-            // Local, for display and for callers that subtract it from DateTime.Now; ordering uses TimestampUtc.
             public DateTime Timestamp;
             public DateTime TimestampUtc;
         }

@@ -11,8 +11,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class ServerTokenTests
     {
-        // Built rather than written out: a 32-char hex literal reads as a real leaked key to the
-        // secret scanner, and a test fixture is not worth teaching it to ignore.
         private static readonly string Token = new string('a', ServerToken.Length);
 
         [Test]
@@ -51,8 +49,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AMissingTokenAndAWrongOneAreDifferentAnswers()
         {
-            // Both are refused, but they need different advice: a missing token is a config written
-            // before tokens existed, a wrong one is a config left over from a rotated token.
             Assert.AreEqual(ServerToken.Verdict.Missing, ServerToken.Check("/p/abcd1234/", Token));
             Assert.AreEqual(ServerToken.Verdict.Mismatch, ServerToken.Check("/p/abcd1234/t/deadbeef/", Token));
             Assert.AreNotEqual(ServerToken.RefusalMessage(ServerToken.Verdict.Missing),
@@ -94,7 +90,6 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
-                // git marks its object files read-only, which Directory.Delete refuses on Windows.
                 foreach (var file in Directory.GetFiles(repo, "*", SearchOption.AllDirectories))
                     File.SetAttributes(file, FileAttributes.Normal);
                 Directory.Delete(repo, true);

@@ -84,8 +84,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Serialize_EmitsBareNumbersForEveryIntegerType()
         {
-            // Only int/long were caught before; the rest fell through to the string fallback and
-            // reached the client as a quoted string ("42") instead of a number.
             Assert.AreEqual("42", JsonCodec.Serialize((uint)42));
             Assert.AreEqual("42", JsonCodec.Serialize((ulong)42));
             Assert.AreEqual("5", JsonCodec.Serialize((byte)5));
@@ -110,9 +108,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void Deserialize_KeepsBraceAndBracketCharactersInsideNestedStringValues()
         {
-            // FindValueEnd counted braces/brackets without skipping string bodies, so a nested value
-            // like {"opts":{"note":"a}b"}} was truncated at the brace inside the string -- the codec
-            // could not even round-trip its own output.
             var obj = (Dictionary<string, object>)JsonCodec.Deserialize("{\"opts\":{\"note\":\"a}b\"}}");
             var inner = (Dictionary<string, object>)obj["opts"];
             Assert.AreEqual("a}b", inner["note"]);

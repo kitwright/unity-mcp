@@ -87,7 +87,6 @@ namespace KitWright.Editor.Tools.Builtins
             return new Vector2(point.x * scale, screen.y - point.y * scale);
         }
 
-        // Turns an image point into screen pixels in place; 0 means it already is one.
         internal static string MapFromImage(int imageWidth, ref Vector2 point)
         {
             if (imageWidth == 0)
@@ -160,9 +159,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             hit = true;
             var raycast = raycasts[0];
-            // Looked up before the events: a handler may destroy what it was clicked on.
             var pressHandler = UIFunctions.PressHandlerOf(target);
-            // A press may disable or destroy its own button, so the refusal is asked now too.
             string refused = null, refusal = null;
             var pressedBesides = false;
             var handlesItself = false;
@@ -201,7 +198,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
 
             results.AppendLine($"  EventSystem: clicked on '{(target != null ? target.name : refused)}'");
-            // The click above is what presses a Button; invoking onClick too would fire it twice.
             if (refusal != null)
                 results.AppendLine($"  '{refused}' {refusal}, " +
                                    (handlesItself ? "but its class overrides the click handler" : "so the click did not press it"));
@@ -209,7 +205,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // Runtime UI Toolkit needs no EventSystem, so without one no raycaster knows about its panels.
         internal static bool TryClickUiDocument(StringBuilder results, Vector2 position, Vector2 renderSize,
             PointerEventData.InputButton inputButton, out bool hit)
         {
@@ -223,7 +218,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (panel == null)
                     continue;
 
-                // ScreenToPanel counts from the top-left.
                 var point = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(position.x, renderSize.y - position.y));
                 var element = panel.Pick(point);
                 if (element == null || (top != null &&
@@ -256,7 +250,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // What Selectable.IsInteractable (CanvasGroups included) and Button.OnPointerClick check. A Dropdown opens on any button.
         internal static string RefusalReason(Selectable selectable, PointerEventData.InputButton inputButton)
         {
             if (!selectable.IsInteractable())
@@ -267,7 +260,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : "reacts to the left button only";
         }
 
-        // A class outside uGUI and TextMesh Pro that overrides a handler decides for itself what a click does.
         internal static bool HandlesPressItself(Selectable selectable) =>
             new[] { nameof(IPointerClickHandler.OnPointerClick), nameof(IPointerDownHandler.OnPointerDown) }
                 .Select(handler => DeclaringType(selectable, handler))
@@ -276,10 +268,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static Type DeclaringType(Selectable selectable, string handler) =>
             selectable.GetType().GetMethod(handler, new[] { typeof(PointerEventData) })?.DeclaringType;
 
-        // Reached when no raycast answered, so this stands in for one: the button drawn on top at the
-        // point, measured with its own canvas's camera, and only if nothing that takes raycasts is
-        // drawn over it. It used to take whichever button the scene listed first, with no camera -
-        // right for an overlay canvas only - and pressed it through a modal panel covering it.
         internal static bool AppendDirectButtonFallback(StringBuilder results, Vector2 position, PointerEventData.InputButton inputButton,
             out bool hit)
         {
@@ -338,9 +326,6 @@ namespace KitWright.Editor.Tools.Builtins
             return canvas == null ? null : canvas.rootCanvas;
         }
 
-        // ponytail: root canvas order then draw depth, as GraphicRaycaster sorts; a nested canvas
-        // with overrideSorting is ranked by its root. Good enough for a fallback that only runs
-        // when no raycaster answered.
         private static bool DrawsAbove(UnityEngine.Component a, UnityEngine.Component b)
         {
             return DrawKey(a).CompareTo(DrawKey(b)) > 0;
@@ -384,7 +369,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            // Written before the messages: a handler may destroy what was clicked.
             results.AppendLine("  Physics raycast: OnMouseDown on '" + string.Join("' and '", listening.Select(target => target.name)) + "'");
             SendClickMessages(listening);
             return true;
@@ -423,17 +407,11 @@ namespace KitWright.Editor.Tools.Builtins
 
             void Send(GameObject target, string message)
             {
-                // Each handler may destroy what was clicked.
                 if (target != null)
                     target.SendMessage(message, SendMessageOptions.DontRequireReceiver);
             }
         }
 
-        /// <summary>
-        /// What a mouse at a point of the screen (0-1) is over, as Unity decides it for its OnMouse messages: the 3D hit and the 2D
-        /// hit each get them, and an object with a body gets them for its colliders. The camera drawn last wins, and one that clears
-        /// the screen hides what those before it show.
-        /// </summary>
         internal static List<GameObject> MouseMessageTargets(Vector2 screenPoint)
         {
             const int ignoreRaycast = 1 << 2;
@@ -515,7 +493,6 @@ namespace KitWright.Editor.Tools.Builtins
             return false;
         }
 
-        // A value the tool did not recognise used to fall through to its default: "banana" clicked left.
         internal static string ChoiceError(string param, string value, params string[] allowed)
         {
             if (string.IsNullOrWhiteSpace(value))

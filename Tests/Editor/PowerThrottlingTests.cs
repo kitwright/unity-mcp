@@ -35,7 +35,6 @@ namespace KitWright.Editor
                 PowerThrottling.OptOut(Application.dataPath, null);
                 Assert.IsFalse(PowerThrottling.IsOptedOut(ping.Id));
 
-                // The id of a program that ended goes to the next one.
                 var others = new HashSet<(int, string)> { (ping.Id, "ended.exe") };
                 PowerThrottling.OptOut(Environment.SystemDirectory, new[] { "ping.exe" }, others);
                 Assert.IsTrue(PowerThrottling.IsOptedOut(ping.Id));

@@ -84,7 +84,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             var buttonGo = new GameObject(name);
             buttonGo.transform.SetParent(parent, false);
-            // After parenting: registering dirties the scene (or stage) the object is in right then.
             Undo.RegisterCreatedObjectUndo(buttonGo, $"Create Button {name}");
 
             var rect = buttonGo.AddComponent<RectTransform>();
@@ -96,7 +95,6 @@ namespace KitWright.Editor.Tools.Builtins
             image.color = new Color(0.2f, 0.5f, 0.9f, 1f);
             buttonGo.AddComponent<Button>();
 
-            // Text child
             var textGo = new GameObject("Text");
             textGo.transform.SetParent(buttonGo.transform, false);
             var textRect = textGo.AddComponent<RectTransform>();
@@ -128,7 +126,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (parent == null)
                 return parentError;
 
-            // Before the GameObject exists: failing after it is created leaves an orphan behind.
             if (!ValueConverter.TryParseInt(font_size, out var fontSize) || fontSize < MinFontSize || fontSize > MaxFontSize)
                 return ToolResultFormatter.Error("INVALID_FONT_SIZE", new { font_size, valid = $"an integer from {MinFontSize} to {MaxFontSize}" });
 
@@ -245,7 +242,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!string.IsNullOrWhiteSpace(name))
                 go.name = name;
             go.transform.SetParent(parent, false);
-            // Unity's factories assemble the children in the active scene, which marks it changed though nothing stays there.
             if (activeWasClean && go.scene != active)
                 SceneFunctions.ClearSceneDirtiness?.Invoke(null, new object[] { active });
             Undo.RegisterCreatedObjectUndo(go, $"Create {normalized}");
@@ -253,7 +249,6 @@ namespace KitWright.Editor.Tools.Builtins
             var eventSystemNote = EnsureEventSystem();
 
             var rect = go.GetComponent<RectTransform>();
-            // On stretch anchors (a panel) sizeDelta is a margin added to the parent's size, not a size.
             if (string.IsNullOrEmpty(anchor) && !string.IsNullOrEmpty(size) && rect.anchorMin != rect.anchorMax)
                 ApplyAnchorPreset(rect, "center", null);
             rect.anchoredPosition = ValueConverter.ParseVector2(position, Vector2.zero);
@@ -276,11 +271,9 @@ namespace KitWright.Editor.Tools.Builtins
                    $"AssetDatabase.ImportPackage(\"{package}/Package Resources/TMP Essential Resources.unitypackage\", false)";
         }
 
-        // Null without TMP Essential Resources: adding a TMP text then opens the TMP Importer window.
         private static Type TmpTextType() =>
             Resources.Load("TMP Settings") == null ? null : TypeResolver.Resolve("TMPro.TextMeshProUGUI");
 
-        // Returns the note for the answer: empty for TextMeshPro.
         private static string AddLabel(GameObject go, string text, int fontSize)
         {
             var tmp = TmpTextType();
@@ -295,7 +288,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return LegacyTextNote();
             }
 
-            // TMP swaps a sizeDelta of exactly (100, 100) for the TMP Settings default as it is added.
             var rect = (RectTransform)go.transform;
             var size = rect.sizeDelta;
             var label = (Graphic)go.AddComponent(tmp);
@@ -314,7 +306,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (create == null)
                 return null;
 
-            // TMP declares its own Resources struct, with the same field names.
             var resourcesType = create.GetParameters()[0].ParameterType;
             var resources = Activator.CreateInstance(resourcesType);
             foreach (var field in typeof(DefaultControls.Resources).GetFields())
@@ -322,8 +313,6 @@ namespace KitWright.Editor.Tools.Builtins
             return (GameObject)create.Invoke(null, new[] { resources });
         }
 
-        // The sprites Unity's own GameObject > UI menu hands DefaultControls. Missing ones stay null,
-        // which DefaultControls treats as "untextured" rather than failing.
         private static DefaultControls.Resources BuiltinControlResources()
         {
             return new DefaultControls.Resources
@@ -340,21 +329,17 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static Sprite BuiltinSprite(string path) => AssetDatabase.GetBuiltinExtraResource<Sprite>(path);
 
-        // Interactable controls do nothing without one, and a Canvas made outside create_canvas may not have it.
-        // An inactive EventSystem is not replaced: a second one would exist once the first is reactivated.
         private static string EnsureEventSystem()
         {
             var existing = ObjectsHelper.FindObjectsByTypeUnsorted<EventSystem>(FindObjectsInactive.Include);
             if (existing.Length > 0)
                 return existing.Any(e => e.gameObject.activeInHierarchy) ? string.Empty : InactiveEventSystemNote;
 
-            // The current stage is the prefab itself, and every instance of it would bring a second EventSystem.
             if (PrefabStageUtility.GetCurrentPrefabStage() != null)
                 return " No EventSystem added inside a prefab; the scene that shows it needs one.";
 
             var esGo = new GameObject("EventSystem");
             StageUtility.PlaceGameObjectInCurrentStage(esGo);
-            // Registered before its components, or undo leaves it behind.
             Undo.RegisterCreatedObjectUndo(esGo, "Create EventSystem");
             esGo.AddComponent<EventSystem>();
             ObjectFactory.AddComponent(esGo, ChooseInputModuleType(ActiveInputHandler(), TypeResolver.Resolve(InputSystemModuleTypeName)));
@@ -365,12 +350,9 @@ namespace KitWright.Editor.Tools.Builtins
 
         private const string InputSystemModuleTypeName = "UnityEngine.InputSystem.UI.InputSystemUIInputModule";
 
-        // StandaloneInputModule reads UnityEngine.Input, which throws every frame once the project's
-        // Active Input Handling excludes the old Input Manager. Unity's own menu picks the same way.
         internal static Type ChooseInputModuleType(int activeInputHandler, Type inputSystemModule) =>
             activeInputHandler != 0 && inputSystemModule != null ? inputSystemModule : typeof(StandaloneInputModule);
 
-        // 0 = Input Manager (old), 1 = Input System Package (new), 2 = both.
         private static int ActiveInputHandler()
         {
             var settings = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
@@ -387,7 +369,6 @@ namespace KitWright.Editor.Tools.Builtins
                 t.gameObject.layer = layer;
         }
 
-        // Shared sprite-placement helper for CreateImage.
         internal static GameObject CreateImageObject(Transform parent, string name, Vector2 size, Vector2 position, string anchor, string pivot)
         {
             var imageGo = new GameObject(name);
@@ -431,7 +412,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("INVALID_PARAM", new { param = "anchor/anchored_position/size/pivot" },
                     "Give at least one of anchor, anchored_position, size, pivot.");
 
-            // A pending layout rebuild still drives a rect that has just opted out, and a save in that state writes zeros.
             Canvas.ForceUpdateCanvases();
             Undo.RecordObject(rect, $"Set RectTransform of {go.name}");
 
@@ -466,7 +446,6 @@ namespace KitWright.Editor.Tools.Builtins
                 ? null
                 : ToolResultFormatter.Error("INVALID_PARAM", new { param = "anchor", provided = anchor, valid = AnchorPresets });
 
-        // Finite is not enough: 3e38 passes, and the rect's corner math overflows to Infinity.
         private const float MaxRectValue = 1e6f;
         private const int MinFontSize = 1;
         private const int MaxFontSize = 1000;
@@ -578,7 +557,6 @@ namespace KitWright.Editor.Tools.Builtins
                     break;
             }
 
-            // If user also specified a custom pivot, override the preset's pivot
             if (!string.IsNullOrEmpty(pivot))
                 rect.pivot = ValueConverter.ParseVector2(pivot, Vector2.zero);
         }
@@ -591,7 +569,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static Transform ResolveParent(string name, out string error)
         {
             error = null;
-            // In Prefab Mode a bare name, the default 'Canvas' above all, must not reach into the scene behind.
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             var inPrefab = stage != null && !string.IsNullOrEmpty(name) && !name.Contains("/") && !ObjectIdCodec.LooksLikeId(name);
             var parent = (inPrefab
@@ -606,7 +583,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return null;
             }
 
-            // A UI prefab is usually edited without a Canvas of its own; it gets one where it is used.
             if (parent.GetComponentInParent<Canvas>(true) == null &&
                 (stage == null || !stage.IsPartOfPrefabContents(parent.gameObject)))
             {
@@ -655,9 +631,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            // The pointer position is in Screen space, the resolution the canvases are laid out in. The
-            // Game View window's own pixel size (what TryResolveGameViewSize reads) is smaller whenever
-            // a fixed resolution is scaled to fit, which put normalized and top_left points off target.
             var screenWidth = Screen.width;
             var screenHeight = Screen.height;
 
@@ -733,7 +706,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }));
         }
 
-        // Sliders and scrollbars act on pointer-down alone.
         internal static GameObject PressHandlerOf(GameObject go)
         {
             var handler = ExecuteEvents.GetEventHandler<IPointerClickHandler>(go);

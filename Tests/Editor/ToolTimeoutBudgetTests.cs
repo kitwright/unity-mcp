@@ -12,9 +12,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class ToolTimeoutBudgetTests
     {
-        // The advertised numbers only mean something if the per-call ceiling can honour them:
-        // CompilationFunctions.cs:32 caps timeout_seconds at 120, and the call has to come back
-        // before HttpMCPTransport.cs gives up at 180s.
         [Test]
         public void ToolCallCeiling_HonoursTheLongestReachableToolTimeoutAndBeatsTheTransportCap()
         {
@@ -33,7 +30,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(180, ToolRegistry.TimeoutSecondsForRequest("tools/list", call));
             Assert.AreEqual(180, ToolRegistry.TimeoutSecondsForRequest("tools/call", null));
 
-            // The broker path passes its own, larger fallback; a short tool must not shrink it.
             Assert.AreEqual(300, ToolRegistry.TimeoutSecondsForRequest(
                 "tools/call", new Dictionary<string, object> { { "name", "get_hierarchy" } }, 300));
         }
@@ -77,7 +73,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(300 + 120, ToolRegistry.TimeoutSecondsForRequest("tools/call", parameters));
         }
 
-        // 22 s of real wall clock, because 20 s is the budget being widened.
         [UnityTest]
         public IEnumerator ExecuteCode_TimeoutSecondsKeepsASnippetLoopAliveBeyondTheDefaultBudget()
         {
@@ -148,8 +143,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(0, parameter.DefaultValue, "a plain execute_code must keep its ordinary limits");
         }
 
-        // CoplayDev/unity-mcp #1130.
-        // ponytail: hand-kept list; alternative is finding the long blocking calls in source.
         [Test]
         public void EveryToolThatBlocksTheMainThreadForMinutes_DeclaresABudget()
         {
@@ -158,7 +151,6 @@ namespace KitWright.Editor.Tests
                 var budget = ToolRegistry.TimeoutSecondsForRequest(
                     "tools/call", new Dictionary<string, object> { { "name", tool } });
 
-                // Against the fallback, not the transport cap, or a tool with no attribute passes.
                 Assert.Greater(budget, ToolRegistry.DefaultToolTimeoutSeconds,
                     tool + " blocks the editor past the default ceiling, so it needs [LongRunningTool].");
             }

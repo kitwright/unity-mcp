@@ -13,8 +13,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Services
 {
-    // Nothing is kept between reads: Unity raises its change events a tick after the change, and a client's
-    // next request can come first.
     internal class EditorContextBuilder
     {
         private readonly CompilationService _compilationService;
@@ -189,7 +187,6 @@ namespace KitWright.Editor.Services
         private IEnumerable<string> ExtractFileSnippets(string text, int maxEntries, int snippetRadius)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // "- [Error] path(line,column): " as Unity writes it, or " (path:line)" where its message names no file.
             var regex = new Regex(@"^- \[\w+\] (?<path>.+?)\((?<line>\d+),\d+\): |\((?<path>[^:\n]+):(?<line>\d+)\)", RegexOptions.Multiline);
             var matches = regex.Matches(text ?? string.Empty);
             var count = 0;

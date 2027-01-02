@@ -33,8 +33,6 @@ namespace KitWright.Editor.Tests
         private static ParameterInfo Parameter(string method, string name) =>
             typeof(ScriptExecutionFunctions).GetMethod(method).GetParameters().FirstOrDefault(parameter => parameter.Name == name);
 
-        // A replay of a read-only snippet otherwise always refreshes the AssetDatabase, which can
-        // reload the domain on a shared editor, and its loops keep the 20 s budget.
         [TestCase("skip_refresh")]
         [TestCase("timeout_seconds")]
         public void ReplayTakesTheRefreshAndTimeoutParametersExecuteCodeHas(string name)
@@ -48,8 +46,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(replay.GetCustomAttribute<ToolParamAttribute>().Required, name);
         }
 
-        // The wrapper's own trailing return after a body ending in return is unreachable (CS0162); that line is
-        // not the caller's, so only the snippet's own warning may come back.
         [UnityTest]
         public IEnumerator Warnings_PointAtTheSnippetLine_AndOnlyTheSnippets()
         {
@@ -89,7 +85,6 @@ namespace KitWright.Editor.Tests
         public void History_KeepsTheLatestFiftyAndDropsTheKeysOfTheRest()
         {
             var live = UnityEditor.SessionState.GetString(HistoryKey, string.Empty);
-            // What the version before wrote, one entry from before ids existed among it.
             UnityEditor.SessionState.SetString(HistoryKey,
                 "{\"entries\":[{\"code\":\"old\",\"success\":true},{\"id\":900000001,\"code\":\"return \\\"a\\\";\"}],\"lastId\":900000001}");
             try
@@ -118,7 +113,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The references stay bound from one snippet to the next, so an assembly loaded in between has to rebind them.
         [UnityTest]
         public IEnumerator ASnippetSeesAnAssemblyLoadedAfterTheOneBefore()
         {
@@ -182,7 +176,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("at W.R () " + (frames - 1), lines[lines.Length - 1]);
         }
 
-        // The read line the hint gives is run, so it stays one the safety check allows.
         [UnityTest]
         public IEnumerator ANonPublicMember_IsNamedWithALineThatRuns()
         {
@@ -211,7 +204,6 @@ namespace KitWright.Editor.Tests
                 Assert.AreEqual(value, (string)result["data"]["result"], line + "\n" + result);
             }
 
-            // A public member in another casing is what was meant, not the private one behind it.
             var miscased = ScriptExecutionFunctions.ExecuteCode($"return new {type}().total;", skip_refresh: true);
             yield return WaitForTask(miscased);
 
@@ -235,7 +227,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(projectFile, placement.ToSnippetStack(projectFile));
         }
 
-        // Without debug code optimization the stack has no line at all, which passes too.
         [Test]
         public void RuntimeStackOfAFileEntry_DoesNotCountTheDefinesAboveIt()
         {
@@ -271,7 +262,6 @@ namespace KitWright.Editor.Tests
             CollectionAssert.AreEqual(new[] { "using System.Text;" }, directives);
         }
 
-        // Before, the answer was the type name of the task, sent while the work was still going on.
         [UnityTest]
         public IEnumerator AnAwaitingSnippet_AnswersWithWhatItReturnsAtTheEnd()
         {
@@ -339,7 +329,6 @@ public class Snippet : IKitWrightCommand
             Assert.AreEqual("7", (string)answer["data"]["result"], answer.ToString());
         }
 
-        // Each of these used to cost the caller a second call with the using it had left out.
         [UnityTest]
         public IEnumerator AMissingUsing_IsAddedWhenOnlyOneNamespaceFits()
         {
@@ -354,7 +343,6 @@ public class Snippet : IKitWrightCommand
                     "System.Collections", "5"),
                 ("return Regex.Replace(\"a1\", \"[a-z]\", \"\") + typeof(string).GetProperty(\"Length\", BindingFlags.Instance | BindingFlags.Public).Name;",
                     "System.Reflection System.Text.RegularExpressions", "1Length"),
-                // Each using added here also brings a second Debug or Random.
                 ("return Stopwatch.StartNew().IsRunning && Debug.unityLogger != null ? 1 : 0;",
                     "System.Diagnostics", "1"),
                 ("using UnityEngine;\npublic class Snippet { public static object Run() => Math.Abs(-1) + Random.Range(0, 1); }",
@@ -489,7 +477,6 @@ public class Snippet : IKitWrightCommand
             (long)typeof(LoopBudgetGuard).GetField("_deadlineTimestamp", BindingFlags.NonPublic | BindingFlags.Static)
                 .GetValue(null) != 0;
 
-        // Bounded, so an unguarded loop fails the test instead of freezing the Editor.
         private static async Task<object> LoopsAfter(Task gate)
         {
             await gate;
@@ -526,7 +513,6 @@ public class Snippet : IKitWrightCommand
             yield return WaitForTask(task);
             yield return null;
             gate.SetResult(true);
-            // Not WaitForTask, which rethrows the fault this test expects.
             while (!work.IsCompleted) yield return null;
 
             Assert.IsInstanceOf<TimeoutException>(work.Exception?.GetBaseException(), "the loop ran unguarded");
@@ -732,7 +718,6 @@ public class Snippet : IKitWrightCommand
         public void OnlyASnippetThatAReloadCutsShortWaitsForTheCompile(string code, bool waits) =>
             Assert.AreEqual(waits, ScriptExecutionFunctions.OutlivesTheCall.IsMatch(code));
 
-        // Only csc knows records, and on a loaded machine it can run out of time.
         private static void IgnoreIfCscTimedOut(JObject answer)
         {
             if (answer.ToString().Contains(RoslynCscScriptCompiler.TimedOut))

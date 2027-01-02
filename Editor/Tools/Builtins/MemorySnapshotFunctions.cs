@@ -17,16 +17,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// REAL Unity memory snapshots (.snap) -- the file format the Memory Profiler
-    /// package opens for object-level reference-chain analysis. Complements the
-    /// lightweight aggregate-counter snapshots in <see cref="ProfilerFunctions"/>
-    /// (memory_take_snapshot / memory_compare_snapshots): use those to detect THAT
-    /// memory grew, and these to find out WHAT is holding it and WHO references it.
-    /// Capture uses <c>Unity.Profiling.Memory.MemoryProfiler.TakeSnapshot</c>
-    /// (core engine API, Unity 2022.2+); opening in the Memory Profiler window uses
-    /// reflection into the optional com.unity.memoryprofiler package.
-    /// </summary>
     [ToolProvider("Profiling")]
     internal static class MemorySnapshotFunctions
     {
@@ -43,7 +33,7 @@ namespace KitWright.Editor.Tools.Builtins
                      "shows up in the window's snapshot list. WARNING: in-editor captures include editor-owned memory " +
                      "and can be hundreds of MB to several GB on large projects; the capture stalls the editor for a " +
                      "few seconds while it runs.")]
-        [LongRunningTool(930)] // timeout_seconds goes up to 900
+        [LongRunningTool(930)]
         public static async Task<string> MemoryTakeFullSnapshot(
             [ToolParam("Base file name (timestamp and .snap extension are appended). Default 'mcp'.", Required = false)] string name = null,
             [ToolParam("Comma-separated capture flags: ManagedObjects, NativeObjects, NativeAllocations, " +
@@ -82,8 +72,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return ToolResultFormatter.Error("SNAPSHOT_CAPTURE_FAILED", new { message = ex.Message });
             }
 
-            // The snapshot is written at the end of a player-loop frame; a paused Edit Mode
-            // editor may never tick one on its own, so keep pumping until the callback fires.
             while (!completion.Task.IsCompleted)
             {
                 if (EditorApplication.timeSinceStartup - startedAt > timeout_seconds)
@@ -327,8 +315,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // --- Helpers ---
-
         internal static bool TryParseCaptureFlags(string raw, out CaptureFlags flags, out object error)
         {
             error = null;
@@ -360,11 +346,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        /// <summary>
-        /// The Memory Profiler package's configured snapshot folder when the package is
-        /// installed (so captures show up in its window), else MemoryCaptures/ at the
-        /// project root -- which is also that setting's default.
-        /// </summary>
         private static string ResolveStorageDirectory()
         {
             try
@@ -462,10 +443,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return false;
                 }
 
-                // Load() looks the file up in the service's session collection, which is
-                // only populated by a folder scan -- a freshly captured file (or a freshly
-                // opened window) hasn't been scanned yet and Load() throws a dictionary
-                // key miss. Sync the folder first.
                 var syncMethod = service.GetType().GetMethod("SyncSnapshotsFolder",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
                     null, Type.EmptyTypes, null);
@@ -481,7 +458,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // 1.1.6 to 1.1.9 take only the path; 1.1.5 and older have no such method.
         internal static bool TryCrawl(object service, string path, out object snapshot)
         {
             var load = service?.GetType().GetMethod("LoadWithoutLoadingToUI", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
@@ -512,21 +488,6 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 
-        /// <summary>
-        /// Reflection wrapper around the Memory Profiler package's crawled snapshot
-        /// (<c>CachedSnapshot</c>), loaded headlessly via <c>SnapshotDataService.
-        /// LoadWithoutLoadingToUI</c> -- no window is ever opened. Exposes the two
-        /// pieces of the package's internal data model that answer "what is the
-        /// biggest thing" and "who references it": the native object table
-        /// (struct-of-arrays: <c>ObjectName</c>/<c>Size</c>/<c>NativeTypeArrayIndex</c>,
-        /// parallel by index) and the connection graph
-        /// (<c>Connections.ReferencedBy</c>/<c>ReferenceTo</c>, a
-        /// <c>Dictionary&lt;SourceIndex, List&lt;SourceIndex&gt;&gt;</c>).
-        /// <c>DynamicArray&lt;T&gt;</c>'s indexer returns <c>ref T</c>, which plain
-        /// reflection cannot invoke -- values are read by walking the array's
-        /// non-generic <see cref="IEnumerable"/> implementation instead, whose
-        /// <c>Current</c> returns by value.
-        /// </summary>
         private sealed class SnapshotAccessor : IDisposable
         {
             public struct NativeObjectRow
@@ -591,7 +552,6 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            // The package's service starts a folder watcher and an editor update hook that only Dispose stops.
             private static void Release(object cachedSnapshot, object service)
             {
                 (cachedSnapshot as IDisposable)?.Dispose();
@@ -627,7 +587,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return rows;
             }
 
-            /// <summary>Walks a package DynamicArray&lt;T&gt; via its non-generic IEnumerable (Current returns by value).</summary>
             private static List<object> EnumerateDynamicArray(object dynamicArray)
             {
                 var values = new List<object>();
@@ -674,7 +633,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return false;
             }
 
-            /// <summary>Resolves the referrers/referents of a native object via Connections.ReferencedBy/ReferenceTo.</summary>
             public IEnumerable<object> GetReferences(long nativeObjectIndex, bool referencedBy)
             {
                 var sourceIndexType = _cachedSnapshotType.GetNestedType("SourceIndex", BindingFlags.Public | BindingFlags.NonPublic);

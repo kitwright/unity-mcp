@@ -12,9 +12,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    /// A provider that keeps compiling without its package registers tools that can only answer
-    /// "<package> required". Neither the exported surface nor the Tool Exposure switches may offer
-    /// those, or a profile turns on tools that can only fail.
     public sealed class ToolExposurePackageGateTests
     {
         private static readonly string[] AllToolNames =
@@ -43,8 +40,6 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(missing.Keys.Where(tool => tool.Contains("addressable") || tool.Contains("volume")));
         }
 
-        // The Memory Profiler provider is mostly built-in: only the calls that go through the
-        // package's crawler or window carry the requirement, so the gate has to read it per method.
         [Test]
         public void OnlyThePackageBoundMemoryToolsAreLocked()
         {
@@ -54,9 +49,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("com.unity.memoryprofiler", Required(missing, "memory_query_references"));
             Assert.AreEqual("com.unity.memoryprofiler", Required(missing, "memory_open_snapshot_in_profiler"));
 
-            // Counted rather than named: taking and listing snapshots run on the built-in profiler
-            // API, and ToolTestCoverageTests reads this file for tool names, so spelling one out
-            // here would claim a test that does not exist.
             var lockedMemoryTools = AllToolNames
                 .Where(name => name.StartsWith("memory_", StringComparison.Ordinal))
                 .Count(missing.ContainsKey);
@@ -66,7 +58,6 @@ namespace KitWright.Editor.Tests
 
         private static string ThisFile([CallerFilePath] string path = null) => path;
 
-        // From 6000.4 the auditor is an Editor module, so no package is there to turn the tools on.
         [TestCase("Editor/Tools/Builtins/ProjectAuditor/KitWright.Editor.ProjectAuditor.asmdef")]
         [TestCase("Tests/Editor/ProjectAuditor/KitWright.Editor.ProjectAuditor.Tests.asmdef")]
         public void TheAuditorAssemblyIsBuiltWhereTheAuditorIsPartOfTheEditor(string asmdef)
@@ -78,8 +69,6 @@ namespace KitWright.Editor.Tests
                                            && (string)d["define"] == "KITWRIGHT_PROJECT_AUDITOR"), defines.ToString());
         }
 
-        // The built-in auditor turns this assembly on in every 6000.4+ project; Unity skips a package's
-        // tests outside testables only when they carry this constraint.
         [Test]
         public void TheAuditorTestsStayOutOfProjectsThatDoNotTestThePackage()
         {
@@ -89,7 +78,6 @@ namespace KitWright.Editor.Tests
         }
 
 #if UNITY_6000_4_OR_NEWER
-        // Without the rules the built-in auditor has no modules, and on 6000.4 a scan then completes empty.
         [Test]
         public void TheBuiltInAuditorIsLockedWithoutItsRulesPackage()
         {
@@ -109,8 +97,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(missing.ContainsKey("get_scene_info"));
         }
 
-        // Full and Extended are "everything except a niche list", so they are where an unavailable
-        // tool slips back in after the per-tool switches have already been fixed.
         [TestCase("minimal")]
         [TestCase("core")]
         [TestCase("extended")]
@@ -136,7 +122,6 @@ namespace KitWright.Editor.Tests
                 profileTools: new[] { unavailable }));
         }
 
-        // Invalidate builds the gate off the main thread, so a read right behind it has to wait for that build.
         [Test]
         public void TheGateAnswersRightAfterInvalidate()
         {

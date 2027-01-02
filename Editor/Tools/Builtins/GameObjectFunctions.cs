@@ -53,8 +53,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (hasScl && !ValueConverter.TryParseVector3(scale, out scl, out var sclErr))
                 return Response.Error("INVALID_PARAM", new { param = "scale", provided = scale, expected = "Vector3 'x,y,z'", detail = sclErr });
 
-            // Resolved before the object exists, so a bad parent cannot leave one behind. Creating
-            // first meant PARENT_NOT_FOUND came back with an orphan sitting at the scene root.
             GameObject parentGo = null;
             if (!string.IsNullOrEmpty(parent))
             {
@@ -73,13 +71,11 @@ namespace KitWright.Editor.Tools.Builtins
                 go = new GameObject(name);
             if (parentGo == null) StageUtility.PlaceGameObjectInCurrentStage(go);
             else go.transform.SetParent(parentGo.transform, true);
-            // After parenting: registering dirties the scene (or stage) the object is in right then.
             Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
 
             if (hasPos) go.transform.position = pos;
             if (hasRot) go.transform.eulerAngles = rot;
             if (hasScl) go.transform.localScale = scl;
-            // create_primitive's behaviour: a primitive is unit-sized in its parent's space, not in world space.
             else if (isPrimitive) go.transform.localScale = Vector3.one;
 
             Selection.activeGameObject = go;
@@ -112,7 +108,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            // What Ctrl+D runs: Instantiate would unpack every prefab instance in the copy.
             Selection.activeGameObject = go;
             Unsupported.DuplicateGameObjectsUsingPasteboard();
             var dup = Selection.activeGameObject;
@@ -158,8 +153,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("target", target, find_method);
 
-            // Validate every provided vector BEFORE touching the transform, so a malformed value
-            // returns a clear INVALID_PARAM instead of silently writing (0,0,0).
             var hasPos = !string.IsNullOrEmpty(position);
             var hasRot = !string.IsNullOrEmpty(rotation);
             var hasScl = !string.IsNullOrEmpty(scale);
@@ -218,7 +211,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (parentGo == null)
                 return ObjectsHelper.NotFound("target", parent, find_method, "PARENT_NOT_FOUND");
 
-            // Cycle protection: prevent setting parent to self or own descendant
             var t = parentGo.transform;
             while (t != null)
             {
@@ -325,7 +317,6 @@ namespace KitWright.Editor.Tools.Builtins
 
             var comp = matches[index];
             Undo.DestroyObjectImmediate(comp);
-            // Unity refuses with only a console message, for example when another component requires this one.
             if (comp != null)
                 return Response.Error("REMOVE_COMPONENT_FAILED", new { component_type, target = go.name },
                     "Unity kept the component, usually because another component on the object requires it; get_console_logs names it.");
@@ -371,10 +362,6 @@ namespace KitWright.Editor.Tools.Builtins
             var changes = new List<string>();
             var warnings = new List<string>();
 
-            // Checked against the defined tags rather than caught: assigning an undefined tag
-            // raises UnityException on some versions and simply takes the string on others (6000.3
-            // does), so the catch reported nothing while the tag silently did not stick. The layer
-            // half has always pre-checked, and this is the same warning in the same shape.
             var tagDefined = hasTag && System.Array.IndexOf(UnityEditorInternal.InternalEditorUtility.tags, tag) >= 0;
             var layerIndex = hasLayer ? LayerMask.NameToLayer(layer) : -1;
             if (hasTag && !tagDefined)
@@ -382,8 +369,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (hasLayer && layerIndex < 0)
                 warnings.Add($"Layer '{layer}' is not defined; add it with set_tags_layers (extended profile) first.");
 
-            // A call that applied nothing is not a success; one that applied one half and could not
-            // apply the other still is, with the warning saying which.
             if (!tagDefined && layerIndex < 0)
                 return Response.Error("INVALID_PARAM", new { target = go.name, warnings },
                     "Nothing was applied: neither the tag nor the layer exists.");
@@ -409,10 +394,6 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
         [Description("Activate or deactivate a GameObject.")]
-        // `active` is a bool rather than a string parsed here: the hand-rolled `active == "true"` read
-        // anything else - "True", "yes", a typo - as false, deactivated the object and reported
-        // success. The invoker's own conversion takes true/false/1/0/yes/no and answers INVALID_PARAM
-        // for the rest, which is the difference between a wrong write and a refusal.
         public static object SetActive(
             [ToolParam("Identifier of the GameObject")] string target,
             [ToolParam("true to activate, false to deactivate")] bool active,
@@ -450,7 +431,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return ObjectsHelper.NotFound("in_parent", in_parent, null, "PARENT_NOT_FOUND");
             }
 
-            // "Found 0" for a misspelt name reads as "the scene has none".
             if (find_method == ObjectsHelper.MethodByComponent && TypeResolver.ResolveComponent(query) == null &&
                 TypeResolver.AmbiguousCandidates(query) == null)
                 return Response.Error("COMPONENT_TYPE_NOT_FOUND", new { query },
@@ -469,13 +449,11 @@ namespace KitWright.Editor.Tools.Builtins
             var message = $"Found {total} object(s).{Paging.Suffix(cursor, page.Count, total)}";
             if (total == 0 && !inactive)
             {
-                // "Found 0" read as "no such object" while 39 inactive ones matched.
                 var hidden = ObjectsHelper.FindObjects(query, find_method, findAll: true,
                     searchInactive: true, root: root).Count;
                 if (hidden > 0)
                     message += $" {hidden} inactive match(es) hidden; include_inactive=true shows them.";
             }
-            // data stays a bare array, so the cursor rides in hint rather than reshaping it.
             return Response.Success(message, GameObjectSerializer.DescribeMany(page),
                 nextCursor > 0 ? $"next_cursor={nextCursor}" : null);
         }

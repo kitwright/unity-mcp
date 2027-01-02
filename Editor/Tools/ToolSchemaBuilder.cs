@@ -10,19 +10,12 @@ using KitWright.Editor.Api.Models;
 
 namespace KitWright.Editor.Tools
 {
-    /// <summary>
-    /// Builds LLM tool definitions from reflected method metadata.
-    /// Generates JSON Schema for parameters using [ToolParam] attributes.
-    /// </summary>
     internal static class ToolSchemaBuilder
     {
-        // Model APIs refuse a whole request, every other tool with it, over one property key outside this.
         private static readonly Regex PropertyKey = new Regex(@"^[a-zA-Z0-9_.-]{1,64}\z");
 
-        // Two threads can build the same tool at once; a reload is what can change the answer.
         private static readonly HashSet<string> Warned = new HashSet<string>();
 
-        // Reflection answers the same while the domain lives; a tools/list that rebuilt every schema took 10-30 ms.
         private static readonly ConcurrentDictionary<MethodInfo, ToolDefinition> Reflected =
             new ConcurrentDictionary<MethodInfo, ToolDefinition>();
 
@@ -30,7 +23,6 @@ namespace KitWright.Editor.Tools
         {
             var definitions = BuildReflected();
 
-            // Add manually registered tools (skip disabled ones)
             foreach (var kvp in ToolRegistry.ManualTools)
             {
                 if (!ToolRegistry.IsEnabled(kvp.Key))
@@ -42,7 +34,6 @@ namespace KitWright.Editor.Tools
             return definitions;
         }
 
-        /// <summary>The reflection-discovered tools. Each definition is shared by every caller, so read it only.</summary>
         internal static List<ToolDefinition> BuildReflected()
         {
             var definitions = new List<ToolDefinition>();
@@ -88,12 +79,10 @@ namespace KitWright.Editor.Tools
 
         private static string GetMethodDescription(MethodInfo method)
         {
-            // Check for DescriptionAttribute first
             var descAttr = method.GetCustomAttribute<DescriptionAttribute>();
             if (descAttr != null)
                 return descAttr.Description;
 
-            // Generate from method name
             var name = method.Name;
             var category = ToolProviderAttribute.CategoryOf(method) ?? "";
 
@@ -115,11 +104,9 @@ namespace KitWright.Editor.Tools
                     description = toolParamAttr?.Description ?? InsertSpaces(param.Name)
                 };
 
-                // Add enum values for enum types
                 var valueType = Nullable.GetUnderlyingType(param.ParameterType) ?? param.ParameterType;
                 if (valueType.IsEnum)
                 {
-                    // An enum constraint would forbid the comma-separated list a [Flags] value takes.
                     if (valueType.IsDefined(typeof(FlagsAttribute), false))
                         propDef.description += $" (one or a comma-separated list of: {string.Join(", ", Enum.GetNames(valueType))})";
                     else
@@ -132,7 +119,6 @@ namespace KitWright.Editor.Tools
                 var snakeName = ToolRegistry.ToSnakeCase(param.Name);
                 schema.properties[snakeName] = propDef;
 
-                // The invoker applies a C# default before it looks at Required, so a defaulted parameter is never mandatory.
                 bool isRequired = !param.HasDefaultValue && (toolParamAttr?.Required ?? true);
                 if (isRequired)
                 {
@@ -143,15 +129,12 @@ namespace KitWright.Editor.Tools
             return schema;
         }
 
-        // Some clients refuse a whole tool list over one array schema without `items`.
         private static ToolPropertyDef BuildItems(Type listType)
         {
             var element = listType.IsArray ? listType.GetElementType() : listType.GetGenericArguments()[0];
             element = Nullable.GetUnderlyingType(element) ?? element;
             var items = new ToolPropertyDef { type = GetJsonSchemaType(element) };
 
-            // "string" is also the fallback for a type the schema cannot name; an element is read
-            // from JSON, so such a type arrives as an object.
             if (items.type == "string" && element != typeof(string) && !element.IsEnum)
                 items.type = element.IsPrimitive ? "integer" : "object";
             if (element.IsEnum && !element.IsDefined(typeof(FlagsAttribute), false))
@@ -164,7 +147,6 @@ namespace KitWright.Editor.Tools
 
         private static string GetJsonSchemaType(Type type)
         {
-            // Handle nullable types
             var underlying = Nullable.GetUnderlyingType(type);
             if (underlying != null)
                 type = underlying;
@@ -177,7 +159,7 @@ namespace KitWright.Editor.Tools
             if (type.IsArray || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)))
                 return "array";
 
-            return "string"; // Default: treat as string (will be parsed by the function)
+            return "string";
         }
 
         private static string InsertSpaces(string pascalCase)

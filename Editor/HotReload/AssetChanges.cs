@@ -16,16 +16,10 @@ using Debug = UnityEngine.Debug;
 
 namespace KitWright.HotReload.Editor
 {
-    /// <summary>
-    /// The engine turns Unity's auto refresh off, so a texture, prefab or asmdef saved outside the Editor would
-    /// never be noticed: this imports what changed (or asks for a recompile when the change is to the build itself).
-    /// </summary>
     internal static class AssetChanges
     {
-        // A burst of events (a branch switch) is cheaper as one refresh than as one import each.
         private const int RefreshAbove = 50;
 
-        // Scenes the user may have open, debug files, and the leftovers editors and browsers write while they save.
         private static readonly HashSet<string> Skipped = new HashSet<string>
         {
             ".meta", ".unity", ".pdb", ".mdb", ".tmp", ".temp", ".part", ".crdownload", ".swp", ".swx", ".bak", ".orig", ".lock",
@@ -34,27 +28,19 @@ namespace KitWright.HotReload.Editor
         private static readonly HashSet<string> Plugins = new HashSet<string> { ".dll", ".bundle", ".dylib", ".so", ".aar", ".jar", ".a", ".java", ".cpp" };
 
         private static readonly ConcurrentDictionary<string, long> lastEvent = new ConcurrentDictionary<string, long>();
-        // A script that appeared or vanished needs Unity to import it; an edit of one is the patch server's.
         private static readonly ConcurrentDictionary<string, bool> scriptListChanged = new ConcurrentDictionary<string, bool>();
         private static readonly List<IDisposable> watchers = new List<IDisposable>();
-        // serverWatches: the patch server only sees Assets and the project's own Packages folder.
         private static readonly List<(string dir, string prefix, bool serverWatches)> roots = new List<(string, string, bool)>();
         private static bool started;
 #if UNITY_EDITOR_WIN
         private static Task<List<string>> linked;
 #endif
 
-        // A file that vanished is only deleted from the asset database once it stays away: tools that save by deleting
-        // and writing again, slowly, would otherwise cost the asset its .meta and every reference to it.
         private static readonly Dictionary<string, long> missing = new Dictionary<string, long>();
         private static volatile bool lostEvents;
         private static int scriptListStamp = 1;
         private const string LeftKey = "KitWright.HotReload.ChangesLeft";
 
-        /// <summary>
-        /// A number that changes once a script may have come or gone: up to this moment on Windows, elsewhere up to the
-        /// last event the system has passed on. Main thread.
-        /// </summary>
         internal static int ScriptListStamp()
         {
             if (!started) Start();
@@ -64,7 +50,6 @@ namespace KitWright.HotReload.Editor
             return Volatile.Read(ref scriptListStamp);
         }
 
-        /// <summary>Whether something other than a script changed on disk that Unity has not imported. Main thread.</summary>
         internal static bool ImportsWait()
         {
             ScriptListStamp();
@@ -97,10 +82,8 @@ namespace KitWright.HotReload.Editor
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
             var now = Stopwatch.GetTimestamp();
-            // A refresh compiles the patched scripts too, and the reload would end the game being played: it waits.
             if (lostEvents && !EditorApplication.isPlayingOrWillChangePlaymode)
             {
-                // A full watcher buffer drops events without saying which: ask Unity to look at everything.
                 lostEvents = false;
                 AssetDatabase.Refresh();
                 return;
@@ -122,7 +105,6 @@ namespace KitWright.HotReload.Editor
         }
 
 #if UNITY_EDITOR_WIN
-        /// <summary>True when changes went unreported since the last call.</summary>
         internal static bool ReadWatches()
         {
             var lost = false;
@@ -131,9 +113,6 @@ namespace KitWright.HotReload.Editor
                 var watch = (WindowsFolderWatch)watchers[i];
                 if (!watch.Read(Record)) lost = true;
                 if (watch.Listening) continue;
-                // A folder that went (a branch switch) is watched again once it is back, and holds no handle until
-                // then. Not Directory.Exists: a junction whose target went still passes that. Not on a share: asking for
-                // one whose server went holds the main thread for up to 20 s.
                 watch.Dispose();
                 if (watch.OnShare || WindowsFolderWatch.NameCount(watch.Dir) == 0) continue;
                 try
@@ -141,7 +120,7 @@ namespace KitWright.HotReload.Editor
                     watchers[i] = new WindowsFolderWatch(watch.Dir);
                     lost = true;
                 }
-                catch (Win32Exception) { } // Something still holds it: tried again on the next call.
+                catch (Win32Exception) { }
             }
             if (lost) scriptListStamp++;
             return lost;
@@ -188,12 +167,10 @@ namespace KitWright.HotReload.Editor
             }
             SessionState.EraseString(LeftKey);
 #if UNITY_EDITOR_WIN
-            // Off the main thread: listing every folder of a large project takes most of a second.
             linked = Task.Run(() => dirs.SelectMany(WindowsFolderWatch.LinkedFolders).ToList());
 #endif
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
-                // Nothing is imported while Unity compiles, so what changed meanwhile is still to do in the next domain.
                 ScriptListStamp();
                 SessionState.SetString(LeftKey, string.Join("\n", lastEvent.Keys.Concat(missing.Keys).Distinct()));
                 foreach (var watcher in watchers) watcher.Dispose();
@@ -237,12 +214,9 @@ namespace KitWright.HotReload.Editor
             if (!listChanged) return;
             var isScript = fullPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
             if (isScript) scriptListChanged[fullPath] = true;
-            // A folder renamed is one event for all that is in it.
             if (isScript || Path.GetExtension(fullPath).Length == 0) Interlocked.Increment(ref scriptListStamp);
         }
 
-        // Unity ignores a folder or file that starts with a dot or ends with a tilde, and editors leave such temp files.
-        // Only the part below the watched folder counts: the project itself may live under a folder like that.
         internal static bool IsHidden(string root, string fullPath)
         {
             var relative = fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? fullPath.Substring(root.Length) : fullPath;
@@ -257,8 +231,6 @@ namespace KitWright.HotReload.Editor
         {
             var extension = Path.GetExtension(fullPath).ToLowerInvariant();
             if (extension.Contains("___jb_")) return;
-            // A folder moved, renamed or removed from outside: only a refresh knows what that did to the assets inside.
-            // One Unity made itself is already in its database, and a refresh would compile the edits it has not seen.
             if (extension.Length == 0)
             {
                 var folder = ToAssetPath(fullPath);
@@ -267,7 +239,6 @@ namespace KitWright.HotReload.Editor
             }
             if (extension == ".cs")
             {
-                // No patch server behind a file: package, so Unity has to compile its edits.
                 var listChanged = scriptListChanged.TryRemove(fullPath, out _) && DiffersFromUnity(fullPath);
                 var patched = ServerWatches(fullPath);
                 if (listChanged || !patched) HotReloadEngine.RequestRecompile(forNewScript: patched && File.Exists(fullPath));
@@ -297,7 +268,6 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        /// <summary>A script on disk that Unity has not imported, so no compile of it has it. Main thread.</summary>
         internal static bool IsUnseen(string path)
         {
             if (!started) Start();
@@ -305,7 +275,6 @@ namespace KitWright.HotReload.Editor
             return File.Exists(fullPath) && DiffersFromUnity(fullPath);
         }
 
-        // Some editors save by writing a temp file and renaming it over the script, which looks like a new file.
         private static bool DiffersFromUnity(string fullPath)
         {
             var asset = ToAssetPath(fullPath);
@@ -332,18 +301,11 @@ namespace KitWright.HotReload.Editor
     }
 
 #if UNITY_EDITOR_WIN
-    /// <summary>
-    /// Changes under a folder, collected by Windows and read when asked, with no thread of its own. Mono's FileSystemWatcher
-    /// does not use that service: its thread lists every file under the folder over and over, hidden ones included, which
-    /// kept a whole CPU core busy in an idle Editor whose package folder held a node_modules.
-    /// </summary>
     internal sealed unsafe class WindowsFolderWatch : IDisposable
     {
-        // A network share refuses a larger request than the small one, and says so only when the request ends.
         private const int BufferBytes = 256 * 1024, ShareBufferBytes = 64 * 1024;
         private const uint ListDirectory = 0x1, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000, Overlapped = 0x40000000;
         private const uint NamesSizesAndWrites = 0x1 | 0x2 | 0x8 | 0x10;
-        // Turning a folder into a junction changes no name, size or time.
         internal const uint Attributes = 0x4;
         private const int ErrorInvalidParameter = 87, ErrorIoIncomplete = 996;
         private const int ActionModified = 3;
@@ -378,14 +340,10 @@ namespace KitWright.HotReload.Editor
 
         public string Dir => dir;
 
-        /// <summary>On a network share, or where Windows cannot say.</summary>
         public bool OnShare => onShare;
 
-        /// <summary>False once a request could not be made again: nothing is reported from then on.</summary>
         public bool Listening => listening;
 
-        /// <summary>False when the path no longer leads to the watched folder: Windows says nothing when that folder, or
-        /// one above it, is renamed away.</summary>
         public bool StillThere
         {
             get
@@ -395,7 +353,6 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        /// <summary>Where the watched folder really is, as \\?\C:\..., or \\?\UNC\... on a share. Null when Windows cannot say.</summary>
         public string FinalPath
         {
             get
@@ -407,14 +364,12 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        /// <summary>How many names the file has (more than one: hard links); 0 when it cannot be read.</summary>
         public static int NameCount(string path)
         {
             uint* info = stackalloc uint[InfoWords];
             return Information(path, info) ? (int)info[10] : 0;
         }
 
-        /// <summary>A fixed drive formatted NTFS, by its root "C:\". DriveInfo costs milliseconds a call in the Editor.</summary>
         public static bool IsFixedNtfs(string root)
         {
             const uint Fixed = 3, Names = 261;
@@ -423,7 +378,6 @@ namespace KitWright.HotReload.Editor
                    new string(format) == "NTFS";
         }
 
-        // BY_HANDLE_FILE_INFORMATION: thirteen 32-bit fields, the volume at 7, the link count at 10, the file's id at 11 and 12.
         private const int InfoWords = 13;
 
         private static (uint, uint, uint) Identity(uint* info) => (info[7], info[11], info[12]);
@@ -436,9 +390,6 @@ namespace KitWright.HotReload.Editor
             finally { CloseHandle(file); }
         }
 
-        /// <summary>
-        /// The junctions and symbolic links below a folder. Windows reports nothing from behind one, so each needs its own watch.
-        /// </summary>
         public static List<string> LinkedFolders(string root)
         {
             // shortcut: links inside a link's target are not looked for, and 32 bounds what the buffers take.
@@ -461,14 +412,9 @@ namespace KitWright.HotReload.Editor
             return links;
         }
 
-        /// <summary>
-        /// Calls <paramref name="changed"/> with (watched folder, full path, whether the file appeared or vanished) for each
-        /// change since the last call. False when some changes are unknown: there were too many, or the folder itself has gone.
-        /// </summary>
         public bool Read(Action<string, string, bool> changed)
         {
             var complete = true;
-            // Bounded: a folder that is written to without a pause must not keep the main thread here.
             for (var turn = 0; listening && turn < 16; turn++)
             {
                 var ended = GetOverlappedResult(handle, pending, out var bytes, false);
@@ -477,7 +423,6 @@ namespace KitWright.HotReload.Editor
                 if (error == ErrorInvalidParameter) size = ShareBufferBytes;
                 if (ended && bytes > 0)
                 {
-                    // Listen must still follow, or every later call would read this buffer and throw again.
                     try { Report(changed); }
                     catch (Exception e)
                     {
@@ -493,7 +438,6 @@ namespace KitWright.HotReload.Editor
 
         private void Report(Action<string, string, bool> changed)
         {
-            // Each record: offset of the next one, action, length of the name in bytes, the name.
             for (var at = buffer; ; at += *(int*)at)
             {
                 var name = new string((char*)(at + 12), 0, *(int*)(at + 8) / sizeof(char));
@@ -511,7 +455,6 @@ namespace KitWright.HotReload.Editor
         public void Dispose()
         {
             if (buffer == null) return;
-            // Windows writes into both blocks until the request has ended, so they are only freed after that.
             if (listening)
             {
                 CancelIoEx(handle, pending);

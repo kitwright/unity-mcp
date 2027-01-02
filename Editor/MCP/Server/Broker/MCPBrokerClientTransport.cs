@@ -19,13 +19,10 @@ namespace KitWright.Editor.MCP.Server
         private const int AttachTimeoutMs = 1000;
         private const int DetachTimeoutMs = 750;
         private const int ReconnectBackoffMs = 500;
-        // A field so a test need not wait it out.
         internal static int LostBrokerSeconds = 10;
         private const int RequestExecutionTimeoutSeconds = 300;
         private const int MaxConcurrentPushes = 8;
 
-        // Same value as MaxBodyBytes in keepalive-broker.cs.txt: a bigger push is dropped there without an
-        // answer, and the client then waits out the hold deadline for a reply that never comes.
         private const int BrokerMaxBodyBytes = 32 * 1024 * 1024;
 
         private readonly int _port;
@@ -36,30 +33,10 @@ namespace KitWright.Editor.MCP.Server
         private CancellationTokenSource _cts;
         private volatile bool _isRunning;
 
-        // Every broker call blocks a thread pool thread inside a native socket wait. A cancellation
-        // token cannot end that wait, and Mono cannot abort a thread parked in it -- the editor
-        // then hangs in "Reloading Domain" until the socket times out on its own (35s for a pull,
-        // 30s for a push). Closing the socket is the only thing that frees the thread, so Stop()
-        // needs a handle on whatever is in flight.
         private readonly HashSet<TcpClient> _inFlight = new HashSet<TcpClient>();
 
-        // Handlers run concurrently, and each push parks a thread pool thread in a blocking socket
-        // write; the handlers themselves are not gated, or eight slow tools would bring the
-        // head-of-line wait back.
         private readonly SemaphoreSlim _pushGate = new SemaphoreSlim(MaxConcurrentPushes);
 
-        /// <summary>
-        /// Set while <c>beforeAssemblyReload</c> is tearing the server down, so <see cref="Stop"/>
-        /// skips its detach POST. That POST is synchronous on the editor thread, and the broker
-        /// answers it under a global lock it also holds while writing to other clients, so a slow
-        /// write there can park the editor thread until the detach times out. Nothing is lost by
-        /// skipping it: the next domain's
-        /// first pull carries a new session id, and the broker requeues the old session's work.
-        ///
-        /// This is a hazard on the reload path, not the cause of the "Reloading Domain" hang that
-        /// prompted it: the hang reproduced unchanged with this in place, and was eventually a
-        /// cross-thread SendMessage in the stall probe (see Win32Dialogs.TextOf).
-        /// </summary>
         internal static volatile bool SuppressDetach;
 
         private void Track(TcpClient request)
@@ -94,8 +71,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// <param name="clientToken">The token MCP clients must present, handed to the broker on every
-        /// pull and attach so it can refuse them before anything reaches the editor. Empty asks for none.</param>
         public MCPBrokerClientTransport(int port, string token, string clientToken = null)
         {
             _port = port;
@@ -110,8 +85,6 @@ namespace KitWright.Editor.MCP.Server
         public bool IsAttachedToExistingServer => true;
         public event Action<MCPRequest, Action<MCPResponse>> OnRequestReceived;
 
-        /// <summary>Raised off the editor thread each time the broker has not taken a connection for about
-        /// <see cref="LostBrokerSeconds"/> s: it exited or was killed, and nothing else starts another one.</summary>
         public event Action OnBrokerLost;
 
         public Task<bool> StartAsync(CancellationToken ct = default)
@@ -182,7 +155,6 @@ namespace KitWright.Editor.MCP.Server
                         refusedSince = refusedSince ?? DateTime.UtcNow;
                         if (DateTime.UtcNow - refusedSince.Value > TimeSpan.FromSeconds(LostBrokerSeconds))
                         {
-                            // Asked again later: the restart this asks for is dropped while the editor is blocked.
                             OnBrokerLost?.Invoke();
                             refusedSince = null;
                         }
@@ -197,8 +169,6 @@ namespace KitWright.Editor.MCP.Server
                 if (pull == null)
                     continue;
 
-                // Pull again right away: awaiting the handler here made every call wait for the one
-                // before it, so a ping queued behind a slow tool waited seconds for nothing.
                 _ = Task.Run(() => HandleAsync(pull));
             }
 
@@ -245,10 +215,6 @@ namespace KitWright.Editor.MCP.Server
                 }
                 else if (!TryTakeSession(request, out issuedSessionId))
                 {
-                    // 404 is the status the MCP spec makes a client re-initialize on, so the refusal
-                    // has to reach it as a status rather than as a JSON-RPC error the client has no
-                    // rule for. The broker writes the status it is told; this is the same body the
-                    // direct transport sends, so both transports look identical from the client.
                     clientStatus = (int)HttpStatusCode.NotFound;
                     clientContentTypeOverride = "text/html; charset=utf-8";
                     responseJson = BuildHtmlStatusBody(
@@ -320,8 +286,6 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception) when (ct.IsCancellationRequested)
             {
-                // Stop closes the socket, which surfaces as an I/O error and not as a cancellation.
-                // The broker will make this request available to the next Unity session.
                 if (notified)
                     MCPToolListChangeNotifier.RestorePending(pull.McpSessionId);
             }
@@ -383,11 +347,6 @@ namespace KitWright.Editor.MCP.Server
             (MCPBrokerProtocol.UnityPidHeader, _unityPid)
         };
 
-        /// <summary>
-        /// Applies the client's Mcp-Session-Id to the request. An `initialize` mints a new session
-        /// and reports its id through <paramref name="issuedSessionId"/> so the broker can return it;
-        /// any other method carrying an id the server does not know is refused (false).
-        /// </summary>
         internal static bool TryTakeSession(MCPRequest request, out string issuedSessionId)
         {
             issuedSessionId = null;
@@ -420,9 +379,6 @@ namespace KitWright.Editor.MCP.Server
 
             var request = new TcpClient();
             Track(request);
-            // Same guard as PullOnce: a request registered after Stop()'s AbortInFlight has already
-            // emptied the set is one nothing will ever abort, and it would park a thread pool job past
-            // the domain unload, which waits for those jobs with no timeout of its own.
             if (!_isRunning)
             {
                 Untrack(request);
@@ -468,7 +424,6 @@ namespace KitWright.Editor.MCP.Server
             }
             catch
             {
-                // Best effort for detach. Attach callers treat false as startup failure.
                 return false;
             }
             finally

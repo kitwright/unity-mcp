@@ -25,7 +25,6 @@ PACKAGE = Path(__file__).resolve().parents[2]
 def make_project(root, unity, extra_references, edited):
     assets = root / "Assets" / "Editor"
     shutil.copytree(PACKAGE / "Editor", assets, ignore=shutil.ignore_patterns("*.meta", "*.asmdef", "*.dll"))
-    # Folders with an asmdef of their own are optional integrations of packages this project does not have.
     for asmdef in (PACKAGE / "Editor").rglob("*.asmdef"):
         folder = asmdef.parent.relative_to(PACKAGE / "Editor")
         if folder.parts and folder.parts[0] != "HotReload":

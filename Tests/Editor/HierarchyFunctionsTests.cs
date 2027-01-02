@@ -211,7 +211,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void FindObject_TakesANumericNameAndALeadingSlash_AndSceneInfoMarksHiddenChildren()
         {
-            // Past the int range, so it can never be a live instance id.
             var root = new GameObject("9000000001");
             try
             {
@@ -233,12 +232,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        //  Edge cases: GetHierarchy boundary conditions
-
-        // max_nodes without a resume handle means an agent that hits the cap can only re-ask for
-        // a bigger page, paying again for everything it already read. These pin that the cap hands
-        // back a place to continue from, and that continuing loses nothing. The fixture is nested
-        // on purpose: over a flat scene every paging bug still reassembles correctly.
         [Test]
         public void GetHierarchy_PagesJoinIntoTheSameTreeAsOneWholeRead()
         {
@@ -296,7 +289,6 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("truncated at max_nodes=1", first);
                 StringAssert.Contains("next_cursor=1", first);
 
-                // Node 1 is the first child, so this page opens one level in.
                 var second = HierarchyFunctions.GetHierarchy(root.name, depth: 10, max_nodes: 1, cursor: 1);
                 StringAssert.Contains("resuming under", second);
                 StringAssert.Contains(root.name, second);
@@ -315,8 +307,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("is past the end", HierarchyFunctions.GetHierarchy(cursor: 100000));
         }
 
-        // Two levels below the root, so a walk that fails to descend while fast-forwarding lands
-        // on different nodes than the walk that printed them.
         private static GameObject BuildNestedFixture(string suffix)
         {
             var root = new GameObject("PageRoot_" + suffix);
@@ -337,8 +327,6 @@ namespace KitWright.Editor.Tests
             return root;
         }
 
-        // The scene header and the resume note are scaffolding, not objects; comparing pages
-        // against a whole read only means anything if both sides drop them.
         private static List<string> ObjectLines(string hierarchy)
         {
             var kept = new List<string>();
@@ -354,7 +342,6 @@ namespace KitWright.Editor.Tests
             return kept;
         }
 
-        // An empty open scene has no hierarchy to report, so these tests bring their own object.
         private static string HierarchyOfAProbe(int depth)
         {
             var probe = new GameObject("KwDepthProbe");
@@ -365,19 +352,16 @@ namespace KitWright.Editor.Tests
         [Test]
         public void GetHierarchy_DepthZero_ClampedToOneStillReturnsHierarchy()
         {
-            // depth=0 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
             var result = HierarchyOfAProbe(0);
 
             Assert.IsNotNull(result);
             Assert.IsNotEmpty(result);
-            // Should contain Scene header since it's a full hierarchy call
             Assert.That(result, Does.Contain("Scene:"));
         }
 
         [Test]
         public void GetHierarchy_NegativeDepth_ClampedToOneStillReturnsHierarchy()
         {
-            // depth=-1 gets clamped to 1 by Mathf.Clamp(depth, 1, 10)
             var result = HierarchyOfAProbe(-1);
 
             Assert.IsNotNull(result);
@@ -388,7 +372,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void GetHierarchy_DepthExceedsMax_ClampedToTen()
         {
-            // depth=100 gets clamped to 10 by Mathf.Clamp(depth, 1, 10)
             var result = HierarchyOfAProbe(100);
 
             Assert.IsNotNull(result);
@@ -418,17 +401,14 @@ namespace KitWright.Editor.Tests
             {
                 target = new GameObject("SuggestProbe_" + suffix);
 
-                // Wrong case only: name resolution is case-sensitive, so this reaches the suggester.
                 var wrongCase = HierarchyFunctions.GetHierarchy(root_name: "suggestprobe_" + suffix);
                 StringAssert.Contains("GAME_OBJECT_NOT_FOUND", wrongCase);
                 StringAssert.Contains(target.name, wrongCase);
                 StringAssert.Contains("case-sensitive", wrongCase);
 
-                // One transposed character still lands inside the edit-distance budget.
                 var typo = ObjectsHelper.SuggestTargets("SuggestPorbe_" + suffix);
                 CollectionAssert.Contains(typo, target.name);
 
-                // A stale instance id cannot be name-matched, so it gets its own explanation.
                 var staleId = HierarchyFunctions.GetHierarchy(root_name: "-999999");
                 StringAssert.Contains("GAME_OBJECT_NOT_FOUND", staleId);
                 StringAssert.Contains("domain reload", staleId);
@@ -463,24 +443,16 @@ namespace KitWright.Editor.Tests
                 var goId = ObjectIdCodec.GetSerializableId(target);
                 var componentId = ObjectIdCodec.GetSerializableId(collider);
 
-                // A resolve that succeeds names what it resolved, so acting on the wrong object is
-                // visible in the response rather than silent.
                 Assert.AreSame(target, ObjectsHelper.FindObject(goId, ObjectsHelper.MethodById));
                 Assert.That(HierarchyFunctions.GetHierarchy(root_name: goId, depth: 1, include_components: false),
                     Does.Contain(target.name));
 
-                // The id is live but is not the GameObject asked for: report the current occupant
-                // instead of a bare not-found, which is what makes a reassigned id diagnosable.
                 var byComponentId = HierarchyFunctions.GetHierarchy(root_name: componentId);
                 StringAssert.Contains("GAME_OBJECT_NOT_FOUND", byComponentId);
                 StringAssert.Contains("BoxCollider", byComponentId);
                 StringAssert.Contains(target.name, byComponentId);
 
 #if !UNITY_6000_3_OR_NEWER
-                // Only the int-based id path can truncate: a 64-bit id (YAML fileID, or one cached
-                // from another Unity version) must not narrow onto a live object. EntityId is 64-bit,
-                // so on 6000.3+ this value is a legitimately unrelated id and asserting it resolves
-                // to nothing would only be asserting that Unity has not handed it out yet.
                 var truncating = ((long)target.GetInstanceID() + 4294967296L)
                     .ToString(System.Globalization.CultureInfo.InvariantCulture);
                 Assert.IsNull(ObjectIdCodec.ToObject(truncating),
@@ -770,7 +742,6 @@ namespace KitWright.Editor.Tests
                 for (int i = 0; i < 2; i++)
                     new GameObject("CapChild" + i + "_" + suffix).transform.SetParent(parent.transform);
 
-                // Budget of 2 pays for the parent and the first child only.
                 var capped = HierarchyFunctions.GetHierarchy(
                     root_name: parent.name, depth: 2, include_components: false, max_nodes: 2);
 
@@ -778,7 +749,6 @@ namespace KitWright.Editor.Tests
                 Assert.That(capped, Does.Not.Contain("CapChild1_" + suffix));
                 Assert.That(capped, Does.Contain("truncated at max_nodes=2"));
 
-                // A budget that exactly fits must not report a truncation.
                 var exact = HierarchyFunctions.GetHierarchy(
                     root_name: parent.name, depth: 2, include_components: false, max_nodes: 3);
 
@@ -953,7 +923,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // while the run is in flight, and swapping a dirty scene opens Unity's save prompt.
         internal static void SkipIfAnySceneDirty()
         {
             if (!Application.isBatchMode && AnyLoadedSceneIsDirty())
@@ -971,10 +940,6 @@ namespace KitWright.Editor.Tests
             return false;
         }
 
-        // Restoring over a dirty scene opens Unity's save prompt, which blocks the whole run.
-        // Only the scenes these tests created may be written: SkipIfAnySceneDirty proved every
-        // other loaded scene was clean before the swap, so anything dirty on one now came from
-        // the run itself, and saving it would commit test residue into the user's own project.
         internal static void SettleDirtyScenes(string ownedPathPrefix)
         {
             for (int i = 0; i < SceneManager.sceneCount; i++)

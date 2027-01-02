@@ -19,13 +19,8 @@ namespace KitWright.Editor.MCP.Server
     {
         internal const string ManagedMarker = "<!-- KitWright Unity managed project skills -->";
 
-        // For shared root instructions files (CLAUDE.md / AGENTS.md) KitWright manages ONLY the
-        // region between ManagedMarker (begin) and ManagedEndMarker (end); everything outside the
-        // block is the user's and is never modified. ManagedMarker doubles as the begin marker so
-        // IsManagedFile / version-status detection keep working unchanged.
         internal const string ManagedEndMarker = "<!-- /KitWright Unity managed project skills -->";
 
-        // The block is committed, so it must read the same on every checkout: no absolute path.
         private const string ProjectRootLine = "- Project root: the folder that contains `Assets/` and `ProjectSettings/`.";
 
         private const string GameWrightPrefix = "gamewright-";
@@ -39,7 +34,6 @@ namespace KitWright.Editor.MCP.Server
 
         private static readonly string[] SupportedPlatforms = { "codex", "claude", "cursor", "agents", "kiro" };
 
-        // The URL is not written out: it carries this editor's access token, and a skill file gets committed.
         private const string NoNativeToolsRule =
             "Without native MCP tools, POST JSON-RPC to `<url>mcp`, `<url>` being the `kitwright` entry of this project's MCP client config (`.mcp.json`, `.codex/config.toml`, ...). It holds the access token: never copy it into a committed file.";
 
@@ -75,8 +69,6 @@ namespace KitWright.Editor.MCP.Server
             return AllSkills.Where(skill => !skill.IsBuiltIn).ToArray();
         }
 
-        // A skill description is written for the agent router: a full sentence followed by a
-        // trigger list. A card shows this lead sentence and keeps the whole text in its tooltip.
         internal static string ShortDescription(string description)
         {
             var text = (description ?? string.Empty).Trim();
@@ -89,9 +81,6 @@ namespace KitWright.Editor.MCP.Server
             return sentence > 0 ? text.Substring(0, sentence) : text;
         }
 
-        // Skills shipped as files by an installed package are optional skills like any other.
-        // A file skill never shadows a catalog skill: the ids drive file names, and two entries
-        // sharing one id would write the same SKILL.md twice with different content.
         private static IEnumerable<SkillDefinition> AllSkills =>
             SkillCatalog.Concat(PackageSkillCatalog.Discover()
                 .Where(skill => !SkillCatalog.Any(existing =>
@@ -172,7 +161,6 @@ namespace KitWright.Editor.MCP.Server
             return Path.Combine(projectRoot, ".kiro", "skills");
         }
 
-        // False only when non-managed instruction files exist and the user declines to overwrite.
         internal static bool ConfirmOverwriteConflicts(string projectRoot, IEnumerable<string> platforms)
         {
             var conflictPaths = GetPlatformConflictPaths(projectRoot, platforms);
@@ -198,7 +186,6 @@ namespace KitWright.Editor.MCP.Server
                 managedFiles = previous.managedFiles
             });
 
-            // Only what was recorded here as on: the files of any other platform may be a teammate's.
             var turnedOff = previous.platforms.Except(manifest.platforms, StringComparer.OrdinalIgnoreCase).ToList();
 
             ValidateInstructionFiles(projectRoot, manifest, turnedOff);
@@ -208,7 +195,6 @@ namespace KitWright.Editor.MCP.Server
             normalized.retiredSkillIds = retired;
             try
             {
-                // Removals first: CLAUDE.md may be a link to AGENTS.md, and a later removal would strip the block just written.
                 foreach (var platform in turnedOff.ToList())
                 {
                     RemovePlatform(projectRoot, normalized, platform);
@@ -223,14 +209,11 @@ namespace KitWright.Editor.MCP.Server
             }
             finally
             {
-                // A platform whose removal failed stays recorded as on, so turning it off again retries.
                 normalized.platforms.AddRange(turnedOff);
                 SaveManifest(projectRoot, normalized);
             }
         }
 
-        // Read before NormalizeManifest drops the ids the catalog no longer has: they name the skill folders of
-        // packages uninstalled since the last sync.
         private static List<string> ReadRetiredSkillIds(string projectRoot)
         {
             try
@@ -253,8 +236,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Every refusal an instructions file can raise happens here, before the manifest or any file is
-        // written, so a refused configuration leaves the project as it was.
         private static void ValidateInstructionFiles(string projectRoot, ProjectSkillsManifest manifest, ICollection<string> turnedOff)
         {
             var codexPath = GetCodexAgentsPath(projectRoot);
@@ -273,11 +254,6 @@ namespace KitWright.Editor.MCP.Server
                 RemoveManagedBlock(claudePath, "# CLAUDE.md", claudeLegacy, true);
         }
 
-        // Every skill the installed packages ship is installed. A per-skill opt-in existed here and
-        // defaulted to none, so a package could ship a skill that no project ever saw until someone
-        // found the toggle: "Configure + Skills" wrote the built-in skill alone and reported success.
-        // Uninstalling the package is the way to remove its skills, which is where that decision
-        // already lives.
         internal static IReadOnlyList<SkillDefinition> GetInstalledSkills()
         {
             return AllSkills.ToArray();
@@ -323,10 +299,6 @@ namespace KitWright.Editor.MCP.Server
             var conflicts = new List<string>();
             var platforms = new HashSet<string>(selectedPlatforms ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
 
-            // AGENTS.md and CLAUDE.md are shared files. Their KitWright block is appended when no
-            // managed marker exists, so user-owned content there is no longer an overwrite conflict.
-            // Skill folders are named after the skill id — that name is the slash command in
-            // Antigravity and Claude Code — so a hand-written skill of the same name is a conflict.
             foreach (var (platform, skillsRoot) in new[]
             {
                 ("codex", GetCodexSkillsRoot(projectRoot)),
@@ -424,8 +396,6 @@ namespace KitWright.Editor.MCP.Server
             var skillsRoot = GetCodexSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
-            // Manage only the delimited begin..end block; hand-authored content elsewhere in
-            // AGENTS.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
                 GetCodexAgentsPath(projectRoot),
                 "# AGENTS.md",
@@ -443,8 +413,6 @@ namespace KitWright.Editor.MCP.Server
             var skillsRoot = GetClaudeSkillsRoot(projectRoot);
             Directory.CreateDirectory(skillsRoot);
 
-            // Manage only the delimited begin..end block; hand-authored content elsewhere in
-            // CLAUDE.md is preserved (created/appended if the file has no block yet).
             WriteManagedBlock(
                 GetClaudeInstructionsPath(projectRoot),
                 "# CLAUDE.md",
@@ -474,8 +442,6 @@ namespace KitWright.Editor.MCP.Server
             WriteManagedSkillDirectories(projectRoot, skillsRoot, manifest, SkillPlatform.Agents, GetInstalledSkills());
         }
 
-        // Files are written over the old ones and only then are stale ones removed, so a rewrite can keep
-        // each file's BOM and line endings. manifest.managedFiles is the record of what this wrote.
         internal static void WriteManagedSkillDirectories(
             string projectRoot,
             string skillsRoot,
@@ -551,8 +517,6 @@ namespace KitWright.Editor.MCP.Server
             return copied;
         }
 
-        // Skill.md and the rest of a package skill's folder, as paths relative to it. A `.meta` file is the
-        // AssetDatabase's and `.DS_Store` / `._*` are macOS's. A path that would leave the destination is refused.
         internal static List<string> PlanSiblingFiles(
             IEnumerable<string> sourceRelativePaths,
             string destinationDirectory,
@@ -587,7 +551,6 @@ namespace KitWright.Editor.MCP.Server
             return plan;
         }
 
-        // Null when `relative` is empty, rooted, or resolves outside `root`.
         internal static string ResolveInside(string root, string relative)
         {
             if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(relative) || Path.IsPathRooted(relative))
@@ -631,10 +594,6 @@ namespace KitWright.Editor.MCP.Server
                 SkillWarnings.Once($"[KitWright] Old GameWright Cursor rules were left in place: {string.Join("; ", oldRules)}.");
         }
 
-        // Only what the manifest lists is removed, and only a SKILL.md that still carries the managed marker
-        // in its header: a folder is never deleted wholesale, because it may hold the user's own files. The one
-        // exception is the folder of an uninstalled skill, once it holds nothing but SKILL.md and recorded files.
-        // `keep` holds the files a sync just wrote.
         private static void DeleteManagedSkillDirectories(
             string projectRoot,
             string skillsRoot,
@@ -671,9 +630,6 @@ namespace KitWright.Editor.MCP.Server
             if (!Directory.Exists(skillsRoot))
                 return;
 
-            // Folders an earlier version wrote carry no record: the skill's own name, or the legacy
-            // `kitwright-<id>` form of it, stands in for the listing. A skill that left the catalog since the
-            // last sync is matched the same way, but its folder goes only when nothing else is in it.
             foreach (var directory in Directory.GetDirectories(skillsRoot))
             {
                 var name = Path.GetFileName(directory);
@@ -715,7 +671,6 @@ namespace KitWright.Editor.MCP.Server
             return NamesAny(name, manifest.skillVersions.Select(entry => entry.id));
         }
 
-        // Nothing in the folder but SKILL.md and files the manifest records: no file of the user's.
         private static bool HoldsOnlyManagedFiles(string directory, string relativeDirectory, ProjectSkillsManifest manifest)
         {
             foreach (var file in PackageSkillCatalog.RelativeFiles(directory))
@@ -742,9 +697,6 @@ namespace KitWright.Editor.MCP.Server
             PruneEmptyDirectories(directory);
         }
 
-        // GameWright wrote `gamewright-<id>` folders; the same skill now lives under its own name. An old folder
-        // goes only when this sync installs that skill, its SKILL.md opens with the GameWright header and nothing
-        // else is in it. What stays is returned with its reason, for the caller to report.
         internal static List<string> RemoveSupersededGameWrightFolders(
             string projectRoot,
             string skillsRoot,
@@ -837,16 +789,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Write `block` (which begins with ManagedMarker and ends with ManagedEndMarker) into a
-        // shared root instructions file, managing ONLY the delimited region and preserving all
-        // user content outside it:
-        //   - file absent/empty        -> create `defaultTitle` + block
-        //   - complete begin..end block -> replace just the block region in place
-        //   - complete GameWright block -> same, a block an earlier release wrote
-        //   - begin marker, no end      -> migrate an exact legacy generated file; otherwise stop
-        //                                  with a manual-migration error rather than clobber content
-        //   - no begin marker           -> append the block below the existing user content
-        // A marker counts only when it is a line of its own, so prose that mentions one is left alone.
         private static void WriteManagedBlock(string path, string defaultTitle, string block, string legacyContent, bool dryRun = false)
         {
             var content = string.Empty;
@@ -863,10 +805,6 @@ namespace KitWright.Editor.MCP.Server
                 ManagedTextFile.Write(path, updated, bom);
         }
 
-        // Inverse of WriteManagedBlock, used when a platform is disabled: strip ONLY the managed
-        // block and keep the user's content. If nothing but a bare title (or whitespace) remains,
-        // the file was KitWright-only, so delete it. Exact legacy generated files can also be safely
-        // deleted; edited legacy files are left untouched and reported for manual cleanup.
         private static void RemoveManagedBlock(string path, string defaultTitle, string legacyContent, bool dryRun = false)
         {
             if (!File.Exists(path))
@@ -1333,11 +1271,8 @@ platform: {platform.ToString().ToLowerInvariant()}
             public List<string> platforms = new List<string>();
             public List<SkillVersionEntry> skillVersions = new List<SkillVersionEntry>();
 
-            // Every file a sync wrote under a skills folder, relative to the project root.
             public List<string> managedFiles = new List<string>();
 
-            // Ids the manifest on disk listed that the catalog no longer has. ApplyConfiguration fills it for one
-            // sync; it is never saved.
             [NonSerialized] public List<string> retiredSkillIds = new List<string>();
         }
 
@@ -1370,15 +1305,10 @@ platform: {platform.ToString().ToLowerInvariant()}
             public bool IsBuiltIn { get; }
             public IReadOnlyList<string> Rules { get; }
 
-            /// <summary>Ready-made skill text. When set, it is written verbatim instead of
-            /// generating a document from Rules.</summary>
             public string Body { get; }
 
-            /// <summary>Front matter lines the skill's author wrote beyond name, description, version and
-            /// platform, copied into the installed SKILL.md as they were.</summary>
             public string ExtraFrontMatter { get; }
 
-            /// <summary>The folder a package skill was read from; its files beside SKILL.md are installed with it.</summary>
             public string SourceDirectory { get; }
         }
 
@@ -1458,17 +1388,13 @@ platform: {platform.ToString().ToLowerInvariant()}
             public int BeginCount { get; }
             public int EndCount { get; }
 
-            /// Offset of the begin line, and of the end of the end line: the region to replace.
             public int Start { get; }
             public int End { get; }
 
-            /// Exactly one begin line followed by exactly one end line: the only shape safe to rewrite in place.
             public bool IsWellFormed => Start >= 0;
             public bool IsEmpty => BeginCount == 0 && EndCount == 0;
         }
 
-        // A marker is a line of its own (indentation allowed); inside a sentence or a code span it is text.
-        // A line ends at LF, CRLF or a lone CR: a classic-Mac file has no LF for a line-anchored regex to find.
         internal static Markers Scan(string content, string begin, string end)
         {
             var begins = WholeLines(content, begin);
@@ -1503,7 +1429,6 @@ platform: {platform.ToString().ToLowerInvariant()}
                     content.Contains(LegacyEndMarker, StringComparison.Ordinal));
         }
 
-        // A generated skill file or rule opens with the marker, after its front matter if it has any.
         internal static bool HasManagedHeader(string content)
         {
             var line = HeaderLine(content);
@@ -1538,8 +1463,6 @@ platform: {platform.ToString().ToLowerInvariant()}
             return null;
         }
 
-        // The file's new text, or null with `refusal` set (written for "'<path>' <refusal>") when its markers
-        // are duplicated, unmatched or out of order. `content` is empty for a file that does not exist yet.
         internal static string Upsert(
             string content,
             string block,
@@ -1586,8 +1509,6 @@ platform: {platform.ToString().ToLowerInvariant()}
             return userContent + newline + newline + block + newline;
         }
 
-        // The text without the managed block(s), null when nothing but a bare title would remain (delete the
-        // file), or null with `refusal` set. The input itself comes back when there is nothing to remove.
         internal static string Strip(string content, string defaultTitle, string legacyContent, string newline, out string refusal)
         {
             refusal = null;
@@ -1653,8 +1574,6 @@ platform: {platform.ToString().ToLowerInvariant()}
         }
     }
 
-    // CLAUDE.md, AGENTS.md and skill files belong to the user's repo: a rewrite keeps a file's BOM and its
-    // dominant line ending, and a file that is not UTF-8 is refused rather than decoded lossily and corrupted.
     internal static class ManagedTextFile
     {
         private static readonly UTF8Encoding Strict = new UTF8Encoding(false, true);
@@ -1745,7 +1664,6 @@ platform: {platform.ToString().ToLowerInvariant()}
             AtomicFile.WriteAllBytes(path, Encode(text, bom));
         }
 
-        // A generated file takes the BOM and line ending of the file it replaces; a new one is LF without BOM.
         internal static void WriteGenerated(string path, string text)
         {
             var bom = false;
@@ -1757,13 +1675,10 @@ platform: {platform.ToString().ToLowerInvariant()}
         }
     }
 
-    // The sync runs on every editor start and domain reload; a folder it keeps on purpose would repeat
-    // the same warning each time until the user removes it.
     internal static class SkillWarnings
     {
         private static readonly System.Collections.Generic.HashSet<string> Seen = new System.Collections.Generic.HashSet<string>();
 
-        // True when the message was logged, false when this domain already did.
         internal static bool Once(string message)
         {
             if (!Seen.Add(message))

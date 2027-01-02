@@ -9,8 +9,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class EditorStateFunctionsTests
     {
-        // get_time_scale was removed in favour of this field. Without it there is no tool that
-        // reports the time scale at all, and nothing else would fail if it were dropped again.
         [Test]
         public void GetEditorState_ReportsTheTimeScale()
         {
@@ -30,8 +28,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNull(data["frameCount"]);
         }
 
-        // Several editors can hold the same project name, so an agent confirming which server it
-        // reached needs the path as well.
         [Test]
         public void GetEditorState_IdentifiesTheProjectByPathNotJustName()
         {

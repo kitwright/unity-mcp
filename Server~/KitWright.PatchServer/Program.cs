@@ -22,7 +22,6 @@ namespace KitWright.PatchServer
             }
         }
 
-        // The Editor sends people to server.log when the server dies, and a failure before the server opened its own log would leave it empty.
         private static void LogCrash(string projectRoot, Exception e)
         {
             var text = $"[{DateTime.Now:HH:mm:ss.fff}] fatal: {e}{Environment.NewLine}";
@@ -54,8 +53,6 @@ namespace KitWright.PatchServer
         }
     }
 
-    // Edits one file of a real project over and over and builds each patch twice, from the edited files alone and from
-    // the whole assembly, to check that the two agree and to time them. Not used by the Editor.
     internal static class SlimCheck
     {
         public static int Run(string[] args)
@@ -135,7 +132,6 @@ namespace KitWright.PatchServer
             return different == 0 ? 0 : 3;
         }
 
-        // 0: a statement in a method body, 1: a new method, 2: a new field. Null when the file offers no place for it.
         private static string Variant(string source, int i)
         {
             if (i % 3 == 0)
@@ -157,7 +153,6 @@ namespace KitWright.PatchServer
             return null;
         }
 
-        // A real body edit, not a comment: insert a statement after the first opening brace of a method-looking line.
         private static string EditMethodBody(string source, int n)
         {
             var lines = source.Split('\n').ToList();

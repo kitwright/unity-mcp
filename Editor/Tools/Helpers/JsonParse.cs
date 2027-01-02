@@ -7,8 +7,6 @@ using Newtonsoft.Json.Linq;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    // JObject.Parse/JArray.Parse turn ISO-8601-looking strings into dates, and ToString then re-renders them
-    // in another format, so a text argument no longer reaches the tool as the client wrote it.
     internal static class JsonParse
     {
         public static JObject Object(string json) => Read(json, JObject.Load);
@@ -17,8 +15,6 @@ namespace KitWright.Editor.Tools.Helpers
 
         public static JToken Token(string json) => Read(json, JToken.ReadFrom);
 
-        // One top-level member without building the tree: a 1 MB result cost 100 ms or more per full parse.
-        // wholeDocument also reads the rest, so text that only starts like JSON still answers null.
         public static JToken Member(string json, string name, bool wholeDocument = false)
         {
             try

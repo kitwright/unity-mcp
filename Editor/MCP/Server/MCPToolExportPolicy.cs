@@ -62,8 +62,6 @@ namespace KitWright.Editor.MCP.Server
             "cancel_test_run",
             "enter_play_mode",
             "exit_play_mode",
-            // Both halves of a basic pair: without open_scene an agent opens a scene from execute_code,
-            // which drops unsaved changes without asking.
             "open_scene",
             "save_scene",
             "get_editor_state",
@@ -91,14 +89,9 @@ namespace KitWright.Editor.MCP.Server
             "set_tool_profile",
             "execute_menu_item",
 
-            // Named by EDITOR_NOT_PUMPING, and set_tool_profile cannot run to reveal them behind a dialog.
             "get_editor_dialog",
             "dismiss_editor_dialog",
 
-            // The skills shipped with the add-on (/match, /playtest, /agentplay) are step-by-step tool
-            // scripts, and a tool outside the exported set is not merely slower to reach: it is absent
-            // from tools/list, so the agent following the skill gets no error to read and improvises.
-            // Every name below is one a skill instructs the agent to call.
             "batch_execute",
             "clear_console",
             "create_image",
@@ -111,7 +104,6 @@ namespace KitWright.Editor.MCP.Server
             "set_rect_transform"
         };
 
-        // Extended = core plus every registered tool EXCEPT these niche categories.
         private static readonly HashSet<string> ExtendedExcludedCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Terrain",
@@ -153,8 +145,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        /// Same question asked from the settings object, for call sites that reach the invoker
-        /// without going through MCPExecutionBridge. No settings means no policy to enforce.
         internal static bool IsToolExposed(string toolName) =>
             IsToolAllowed(toolName, RootScopeServices.Services?.GetService(typeof(SettingsController)) as SettingsController, out _);
 
@@ -181,7 +171,6 @@ namespace KitWright.Editor.MCP.Server
             if (string.IsNullOrWhiteSpace(toolName))
                 return false;
 
-            // Applies to a hand-picked profile too: a saved list can outlive the package it needs.
             if (ToolPackageGate.IsUnavailable(toolName))
                 return false;
 
@@ -195,8 +184,6 @@ namespace KitWright.Editor.MCP.Server
             ToolRegistry.IsCustomTool(toolName) &&
             IsBypassingProfile(ToolRegistry.GetMethod(toolName)?.DeclaringType?.Assembly.GetName().Name, profile);
 
-        // The add-on counts as custom so that core lists what its skills call. minimal is the profile
-        // picked to pay for nothing extra; a project's own tools stay in it.
         internal static bool IsBypassingProfile(string assemblyName, MCPToolExportProfile profile) =>
             profile != MCPToolExportProfile.Minimal || assemblyName != "KitWright.Editor.Pro";
 
@@ -259,9 +246,6 @@ namespace KitWright.Editor.MCP.Server
             return 1000;
         }
 
-        // A "[core] " tag used to lead every description under a narrowed profile. It is the same
-        // tag on every tool the client is given, so it told the client nothing, and a client that
-        // loads the whole schema paid for it once per tool.
         public static string BuildDescriptionPrefix(string toolName)
         {
             return string.Equals(toolName, "execute_code", StringComparison.OrdinalIgnoreCase)

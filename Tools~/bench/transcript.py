@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Z0: what agents actually do with this server, read out of Claude Code transcripts.
-
-Streams every ~/.claude/projects/*/*.jsonl, pairs each tool_use of a KitWright server with its
-tool_result, and reports the numbers the upgrade plan ranks work by:
-  - calls per tool, and how large their results are (share above the 64 KB spill threshold)
-  - results that say the call could not run: compiling, off the main thread, cut by a reload, ...
-  - how often the add-on's tools are used (FlowWright, the match pipeline, the runtime player)
-  - wasted pairs: execute_code retried after a compile error, get_compilation_errors straight
-    after request_recompile / wait_for_compilation, get_compilation_errors polled twice in a row,
-    get_test_job polls per run_tests, wait_for_compilation left on its force_refresh default
-Run it again after a release with --since to see whether a change moved its number.
-
-Usage: python3 transcript.py [--since 2026-09-27] [--server-pattern REGEX] [--json out.json] [roots...]
-"""
 import argparse
 import collections
 import glob
@@ -34,8 +20,6 @@ MARKERS = {
 PRO_TOOL = re.compile(r"^(flowwright_|match_sprites_to_image|find_sprite_for_region|solve_match_params|"
                       r"capture_match_compare|finalize_match_panel|render_sprite_sheet|player_|runtime_)")
 COMPILE_ERROR = re.compile(r"COMPILATION_FAILED|error CS\d{4}")
-# Claude Code stores a result over its token cap as a stub naming the original size, so the size
-# measured off the transcript is the stub's unless it is read back out of it.
 CLIENT_CUT = re.compile(r"result \(([\d,]+) characters\) exceeds maximum allowed tokens")
 
 
@@ -54,7 +38,6 @@ def text_of(content):
 
 
 def calls_in(path, servers, since):
-    """The session's KitWright calls in order: (tool, input, result text, image count)."""
     pending, order = {}, []
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:

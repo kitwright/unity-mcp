@@ -13,7 +13,6 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Asset")]
     internal static class AssetImportFunctions
     {
-        // The default (non-platform-specific) texture platform key.
         private const string DefaultTexturePlatform = "DefaultTexturePlatform";
 
         [Description("Read an asset's main import settings: texture, audio or model. Other importers report only their type.")]
@@ -60,8 +59,6 @@ namespace KitWright.Editor.Tools.Builtins
 #if KITWRIGHT_AUDIO
                     case AudioImporter ai:
                     {
-                        // preloadAudioData was moved onto AudioImporterSampleSettings (the top-level
-                        // AudioImporter.preloadAudioData property is Obsolete(error) in this Unity version).
                         var ss = ai.defaultSampleSettings;
                         return Response.Success($"Import settings for '{path}' (AudioImporter).", new
                         {
@@ -191,7 +188,6 @@ namespace KitWright.Editor.Tools.Builtins
 
                 importer.SaveAndReimport();
 
-                // Re-fetch after reimport so any postprocessor that overrode our values is reflected in the read-back.
                 var fresh = AssetImporter.GetAtPath(path) ?? importer;
                 var readBack = new Dictionary<string, object>();
                 foreach (var f in applied)
@@ -210,8 +206,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("TOOL_EXCEPTION", new { path, message = ex.Message });
             }
         }
-
-        // -------- Per-type apply --------
 
         private static List<string> ValidateSettings(AssetImporter importer, JObject obj)
         {
@@ -346,7 +340,6 @@ namespace KitWright.Editor.Tools.Builtins
                         if (TryGetBool(token, out var lib)) { ai.loadInBackground = lib; applied.Add(name); } else skipped.Add(name);
                         break;
                     case "preloadAudioData":
-                        // Lives on the sample settings (top-level property is Obsolete(error) in this Unity version).
                         if (TryGetBool(token, out var pad)) { ss.preloadAudioData = pad; ssDirty = true; applied.Add(name); } else skipped.Add(name);
                         break;
                     case "loadType":
@@ -395,9 +388,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // -------- Read-back (after SaveAndReimport) --------
-
-        // Returns the current value of a single applied field, read from the (re-fetched) importer.
         private static object ReadImporterField(AssetImporter importer, string field)
         {
             switch (importer)
@@ -439,8 +429,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             return null;
         }
-
-        // -------- JToken coercion helpers --------
 
         private static bool IsWholeNumber(JToken t) =>
             t.Type == JTokenType.Integer || (t.Type == JTokenType.Float && t.Value<double>() % 1 == 0);

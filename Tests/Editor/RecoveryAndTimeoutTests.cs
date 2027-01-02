@@ -215,7 +215,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ARecordWrittenAfterADstFallBackReloadStillReadsAsLater()
         {
-            // 01:30 PDT then 01:10 PST the same night: the wall clock went backwards, the instants did not.
             Assert.IsTrue(DomainReloadHandler.TryParseUtc("2026-11-01T08:30:00.0000000Z", out var reloadedAt));
             Assert.IsTrue(DomainReloadHandler.TryParseUtc("2026-11-01T09:10:00.0000000Z", out var recordedAt));
             Assert.IsTrue(DomainReloadHandler.IsRecordedSince(RecordedAt("request_recompile", recordedAt), "request_recompile", reloadedAt));
@@ -313,7 +312,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Skipping the refresh leaves no await, so the marker ends up saying the snippet was reached.
         [Test]
         public async Task ExecuteCode_TellsReloadRecoveryWhetherTheSnippetWasReached()
         {

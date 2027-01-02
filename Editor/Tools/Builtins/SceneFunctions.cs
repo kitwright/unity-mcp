@@ -36,9 +36,6 @@ namespace KitWright.Editor.Tools.Builtins
                     hint = "This scene was never saved. Pass path (e.g. 'Assets/Scenes/Main.unity')."
                 });
 
-            // SaveScene(scene, otherPath) is Save As, not a copy: it repoints the open scene at a
-            // new asset with a new GUID and leaves the original holding the pre-edit content, while
-            // every SceneAsset reference and the build list still names the original.
             if (!string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(scene.path) &&
                 !string.Equals(path, scene.path, StringComparison.OrdinalIgnoreCase))
                 return ToolResultFormatter.Error("SCENE_ALREADY_HAS_PATH", new
@@ -63,7 +60,6 @@ namespace KitWright.Editor.Tools.Builtins
         internal const string DiscardedWithPlayMode =
             "Play Mode is active, so this change is discarded when it ends (saving the scene now does not keep it).";
 
-        // Clearing the flag is what stops Unity raising its own save prompt. The API is internal.
         internal static readonly MethodInfo ClearSceneDirtiness = typeof(EditorSceneManager)
             .GetMethod("ClearSceneDirtiness", BindingFlags.Static | BindingFlags.NonPublic);
 
@@ -80,7 +76,6 @@ namespace KitWright.Editor.Tools.Builtins
             "A scene that has never been saved has no path, so Unity would raise its save file picker - " +
             "a modal that blocks the editor loop. Save it by hand in Unity, or pass discard_unsaved=true.";
 
-        // A scene with a path failed to write, so offering to discard would lose what can still be saved.
         internal static string SaveFailedHint(bool hasPath) => hasPath
             ? "Unity could not write the file (read-only or locked?); see get_console_logs. Nothing was discarded."
             : PathlessSceneHint;
@@ -88,11 +83,8 @@ namespace KitWright.Editor.Tools.Builtins
         private const string DirtySceneHint =
             "Pass discard_unsaved=true to drop the changes, or save_first=true to save them.";
 
-        // Never call SaveCurrentModifiedScenesIfUserWantsTo: its modal dialog blocks the editor
-        // main loop, which stalls the MCP request pump until a human clicks a button.
         internal static string UnsavedChangesError(bool discardUnsaved, bool saveFirst, bool stageOnly = false)
         {
-            // Saving is only the default here, and would write over what a git pull has just brought.
             var changedOnDisk = saveFirst && !discardUnsaved ? OpenFileSync.Refusal(stageOnly) : null;
             if (changedOnDisk != null)
                 return changedOnDisk;
@@ -101,7 +93,6 @@ namespace KitWright.Editor.Tools.Builtins
             var writeFailed = false;
             var stageFileGone = false;
 
-            // Not one of the loaded scenes, and Unity asks about it in a dialog of its own, additive opens included.
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             if (stage != null && stage.scene.isDirty)
             {
@@ -110,7 +101,6 @@ namespace KitWright.Editor.Tools.Builtins
                     stage.ClearDirtiness();
                     StageUtility.GoToMainStage();
                 }
-                // Saving a deleted prefab would bring it back under a new GUID.
                 else if (saveFirst && System.IO.File.Exists(stage.assetPath) && PrefabFunctions.SaveStage(stage) != null)
                     stage.ClearDirtiness();
                 else
@@ -127,7 +117,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (!s.isDirty)
                     continue;
 
-                // Asked for explicitly, so it beats the save-by-default.
                 if (discardUnsaved)
                 {
                     if (ClearSceneDirtiness == null)
@@ -147,7 +136,6 @@ namespace KitWright.Editor.Tools.Builtins
             return ToolResultFormatter.Error(saveFirst ? "SCENE_SAVE_FAILED" : "SCENE_HAS_UNSAVED_CHANGES", new
             {
                 scenes = failed.ToArray(),
-                // Only when it is the one failure: discard_unsaved drops the scenes' changes as well.
                 hint = stageFileGone && failed.Count == 1 ? "The open prefab's file is gone, so it cannot be saved. Pass discard_unsaved=true to drop its edits."
                     : saveFirst ? SaveFailedHint(writeFailed) : DirtySceneHint
             });
@@ -166,7 +154,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!System.IO.File.Exists(path))
                 return ToolResultFormatter.Error("SCENE_FILE_NOT_FOUND", new { path });
 
-            // Both make OpenScene throw, which is too late: the open scenes have lost their unsaved changes by then.
             if (!path.EndsWith(".unity", System.StringComparison.OrdinalIgnoreCase))
                 return ToolResultFormatter.Error("NOT_A_SCENE", new { path }, "open_scene takes a .unity file.");
             if (EditorApplication.isPlaying)
@@ -176,7 +163,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (blocked != null)
                 return blocked;
 
-            // Unimported, the next refresh would still ask about the scene that was just read from disk.
             if (OpenFileSync.Changed(path) && !(additive && SceneManager.GetSceneByPath(path).isLoaded))
                 AssetDatabase.ImportAsset(path);
 
@@ -203,7 +189,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Active scene: {s.name}";
         }
 
-        // A path is exact; a name only counts when one open scene has it.
         private static string FindOpenScene(string scene, out Scene found)
         {
             found = default;
@@ -263,10 +248,8 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Closed scene: {scene}";
         }
 
-        // Spelled out: Path.GetInvalidFileNameChars holds little more than '/' outside Windows.
         private static readonly char[] NotInASceneName = { '<', '>', ':', '"', '|', '?', '*' };
 
-        // A name may add folders. A package is asked of Unity: a file: one is served from outside Packages/.
         internal static bool CanSaveSceneAt(string name, string fullPath, string resolved) =>
             name != null && name.IndexOfAny(NotInASceneName) < 0 &&
             !string.IsNullOrWhiteSpace(System.IO.Path.GetFileName(name)) &&
@@ -299,22 +282,17 @@ namespace KitWright.Editor.Tools.Builtins
             if (tooLong != null)
                 return tooLong;
 
-            // Saving over an existing scene asset keeps its GUID, so the build list and every
-            // SceneAsset reference would silently resolve to the new empty scene. Refuse before
-            // NewScene runs, so a refusal leaves the open scene alone.
             if (System.IO.File.Exists(fullPath))
                 return ToolResultFormatter.Error("SCENE_EXISTS", new { path = fullPath },
                     "create_new_scene never overwrites. Open it with open_scene, or pick another name.");
             if (EditorApplication.isPlaying)
                 return ToolResultFormatter.Error("EDIT_MODE_REQUIRED", new { path = fullPath }, "Call exit_play_mode first.");
 
-            // NewScene replaces the open scene, so a SaveScene that is bound to fail must be caught here.
             if (!CanSaveSceneAt(name, fullPath, resolved))
                 return ToolResultFormatter.Error("INVALID_PATH", new { path = fullPath },
                     "The scene goes under Assets/ or an editable package, and its name may not hold < > : \" | ? *");
 
             var folder = System.IO.Path.GetDirectoryName(fullPath)?.Replace('\\', '/');
-            // Before the unsaved check, which may already have dropped changes.
             var blocked = AssetFunctions.FileInTheWayError(folder)
                 ?? UnsavedChangesError(discard_unsaved, save_first, stageOnly: additive);
             if (blocked != null)
@@ -371,12 +349,10 @@ namespace KitWright.Editor.Tools.Builtins
         [ToolProvider("PlayMode")]
         public static async Task<string> EnterPlayMode()
         {
-            // The patch engine compiles edits itself, so Unity's flag never learns that one is broken.
             var stale = !EditorApplication.isPlayingOrWillChangePlaymode && Interop.KitWrightEngine.IsEnabled
                 ? await CompilationFunctions.WaitForCodeBeforeRunAsync()
                 : null;
 
-            // The flag describes the last finished compile, so it means nothing while a newer one runs.
             var compileFailed = EditorUtility.scriptCompilationFailed && !CompilationService.IsActuallyCompiling;
             var reply = EnterPlayModeReply(
                 EditorApplication.isPlaying, EditorApplication.isPlayingOrWillChangePlaymode, compileFailed);
@@ -404,11 +380,6 @@ namespace KitWright.Editor.Tools.Builtins
             return "Exiting play mode";
         }
 
-        // isPlaying flips only at the end of the editor tick, so a request made earlier in the same
-        // tick (batch_execute runs its commands back to back) is invisible to it. isPlayingOrWillChangePlaymode
-        // already says "entering" but, measured, goes false the moment an exit is requested, so
-        // (isPlaying, willChange) = (true, false) is an exit in flight and (false, true) an entry in flight.
-        // Null means the request should go ahead.
         internal static string EnterPlayModeReply(bool isPlaying, bool isPlayingOrWillChange, bool scriptCompilationFailed)
         {
             if (isPlaying)
@@ -485,7 +456,6 @@ namespace KitWright.Editor.Tools.Builtins
             return frames == 1 ? "Stepped one frame" : $"Stepped {frames} frames";
         }
 
-        // The first step is taken at once; each further one waits for an editor update, or they would merge into one.
         internal static Task<int> StepFrames(int frames, Func<bool> playing, Action step,
             System.Threading.CancellationToken cancellation)
         {
@@ -533,7 +503,6 @@ namespace KitWright.Editor.Tools.Builtins
             return FormattableString.Invariant($"Time.timeScale changed from {previousScale:F2} to {scale:F2}");
         }
 
-        // Children only: a root that ran out of budget would vanish from the overview.
         private const int SceneInfoChildBudget = 500;
 
         private static void AppendHierarchy(System.Text.StringBuilder sb, Transform t, int depth, int maxDepth,

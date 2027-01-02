@@ -86,8 +86,6 @@ namespace KitWright.Editor.MCP.Server
             _tabBar?.TintIcon(Tab.Server, running ? RunningIconColor : Color.white);
         }
 
-        // Not OnDestroy: a domain reload skips it, and the panel's HideAndDontSave textures outlive
-        // the domain that knew about them.
         private void OnDisable()
         {
             UpdateChecker.StateChanged -= RefreshUpdateButton;
@@ -104,8 +102,6 @@ namespace KitWright.Editor.MCP.Server
             _tabBar = new MCPTabBar<Tab>(Tabs, SelectTab);
             rootVisualElement.Add(_tabBar.Root);
 
-            // Without a scroll area, a short window makes Unity compress content to fit
-            // and text in input fields gets clipped top/bottom.
             var scroll = new ScrollView(ScrollViewMode.Vertical);
             scroll.style.flexGrow = 1;
             scroll.style.minWidth = 0;
@@ -117,7 +113,6 @@ namespace KitWright.Editor.MCP.Server
             _contentContainer = new VisualElement();
             _contentContainer.style.flexGrow = 0;
             _contentContainer.style.flexShrink = 0;
-            // min-width:auto would let a long config path stretch the container past the window.
             _contentContainer.style.minWidth = 0;
             _contentContainer.Padding(10, 10, 10, 10);
             scroll.Add(_contentContainer);
@@ -188,8 +183,6 @@ namespace KitWright.Editor.MCP.Server
             _activePanel = null;
             _contentContainer.Clear();
 
-            // Build one tick later so the window chrome paints immediately after a domain
-            // reload instead of blocking CreateGUI on the panel build (blank-window flash).
             _contentContainer.schedule.Execute(() =>
             {
                 if (_activeTab != tab || _activePanel != null)
@@ -206,7 +199,6 @@ namespace KitWright.Editor.MCP.Server
         {
             root.Query<Button>().ForEach(button =>
             {
-                // Segment buttons live inside a clipped rounded group and are intentionally flat.
                 if (button.ClassListContains(FlatButtonClass))
                     return;
 

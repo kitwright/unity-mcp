@@ -6,15 +6,8 @@ using System.Reflection;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    /// <summary>
-    /// Second safety pass, run after the snippet compiles and before it is invoked.
-    /// <see cref="ExecuteCodeSafetyPolicy"/> matches patterns in source, which any alias, string
-    /// concatenation or reflection hop defeats; this walks the compiled assembly's TypeRef and
-    /// MemberRef tables instead, so what gets checked is what the snippet actually binds to.
-    /// </summary>
     internal static class CompiledCodeGuard
     {
-        // Metadata table prefixes (ECMA-335 II.22): TypeRef rows are 0x01xxxxxx, MemberRef 0x0Axxxxxx.
         private const int TypeRefTable = 0x01000000;
         private const int MemberRefTable = 0x0A000000;
         private const int MaxRows = 20000;
@@ -23,7 +16,6 @@ namespace KitWright.Editor.Tools.Scripting
         {
             "System.Diagnostics.Process",
             "System.IO.FileSystemWatcher",
-            // Gadget-chain deserializers (ysoserial.net): live on Unity mono, never legit in a snippet.
             "System.Runtime.Serialization.Formatters.Binary.BinaryFormatter",
             "System.Runtime.Serialization.Formatters.Soap.SoapFormatter",
             "System.Runtime.Serialization.NetDataContractSerializer"
@@ -48,23 +40,12 @@ namespace KitWright.Editor.Tools.Scripting
             "UnityEditor.FileUtil.MoveFileOrDirectory"
         };
 
-        // Reflection and expression trees launder a blocked call past every other check: the source
-        // never names Process/File.Delete (so the L1 regex misses) and the type is resolved from a
-        // runtime string (so no blocked TypeRef/MemberRef reaches the tables above). What the snippet
-        // cannot hide is the invocation primitive itself, which is a real MemberRef here. Blocking the
-        // primitives is the enforceable choke point.
-        // ponytail: best-effort, not a boundary. A determined caller can still reach IL through paths
-        // not listed here; the real boundary is the client's tool approval, or out-of-process
-        // execution. Legitimate reflection under safety_checks=true must pass safety_checks=false.
         private static readonly string[] BlockedReflectionMembers =
         {
             "System.Activator.CreateInstance",
             "System.Reflection.MethodBase.Invoke",
-            // The one-argument overload lives on ConstructorInfo itself, so MethodBase.Invoke above
-            // never sees it.
             "System.Reflection.ConstructorInfo.Invoke",
             "System.Delegate.DynamicInvoke",
-            // Writes a private field or property, including a guard's own: no call to the target at all.
             "System.Reflection.FieldInfo.SetValue",
             "System.Reflection.PropertyInfo.SetValue",
             "System.Reflection.MethodInfo.CreateDelegate",
@@ -77,16 +58,11 @@ namespace KitWright.Editor.Tools.Scripting
             "System.Reflection.Assembly.LoadFile",
             "System.Linq.Expressions.Expression.Call",
             "System.Reflection.Emit.ILGenerator.Emit",
-            // Raw-IL injection without ILGenerator; mono-only, so unreachable on .NET Core today.
             "System.Reflection.Emit.MethodBuilder.SetMethodBody",
-            // A raw function pointer + a marshalled delegate reaches the target through neither
-            // MethodBase.Invoke nor CreateDelegate; block both ends of that chain.
             "System.RuntimeMethodHandle.GetFunctionPointer",
             "System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer"
         };
 
-        // A modal dialog or file picker runs its own message loop, which stops the editor from
-        // pumping MCP requests: the snippet never returns and the caller hangs until a human clicks.
         private static readonly string[] ModalMembers =
         {
             "UnityEditor.EditorUtility.DisplayDialog",
@@ -101,11 +77,7 @@ namespace KitWright.Editor.Tools.Scripting
             "UnityEditor.SceneManagement.EditorSceneManager.SaveModifiedScenesIfUserWantsTo",
             "UnityEditor.EditorWindow.ShowModal",
             "UnityEditor.EditorWindow.ShowModalUtility",
-            // Reaches every dialog in the editor by menu path, so it bypasses the entries above.
-            // The execute_menu_item tool is the guarded way in: it refuses modal paths itself.
             "UnityEditor.EditorApplication.ExecuteMenuItem",
-            // Same reach, one identifier away. Internal on current Unity, so a snippet cannot bind
-            // to it and there is no test for it -- listed because it has been public before.
             "UnityEditor.EditorApplication.ExecuteMenuItemWithTemporaryContext"
         };
 
@@ -225,9 +197,6 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        // A [DllImport] method calls native code directly: it never references a blocked managed
-        // type or member, so the ref-table scans above are blind to it. Its P/Invoke flag lives on
-        // the method definition instead, so this pass walks the defined methods for it.
         private static bool ScanForPInvoke(Module module, ref string reference, ref string reason)
         {
             Type[] types;
@@ -262,8 +231,6 @@ namespace KitWright.Editor.Tools.Scripting
             return false;
         }
 
-        // The cap bounds the scan, so a table longer than it holds references nobody checked. Letting
-        // that through made padding past the cap a way around every list above; no snippet comes near it.
         private static bool RefuseUnscanned(Module module, string table, int maxRows, ref string reference, ref string reason)
         {
             reference = module.Name;
@@ -272,8 +239,6 @@ namespace KitWright.Editor.Tools.Scripting
             return true;
         }
 
-        // Mono reports a row past the end of the table as ArgumentOutOfRangeException; anything else
-        // (a reference this domain cannot load) is skipped rather than treated as the end of the table.
         private static bool TryResolve<T>(Func<T> resolve, out T value, out bool exhausted) where T : class
         {
             value = null;

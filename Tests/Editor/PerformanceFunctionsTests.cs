@@ -54,7 +54,6 @@ namespace KitWright.Editor.Tests
                 Assert.That(snapshot, Does.Contain("- Scene mesh triangles: 12"));
                 Assert.That(snapshot, Does.Contain("Rendering (last frame): "));
 #if KITWRIGHT_PHYSICS
-                // CreatePrimitive only attaches a BoxCollider when the physics module is present.
                 Assert.That(snapshot, Does.Contain("- Colliders: 1"));
 #endif
 

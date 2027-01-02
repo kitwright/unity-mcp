@@ -1,6 +1,5 @@
 // Copyright (C) KitWright. Licensed under MIT.
 
-// com.unity.modules.ai is optional; without it these tools disappear instead of breaking the build.
 #if KITWRIGHT_AI
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
 using KitWright.Editor.Tools.Helpers;
@@ -24,7 +23,7 @@ namespace KitWright.Editor.Tools.Builtins
             var unsaved = RefuseUnsavedScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().path);
             if (unsaved != null) return unsaved;
 
-#pragma warning disable CS0618 // No drop-in replacement for editor NavMesh baking
+#pragma warning disable CS0618
             UnityEditor.AI.NavMeshBuilder.BuildNavMesh();
 #pragma warning restore CS0618
             var triangulation = NavMesh.CalculateTriangulation();
@@ -39,7 +38,7 @@ namespace KitWright.Editor.Tools.Builtins
                     new { hint = "NavMesh data can only be cleared in Edit Mode. Call exit_play_mode first, then retry clear_nav_mesh." });
 
             var verticesBefore = NavMesh.CalculateTriangulation().vertices?.Length ?? 0;
-#pragma warning disable CS0618 // No drop-in replacement for editor NavMesh clearing
+#pragma warning disable CS0618
             UnityEditor.AI.NavMeshBuilder.ClearAllNavMeshes();
 #pragma warning restore CS0618
             var after = NavMesh.CalculateTriangulation();
@@ -77,8 +76,6 @@ namespace KitWright.Editor.Tools.Builtins
             var go = ObjectsHelper.FindTarget(target);
             if (go == null) return ObjectsHelper.NotFound("target", target);
 
-            // `== null`, not `??`: a missing component comes back from GetComponent as a stub that
-            // Unity's == calls null and reference comparison does not, so ?? never added it.
             var agent = go.GetComponent<NavMeshAgent>();
             var added = agent == null;
             if (added)
@@ -190,7 +187,6 @@ namespace KitWright.Editor.Tools.Builtins
             return null;
         }
 
-        // A raw Vector3 cannot go in the reply: serializing it recurses through Vector3.normalized.
         internal static object DestinationData(string target, Vector3 destination, bool pathPending, bool isStopped) =>
             new { target, destination = new { x = destination.x, y = destination.y, z = destination.z }, pathPending, isStopped };
     }

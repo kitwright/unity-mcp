@@ -24,9 +24,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null)
                 return ObjectsHelper.NotFound("game_object_name", game_object_name);
 
-            // Path.Combine, not concatenation: save_path without a trailing slash used to give
-            // 'Assets/PrefabsCube.prefab'. And the path is resolved before anything is created, so
-            // a save_path of '../..' cannot make directories outside the project.
             var givenPath = save_path ?? AuthoringRoot.Explicit ?? "Assets/Prefabs/";
             var fullPath = (givenPath.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase)
                     ? givenPath
@@ -82,8 +79,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (prefab == null)
                 return Response.Error("PREFAB_NOT_FOUND", new { prefab_path });
 
-            // Parsed before the instantiate: checking it after left the refused call's instance sitting
-            // in the scene, unregistered with Undo, next to an answer that said the call had failed.
             if (!ValueConverter.TryParseVector3(position, out var pos, out var posErr))
                 return Response.Error("INVALID_PARAM", new { param = "position", provided = position, expected = "Vector3 'x,y,z'", detail = posErr });
 
@@ -98,7 +93,6 @@ namespace KitWright.Editor.Tools.Builtins
                 instance.name = name;
 
             instance.transform.position = pos;
-            // A scripted write to an instance is only sure to survive a reload once it is recorded.
             PrefabUtility.RecordPrefabInstancePropertyModifications(instance);
             PrefabUtility.RecordPrefabInstancePropertyModifications(instance.transform);
             Selection.activeGameObject = instance;
@@ -161,7 +155,6 @@ namespace KitWright.Editor.Tools.Builtins
                         hint = "Call save_prefab_stage or close_prefab_stage(save=false) first."
                     });
 
-                // Replacing a stage drops whatever a script changed in it without dirtying it.
                 var saved = SaveStage(current);
                 if (saved == null)
                     return Response.Error("PREFAB_STAGE_SAVE_FAILED", new { current.assetPath },
@@ -202,8 +195,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Prefab stage saved: {stage.assetPath}");
         }
 
-        // Unity raises its own modal dialog when the asset of a modified stage is written, moved or deleted.
-        // A null path asks about any modified stage.
         internal static string DirtyStageRefusal(string assetPath = null)
         {
             var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
@@ -223,12 +214,9 @@ namespace KitWright.Editor.Tools.Builtins
                 "Call save_prefab_stage or close_prefab_stage(save=false) first.");
         }
 
-        // Null when the save failed. Saved even when the stage is not dirty: a script that assigns a field
-        // without SetDirty does not dirty it, and that edit was silently lost.
         internal static string SaveStage(UnityEditor.SceneManagement.PrefabStage stage)
         {
             var wasDirty = stage.scene.isDirty;
-            // Unity throws on a write to an immutable (package) prefab.
             if (PrefabUtility.IsPartOfImmutablePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(stage.assetPath)))
                 return wasDirty ? null : "read-only prefab, nothing written";
 
@@ -239,11 +227,9 @@ namespace KitWright.Editor.Tools.Builtins
 
             if (before == AssetDatabase.GetAssetDependencyHash(stage.assetPath))
                 return "no pending edits";
-            // Unity may re-serialize a prefab nobody edited, so a change alone does not prove there were edits.
             return wasDirty ? "edits saved" : "asset rewritten";
         }
 
-        // Internal in 2022.3 and 6000.3. Auto Save writes edits to the asset between calls, out of a discard's reach.
         private static readonly System.Reflection.PropertyInfo StageAutoSave =
             typeof(UnityEditor.SceneManagement.PrefabStage).GetProperty("autoSave",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -268,8 +254,6 @@ namespace KitWright.Editor.Tools.Builtins
                     "The stage is still open; get_console_logs has the reason (a package prefab cannot be written at all), " +
                     "and save=false closes it without saving.");
 
-            // Clear the dirty flag before leaving the stage so Unity never pops a modal
-            // "save changes?" dialog (a modal would block the MCP request indefinitely).
             stage.ClearDirtiness();
             UnityEditor.SceneManagement.StageUtility.GoToMainStage();
 

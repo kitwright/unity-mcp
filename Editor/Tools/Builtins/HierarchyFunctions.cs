@@ -34,8 +34,6 @@ namespace KitWright.Editor.Tools.Builtins
 
                 if (!string.IsNullOrEmpty(root_name))
                 {
-                    // ObjectsHelper already searches every loaded scene (additively loaded ones
-                    // included) plus the open prefab stage, and finds inactive objects.
                     var root = ObjectsHelper.FindTarget(root_name);
                     if (root == null)
                         return ObjectsHelper.NotFoundText("root_name", root_name);
@@ -44,19 +42,15 @@ namespace KitWright.Editor.Tools.Builtins
                 }
                 else if (PrefabStageUtility.GetCurrentPrefabStage() is { } stage)
                 {
-                    // The scenes are behind the stage: listing them invites edits to the wrong object.
                     walk.PendingHeader = $"Prefab Mode: {stage.assetPath} (scenes are hidden until close_prefab_stage)";
                     foreach (var root in stage.scene.GetRootGameObjects())
                         PrintNode(sb, root.transform, 0, depth, include_components, include_inactive, include_ids, walk);
                 }
                 else
                 {
-                    // Through the helper so play mode's DontDestroyOnLoad scene comes with it.
                     var activeScene = SceneManager.GetActiveScene();
                     foreach (var scene in ObjectsHelper.EnumerateLoadedScenes())
                     {
-                        // Held back rather than written: a page that starts inside a later scene
-                        // would otherwise be preceded by the headers of scenes it skipped past.
                         walk.PendingHeader = scene == activeScene ? $"Scene: {scene.name}" : $"Scene: {scene.name} (additive)";
                         foreach (var root in scene.GetRootGameObjects())
                         {
@@ -81,10 +75,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // --- Helpers ---
-
-        // Depth-first order is stable across calls, so a plain visit index is enough to resume:
-        // page two fast-forwards over the same nodes page one printed and picks up after them.
         private sealed class Walk
         {
             public int Budget;
@@ -104,8 +94,6 @@ namespace KitWright.Editor.Tools.Builtins
             var index = walk.Visited++;
             if (index < walk.Cursor)
             {
-                // Descend under the same depth rule as the printing pass, or the indices would
-                // not line up with the ones the previous page counted.
                 if (indent < maxDepth)
                 {
                     for (int i = 0; i < t.childCount; i++)
@@ -123,8 +111,6 @@ namespace KitWright.Editor.Tools.Builtins
                 walk.PendingHeader = null;
             }
 
-            // A page that opens in the middle of a subtree is indented under a parent the reader
-            // cannot see, so name it once rather than leave the indentation dangling.
             if (walk.Printed == 0 && walk.Cursor > 0 && indent > 0 && t.parent != null)
                 sb.AppendLine($"(resuming under {ObjectsHelper.GetGameObjectPath(t.parent.gameObject)})");
 
@@ -166,7 +152,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 if (comp == null) continue;
                 string name = comp.GetType().Name;
-                if (name == "Transform" || name == "RectTransform") continue; // Always present, skip
+                if (name == "Transform" || name == "RectTransform") continue;
                 names.Add(name);
             }
             return names.Count > 0 ? string.Join(", ", names) : "-";

@@ -85,7 +85,6 @@ namespace KitWright.Editor.Tools.Scripting
             };
         }
 
-        // Not an attempt worth reporting: the next compiler does the same job and its answer is the one that counts.
         public static ScriptCompilationResult HandOff(string compilerName, string message, List<ScriptCompilationError> errors = null)
         {
             var result = Unavailable(compilerName, message);
@@ -139,8 +138,6 @@ namespace KitWright.Editor.Tools.Scripting
                 }
                 catch (Exception ex)
                 {
-                    // CodeDom is driven through reflection, so its real failure arrives wrapped in a
-                    // TargetInvocationException whose own message says nothing.
                     result = ScriptCompilationResult.Unavailable(compiler.Name,
                         Builtins.ScriptExecutionFunctions.UnwrapTargetInvocationException(ex).Message);
                 }
@@ -179,8 +176,6 @@ namespace KitWright.Editor.Tools.Scripting
                 if (handedOff == null)
                     continue;
 
-                // csc was the compiler that could still have accepted the snippet. The one after it knows less C# than
-                // the one that already found these errors.
                 attempts.Add(new ScriptCompilerAttempt
                 {
                     compiler = handedOff.CompilerName,
@@ -197,8 +192,6 @@ namespace KitWright.Editor.Tools.Scripting
 
     internal static class ScriptCompilerReferences
     {
-        // CSharpCodeProvider cannot resolve type-forwarding, so referencing netstandard.dll next
-        // to these makes types like List<T> resolve in several assemblies and every snippet fails.
         private static readonly HashSet<string> CodeDomDuplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "mscorlib",
@@ -207,12 +200,8 @@ namespace KitWright.Editor.Tools.Scripting
             "System.Collections"
         };
 
-        // The paths and the count they were read at. One reference, since the compiler's warm-up fills it off the main thread.
         private static Tuple<int, string[]> _loaded;
 
-        // Mono loads BCL assemblies lazily, so the set grows between domain reloads. The count of
-        // file-backed assemblies says when it did; a compiled snippet is loaded from bytes, has no
-        // location and so does not count, which keeps the cache warm across execute_code calls.
         internal static string[] GetLoadedPaths()
         {
             var assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(IsFileBacked).ToArray();
@@ -280,12 +269,9 @@ namespace KitWright.Editor.Tools.Scripting
         private const int OutputDrainMilliseconds = 5000;
         internal const string TimedOut = "Roslyn csc timed out";
 
-        // A compile that was killed (editor closed mid-run, domain reload) never reaches its own cleanup.
         private static readonly TimeSpan StaleTempDirAge = TimeSpan.FromHours(1);
         private static int _sweptStaleTempDirs;
 
-        // Not the system temp: on Linux that is /tmp, where another user can own a fixed folder name and swap the
-        // assembly before it is loaded. The names are short for the Windows path limit.
         internal static string CompileRoot => Path.Combine(Services.ApplicationPaths.ProjectRoot, "Temp", "KwExec");
 
         private readonly string _compilerHostPathOverride;
@@ -380,9 +366,6 @@ namespace KitWright.Editor.Tools.Scripting
                         return ScriptCompilationResult.Unavailable(Name, $"{TimedOut} after {_timeoutMilliseconds} ms.");
                     }
 
-                    // The readers reach end-of-stream after the process has exited, not when it does: a
-                    // fixed 500 ms wait could return first, and the Linux CI then got "exited with code 1"
-                    // and no line to report. Bounded, so a child holding the pipe cannot hang the editor.
                     stdoutClosed.Wait(OutputDrainMilliseconds);
                     stderrClosed.Wait(OutputDrainMilliseconds);
 
@@ -466,12 +449,9 @@ namespace KitWright.Editor.Tools.Scripting
             sb.AppendLine("-langversion:preview");
             sb.AppendLine("-nostdlib");
             sb.AppendLine("-optimize-");
-            // A runtime stack then names the line.
             sb.AppendLine("-debug:embedded");
             sb.AppendLine("-unsafe-");
-            // Without these a snippet's #if UNITY_EDITOR block is silently left out.
             sb.AppendLine("-define:" + string.Join(";", UnityEditor.EditorUserBuildSettings.activeScriptCompilationDefines));
-            // Assembly-unification notes from ~450 mixed netstandard/Mono references; Unity's own rsp mutes them too.
             sb.AppendLine("-nowarn:1701,1702");
             sb.AppendLine("-out:" + QuoteResponseFileValue(outputPath));
 
@@ -482,12 +462,6 @@ namespace KitWright.Editor.Tools.Scripting
             return sb.ToString();
         }
 
-        // No compiler server. "/shared:false" named a pipe rather than turning the server off, so every
-        // editor on this code shared one VBCSCompiler: a sub-second snippet queued behind it past the
-        // timeout, and killing the client left the server holding the output file. In-process costs
-        // about the same (~0.75s against ~0.6s measured with 448 references).
-        // English, whatever the OS speaks: the error texts are matched on (an added using's CS0104), and a redirected
-        // console garbles other scripts.
         internal static string BuildCompilerArguments(string cscPath, string responsePath)
         {
             return $"{QuoteArgument(cscPath)} -noconfig -preferreduilang:en-US @{QuoteArgument(responsePath)}";
@@ -495,7 +469,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         private static bool TryResolvePreferredCompilerHost(out string compilerHostPath, out string cscPath)
         {
-            // dotnet first: newer Roslyn, and its host starts far faster than mono JITting csc.exe.
             compilerHostPath = FindFirstExisting(GetDotnetCandidates());
             cscPath = FindFirstExisting(GetCscDllCandidates());
             if (!string.IsNullOrEmpty(compilerHostPath) && !string.IsNullOrEmpty(cscPath))
@@ -516,10 +489,6 @@ namespace KitWright.Editor.Tools.Scripting
             return false;
         }
 
-        // The BCL assemblies a snippet is likely to name. Mono loads these lazily, so one nothing has
-        // touched yet is absent from the loaded set and its types fail with CS1069/CS0012 (ZipFile lives
-        // in System.IO.Compression.FileSystem). A curated list rather than the whole profile folder:
-        // that also holds Mono.Cecil and other copies of types a loaded Unity package already defines.
         private static readonly string[] ProfileAssemblies =
         {
             "mscorlib",
@@ -536,13 +505,10 @@ namespace KitWright.Editor.Tools.Scripting
             "Microsoft.CSharp"
         };
 
-        // In-process Roslyn loads the implementations beside it, which define Span<T> and IValueTaskSource a second time
-        // next to mscorlib's (CS0433). The profile's facades of the same names forward to mscorlib.
         private static readonly string[] FacadeAssemblies = { "System.Memory.dll", "System.Threading.Tasks.Extensions.dll" };
 
         internal static string ResolveMonoLibRoot() => FindFirstExisting(GetMonoLibRootCandidates());
 
-        // The CodeDom fallback takes this list too, so a snippet resolves the same BCL types with either compiler.
         internal static string[] GetReferencePaths(IEnumerable<string> loadedPaths, string monoLibRoot)
         {
             var references = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -745,7 +711,6 @@ namespace KitWright.Editor.Tools.Scripting
 
         public string Name => "CodeDom";
 
-        // referencePaths is only passed by tests; production references every loaded assembly.
         public CodeDomScriptCompiler(IReadOnlyList<string> referencePaths = null)
         {
             _referencePathsOverride = referencePaths;
@@ -767,9 +732,6 @@ namespace KitWright.Editor.Tools.Scripting
                 _paramsType.GetProperty("GenerateExecutable")?.SetValue(parameters, false, null);
                 _paramsType.GetProperty("TreatWarningsAsErrors")?.SetValue(parameters, false, null);
 
-                // Mono's CodeDom writes every ReferencedAssemblies entry onto mcs's command line, and a
-                // project with a few hundred loaded assemblies passes the 32,767-character CreateProcess
-                // limit ("The filename or extension is too long"). mcs reads the same /r: from a file.
                 var references = _referencePathsOverride ?? ScriptCompilerReferences.GetCodeDomPaths();
                 File.WriteAllLines(responsePath, references.Select(path => "/r:\"" + path + "\""));
                 _paramsType.GetProperty("CompilerOptions")?.SetValue(parameters, "@\"" + responsePath + "\"", null);
@@ -785,8 +747,6 @@ namespace KitWright.Editor.Tools.Scripting
                 if (realErrors.Count > 0)
                     return ScriptCompilationResult.CompilationFailed(Name, realErrors, "CodeDom reported compilation errors.");
 
-                // Mono leaves CompiledAssembly null whenever Errors is non-empty, and the phantom BOM
-                // diagnostic alone is enough to trigger that, so load the DLL we asked for from disk.
                 return File.Exists(outputPath)
                     ? ScriptCompilationResult.Success(Name, Assembly.Load(File.ReadAllBytes(outputPath)))
                     : ScriptCompilationResult.Unavailable(Name, "CodeDom reported success but produced no assembly.");
@@ -803,8 +763,6 @@ namespace KitWright.Editor.Tools.Scripting
             }
         }
 
-        // mcs prints a stray BOM line on stdout that Mono's CodeDom can't parse, so it fabricates a
-        // bogus error (no error number, text is just the BOM) even though mcs exits 0 and wrote the DLL.
         // Adapted from CoplayDev/unity-mcp, MCPForUnity/Editor/Tools/ExecuteCode.cs (MIT).
         internal static bool IsPhantomDiagnostic(string errorNumber, string errorText)
             => string.IsNullOrEmpty(errorNumber) &&

@@ -19,9 +19,6 @@ namespace KitWright.Editor.MCP.Server.SSE
         StreamAlreadyAttached
     }
 
-    /// <summary>
-    /// Manages active MCP Streamable HTTP / Server-Sent Events sessions.
-    /// </summary>
     internal sealed class SSESessionManager
     {
         private static readonly Lazy<SSESessionManager> s_instance =
@@ -65,13 +62,9 @@ namespace KitWright.Editor.MCP.Server.SSE
         private string _lastLogKey;
         private DateTime _lastLogTime = DateTime.MinValue;
         private int _suppressedLogCount;
-        // Settable so a test can pin the window instead of racing it: asserting that N sends
-        // collapse into one meant getting N coroutine round trips inside 100 real milliseconds,
-        // which a slow frame loses.
         public int LogDedupWindowMs { get; set; } = 100;
 
         public int PingIntervalMs { get; set; } = 15_000;
-        // Days: in broker mode no session has a stream to mark it alive, and an idle client is not a gone one.
         public TimeSpan SessionTtl { get; set; } = TimeSpan.FromDays(7);
 
         public SSESession CreateSession()
@@ -80,7 +73,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             var sessionId = Guid.NewGuid().ToString("N");
             var session = new SSESession(sessionId);
             _sessions[sessionId] = session;
-            // A session exists from its initialize on, and the client lists the tools right after.
             MCPToolListChangeNotifier.Observe(sessionId);
             return session;
         }
@@ -127,8 +119,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        /// <summary>Detaches only if <paramref name="stream"/> is still the attached one, so a
-        /// connection that has already been replaced cannot unhook its successor.</summary>
         public void DetachStream(SSESession session, NetworkStream stream)
         {
             if (session == null) return;
@@ -172,15 +162,10 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        /// <summary>False when no session could receive a log notification right now — none has
-        /// a stream attached with a level set — so callers can skip building one entirely.</summary>
         internal bool HasLogSubscribers
         {
             get
             {
-                // Runs for every Unity log: the enumerator takes no lock and no snapshot, which
-                // Values.Any would. ActiveStream is read without StreamLock, so a stream attaching
-                // at this instant can miss one log.
                 foreach (var kvp in _sessions)
                 {
                     var session = kvp.Value;
@@ -251,7 +236,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        /// <summary>Returns false when the frame could not be written, which means the client is gone.</summary>
         public async Task<bool> SendRawBytesDirectAsync(SSESession session, byte[] bytes)
         {
             if (session == null || bytes == null || bytes.Length == 0)
@@ -283,8 +267,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        // Detaching is left to the connection that owns the stream: this loop only knows the session,
-        // and by the time a stale loop notices, the stream under it may belong to a later connection.
         public async Task RunSsePingLoopAsync(SSESession session, CancellationToken ct)
         {
             var pingBytes = Encoding.UTF8.GetBytes(": ping\n\n");
@@ -302,9 +284,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        /// <summary>The live sessions as JSON for the reload handler to park in SessionState, so a
-        /// client keeps its id across a domain reload instead of being told to re-initialize.
-        /// Streams are left out: those sockets die with the domain.</summary>
         internal string ExportSnapshot()
         {
             var sessions = new List<object>();
@@ -347,7 +326,6 @@ namespace KitWright.Editor.MCP.Server.SSE
             }
         }
 
-        // JsonCodec reads an integer back as a long and any other number as a double.
         private static int? AsLevel(object value) => value is long l ? (int?)l : value is double d ? (int?)(int)d : null;
 
         public void CleanupExpiredSessions()

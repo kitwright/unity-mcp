@@ -9,10 +9,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// Handles Unity domain reload for the MCP server.
-    /// Saves server state before reload and restarts after reload if it was running.
-    /// </summary>
     [InitializeOnLoad]
     internal static class MCPServerDomainReloadHandler
     {
@@ -42,8 +38,6 @@ namespace KitWright.Editor.MCP.Server
             try
             {
                 var mcpServer = services?.GetService(typeof(MCPServerService)) as MCPServerService;
-                // A start still in flight, or the stop half of a settings restart, is a server meant
-                // to be up: IsRunning alone missed both and the server stayed down after the reload.
                 if (mcpServer == null || !(mcpServer.IsRunning || mcpServer.IsTransitioning))
                     return;
 
@@ -51,8 +45,6 @@ namespace KitWright.Editor.MCP.Server
                 foreach (var callKey in RequestCancellation.KeysNotStarted())
                     State.DomainReloadHandler.SetWaiting(callKey, true);
                 SessionState.SetBool(WasRunningKey, true);
-                // Port lags a settings change until the restart binds it, and the hint beats the
-                // configured port, so only a settled bind is worth remembering.
                 if (mcpServer.IsRunning && !mcpServer.IsTransitioning)
                     SessionState.SetInt(PortKey, mcpServer.Port);
                 SessionState.SetString(SessionsKey, SSE.SSESessionManager.Instance.ExportSnapshot());
@@ -65,8 +57,6 @@ namespace KitWright.Editor.MCP.Server
 
         private static void OnBeforeReload()
         {
-            // Never reset: this domain is about to be unloaded, and the next one starts with a
-            // fresh static. See the field for why the detach POST cannot run from here.
             MCPBrokerClientTransport.SuppressDetach = true;
 
             try
@@ -76,9 +66,6 @@ namespace KitWright.Editor.MCP.Server
                 var mcpServer = RootScopeServices.Services?.GetService(typeof(MCPServerService)) as MCPServerService;
                 if (mcpServer?.IsRunning == true)
                 {
-                    // Must run synchronously: Unity unloads the AppDomain right after this callback
-                    // returns and will not wait for a fire-and-forget Stop task. Awaiting was the
-                    // root cause of port 8765 staying bound across reloads (issue #1).
                     mcpServer.StopSync();
                 }
             }
@@ -88,25 +75,15 @@ namespace KitWright.Editor.MCP.Server
             }
             finally
             {
-                // Runs even when the stop above was skipped or threw: a listener left bound here
-                // survives the reload as an orphan and pushes the next domain onto another port.
                 HttpMCPTransport.CloseActiveListener();
             }
         }
 
-        /// <summary>
-        /// True when a domain reload just happened and the post-reload auto-restart in
-        /// <see cref="OnAfterReload"/> is going to (re)start the server. Other startup paths
-        /// (eg. <c>RootScopeServices.Initialize</c>) should skip auto-start in this case to avoid
-        /// racing two <c>StartAsync</c> calls against a port that may still be releasing.
-        /// </summary>
         internal static bool IsPendingPostReloadRestart()
         {
             return SessionState.GetBool(WasRunningKey, false);
         }
 
-        // Runs from the static constructor, so the table is filled before the post-reload restart
-        // can pull a client request. Erased on read: a snapshot must never replay into a later reload.
         private static void RestoreSessions()
         {
             var json = SessionState.GetString(SessionsKey, string.Empty);
@@ -196,17 +173,11 @@ namespace KitWright.Editor.MCP.Server
             ClearScheduledRestart();
         }
 
-        /// <summary>Restart gate of <see cref="RestartWhenEditorIsReady"/>, extracted so it is testable:
-        /// a compile in flight means another domain reload is coming, so binding the port now would
-        /// only orphan the listener.</summary>
         internal static bool ShouldWaitForCompilationBeforeRestart()
         {
             return CompilationService.IsActuallyCompiling;
         }
 
-        /// <summary>Whether a start that just failed was the last try: <see cref="RestartRetryWindow"/> of failures in a
-        /// row. Time between two of them in which nothing ran, a sleeping machine or a blocked editor thread, is not trying,
-        /// so it opens a new window instead of using up this one.</summary>
         internal static bool RetryWindowClosed(DateTime began, DateTime now, ref DateTime windowStart, ref DateTime lastFailure)
         {
             if (began - lastFailure > TimeSpan.FromMinutes(1))

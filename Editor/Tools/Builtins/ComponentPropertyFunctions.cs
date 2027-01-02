@@ -10,12 +10,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Read and write component fields through SerializedObject — picks up
-    /// <c>[SerializeField] private</c>, supports Object references via
-    /// <c>{"fileID": instanceId}</c>, returns per-field success so agents can
-    /// recover from partial writes.
-    /// </summary>
     [ToolProvider("GameObject")]
     internal static class ComponentPropertyFunctions
     {
@@ -59,7 +53,6 @@ namespace KitWright.Editor.Tools.Builtins
                 keep = name => MatchesAnyTerm(name, terms);
             var window = ComponentSerializer.ReadProperties(target, out var total, out var kept, keep,
                 descend: descend, maxProperties: cursor + maxProperties);
-            // The window already stops at cursor + maxProperties, so skipping is the whole page.
             var props = window.Skip(cursor).ToList();
 
             var typeName = target.GetType().Name;
@@ -72,9 +65,6 @@ namespace KitWright.Editor.Tools.Builtins
             return (props, message);
         }
 
-        // The value's own shape already says number, bool, text, vector or colour, so Type is kept only
-        // where it does not (references, structs, arrays). A plain enum reads as its name, which
-        // set_component_properties takes back; a [Flags] mask has no single name and keeps {name, value}.
         private static readonly HashSet<string> SelfEvidentTypes = new HashSet<string>
         {
             "Integer", "Boolean", "Float", "String", "Color", "Enum", "Vector2", "Vector3", "Vector4",
@@ -156,8 +146,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
         }
 
-        // -------- Helpers --------
-
         internal struct ResolvedComponent
         {
             public Component Component;
@@ -166,7 +154,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static ResolvedComponent ResolveComponent(string target, string componentName, string componentInstanceId, string findMethod)
         {
-            // Direct component instanceId path (preferred when GameObject has multiple of same type)
             if (!string.IsNullOrEmpty(componentInstanceId))
             {
                 var c = ObjectsHelper.FindComponentById(componentInstanceId);
@@ -187,7 +174,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(componentName))
                 return new ResolvedComponent { Error = Response.Error("COMPONENT_REQUIRED") };
 
-            // Try TypeResolver-driven exact lookup first (handles full names, namespaced types)
             var type = TypeResolver.ResolveComponent(componentName);
             if (type != null)
             {
@@ -195,7 +181,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (c != null) return new ResolvedComponent { Component = c };
             }
 
-            // Fallback: case-insensitive name match across attached components
             foreach (var c in go.GetComponents<Component>())
             {
                 if (c == null) continue;

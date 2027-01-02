@@ -10,18 +10,8 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// <summary>
-    /// Read and write component properties through Unity's SerializedObject API.
-    ///
-    /// This is the path agents should take instead of raw reflection — it picks up
-    /// <c>[SerializeField] private</c> fields, supports Object references (Material,
-    /// Texture, GameObject, ScriptableObject…) via <c>{ "fileID": &lt;instanceId&gt; }</c>,
-    /// and surfaces per-field success/failure so an LLM can recover from partial writes.
-    /// </summary>
     public static class ComponentSerializer
     {
-        // ---------- Reading ----------
-
         public sealed class PropertySnapshot
         {
             public string Name;
@@ -29,22 +19,9 @@ namespace KitWright.Editor.Tools.Helpers
             public object Value;
         }
 
-        /// <summary>
-        /// Returns every visible serialized property on the component. Skips Unity's "m_Script"
-        /// field by default since it's noise for AI consumers. <paramref name="totalCount"/> reports
-        /// how many the component really has, so a read capped by <paramref name="maxProperties"/>
-        /// can say what it left out. <paramref name="includeHidden"/> also walks properties Unity
-        /// hides from the inspector — writable through FindProperty, but invisible to this read
-        /// without it.
-        /// </summary>
         public static List<PropertySnapshot> ReadProperties(UnityEngine.Object component, out int totalCount, bool includeScriptField = false, bool descend = false, int maxProperties = int.MaxValue, bool includeHidden = false)
             => ReadProperties(component, out totalCount, out _, null, includeScriptField, descend, maxProperties, includeHidden);
 
-        /// <summary>
-        /// <paramref name="keep"/> decides by name what fills the window and what <paramref name="keptCount"/>
-        /// counts; <paramref name="totalCount"/> is still every property. Filtering after the window hid
-        /// every match past the first maxProperties properties.
-        /// </summary>
         public static List<PropertySnapshot> ReadProperties(UnityEngine.Object component, out int totalCount, out int keptCount, Func<string, bool> keep, bool includeScriptField = false, bool descend = false, int maxProperties = int.MaxValue, bool includeHidden = false)
         {
             totalCount = 0;
@@ -54,7 +31,6 @@ namespace KitWright.Editor.Tools.Helpers
 
             var so = new SerializedObject(component);
             var prop = so.GetIterator();
-            // First call returns the root; pass true to descend into children
             if (Advance(prop, true, includeHidden))
             {
                 do
@@ -68,8 +44,6 @@ namespace KitWright.Editor.Tools.Helpers
                         continue;
 
                     keptCount++;
-                    // Past the cap keep counting but stop building: reading the values is what makes
-                    // a descended read of a few thousand array elements expensive.
                     if (list.Count >= maxProperties)
                         continue;
 
@@ -85,7 +59,6 @@ namespace KitWright.Editor.Tools.Helpers
             return list;
         }
 
-        /// <summary>One property by its path, or null. Reaches the members a listing returns inside their parent.</summary>
         internal static PropertySnapshot ReadProperty(UnityEngine.Object target, string path)
         {
             var property = new SerializedObject(target).FindProperty(path);
@@ -94,7 +67,6 @@ namespace KitWright.Editor.Tools.Helpers
                 : new PropertySnapshot { Name = path, Type = property.propertyType.ToString(), Value = ReadPropertyValue(property, false) };
         }
 
-        // Types whose value already carries their members, which descending would list a second time.
         private static bool ReadsWhole(SerializedPropertyType type)
         {
             switch (type)
@@ -120,14 +92,9 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        // NextVisible skips whatever Unity hides from the inspector, which on a settings singleton
-        // includes real, writable fields — PhysicsManager's m_LayerCollisionMatrix among them.
         private static bool Advance(SerializedProperty property, bool enterChildren, bool includeHidden) =>
             includeHidden ? property.Next(enterChildren) : property.NextVisible(enterChildren);
 
-        // intValue truncates a 64-bit field to 32 bits, which WriteInteger would then write back as the
-        // truncated value. UInt32 stays on intValue on purpose: a high-bit mask reads as a negative,
-        // and WriteInteger accepts that form, so it round-trips.
         private static object ReadInteger(SerializedProperty p)
         {
             switch (p.numericType)
@@ -144,8 +111,6 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 case SerializedPropertyType.Integer: return ReadInteger(p);
                 case SerializedPropertyType.Boolean: return p.boolValue;
-                // Reading a double through floatValue loses the precision the field actually holds,
-                // so the value handed back is not the value stored.
                 case SerializedPropertyType.Float:
                     return p.numericType == SerializedPropertyNumericType.Double
                         ? (object)p.doubleValue
@@ -180,21 +145,17 @@ namespace KitWright.Editor.Tools.Helpers
                 case SerializedPropertyType.Vector3Int:
                     var v3i = p.vector3IntValue; return new { x = v3i.x, y = v3i.y, z = v3i.z };
                 case SerializedPropertyType.Enum:
-                    // enumValueIndex is an index into the display list, so it only names single-valued
-                    // enums; intValue is the underlying value and the only readable form of a [Flags] mask.
                     var enumNames = p.enumDisplayNames;
                     return new
                     {
                         name = p.enumValueIndex >= 0 && p.enumValueIndex < enumNames.Length
                             ? enumNames[p.enumValueIndex]
                             : null,
-                        // A uint enum's high-bit member cannot be written by name, so its number has to show.
                         value = p.numericType == SerializedPropertyNumericType.UInt32 ? (long)p.uintValue : p.intValue
                     };
                 case SerializedPropertyType.ObjectReference:
                     var o = p.objectReferenceValue;
                     if (o == null)
-                        // The id outlives the object, which tells a broken reference from a field never assigned.
                         return ObjectIdCodec.HasSerializedObjectReferenceId(p)
                             ? new { missing = true, type = ExtractPPtrTypeName(p.type) }
                             : null;
@@ -215,12 +176,9 @@ namespace KitWright.Editor.Tools.Helpers
                         return $"<Array length={p.arraySize}>";
                     if (!p.hasVisibleChildren)
                         return $"<unreadable {p.propertyType}>";
-                    // Under descend the members follow as rows of their own.
                     return descend ? "<nested>" : $"<unreadable {p.propertyType}; descend=true reads inside>";
             }
         }
-
-        // ---------- Writing ----------
 
         public sealed class FieldResult
         {
@@ -231,10 +189,6 @@ namespace KitWright.Editor.Tools.Helpers
             public string Warning;
         }
 
-        /// <summary>
-        /// Apply a JObject of property→value pairs to a component. Returns a per-field
-        /// success report so the caller can surface "set 4 of 5 fields, X failed because Y".
-        /// </summary>
         public static List<FieldResult> WriteProperties(UnityEngine.Object component, JObject properties, string undoLabel = null)
         {
             var results = new List<FieldResult>();
@@ -253,10 +207,7 @@ namespace KitWright.Editor.Tools.Helpers
                     var serializedProperty = so.FindProperty(prop.Name);
                     if (serializedProperty == null)
                     {
-                        // Reflection fallback for non-serialized public properties (e.g. Renderer.material, Time.timeScale-style)
                         var reflected = TryWriteViaReflection(component, prop.Name, prop.Value, out var fieldName, out var reflectionError);
-                        // The write bypassed the SerializedObject, whose stale copy the next
-                        // ApplyModifiedProperties would otherwise write back over it.
                         so.Update();
                         if (reflected)
                         {
@@ -271,25 +222,17 @@ namespace KitWright.Editor.Tools.Helpers
                     }
                     else if (TryWriteSerializedProperty(serializedProperty, prop.Value, out var writeError))
                     {
-                        // Committed per field, so the rollback below can throw away a half-written
-                        // one without taking the fields that already succeeded with it.
                         so.ApplyModifiedProperties();
                         fr.Success = true;
                     }
                     else
                     {
-                        // A failed write is not always a write that did nothing: an array is resized
-                        // and filled element by element, so [99,"bad"] over [10,20,30] left [99,20]
-                        // behind and still reported failure. Update() re-reads the object, dropping
-                        // whatever this field managed to change.
                         so.Update();
                         fr.Error = writeError;
                     }
                 }
                 catch (Exception ex)
                 {
-                    // Same reason as the failure branch: a throw mid-write leaves the property part
-                    // way through the change it was asked for.
                     so.Update();
                     fr.Error = ex.Message;
                 }
@@ -299,22 +242,16 @@ namespace KitWright.Editor.Tools.Helpers
             so.ApplyModifiedProperties();
             if (results.Exists(r => r.Success))
             {
-                // The reflection write bypasses the SerializedObject: unrecorded, redo drops an instance's new reference.
                 PrefabUtility.RecordPrefabInstancePropertyModifications(component);
                 EditorUtility.SetDirty(component);
             }
             return results;
         }
 
-        // intValue clamps on an unsigned field, so -1 lands as 0: a bitmask write meant to set every
-        // bit silently clears the field instead, and reports success. PhysicsManager's
-        // m_LayerCollisionMatrix is uint32, so "everything collides" wrote as "nothing collides".
-        // The read side already reinterprets, so -1 and 4294967295 both round-trip from here.
         private static void WriteInteger(SerializedProperty p, JToken value)
         {
             switch (p.numericType)
             {
-                // intValue clamps a narrow field and reports nothing. UInt32 also takes a negative, the mask form.
                 case SerializedPropertyNumericType.Int8:
                     p.intValue = (int)InRange(value, sbyte.MinValue, sbyte.MaxValue);
                     break;
@@ -350,9 +287,6 @@ namespace KitWright.Editor.Tools.Helpers
                 : throw new ArgumentException($"{number} does not fit this field ({min}..{max}).");
         }
 
-        // Anything above long.MaxValue only exists as a ulong, and going through long threw on it -
-        // so ulong.MaxValue could be read out of a field and not written back. A mask written as -1
-        // still has to mean "every bit", which is what the signed fallback preserves.
         private static ulong ToUnsigned64(JToken value)
         {
             try
@@ -377,8 +311,6 @@ namespace KitWright.Editor.Tools.Helpers
                     case SerializedPropertyType.Boolean:
                         p.boolValue = ToBool(value); return true;
                     case SerializedPropertyType.Float:
-                        // A double field is also SerializedPropertyType.Float, and floatValue rounds
-                        // it on the way in: 16777217 was stored as 16777216 and reported as written.
                         var infinity = AllowedInfinity(p, value);
                         if (p.numericType == SerializedPropertyNumericType.Double)
                             p.doubleValue = infinity ?? ToFiniteDouble(value);
@@ -447,17 +379,11 @@ namespace KitWright.Editor.Tools.Helpers
                         { p.vector3IntValue = new Vector3Int(v3int[0], v3int[1], v3int[2]); return true; }
                         break;
                     case SerializedPropertyType.Enum:
-                        // The read side answers {name, value}; handing that straight back was refused
-                        // as "Could not parse value for Enum: Object", so reading a component and
-                        // writing it back could not round-trip. The underlying value wins over the
-                        // display name, which only names single-valued enums.
                         if (value is JObject enumObject)
                             value = enumObject["value"] ?? enumObject["name"] ?? value;
 
                         if (value.Type == JTokenType.Integer)
                         {
-                            // A number is the enum's underlying value (a [Flags] mask included), not a
-                            // position in the display list.
                             WriteInteger(p, value);
                             return true;
                         }
@@ -470,7 +396,6 @@ namespace KitWright.Editor.Tools.Helpers
                                     string.Equals(p.enumNames[i], name, StringComparison.OrdinalIgnoreCase))
                                 {
                                     p.enumValueIndex = i;
-                                    // Unity stores 0 for a uint enum's high-bit member and says nothing.
                                     if (p.numericType != SerializedPropertyNumericType.UInt32 || p.enumValueIndex == i || p.uintValue != 0)
                                         return true;
                                     error = $"Unity cannot set '{name}' by name on this enum: pass its number.";
@@ -544,7 +469,6 @@ namespace KitWright.Editor.Tools.Helpers
                 assetPath = value.ToObject<string>();
             }
 
-            // p.type looks like "PPtr<$Rigidbody>".
             var wanted = ExtractPPtrTypeName(p.type);
             UnityEngine.Object resolved = null;
             if (!string.IsNullOrWhiteSpace(instanceId))
@@ -566,8 +490,6 @@ namespace KitWright.Editor.Tools.Helpers
                 return false;
             }
 
-            // Editor drag-drop auto-extracts a component when a GameObject is dropped on a
-            // component-typed field.
             if (resolved is GameObject droppedGo)
             {
                 if (!string.IsNullOrEmpty(wanted) && wanted != "GameObject")
@@ -577,8 +499,6 @@ namespace KitWright.Editor.Tools.Helpers
                         resolved = comp;
                     else if (!string.IsNullOrEmpty(assetPath) && !IsA(typeof(GameObject), wanted))
                     {
-                        // A model file's main asset is a GameObject: its mesh, clip or avatar sits under it.
-                        // Components are left out, or a child's would be taken for the field.
                         if (!TryPickSubAsset(assetPath, subAsset,
                                 a => !(a is Component) && !(a is GameObject) && IsA(a.GetType(), wanted), true, out var part, out error))
                             return false;
@@ -588,13 +508,11 @@ namespace KitWright.Editor.Tools.Helpers
             }
             else if (!string.IsNullOrEmpty(assetPath) && !string.IsNullOrEmpty(wanted) && !IsA(resolved.GetType(), wanted))
             {
-                // A .png's main asset is its Texture2D; a Sprite field takes the Sprite under it.
                 if (!TryPickSubAsset(assetPath, subAsset, a => IsA(a.GetType(), wanted), true, out var picked, out error))
                     return false;
                 resolved = picked ?? resolved;
             }
 
-            // Unity writes a reference of the wrong type as null without a word.
             p.objectReferenceValue = resolved;
             if (p.objectReferenceValue == null)
             {
@@ -611,14 +529,11 @@ namespace KitWright.Editor.Tools.Helpers
             return false;
         }
 
-        // A sliced sprite sheet holds many Sprites under one path (a model many meshes); taking the first wrote an arbitrary
-        // frame and reported success. picked stays null when nothing matches and no name was asked for.
         internal static bool TryPickSubAsset(string assetPath, string subAsset, Func<UnityEngine.Object, bool> matches,
             bool refuseAmbiguous, out UnityEngine.Object picked, out string error)
         {
             picked = null;
             error = null;
-            // "__preview__" clips are the importer's own copies, which would make every one-clip model ambiguous.
             var candidates = AssetDatabase.LoadAllAssetsAtPath(assetPath)
                 .Where(a => a != null && !a.name.StartsWith("__preview__", StringComparison.Ordinal) && matches(a)).ToArray();
             var names = string.Join(", ", candidates.Select(a => a.name).Take(30));
@@ -649,9 +564,6 @@ namespace KitWright.Editor.Tools.Helpers
             int gt = propType.IndexOf('>');
             if (lt < 0 || gt <= lt) return null;
 
-            // Unity marks a component/GameObject PPtr's inner type with a leading $
-            // ("PPtr<$Rigidbody>") but not an asset PPtr's ("PPtr<Sprite>"); strip it when present
-            // instead of requiring it, or every asset-typed field below fell through as unrecognized.
             var inner = propType.Substring(lt + 1, gt - lt - 1);
             return inner.Length > 0 && inner[0] == '$' ? inner.Substring(1) : inner;
         }
@@ -682,7 +594,6 @@ namespace KitWright.Editor.Tools.Helpers
             foreach (var name in value is JArray names ? names : new JArray(value))
             {
                 var text = name.ToString();
-                // NameToLayer("") answers the first unnamed layer.
                 var layer = string.IsNullOrWhiteSpace(text) ? -1 : LayerMask.NameToLayer(text);
                 if (layer < 0)
                     throw new ArgumentException(
@@ -738,7 +649,6 @@ namespace KitWright.Editor.Tools.Helpers
             components = null;
             if (value.Type == JTokenType.String)
                 value = new JArray(ValueConverter.VectorText(value.ToString()).Split(','));
-            // Extra members were dropped and the write still reported success.
             if (value is JArray arr && arr.Count == dims)
             {
                 components = new T[dims];
@@ -761,7 +671,6 @@ namespace KitWright.Editor.Tools.Helpers
             return false;
         }
 
-        // Null for blank text too: TryParseColor answers its fallback for that, which would be written.
         private static string ColorText(JToken value)
         {
             var text = value is JArray ? value.ToString(Newtonsoft.Json.Formatting.None).Trim('[', ']')
@@ -789,14 +698,11 @@ namespace KitWright.Editor.Tools.Helpers
             }
         }
 
-        // ToObject<int> rounds 1.7 to 2 and ToObject<bool> takes any non-zero number: a value nobody sent
-        // was stored and reported as written.
         private static JToken Whole(JToken token) =>
             token.Type == JTokenType.Float && token.Value<double>() % 1 != 0
                 ? throw new ArgumentException($"'{token}' is not a whole number.")
                 : token;
 
-        // Through double, which holds every int; a float rounds past 2^24.
         private static int ToWholeInt(JToken token)
         {
             var number = token.ToObject<double>();
@@ -811,9 +717,6 @@ namespace KitWright.Editor.Tools.Helpers
                 ? throw new ArgumentException($"'{token}' is not a boolean: pass true or false.")
                 : token.ToObject<bool>();
 
-        // NaN and Infinity arrive as JSON literals or as the strings "NaN"/"Infinity", and ToObject<float>
-        // takes all of them. Unity stores them without complaint and a transform or light is then
-        // poisoned, so every float/double read in the write paths goes through here.
         private static float ToFiniteFloat(JToken token)
         {
             var value = token.ToObject<float>();
@@ -830,7 +733,6 @@ namespace KitWright.Editor.Tools.Helpers
             return value;
         }
 
-        // A missing or misspelt member was written as 0, so {"a":0.5} turned a white color black.
         private static float FiniteMember(JObject obj, string key) => ToFiniteFloat(Member(obj, key));
 
         private static JToken Member(JObject obj, string key) =>
@@ -841,7 +743,6 @@ namespace KitWright.Editor.Tools.Helpers
         private static Color ToColor(JObject o) =>
             new Color(FiniteMember(o, "r"), FiniteMember(o, "g"), FiniteMember(o, "b"), o.ContainsKey("a") ? FiniteMember(o, "a") : 1f);
 
-        // Without w the three members are Euler angles.
         private static Quaternion ToQuaternion(JObject o) => o.ContainsKey("w")
             ? new Quaternion(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"), FiniteMember(o, "w"))
             : Quaternion.Euler(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "z"));
@@ -849,7 +750,6 @@ namespace KitWright.Editor.Tools.Helpers
         private static Rect ToRect(JObject o) =>
             new Rect(FiniteMember(o, "x"), FiniteMember(o, "y"), FiniteMember(o, "width"), FiniteMember(o, "height"));
 
-        // Joints start with an infinite break force; any other field only takes back the infinity it holds.
         private static double? AllowedInfinity(SerializedProperty p, JToken value)
         {
             var text = value.ToString();
@@ -862,8 +762,6 @@ namespace KitWright.Editor.Tools.Helpers
 
         private static ArgumentException NonFinite(JToken token) =>
             new ArgumentException($"'{token}' is not a finite number: NaN, Infinity and values beyond the field's range are refused.");
-
-        // ---------- Reflection fallback ----------
 
         private static bool TryWriteViaReflection(UnityEngine.Object component, string name, JToken value,
             out string fieldName, out string error)
@@ -912,7 +810,6 @@ namespace KitWright.Editor.Tools.Helpers
             if (targetType == typeof(double)) return ToFiniteDouble(token);
             if (targetType == typeof(bool)) return ToBool(token);
             if (targetType.IsEnum) return Enum.Parse(targetType, token.ToObject<string>(), ignoreCase: true);
-            // Refused here: ToObject below would zero a missing member and drop an extra one.
             if (targetType == typeof(Vector2))
                 return TryParseVector(token, 2, out var v2) ? new Vector2(v2[0], v2[1])
                     : throw new ArgumentException($"Expected {Expected(SerializedPropertyType.Vector2)}.");
@@ -931,8 +828,6 @@ namespace KitWright.Editor.Tools.Helpers
                 var path = token.Type == JTokenType.String ? token.ToObject<string>() : (token as JObject)?["assetPath"]?.ToObject<string>();
                 if (!string.IsNullOrEmpty(path))
                 {
-                    // Same reasoning as the SerializedProperty path above: a .png's main asset is its
-                    // Texture2D, so a Sprite-typed field needs the sub-asset search, not a typed load.
                     var subAsset = (token as JObject)?["subAsset"]?.ToObject<string>();
                     UnityEngine.Object loaded;
                     var main = AssetDatabase.LoadMainAssetAtPath(path);

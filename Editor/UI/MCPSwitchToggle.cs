@@ -7,14 +7,8 @@ using UnityEngine.UIElements;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// A labelled iOS-style on/off switch (green on, red off) used in place of the default
-    /// Unity checkbox across the MCP window tabs.
-    /// </summary>
     internal sealed class MCPSwitchToggle : VisualElement
     {
-        // Shared with the Tool Exposure list, which builds the same switch but drives its state
-        // from outside. Keeping the look in one place is what stops the two drifting apart.
         internal static readonly Color OnTrack = MCPPalette.AccentGreen;
         internal static readonly Color OffTrack = new Color(0.62f, 0.26f, 0.26f);
         internal static readonly List<TimeValue> Slide = new List<TimeValue> { new TimeValue(0.1f, TimeUnit.Second) };
@@ -27,7 +21,6 @@ namespace KitWright.Editor.MCP.Server
         private static readonly List<StylePropertyName> KnobTransition = new List<StylePropertyName> { "left" };
         private static readonly List<EasingFunction> KnobEasing = new List<EasingFunction> { new EasingFunction(EasingMode.EaseOutCubic) };
 
-        /// <summary>Track with its knob as the first child. Colour, knob side and duration are the caller's.</summary>
         internal static VisualElement CreateTrack()
         {
             var track = new VisualElement();
@@ -75,7 +68,6 @@ namespace KitWright.Editor.MCP.Server
             _track = CreateTrack();
             _knob = _track[0];
 
-            // Every change here is a click, so it always slides.
             _track.style.transitionDuration = Slide;
             _knob.style.transitionDuration = Slide;
             Add(_track);

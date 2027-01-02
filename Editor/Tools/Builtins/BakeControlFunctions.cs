@@ -6,10 +6,6 @@ using UnityEditor;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Cancel and clear for the two asynchronous bakes, and the occlusion bake's start and status. bake_lightmaps
-    /// starts a lightmap bake and get_lighting_settings reports it; the occlusion bake is started here, since nothing else does.
-    /// </summary>
     [ToolProvider("Lighting")]
     [InitializeOnLoad]
     internal static class BakeControlFunctions

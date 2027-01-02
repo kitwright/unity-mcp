@@ -50,30 +50,19 @@ namespace KitWright.Editor.MCP.Server
 
             var portField = new IntegerField("Server Port");
             portField.SetValueWithoutNotify(_settings.MCPServerPort);
-            // Commit on Enter/blur rather than per keystroke, since committing triggers a
-            // full transport restart below -- typing a multi-digit port would otherwise
-            // restart the server once per digit.
             portField.isDelayed = true;
             portField.RegisterValueChangedCallback(evt =>
             {
                 _settings.MCPServerPort = evt.newValue;
                 if (_server != null && _server.IsRunning)
                 {
-                    // The port is part of the transport settings, so the write above already
-                    // scheduled a restart -- IsTransitioning is true from here on. Show the same
-                    // Connecting state as pressing Connect; the poll below rebuilds once the new
-                    // port is actually bound.
                     UpdateConnectButton();
                     InvokeRefreshStatus();
                     return;
                 }
 
-                // The config sweep otherwise only runs on server start, so a port edit made
-                // while stopped never reaches the client files.
                 MCPClientConfigAutoRewrite.Schedule(_settings.MCPServerPort);
 
-                // Rebuild rather than refresh: the Client Configuration snippet renders the
-                // port into a read-only field that is only ever built once.
                 EditorApplication.delayCall += () => _rebuildWindow();
             });
             portField.style.flexGrow = 1;
@@ -126,15 +115,11 @@ namespace KitWright.Editor.MCP.Server
                 _settings.MCPBrokerModeEnabled = enabled;
                 UpdateBrokerControls(enabled);
 
-                // Switching to Direct: the broker still owns the configured port, so the in-process
-                // listener would fall forward to the next free one and rewrite every client config.
                 if (!enabled)
                     MCPBrokerProcessManager.Stop();
 
                 if (_settings.MCPServerEnabled)
                 {
-                    // The restart probes broker health, so the status refresh below would report
-                    // the old stopped state and never correct itself.
                     _connecting = true;
                     UpdateConnectButton();
                     _ = _server.StopAsync();
@@ -152,7 +137,6 @@ namespace KitWright.Editor.MCP.Server
 
             _brokerMonoPathField = new TextField("Broker Mono Path");
             _brokerMonoPathField.SetValueWithoutNotify(_settings.MCPBrokerMonoPath);
-            // Each commit restarts the transport, so not once per keystroke.
             _brokerMonoPathField.isDelayed = true;
             _brokerMonoPathField.RegisterValueChangedCallback(evt =>
             {
@@ -181,9 +165,6 @@ namespace KitWright.Editor.MCP.Server
             UpdateBrokerControls(_settings.MCPBrokerModeEnabled);
             UpdateBrokerStatus();
 
-            // Nothing notifies this window when the server restarts itself -- a port edit while
-            // running goes through HandleSettingsChanged, and a start that had to fall forward
-            // lands on a port the fields never saw. Poll the state we render instead.
             var observed = (_server?.IsTransitioning, _server?.IsRunning, _server?.Port);
             parent.schedule.Execute(() =>
             {
@@ -193,8 +174,6 @@ namespace KitWright.Editor.MCP.Server
 
                 observed = current;
 
-                // A restart moves through three states, and rebuilding on each would flash the
-                // whole window; the two labels carry it until the server settles.
                 if (_server != null && _server.IsTransitioning)
                 {
                     UpdateConnectButton();
@@ -220,9 +199,6 @@ namespace KitWright.Editor.MCP.Server
             label.style.maxWidth = FieldLabelWidth;
         }
 
-        // StartAsync blocks until its first await (port probing, broker spawn), so yield a frame to
-        // let the button repaint, then rebuild once Port finally lands -- the Client Configuration
-        // snippet renders that port, not the setting.
         private void StartAndRebuild()
         {
             EditorApplication.delayCall += () => _server.StartAsync().ContinueWith(
@@ -259,8 +235,6 @@ namespace KitWright.Editor.MCP.Server
             if (_connectButton == null)
                 return;
 
-            // Starting takes a visible moment, so report the transition instead of looking dead.
-            // ◌ shares the ■ / ▶ Unicode block, so it renders in the editor's default font.
             if (_connecting || _server?.IsTransitioning == true)
             {
                 _connectText.text = "Connecting...";
@@ -295,10 +269,6 @@ namespace KitWright.Editor.MCP.Server
                     : DisplayStyle.None;
         }
 
-        /// <summary>
-        /// Auto-detection is display-only: it never writes to <see cref="SettingsController.MCPBrokerMonoPath"/>,
-        /// so clearing the field (or never touching it) keeps the setting at its real "auto-detect" default.
-        /// </summary>
         private void RefreshMonoPathAutoDetection()
         {
             if (_brokerMonoPathField == null)
@@ -346,9 +316,6 @@ namespace KitWright.Editor.MCP.Server
 
             if (!_settings.MCPBrokerModeEnabled)
             {
-                // The port field shows the configured port; a start that had to fall forward
-                // binds a different one, and the client must be pointed at the bound port. Why it
-                // moved is the Connection row's line -- naming it here too said it twice.
                 _brokerStatus.text = _server != null && _server.IsRunning && _server.Port != _settings.MCPServerPort
                     ? "Transport: Direct HTTP on port " + _server.Port + "."
                     : "Transport: Direct HTTP.";

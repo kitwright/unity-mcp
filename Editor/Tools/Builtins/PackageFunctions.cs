@@ -30,9 +30,6 @@ namespace KitWright.Editor.Tools.Builtins
             return await Outcome(Client.Add(package_id), $"installation of '{package_id}'");
         }
 
-        // A package that cannot be resolved only fails after a registry round trip, so reading the status
-        // right after Client.Add reported every call as started. A domain reload during the wait
-        // interrupts the call; get_reload_recovery_status says how it ended.
         private static async Task<string> Outcome(Request request, string what)
         {
             lastRequest = request;
@@ -51,11 +48,6 @@ namespace KitWright.Editor.Tools.Builtins
             return $"Finished the {what}.";
         }
 
-        /// <summary>
-        /// Whether Client.Add would resolve this as something other than a registry package. A registry
-        /// id is a reverse-DNS name with an optional @version; everything else - a git URL, a tarball,
-        /// a file: path - fetches code Unity then compiles and runs.
-        /// </summary>
         internal static bool IsRemoteSource(string packageId)
         {
             var id = (packageId ?? string.Empty).Trim();
@@ -66,7 +58,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (id.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
                     return true;
 
-            // A bare path, absolute or relative, is a local folder or tarball rather than an id.
             return id.Contains("/") || id.Contains("\\") || id.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
         }
 
@@ -123,8 +114,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (lastRequest == null && lastRequestWhat == "resolve" && resolveRequestedUtc != null)
             {
-                // registeredPackages only fires when the package set changes: a resolve that changed
-                // nothing, or failed, never raises it.
                 var state = resolveCompletedUtc != null ? "completed"
                     : DateTime.UtcNow - resolveRequestedUtc.Value < TimeSpan.FromMinutes(2) ? "in_progress"
                     : "no_change_seen";
@@ -205,7 +194,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!System.IO.File.Exists(manifestPath))
                 return ToolResultFormatter.Error("MANIFEST_NOT_FOUND", new { path = "Packages/manifest.json" });
 
-            // Unity loads these with no manifest line, and skips '.name' and 'name~' folders.
             var embedded = System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(manifestPath))
                 .Where(d => !d.EndsWith("~") && !System.IO.Path.GetFileName(d).StartsWith(".") &&
                             System.IO.File.Exists(System.IO.Path.Combine(d, "package.json")))

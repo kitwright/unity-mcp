@@ -25,8 +25,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(expected, ProjectIdentity.PinFromProjectPath(@"C:\Unity\PROJECT_TEST\"));
         }
 
-        // 10 apart so a fall-forward scan (which probes basePort..basePort+9) cannot land on the
-        // next project's reserved default and displace it in turn.
         [Test]
         public void PortOffset_SitsOnASlotTenApartAndIsStableForAPath()
         {

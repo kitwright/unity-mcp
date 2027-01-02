@@ -11,12 +11,10 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>The tools that answer to the Unity CLI's names and parameter shapes, and execute_code_file's entry mode (the CLI's run_script).</summary>
     public sealed class UnityCliParityTests
     {
         private const string Folder = "Assets/__KwParityTests";
 
-        // The Unity CLI names kept because they do something no KitWright tool does; the ones that only repeated a KitWright tool are gone.
         private static readonly string[] CliNames =
         {
             "get_player_settings", "get_runtime_pipeline_settings", "get_tags_layers", "search", "set_animation_curve",
@@ -77,7 +75,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(Json(UnityCliSettingsFunctions.SetRuntimePipelineSettings("{\"port\":0}", dry_run: true)).ContainsKey("success"));
         }
 
-        // Both were skipped, and the answer was a success with nothing applied.
         [Test]
         public void SettingsTools_RefuseAnUnknownKeyAndAValueOfTheWrongType()
         {
@@ -185,7 +182,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("unguarded", run.Value<string>("message"));
         }
 
-        // A cancelled call is what a loop check can be made to throw on without waiting out its budget.
         [Test]
         public void ExecuteCodeFile_EntryLoopsAreGuarded()
         {
@@ -319,7 +315,6 @@ namespace KitWright.Editor.Tests
             StringAssert.DoesNotContain("find_game_objects", Json(UnityCliAssetFunctions.Search("p: KwNoSuchAsset_7f3a"))["message"].ToString());
         }
 
-        // Menu items are the one source that needs no index and no scene to be caught up.
         [Test]
         public void Search_SaysHowManyMatchedWhenTheLimitCuts()
         {

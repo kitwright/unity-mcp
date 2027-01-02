@@ -15,8 +15,6 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("Rendering")]
     internal static class LodConstraintFunctions
     {
-        // ----- LOD -----
-
         [Description("Create or reconfigure a LODGroup on a GameObject with N evenly-spaced LOD levels. Child Renderers go to LOD0, unless a level above 0 already has renderers: then each level keeps its own.")]
         public static object CreateLodGroup(
             [ToolParam("GameObject name, hierarchy path, or instance ID")] string target,
@@ -26,13 +24,9 @@ namespace KitWright.Editor.Tools.Builtins
             if (go == null) return ObjectsHelper.NotFound("target", target);
 
             levels = Mathf.Clamp(levels, 1, 8);
-            // `== null`, not `??`: a missing component comes back from GetComponent as a stub that
-            // Unity's == calls null and reference comparison does not, so ?? never added it.
             var group = go.GetComponent<LODGroup>();
             var existing = group != null ? group.GetLODs() : Array.Empty<LOD>();
             int populated = Array.FindLastIndex(existing, l => l.renderers.Any(r => r != null)) + 1;
-            // An imported model's meshes are already split by level; piling them on LOD0 draws them all at once,
-            // and a dropped level's mesh would either overlap another or leave the group and always draw.
             bool keep = populated > 1;
             if (keep && levels < populated)
                 return Response.Error("LOD_LEVELS_ASSIGNED", new { target, levels, populatedLevels = populated },
@@ -46,9 +40,6 @@ namespace KitWright.Editor.Tools.Builtins
             var lods = new LOD[levels];
             for (int i = 0; i < levels; i++)
             {
-                // Transition heights descend geometrically: 0.5, 0.25, ... last level culls at ~0.01.
-                // Min, not a flat 0.01: from 8 levels up the geometric run passes under 0.01, and a
-                // cull height above the level before it makes Unity reject the whole SetLODs call.
                 float geometric = Mathf.Pow(0.5f, i + 1);
                 float height = (i == levels - 1) ? Mathf.Min(0.01f, geometric) : geometric;
                 lods[i] = keep && i < existing.Length ? existing[i] : new LOD(height, Array.Empty<Renderer>());
@@ -94,8 +85,6 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // ----- Constraints -----
-        // Only this half is gated: the LOD half above does not need the animation module.
 #if KITWRIGHT_ANIMATION
 
         [Description("Add an animation constraint (position, rotation, scale, aim, lookat, parent) to a GameObject, optionally binding a source object and activating it.")]
@@ -116,8 +105,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("TARGET_INACTIVE", new { target },
                     "Unity computes no offset for an inactive object, which would then jump to the source. Activate it first, or pass activate=false.");
 
-            // Resolved before the component is added: doing it after left a dead constraint on the
-            // object whenever the source name was a typo, next to an answer that said the call failed.
             Transform sourceTransform = null;
             if (!string.IsNullOrEmpty(source))
             {
@@ -126,8 +113,6 @@ namespace KitWright.Editor.Tools.Builtins
                 sourceTransform = src.transform;
             }
 
-            // Setting constraintActive alone leaves offsets and rest at zero, which snaps the object onto its source.
-            // The Inspector's Activate button goes through this internal interface to capture them first.
             var preserveOffset = componentType.GetInterface("UnityEngine.Animations.IConstraintInternal")
                 ?.GetMethod("ActivateAndPreserveOffset");
             if (activate && preserveOffset == null)
@@ -137,7 +122,6 @@ namespace KitWright.Editor.Tools.Builtins
             var existing = go.GetComponent(componentType);
             var component = existing != null ? existing : Undo.AddComponent(go, componentType);
             var constraint = (IConstraint)component;
-            // One snapshot, before the first change: a second one taken after AddSource keeps the source through undo.
             Undo.RegisterCompleteObjectUndo(component, "Add constraint");
 
             if (sourceTransform != null)
@@ -149,7 +133,6 @@ namespace KitWright.Editor.Tools.Builtins
                 constraint.locked = true;
                 constraint.constraintActive = true;
 
-                // Unity computes the offset in its next editor loop, which a save may not wait for and a hidden window does not have.
                 if (!EditorApplication.isPlaying)
                 {
                     EditorApplication.QueuePlayerLoopUpdate();

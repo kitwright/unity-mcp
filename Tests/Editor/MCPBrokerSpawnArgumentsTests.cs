@@ -5,9 +5,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    // Regression for the "spaces in the path crash the client" class seen in competing Unity MCP
-    // servers: the broker executable lives under a path like C:\Program Files\..., so its spawn
-    // argument must stay a single quoted token or the process launcher splits it at the space.
     public sealed class MCPBrokerSpawnArgumentsTests
     {
         [Test]

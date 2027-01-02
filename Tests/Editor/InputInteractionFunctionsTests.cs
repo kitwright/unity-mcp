@@ -15,8 +15,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class InputInteractionFunctionsTests
     {
-        // Static, not a captured local: a lambda's closure is allocated when the method starts,
-        // before EnterPlayMode reloads the domain, and the restored iterator gets it back as null.
         private static int s_clicks;
 
         private static void CountClick() => s_clicks++;
@@ -69,7 +67,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // ExecuteAlways: an EventSystem and a raycaster only register themselves while they run.
         [ExecuteAlways]
         private sealed class EditModeEventSystem : EventSystem
         {
@@ -205,7 +202,6 @@ namespace KitWright.Editor.Tests
         [UnityTest]
         public IEnumerator TryClickUiDocument_PressesAButtonOfAPanelNoRaycasterKnows()
         {
-            // A runtime panel is only laid out for sure while the player loop runs.
             yield return new EnterPlayMode();
             s_clicks = 0;
 
@@ -229,7 +225,6 @@ namespace KitWright.Editor.Tests
                     Assert.Ignore("This batchmode run does not lay runtime panels out.");
                 Assert.IsTrue(laidOut, "The panel was not laid out: " + bounds);
 
-                // At the panel's scale of 1 a screen point is a panel point, counted from the other edge.
                 var screen = new Vector2(1000f, 1000f);
                 var at = new Vector2(bounds.center.x, screen.y - bounds.center.y);
                 var results = new StringBuilder();
@@ -257,7 +252,6 @@ namespace KitWright.Editor.Tests
 #if KITWRIGHT_PHYSICS && KITWRIGHT_PHYSICS2D
         private static readonly Vector2 Centre = new Vector2(0.5f, 0.5f);
 
-        // Far from the origin and drawn last, so nothing of the open scene is hit.
         private static GameObject Place(string name, float x, params System.Type[] components)
         {
             var go = new GameObject(name, components);
@@ -334,8 +328,6 @@ namespace KitWright.Editor.Tests
         }
 #endif
 
-        // One Play Mode session for every case: simulate_mouse_click refuses outside it, and each
-        // entry costs seconds. The canvas sorts above anything the open scene brings along.
         [UnityTest]
         public IEnumerator SimulateMouseClick_PressesAButtonOnceAndOnlyWhenUguiWould()
         {
@@ -363,12 +355,10 @@ namespace KitWright.Editor.Tests
             label.text = "Label";
             label.raycastTarget = false;
 
-            // One frame, so the canvas has been drawn and its graphics have a depth to raycast by.
             yield return null;
 
             int x = Screen.width / 2, y = Screen.height / 2;
 
-            // Clamped to the edge, this would press the full-screen button.
             if (InputInteractionFunctions.TryGetGameViewRenderSize(out _))
             {
                 var offScreen = InputInteractionFunctions.SimulateMouseClick(1000000, y);
@@ -378,9 +368,6 @@ namespace KitWright.Editor.Tests
 
             var answer = InputInteractionFunctions.SimulateMouseClick(x, y);
 
-            // An overlay canvas only gets a depth for its graphics in a render pass, and GraphicRaycaster skips a
-            // graphic without one: a batchmode run, or an editor whose Game View is not repainting, has none, so
-            // the EventSystem sees nothing and the tool falls back to invoking the button directly.
             if ((Application.isBatchMode || buttonGo.GetComponent<Image>().depth == -1) && !answer.Contains("EventSystem: clicked on"))
                 Assert.Ignore("The canvas has no render pass here (batchmode, or a Game View that is not repainting), " +
                               "so its graphics have no depth for the EventSystem to raycast by: " + answer);
@@ -410,7 +397,6 @@ namespace KitWright.Editor.Tests
             StringAssert.DoesNotContain("clicked on", answer);
 
             button.interactable = true;
-            // A block of its own: a capture in the method's scope is made before Play Mode and lost on the reload.
             {
                 var self = button;
                 UnityEngine.Events.UnityAction disableSelf = () => self.interactable = false;
@@ -464,8 +450,6 @@ namespace KitWright.Editor.Tests
             yield return new ExitPlayMode();
         }
 
-        // The fallback answers when no raycast did, so it has to stand in for one: the button on top,
-        // measured with its canvas's camera, and nothing when something covers it.
         [UnityTest]
         public IEnumerator DirectButtonFallback_PressesOnlyTheButtonARaycastWouldHaveHit()
         {

@@ -23,7 +23,6 @@ namespace KitWright.Editor.Tests
 {
     public sealed class EditorRefreshPipelineTests
     {
-        // These watch the full check work, which the gate would answer for.
         [SetUp]
         public void ForgetThatNothingChanged() => UnchangedGate.Close();
 
@@ -55,8 +54,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Unity finds nothing to build for such a script and leaves the assembly's file alone, so by the time alone it was
-        // pending for good: every call that compiles first compiled and reloaded, and one sent in again after the reload never ended.
         [Test]
         public void AnalyzeScriptChangeState_ScriptSavedAgainWithTheTextItWasCompiledFrom_IsNotPending()
         {
@@ -236,7 +233,6 @@ namespace KitWright.Editor.Tests
                     hashes.Contains(Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(source)))));
 
             TestContext.WriteLine($"{found} of {assembly.sourceFiles.Length} sources are in the pdb");
-            // Not all: some edited since the compile, and older compilers leave out a file without a method.
             Assert.Greater(found, assembly.sourceFiles.Length / 2);
         }
 
@@ -385,7 +381,7 @@ namespace KitWright.Editor.Tests
             {
                 typeof(CompilationService).GetMethod("HandleCompilationStarted", hidden).Invoke(null, new object[] { null });
                 messages.AddRange(found);
-                UnchangedGate.Moved(); // the events a real compile raises
+                UnchangedGate.Moved();
                 typeof(CompilationService).GetMethod("HandleCompilationFinished", hidden).Invoke(null, new object[] { null });
             }
 
@@ -406,7 +402,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Stands in for the project's assemblies, so that nothing real is written or compiled.
         private static void WithAPendingScript(Action<string> body)
         {
             var cache = AssemblyProjectionCache();
@@ -421,7 +416,7 @@ namespace KitWright.Editor.Tests
 
                 EditorRefreshPipeline.CaptureScriptChangeState(scanForUnknownProjectScripts: false);
                 cache.SetValue(null, new[] { new ScriptCompilationArtifact(output, new[] { script }) });
-                UnchangedGate.Moved(); // and the event that comes with another projection
+                UnchangedGate.Moved();
                 body(script);
             }
             finally
@@ -431,7 +426,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // What matters of a real one: the SHA-256 of a source behind its length, somewhere among other bytes.
         private static void WritePdb(string output, string source)
         {
             using (var sha = SHA256.Create())
@@ -473,7 +467,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The write times are read on several threads; each must stay with its own source.
         [Test]
         public void AnalyzeScriptChangeState_ManySources_ReportsTheNewerOnesInSourceOrder()
         {
@@ -709,8 +702,6 @@ namespace KitWright.Editor.Tests
             var task = EditorRefreshPipeline.RefreshAndRequestCompilationAsync(
                 forceUpdate: false, verifyScriptChanges: false);
 
-            // In Play Mode the pipeline answers without awaiting anything, so a task still running
-            // after two seconds of frames means it took a path this test cannot read.
             for (var frame = 0; frame < 120 && !task.IsCompleted; frame++)
                 yield return null;
 
@@ -758,8 +749,6 @@ namespace KitWright.Editor.Tests
                 "is paid on each get_compilation_errors and each execute_code refresh otherwise.");
         }
 
-        // A script imported while its compile is deferred changes the source list with no compile
-        // event, so a projection that outlived the import would drop the stale-scripts warning.
         [Test]
         public void AssemblyProjection_IsDroppedByACompileOrAnImportThatCanChangeTheSourceList()
         {

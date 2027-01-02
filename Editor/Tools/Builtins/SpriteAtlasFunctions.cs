@@ -68,7 +68,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"SpriteAtlas created at '{path}'.", new { path, includeInBuild = include_in_build, warning = PackerOffWarning() });
         }
 
-        // The default of every project not made from a 2D template.
         private static string PackerOffWarning() =>
             EditorSettings.spritePackerMode != SpritePackerMode.Disabled ? null
                 : "The project's Sprite Packer is off, so Unity packs no atlas and this one saves no draw call. To turn it on: " +
@@ -116,7 +115,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("NOT_PACKABLE", new { notPackable },
                     "A SpriteAtlas packs Sprites, Textures and folders only.");
 
-            // Unity does not dedupe: Add lists an already packed asset (or one named twice) again.
             var packedPaths = PackedPaths(atlas);
             var fresh = objects.Where(o => packedPaths.Add(AssetDatabase.GetAssetPath(o))).ToArray();
 
@@ -146,7 +144,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (missing.Count > 0) return Response.Error("ASSET_NOT_FOUND", new { missing });
             if (objects.Count == 0) return Response.Error("NO_ASSETS", new { message = "no valid asset paths provided" });
 
-            // Only members go to Remove: what it does with a non-member is not documented.
             var packedPaths = PackedPaths(atlas);
             var members = objects.Where(o => packedPaths.Contains(AssetDatabase.GetAssetPath(o))).ToArray();
 
@@ -182,10 +179,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("NOTHING_TO_SET", new { path },
                     "Pass at least one setting: include_in_build, enable_rotation, enable_tight_packing, padding, readable, generate_mip_maps, srgb or filter_mode.");
 
-            // Validated before anything is written. filter_mode used to be parsed last, after
-            // include_in_build and the packing settings had already been applied, so a typo there
-            // left half the call's changes on an asset the answer said had failed - and they reach
-            // disk on whatever saves the atlas next, not here.
             FilterMode? filterMode = null;
             if (filter_mode != null)
             {
@@ -253,7 +246,6 @@ namespace KitWright.Editor.Tools.Builtins
             var path = AssetDatabase.GetAssetPath(atlas);
             if (IsV2(path))
             {
-                // The SpriteAtlas of a .spriteatlasv2 is only its import result: a change to it never reaches the file.
                 var source = SpriteAtlasAsset.Load(path);
                 if (add) source.Add(objects);
                 else source.Remove(objects);

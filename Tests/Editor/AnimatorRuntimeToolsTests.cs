@@ -11,11 +11,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The three tools that drive an Animator rather than author one: binding a controller, forcing a
-    /// state, and writing a parameter. The controller itself is built with the authoring tools, which
-    /// AnimationAuthoringFunctionsTests already covers.
-    /// </summary>
     public sealed class AnimatorRuntimeToolsTests
     {
         private const string FolderName = "__KitWrightAnimatorToolTests";
@@ -28,8 +23,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void CreateControllerAndSubject()
         {
-            // An Animator that is not playing says so on the console for some of these writes; the
-            // assertions read the animator and the answers, not the log.
             LogAssert.ignoreFailingMessages = true;
 
             AnimationFunctions.CreateAnimatorController("KwCtrl", Folder + "/");

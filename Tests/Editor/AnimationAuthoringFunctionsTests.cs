@@ -48,9 +48,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(0.5f, parameter.defaultFloat, 0.0001f);
         }
 
-        // The editor runs under the OS culture, and float.Parse(string) allows group separators, so on a
-        // German machine "0.5" used to land as 5 with no exception to catch. The test above only passes
-        // because the machine running it happens to use a dot.
         [Test]
         public void AddAnimatorParameter_ReadsItsDefaultValueTheSameUnderAnyCulture()
         {
@@ -80,9 +77,6 @@ namespace KitWright.Editor.Tests
         {
             AnimationFunctions.AddAnimatorParameter(ControllerPath, "Speed", "float", "fast");
 
-            // The parameter used to be added before the value was parsed, so the refusal left it on
-            // the controller - and the retry below answered PARAMETER_EXISTS, with no way forward
-            // through the tool at all.
             Assert.IsEmpty(Controller().parameters.Where(p => p.name == "Speed"));
 
             AnimationFunctions.AddAnimatorParameter(ControllerPath, "Speed", "float", "0.5");
@@ -100,8 +94,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(1, Controller().parameters.Count(p => p.name == "Speed"));
         }
 
-        // create_animator_controller leaves an empty state machine, so "the asset exists" says nothing
-        // about whether a state, its clip and the entry point actually got set.
         [Test]
         public void AddAnimatorState_BindsTheClipAndCanClaimTheDefaultState()
         {
@@ -156,8 +148,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(1f, transition.exitTime, 0.0001f);
         }
 
-        // Unity drops a condition naming an unknown parameter without a word, leaving a transition that
-        // never fires. Refusing the call is the whole reason the guard exists.
         [Test]
         public void AddAnimatorTransition_UnknownParameterIsRejectedNotSilentlyDropped()
         {
@@ -177,9 +167,6 @@ namespace KitWright.Editor.Tests
             AnimationFunctions.AddAnimatorState(ControllerPath, "Run");
             AnimationFunctions.AddAnimatorParameter(ControllerPath, "Speed", "float");
 
-            // The first condition is good and the second names nothing. The transition used to be
-            // created before any of this was read, so the refusal left it in place carrying the
-            // first condition alone - a rule nobody asked for, on a call that reported failure.
             var message = AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run",
                 "[{\"parameter\":\"Speed\",\"mode\":\"Greater\",\"threshold\":0.1}," +
                 "{\"parameter\":\"Ghost\",\"mode\":\"If\"}]");
@@ -188,7 +175,6 @@ namespace KitWright.Editor.Tests
             Assert.IsEmpty(FindState(StateMachine(), "Idle").transitions,
                 "A refused call must not leave a transition on the source state.");
 
-            // Malformed JSON has to behave the same way.
             var notJson = AnimationFunctions.AddAnimatorTransition(ControllerPath, "Idle", "Run", "not json");
             StringAssert.Contains("INVALID_CONDITIONS_JSON", notJson);
             StringAssert.Contains("threshold", notJson, "The refusal shows the shape conditions take.");
@@ -268,7 +254,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A new clip has length 0; a curve is what makes it an animation.
         [Test]
         public void SetAnimationCurve_GivesTheClipRealLengthAndABinding()
         {
@@ -283,10 +268,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(3, AnimationUtility.GetEditorCurve(clip, binding).length);
         }
 
-        // Fourth tool in this shape: add_animator_parameter and add_animator_transition wrote before
-        // validating too. AddState lands on the controller, so a clip_path typo used to leave the
-        // state behind - and the retry with a corrected path then answered STATE_EXISTS, which left
-        // no way forward through the tool at all.
         [Test]
         public void AddAnimatorState_RefusedForItsClip_LeavesNoStateBehind()
         {
@@ -295,7 +276,6 @@ namespace KitWright.Editor.Tests
 
             Assert.IsEmpty(StateMachine().states, "A refused add must not leave the state on the controller.");
 
-            // The retry a caller would actually make has to work.
             AnimationFunctions.AddAnimatorState(ControllerPath, "Walk", ClipPath);
             Assert.AreEqual("Walk", FindState(StateMachine(), "Walk").name);
         }
@@ -378,7 +358,6 @@ namespace KitWright.Editor.Tests
                 Assert.That(Samples(i), Is.EqualTo(before[i]).Within(0.001f), bindings[i].propertyName);
             }
 
-            // weightedMode alone gets the weights the curve editor gives a key, not 0.
             UnityCliAssetFunctions.SetAnimationCurve(ClipPath, "Transform", "m_LocalPosition.x",
                 "[{\"time\":0,\"value\":0,\"outTangent\":0,\"weightedMode\":\"Out\"},{\"time\":1,\"value\":10,\"inTangent\":0,\"weightedMode\":\"In\"}]");
             var weighted = AnimationUtility.GetEditorCurve(clip, bindings[0]);

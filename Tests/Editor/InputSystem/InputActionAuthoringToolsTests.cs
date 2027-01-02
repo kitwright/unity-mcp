@@ -11,11 +11,6 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The .inputactions writers, against a real asset on disk. Every one of them reloads the file,
-    /// edits an in-memory copy and writes it back, so the only honest check is to read the file again
-    /// after the call - which is what Reload does here.
-    /// </summary>
     public sealed class InputActionAuthoringToolsTests
     {
         private const string FolderName = "__KitWrightInputToolTests";
@@ -27,8 +22,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void CreateFolder()
         {
-            // The importer has opinions about a freshly written .inputactions; the assertions read the
-            // asset back rather than the console.
             LogAssert.ignoreFailingMessages = true;
 
             if (!AssetDatabase.IsValidFolder(Folder))
@@ -47,8 +40,6 @@ namespace KitWright.Editor.Tests
             AssetDatabase.DeleteAsset(Folder);
         }
 
-        // This assembly references the input package and our input tools, not the tool plumbing, so
-        // the answers are read off the anonymous response object instead of through FunctionInvoker.
         private static bool Succeeded(object result) =>
             result.GetType().GetProperty("success")?.GetValue(result) is bool ok && ok;
 
@@ -82,8 +73,6 @@ namespace KitWright.Editor.Tests
                 Code(InputActionAssetFunctions.CreateInputActions(Folder + "/KwWrongExtension.asset")));
         }
 
-        // Omitting first_map used to throw out of the input package's own serializer, which counts the
-        // maps with LINQ over an array that is still null before the first one is added.
         [Test]
         public void CreateInputActionsWithNoFirstMapWritesAnEmptyAssetInsteadOfThrowing()
         {
@@ -93,7 +82,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(File.Exists(empty));
             Assert.AreEqual(0, Reload(empty).actionMaps.Count);
 
-            // And the empty document it wrote is one the other tools can still pick up.
             Assert.IsTrue(Succeeded(InputActionAssetFunctions.AddInputMap(empty, "Player")));
             Assert.AreEqual(1, Reload(empty).actionMaps.Count);
         }
@@ -134,7 +122,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("INVALID_COMPOSITE_PARTS", Code(Composite("2DVector", "mode=<Keyboard>/w")));
             Assert.AreEqual(before, File.ReadAllText(AssetPath));
 
-            // Aliases, parameters and either case are what the Input System itself takes.
             Assert.IsTrue(Succeeded(Composite("2DVector(mode=2)", "up=<Keyboard>/w;DOWN=<Keyboard>/s;")));
             Assert.IsTrue(Succeeded(Composite("dpad", "Up=<Keyboard>/w;Up=<Keyboard>/upArrow")));
             Assert.IsTrue(Succeeded(Composite("Axis", "Negative=<Keyboard>/a;Positive=<Keyboard>/d")));

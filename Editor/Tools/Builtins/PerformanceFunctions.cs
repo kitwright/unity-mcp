@@ -37,9 +37,8 @@ namespace KitWright.Editor.Tools.Builtins
 
                 AppendFrameTiming(sb, Mathf.Clamp(sample_frames, 1, 30));
                 AppendMemoryStats(sb);
-                // The last frame a Game view rendered, UI and particles included; the scene sum below counts meshes only.
                 sb.AppendLine("Rendering (last frame): " +
-#if !UNITY_6000_4_OR_NEWER // Unity 6000.4 removed UnityStats.batches.
+#if !UNITY_6000_4_OR_NEWER
                               $"{UnityStats.batches} batches, " +
 #endif
                               $"{UnityStats.drawCalls} draw calls, {UnityStats.setPassCalls} SetPass, " +
@@ -112,7 +111,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             sb.AppendLine("Frame Timing:");
 
-            // An idle editor repaints every few hundred ms, which reads as a game at 3 FPS.
             if (!EditorApplication.isPlaying)
             {
                 sb.AppendLine("- not measured in Edit Mode (it would time the editor, not the game). Call enter_play_mode, then call again.");
@@ -324,11 +322,6 @@ namespace KitWright.Editor.Tools.Builtins
 
         private static List<GameObject> GetAllLoadedSceneRootGameObjects()
         {
-            // Multi-scene projects commonly load additional content additively (e.g. a decoration/UI
-            // scene stacked on top of a bootstrap scene). SceneManager.GetActiveScene() only reflects
-            // one of those scenes, so counting just its roots silently misses everything else that's
-            // actually loaded and rendering. Walk every loaded scene instead.
-            // Through the helper so Play Mode's DontDestroyOnLoad scene is counted, which sceneCount is not.
             var roots = new List<GameObject>();
             foreach (var scene in ObjectsHelper.EnumerateLoadedScenes())
                 roots.AddRange(scene.GetRootGameObjects());
@@ -378,8 +371,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (mesh == null)
                 return 0;
 
-            // Index counts, not mesh.triangles: that copies the whole index array (twice, here) and
-            // throws on a mesh without CPU data, which counted every non-readable mesh as 0.
             long triangles = 0;
             for (var subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
             {

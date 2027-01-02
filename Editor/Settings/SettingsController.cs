@@ -34,7 +34,6 @@ namespace KitWright.Editor.Settings
         private SettingsData _settings;
         private bool _startedFromDefaults;
 
-        // projectPath is only passed by tests pointing at a temp project; production resolves it.
         public SettingsController(string projectPath = null)
         {
             projectPath = string.IsNullOrEmpty(projectPath) ? ApplicationPaths.ProjectRoot : projectPath;
@@ -43,19 +42,11 @@ namespace KitWright.Editor.Settings
                 projectPath,
                 SettingsDirectoryName,
                 SettingsFileName);
-            // Only a project with no usable settings yet gets the derived port. A file that parses and
-            // holds 8765 may hold it because the user typed it — a firewall rule, an SSH tunnel
-            // or a hand-written client config can depend on that — and nothing on disk tells the
-            // deliberate 8765 apart from the old shared default. A blank or unreadable file holds
-            // no such choice.
             _settings = LoadSettings();
             if (_startedFromDefaults)
                 DeriveProjectPort(projectPath);
         }
 
-        // The port a project defaults to depended on which editor started first, because every
-        // project asked for the same one and lost the race to the fall-forward scan. Deriving it
-        // from the project path keeps this project on the same port across restarts.
         private void DeriveProjectPort(string projectPath)
         {
             lock (_lock)
@@ -89,7 +80,6 @@ namespace KitWright.Editor.Settings
             }
             set
             {
-                // Out of TCP range is as unusable as <= 0, so it falls back the same way.
                 var normalized = value > 0 && value <= MaxPort ? value : DefaultPort;
                 UpdateSettings(data => data.port = normalized);
             }
@@ -365,8 +355,6 @@ namespace KitWright.Editor.Settings
             return defaults;
         }
 
-        // A hand edit with a typo reads as no settings at all, and the defaults written next would take
-        // the custom tool lists and every other choice in the file with them.
         private string KeepUnreadableFile()
         {
             var backup = _settingsPath + ".bak";
@@ -426,8 +414,6 @@ namespace KitWright.Editor.Settings
             if (settings == null)
                 return;
 
-            // Out of TCP range is as unusable as <= 0, and this is the path a hand-edited file takes
-            // -- the property setter never sees it.
             settings.port = settings.port > 0 && settings.port <= MaxPort ? settings.port : DefaultPort;
             settings.activityLogCapacity = settings.activityLogCapacity > 0 ? settings.activityLogCapacity : DefaultActivityLogCapacity;
             settings.mcpBrokerMonoPath = settings.mcpBrokerMonoPath ?? string.Empty;

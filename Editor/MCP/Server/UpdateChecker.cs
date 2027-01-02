@@ -28,8 +28,6 @@ namespace KitWright.Editor.MCP.Server
         private const double AutoCheckIntervalHours = 6d;
         private const string PrefsPrefix = "KitWright.MCP.UpdateChecker";
 
-        // The asset-store branch returns true, main must stay false. A property rather than a const so
-        // the branch that is not taken does not raise CS0162.
         internal static bool IsAssetStoreBuild => false;
 
         private static bool _stateLoaded;
@@ -270,7 +268,6 @@ namespace KitWright.Editor.MCP.Server
                 "OK");
         }
 
-        // packageId is "name@url[#revision]". Reusing the url keeps a fork or an SSH remote.
         internal static string BuildGitReference(string packageId, string version)
         {
             var at = packageId?.IndexOf('@') ?? -1;
@@ -375,7 +372,6 @@ namespace KitWright.Editor.MCP.Server
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var entry = entries[i];
-                    // The dependency manifest has no pathname; without it Unity never offers to install them.
                     if (!entry.IsRoot && entry.PackageFolder != "packagemanagermanifest" &&
                         !allowedFolders.Contains(entry.PackageFolder))
                         continue;
@@ -394,8 +390,6 @@ namespace KitWright.Editor.MCP.Server
             return $"Prepared safe unitypackage import for '{importRoot}': {importedCount} plugin entries included, {skippedCount} non-plugin entries skipped.";
         }
 
-        // For an install moved out of Assets/unity-mcp. Unity updates a known GUID where it is, but a new
-        // file follows its pathname, so that has to name the moved folder.
         private static UnityPackageEntry MovePathname(UnityPackageEntry entry, string importRoot)
         {
             var payload = Encoding.UTF8.GetBytes(importRoot + ReadPathname(entry).Substring(DefaultAssetRoot.Length));
@@ -404,7 +398,6 @@ namespace KitWright.Editor.MCP.Server
 
             var header = (byte[])entry.Header.Clone();
             Encoding.ASCII.GetBytes(Convert.ToString(payload.Length, 8).PadLeft(11, '0')).CopyTo(header, 124);
-            // The tar checksum is summed with its own field read as spaces.
             for (var i = 148; i < 156; i++)
                 header[i] = (byte)' ';
             var checksum = 0;
@@ -562,13 +555,8 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // logFailures stays off for the 6-hourly background check: no published release
-        // yet, a rate-limited GitHub API or an offline machine would otherwise drop
-        // warnings into the console of someone who never asked for an update check.
         private static async Task<GitHubReleaseResponse> FetchLatestReleaseAsync(bool logFailures)
         {
-            // The asset-store build follows the version the store has approved, not the newest GitHub
-            // release. That file has a release's tag_name field, so it parses into the same type.
             using (var request = UnityWebRequest.Get(IsAssetStoreBuild ? AssetStoreVersionUrl : LatestReleaseApiUrl))
             {
                 request.timeout = 15;
@@ -776,7 +764,6 @@ namespace KitWright.Editor.MCP.Server
 
         internal static Version ParseComparableVersion(string version)
         {
-            // Version.TryParse reads the numeric core only, so a -rc / +build suffix is cut first.
             var core = NormalizeVersion(version).Split('-', '+')[0];
             return Version.TryParse(core, out var parsed) ? parsed : new Version(0, 0, 0);
         }
@@ -805,7 +792,6 @@ namespace KitWright.Editor.MCP.Server
             }
             catch
             {
-                // Best-effort temp file cleanup.
             }
         }
 

@@ -74,7 +74,6 @@ namespace KitWright.Editor.Tests
                 front.Fill = Color.red;
                 front.ShowTab();
 
-                // A window just made is grabbed as black until the editor has presented it, some ticks later.
                 image = new Texture2D(2, 2);
                 var until = DateTime.UtcNow.AddSeconds(10);
                 do
@@ -100,7 +99,6 @@ namespace KitWright.Editor.Tests
                     .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .GetValue(host), "the selected tab has to be given back");
 
-                // Each switch of tab, asked for or not: the grab must not hand back the tab painted before it.
                 foreach (var (title, focus, green) in new[]
                          { ("KwShownTab", true, false), ("KwHiddenTab", true, true), ("KwShownTab", false, false), ("KwHiddenTab", false, true) })
                 {
@@ -153,8 +151,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ReadTextureToTexture2D_WhenFlipRequested_MirrorsUnflippedRows()
         {
-            // The readback needs a device. Headless it used to "pass" by comparing one blank frame with
-            // another, which is no assertion at all, and now the read refuses outright.
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
                 Assert.Ignore("No graphics device (-nographics), so there is nothing to read back.");
 
@@ -295,14 +291,12 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ResolveCaptureSize_BothDimensionsActAsBoundingBoxPreservingAspect()
         {
-            // Portrait source (1080x2340) into a square 512x512 box -> height wins, width shrinks.
             var width = 512;
             var height = 512;
             ScreenshotFunctions.ResolveCaptureSize(ref width, ref height, 1080, 2340);
             Assert.AreEqual(512, height);
             Assert.AreEqual(236, width);
 
-            // Landscape source into a wide box -> width capped by height.
             var w2 = 1000;
             var h2 = 200;
             ScreenshotFunctions.ResolveCaptureSize(ref w2, ref h2, 1920, 1080);
@@ -425,7 +419,6 @@ namespace KitWright.Editor.Tests
                 Assert.IsNull(path);
                 Assert.IsNotNull(error);
 
-                // A new name in the same folder, and an old capture elsewhere, can still be written.
                 Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
                     folder + "/new.png", "game-view", projectRoot, out _, out _));
                 Assert.IsTrue(ScreenshotFunctions.TryResolveScreenshotOutputPath(
@@ -638,9 +631,6 @@ namespace KitWright.Editor.Tests
                 "DeviceView.PreviewTexture could not be resolved.");
         }
 
-        // A capture with no device allocated a render target anyway: the engine logged
-        // "RenderTexture.Create failed" - which fails whichever test the framework happens to be
-        // running - and the read came back blank, so the tool answered with an empty PNG.
         [Test]
         public void ReadingATextureWithoutAGraphicsDeviceSaysSoRatherThanReturningABlankFrame()
         {

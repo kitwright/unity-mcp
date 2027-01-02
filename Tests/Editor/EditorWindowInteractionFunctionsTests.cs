@@ -40,8 +40,6 @@ namespace KitWright.Editor.Tests
                 label.SetEnabled(false);
                 button.Add(label);
 
-                // Both bands are deep enough that the tool's pixelsPerPoint division cannot land a
-                // click in the wrong one on a HiDPI editor.
                 var imgui = new IMGUIContainer(() => GUILayout.Label("imgui"));
                 imgui.style.position = Position.Absolute;
                 imgui.style.left = 0;
@@ -74,8 +72,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // The tool used to post a legacy Event into the window's GUIView, which never reaches the
-        // window's UI Toolkit panel: every click reported success and did nothing.
         [UnityTest]
         public IEnumerator SimulateEditorWindowClick_ActivatesAUIToolkitButton_AndRefusesIMGUI()
         {
@@ -85,19 +81,13 @@ namespace KitWright.Editor.Tests
                 window.titleContent = new GUIContent(ProbeTitle);
                 window.position = new Rect(120, 120, 300, 300);
 
-                // A batchmode run has no graphics device, and Show() says so as an error the test
-                // framework would otherwise fail on before the check below can skip the test.
                 LogAssert.ignoreFailingMessages = true;
                 window.Show();
                 window.Repaint();
 
-                // The panel lays the probe out on an editor tick, and a click before that would be
-                // picked against a root that is still zero-sized.
                 yield return null;
                 yield return null;
 
-                // Without a real view the panel hit-tests nothing, and a click that picks nothing
-                // proves nothing either way, so skip rather than assert against an empty panel.
                 var root = window.rootVisualElement;
                 var probeButton = root?.Q<Button>();
                 var pickPoint = new Vector2(40f, 20f) / EditorGUIUtility.pixelsPerPoint;
@@ -116,7 +106,6 @@ namespace KitWright.Editor.Tests
                 Assert.AreEqual(1, window.Clicks, clicked);
                 StringAssert.Contains($"click x1 on '{EditorWindowInteractionFunctions.NameOf(picked)}'", clicked);
 
-                // The same button read off a capture half as wide as the window.
                 var halfWidth = Mathf.RoundToInt(window.position.width * EditorGUIUtility.pixelsPerPoint / 2f);
                 clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 20, 10, image_width: halfWidth);
                 Assert.AreEqual(2, window.Clicks, clicked);
@@ -125,13 +114,11 @@ namespace KitWright.Editor.Tests
                 StringAssert.Contains("IMGUI_CLICK_UNSUPPORTED", refused);
                 Assert.AreEqual(2, window.Clicks, "A refused click must not dispatch anything either.");
 
-                // An image as wide as the window in points: the coordinates are points on any display.
                 var inPoints = Mathf.RoundToInt(window.position.width);
                 refused = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 40, 250, image_width: inPoints);
                 StringAssert.Contains("ELEMENT_DISABLED", refused);
                 Assert.AreEqual(2, window.Clicks, refused);
 
-                // The button under a disabled child still takes the press.
                 clicked = EditorWindowInteractionFunctions.SimulateEditorWindowClick(ProbeTitle, 240, 20, image_width: inPoints);
                 Assert.AreEqual(3, window.Clicks, clicked);
 
@@ -141,8 +128,6 @@ namespace KitWright.Editor.Tests
             }
             finally
             {
-                // Close() logs the same missing-device error as Show(), so it has to run while
-                // failing messages are still ignored.
                 window.Close();
                 LogAssert.ignoreFailingMessages = false;
             }

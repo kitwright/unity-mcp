@@ -8,29 +8,16 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// Source scan (no server, no license needed): SECURITY.md publishes guarantees a report can
-    /// hold us to. PathSafetyTests already covers project containment; these cover the other two,
-    /// which had nothing failing when they broke.
-    ///
-    /// Strings, chars and comments are masked before matching, so prose naming a forbidden API does
-    /// not fail the scan and a real call cannot hide inside a literal.
-    /// </summary>
     public sealed class SecurityGuaranteeGuardTests
     {
-        // "Loopback only. The HTTP transport binds IPAddress.Loopback and the keepalive broker
-        // listens on 127.0.0.1. There is no LAN bind option, so anything reachable off-host is a bug."
         private static readonly string[] OffHostBinds =
         {
             @"IPAddress\.Any",
             @"IPAddress\.IPv6Any",
             @"IPAddress\.Broadcast",
-            // A parsed address is one config value away from a LAN bind.
             @"IPAddress\.Parse\s*\(",
         };
 
-        // The token lives in exactly three files: the broker validates it, the process manager
-        // spawns with it, the client transport sends it as a header.
         private static readonly string[] TokenBearingSources =
         {
             "Editor/MCP/Server/Broker/keepalive-broker.cs.txt",
@@ -38,7 +25,6 @@ namespace KitWright.Editor.Tests
             "Editor/MCP/Server/Broker/MCPBrokerClientTransport.cs",
         };
 
-        // A URL without the access token is answered 401, so a snippet showing one cannot work.
         [Test]
         public void Readmes_ShowNoClientUrlWithoutTheAccessToken()
         {
@@ -70,9 +56,6 @@ namespace KitWright.Editor.Tests
                         if (Regex.IsMatch(lines[i], pattern))
                             violations.Add($"{source.Name}:{i + 1} binds off-host -- {lines[i].Trim()}");
 
-                    // A listener built from a variable hides which address it was handed, so the
-                    // address has to be written at the construction site. The optional qualifier
-                    // matters: MCPServerService spells it System.Net.Sockets.TcpListener.
                     if (Regex.IsMatch(lines[i], @"new\s+(?:[\w.]+\.)?TcpListener\s*\(") &&
                         !lines[i].Contains("IPAddress.Loopback"))
                         violations.Add(
@@ -89,9 +72,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ShippedCode_IntroducesNoHttpListener()
         {
-            // http.sys binds by URL prefix rather than by IPAddress, so a migration would route
-            // around ShippedListenerBinds_AreLoopbackOnly and leave it green while the guarantee
-            // went unchecked. Adding one means teaching that test to read Prefixes first.
             foreach (var source in ShippedSources())
                 Assert.That(source.Masked, Does.Not.Match(@"new\s+(?:[\w.]+\.)?HttpListener\s*\("),
                     source.Name + " introduces HttpListener, whose bind address "
@@ -114,8 +94,6 @@ namespace KitWright.Editor.Tests
                 {
                     if (!Regex.IsMatch(lines[i], @"\b(Debug\.Log\w*|Log)\s*\("))
                         continue;
-                    // The lookbehind keeps the CancellationToken idiom out: cts.Token is qualified, every real
-                    // token identifier here (Token, _token, token, spawnToken) is not.
                     if (!Regex.IsMatch(lines[i],
                             @"(?<![\w.])_?[Tt]oken\b|BuildSpawnArguments|\bArguments\b"))
                         continue;
@@ -129,8 +107,6 @@ namespace KitWright.Editor.Tests
                 + "instead:\n" + string.Join("\n", violations));
         }
 
-        // Editor/ plus the broker text: that is the shipped server. Tests/ stands up listeners of
-        // its own on purpose - HttpMCPTransportLifecycleTests fakes a server to hold a port.
         private static IEnumerable<(string Name, string Masked)> ShippedSources()
         {
             var root = OptionalModuleGuardTests.PackageRoot();

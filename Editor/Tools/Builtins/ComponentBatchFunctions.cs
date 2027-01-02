@@ -10,21 +10,9 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Batch component operations built on <see cref="UnityEditorInternal.ComponentUtility"/>:
-    /// copy a component from one GameObject, then paste its values onto (or add it to) many
-    /// GameObjects at once. Targets resolve through <see cref="ObjectsHelper"/> so a comma-separated
-    /// list OR a single find spec (name/tag/layer/component that matches many) both work.
-    ///
-    /// The copy buffer is the editor's own global component clipboard; a lightweight static flag
-    /// tracks whether copy_component ran this domain so the paste tools can fail fast with a clear
-    /// code instead of silently pasting stale/empty data.
-    /// </summary>
     [ToolProvider("GameObject")]
     internal static class ComponentBatchFunctions
     {
-        // Best-effort marker: set by CopyComponent, reset on domain reload (same lifetime as the
-        // editor copy buffer). Lets paste tools return NO_COMPONENT_COPIED instead of a false success.
         private static bool s_hasCopied;
         private static string s_copiedTypeName;
 
@@ -108,9 +96,6 @@ namespace KitWright.Editor.Tools.Builtins
                 {
                     if (as_new)
                     {
-                        // Snapshot components before, so we can undo-register the NEW one after.
-                        // RegisterCompleteObjectUndo(go) alone does NOT capture a component added by
-                        // PasteComponentAsNew (it's a separate Object), so Ctrl+Z would leave it behind.
                         var before = go.GetComponents<Component>();
                         bool ok = ComponentUtility.PasteComponentAsNew(go);
                         if (ok)
@@ -154,13 +139,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Pasted the component clipboard onto {success} of {gos.Count} target(s).{UnresolvedNote(unresolved)}", data);
         }
 
-        // -------- Helpers --------
-
-        /// <summary>
-        /// Resolve the given component type on a GameObject: TypeResolver first (handles full/namespaced
-        /// names), then a case-insensitive fallback across attached components (matches ComponentProperty).
-        /// Returns null if none match.
-        /// </summary>
         private static Component ResolveComponentOnGo(GameObject go, string typeName)
         {
             if (go == null || string.IsNullOrEmpty(typeName))
@@ -183,12 +161,6 @@ namespace KitWright.Editor.Tools.Builtins
             return null;
         }
 
-        /// <summary>
-        /// Resolve MANY GameObjects from a comma-separated list OR a single find spec. Each token is
-        /// resolved via <see cref="ObjectsHelper.FindObjects"/> with findAll, so one token can expand to
-        /// many (e.g. a tag/name shared by several objects). Results are de-duplicated, order preserved.
-        /// Tokens that were empty or matched nothing come back in <paramref name="unresolved"/>.
-        /// </summary>
         private static List<GameObject> ResolveManyTargets(string targets, string findMethod, out List<string> unresolved)
         {
             var results = new List<GameObject>();

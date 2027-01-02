@@ -8,12 +8,6 @@ using Newtonsoft.Json.Linq;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// In-place [CodeReload] edits, through the Unity Pipeline package (com.unity.pipeline). The attribute is woven into IL when the
-    /// code compiles and the engine that applies a reload (Assembly.Load backend, IL interpreter VM, player push) ships in that
-    /// package, so these tools call its commands by reflection instead of carrying a second engine. Without the package they answer
-    /// PACKAGE_NOT_INSTALLED. The package's command classes are internal, hence the reflection.
-    /// </summary>
     [ToolProvider("Compilation")]
     [RequiresPackage("com.unity.pipeline")]
     internal static class CodeReloadFunctions
@@ -21,7 +15,6 @@ namespace KitWright.Editor.Tools.Builtins
         private const string RuntimeAssembly = "Unity.Pipeline";
         private const string EditorAssembly = "Unity.Pipeline.Editor";
         private const string RuntimeCommands = "Unity.Pipeline.Runtime.Commands.CodeReloadCommands";
-        // Version 0.9 renamed Code Reload to Method Reload, the attribute included, and takes the timeout in seconds.
         private const string RenamedCommands = "Unity.Pipeline.Runtime.Commands.MethodReloadCommands";
         private const string PushCommand = "Unity.Pipeline.Editor.Commands.PushReloadCommand";
 
@@ -84,7 +77,6 @@ namespace KitWright.Editor.Tools.Builtins
             ?.GetType(typeName, false)
             ?.GetMethod(method, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
-        // Null when the installed package does not have the new name.
         private static object InvokeRenamed(string assemblyName, string typeName, string method, params object[] args) =>
             Find(assemblyName, typeName, method) == null ? null : Invoke(assemblyName, typeName, method, args);
 

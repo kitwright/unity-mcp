@@ -136,8 +136,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AFilteredRunThatMatchedNothingIsNotAPass()
         {
-            // NUnit finishes an empty run as Passed, so a misspelt name or the wrong separator would
-            // otherwise report a green run that tested nothing.
             Assert.IsTrue(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: true, totalTests: 0)));
 
             Assert.IsFalse(TestRunnerFunctions.MatchedNothing(Job("finished", hasFilters: true, totalTests: 1)));
@@ -173,7 +171,6 @@ namespace KitWright.Editor.Tests
                 "another fixture with the same message is still its own failure");
         }
 
-        // This test runs inside a run, so the runner has to say so wherever it can be asked.
         [Test]
         public void TheRunnerIsSeenAsActiveDuringARun()
         {
@@ -194,10 +191,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(TestRunnerFunctions.IsLeavingPlayMode(job, false));
         }
 
-        // get_test_job answered "running" at once, so agents polled it about twice per run. It waits
-        // for the run now - and has to answer the moment the run ends, not when its wait runs out.
-        // The jobs are handed in rather than saved: the real job slot belongs to whatever run is
-        // executing this test, and an agent waiting on it must not be woken into a fake result.
         [UnityTest]
         public IEnumerator AWaitingGetTestJobAnswersAsSoonAsTheRunEnds()
         {

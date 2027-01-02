@@ -35,8 +35,6 @@ namespace KitWright.Editor.Tests
 
 namespace KitWright.Editor.Tests.Left
 {
-    // Paired with the namesake below so the ambiguity path has a case that does not depend on
-    // which non-Unity assemblies the host project happens to load.
     public sealed class ReflectionProbeDuplicate { }
 }
 
@@ -61,7 +59,6 @@ namespace KitWright.Editor.Tests
             return JObject.Parse(JsonConvert.SerializeObject(result));
         }
 
-        // The server start builds the index off the editor thread; the first lookup must still see all that loaded since.
         [TestCase(false)]
         [TestCase(true)]
         public void TheFirstLookupAlsoSeesWhatLoadedAfterTheWarmUp(bool assemblyWasThere)

@@ -35,7 +35,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (!IsUnderAssets(path)) return Response.Error("INVALID_PATH", new { path, hint = "path must be under Assets/" });
             path = path.Replace('\\', '/');
-            // With the extension appended it would sit beside the folder and take in everything there.
             if (AssetDatabase.IsValidFolder(path.TrimEnd('/')))
             {
                 path = path.TrimEnd('/');
@@ -284,8 +283,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Settings updated for '{obj["name"]}': {string.Join(", ", changed)}.", new { changed });
         }
 
-        // Resolve each token to the asmdef reference form. 'GUID:xxx' passes through; a name is
-        // resolved to 'GUID:<guid>' when the assembly exists, else kept as a plain name (still valid).
         internal static IEnumerable<string> ResolveReferences(IEnumerable<string> tokens)
         {
             foreach (var token in tokens)
@@ -301,7 +298,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
         }
 
-        // One form per reference, so a name and the GUID of the same assembly definition compare equal.
         internal static string Canonical(string reference) =>
             string.IsNullOrEmpty(reference) ? reference : ResolveReferences(new[] { reference }).First();
 
@@ -350,7 +346,6 @@ namespace KitWright.Editor.Tools.Builtins
             var unknown = platforms.Where(p => !valid.Contains(p, StringComparer.OrdinalIgnoreCase)).ToArray();
             if (unknown.Length == 0) return null;
 
-            // Near ones first: 'Windows' is meant to be WindowsStandalone64.
             return Response.Error("INVALID_PARAM", new
             {
                 unknown,
@@ -358,14 +353,12 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // The name becomes the dll's file name, so a bad one only shows as CS2021 at the next compile.
         private static object BadNameRefusal(string name) =>
             string.IsNullOrWhiteSpace(name) || name.IndexOfAny(AssetFunctions.InvalidNameChars) >= 0
                 ? Response.Error("INVALID_PARAM", new { param = "name", provided = name },
                     "The assembly name is also a file name: not blank, and no characters a file name cannot hold.")
                 : null;
 
-        // ownFullPath is the file being edited: it already carries the name, so it is not a second definition of it.
         internal static object NameTakenRefusal(string asmName, string ownFullPath)
         {
             var existing = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(asmName);
@@ -381,7 +374,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             if (string.IsNullOrWhiteSpace(csv)) return Array.Empty<string>();
             var text = csv.Trim();
-            // A JSON array reaches a string parameter as its own text; splitting that wrote '["A"' into the file.
             var parts = text.StartsWith("[", StringComparison.Ordinal)
                 ? JsonParse.Array(text).Select(t => t.ToString())
                 : text.Split(',');
@@ -392,8 +384,6 @@ namespace KitWright.Editor.Tools.Builtins
         {
             error = null;
             string full = null;
-            // The project root rather than Assets/: an embedded package's asmdef can be edited, and a registry
-            // package's read. Most file: packages live outside the project and PathSafety refuses them.
             if (!string.IsNullOrEmpty(path))
             {
                 try { full = PathSafety.ResolveProjectPath(path); }
@@ -419,7 +409,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static UnityEditor.PackageManager.PackageSource? PackageSourceOf(string path) =>
             IsPackagePath(path) ? UnityEditor.PackageManager.PackageInfo.FindForAssetPath(path.Replace('\\', '/'))?.source : null;
 
-        // Only an embedded package's files sit inside the project; a file: (Local) or registry package resolves outside it.
         internal static bool IsEditableLocation(string path, UnityEditor.PackageManager.PackageSource? source) =>
             !IsPackagePath(path) || source == UnityEditor.PackageManager.PackageSource.Embedded;
 
@@ -439,14 +428,11 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var full = PathSafety.ResolveProjectPath(path);
             AtomicFile.WriteAllText(full, Serialize(obj, File.Exists(full) ? File.ReadAllText(full) : null));
-            // A file: package may lie elsewhere in the project folder, where the path on disk is not the asset path.
             AssetDatabase.ImportAsset(AssetFunctions.TryNormalizeAssetPath(path, out var assetPath)
                 ? assetPath
                 : full.Substring(Path.GetFullPath(ApplicationPaths.ProjectRoot).Length).TrimStart('\\', '/').Replace('\\', '/'));
         }
 
-        // Unity writes asmdef files with 4-space indents; Json.NET's own default is 2 spaces and the platform's
-        // newline, which rewrote every line of a file whose content had barely changed.
         internal static string Serialize(JObject obj, string existing)
         {
             var newline = existing == null || !existing.Contains("\n") ? Environment.NewLine : existing.Contains("\r\n") ? "\r\n" : "\n";

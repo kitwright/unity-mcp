@@ -7,12 +7,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// Calls a tool the way a client does: every argument a string, through FunctionInvoker, answer
-    /// parsed as the standard envelope. Twelve test fixtures had their own byte-identical copy of this.
-    /// Pull it in with <c>using static KitWright.Editor.Tests.ToolCall;</c> and the call sites read the
-    /// same as they did locally.
-    /// </summary>
     internal static class ToolCall
     {
         public static JObject Call(string tool, params string[] pairs)

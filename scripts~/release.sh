@@ -259,10 +259,6 @@ run_unity_tests() {
     return
   fi
 
-  # Unity's own exit code reflects its NUnit "result" attribute, which goes
-  # non-zero on an Ignored/Inconclusive test same as a real failure; this suite
-  # always carries a few declared Ignores, so the gate has to be the "failed"
-  # count in the results XML instead, same as CI's actual pass/fail policy.
   if ! "$unity_bin" \
     -batchmode \
     -projectPath "$PROJECT_ROOT" \
@@ -411,10 +407,6 @@ EOF
   cleanup_exporter
 }
 
-# AssetDatabase.ExportPackage writes no Package Manager dependencies, so Unity's import window never
-# offers to install them and the scripts fail to compile in a project without Newtonsoft. The Asset
-# Store tools add a packagemanagermanifest entry for this: JSON {"dependencies": {...}} in a folder of
-# that name at the root of the archive, with no pathname or .meta. Here the list is package.json's.
 add_package_manager_manifest() {
   [[ -f "$PACKAGE_OUTPUT" ]] || fail "unitypackage not found: $PACKAGE_OUTPUT"
   require_command gzip
@@ -456,8 +448,6 @@ validate_unitypackage() {
   VALIDATION_TMP="$(mktemp -d)"
   trap '[[ -z "${VALIDATION_TMP:-}" ]] || rm -rf "$VALIDATION_TMP"; cleanup_exporter' EXIT
 
-  # -f with a drive-letter path (C:/...) reads as tar's user@host:path remote
-  # syntax on some tar builds (MSYS/Git Bash); stdin redirection sidesteps it.
   tar -xz -C "$VALIDATION_TMP" < "$PACKAGE_OUTPUT"
   find "$VALIDATION_TMP" -name pathname -print0 \
     | while IFS= read -r -d '' file; do tr -d '\000' < "$file"; printf '\n'; done \
@@ -525,21 +515,10 @@ pack_wrapper() {
   run cp "$WRAPPER_ROOT/server.json" "$OUT_DIR/server.json"
 }
 
-# Builds the $UPM_BRANCH branch (this release with Tests/ stripped) and pushes it. Sets
-# UPM_COMMIT to the resulting commit so the caller can tag the release there.
-#
-# OpenUPM's tracking config for this package (data/packages/com.kitwright.unity.mcp.yml in
-# openupm/openupm) has no branch field — it watches tags matching gitTagPrefix "v" wherever
-# they land. So does the Git URL install when someone pins a version (#vX.Y.Z). The only way
-# to keep both of those Tests/-free without touching that external config is to put the
-# "vX.Y.Z" tag itself on this branch instead of on main.
 build_upm_branch() {
   require_command git
   info "Building $UPM_BRANCH branch (Tests/ and README media stripped) for v$VERSION"
 
-  # bump_versions edits package.json/README in place and never commits — capture the
-  # working tree as it stands (tracked changes included) rather than HEAD, or a release
-  # cut before the version-bump commit lands would publish the branch one version stale.
   local snapshot
   snapshot="$(git -C "$ROOT" stash create)"
   [[ -n "$snapshot" ]] || snapshot="$(git -C "$ROOT" rev-parse HEAD)"
@@ -569,9 +548,6 @@ publish_github() {
     return
   fi
 
-  # The Release asset itself (the unitypackage) already excludes Tests/ via
-  # export_unitypackage's IsAllowedPackagePath — this is only about where the "v$VERSION"
-  # tag points, since that tag is also what OpenUPM and a pinned Git URL install resolve.
   local existing=0
   gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1 && existing=1
 

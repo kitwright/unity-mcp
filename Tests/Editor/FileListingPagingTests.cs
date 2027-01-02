@@ -51,7 +51,6 @@ namespace KitWright.Editor.Tests
 
             CollectionAssert.AreEqual(whole, Entries(first).Concat(Entries(second)).ToList());
 
-            // Pins the contract only, same as find_assets: it does not fail today.
             CollectionAssert.AreEqual(whole.OrderBy(p => p, StringComparer.Ordinal).ToList(), whole,
                 "search_files must return paths in a stable order for the cursor to mean anything.");
         }
@@ -99,7 +98,6 @@ namespace KitWright.Editor.Tests
             Assert.Catch<ArgumentException>(() => FileFunctions.SearchFiles("../../../*", _folder));
         }
 
-        // find_assets and every listing name a registry package's files under Packages/; they are in Library/PackageCache.
         [Test]
         public void ReadTools_OpenAPackagesPathOfARegistryPackage()
         {
@@ -115,7 +113,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(Path.GetFullPath(Path.Combine(package.resolvedPath, "package.json")), PathSafety.ResolveProjectPath(path));
         }
 
-        // The edit compiled and answered success, then was gone when the Package Manager restored the package.
         [Test]
         public void WriteTools_RefuseARegistryPackagesCachedCopy()
         {
@@ -167,7 +164,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(before, File.ReadAllText(Path.GetFullPath(path)));
         }
 
-        // CI embeds this package in its project; a developer's project has it as a file: package outside the project.
         [Test]
         public void WriteFile_ReachesAnEmbeddedPackageAndNoFolderOutsideTheProject()
         {
@@ -179,7 +175,6 @@ namespace KitWright.Editor.Tests
             {
                 if (package.source != UnityEditor.PackageManager.PackageSource.Embedded)
                 {
-                    // A Git, registry or tarball install lies in Library/PackageCache, inside the project.
                     if (PathSafety.IsInsideDirectory(package.resolvedPath, PackageCache))
                         StringAssert.Contains("READ_ONLY_PACKAGE", Json(FileFunctions.WriteFile(path, "x")));
                     else

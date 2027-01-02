@@ -94,7 +94,6 @@ namespace KitWright.Editor.Tests
             Directory.Delete(dir, true);
         }
 
-        // A wait that took "ready" for the last word ran its snippet with "no verdict" after a slow patch.
         [Test]
         public void AServerWhoseOutcomeIsStillToBeReadIsNotIdle()
         {
@@ -102,14 +101,12 @@ namespace KitWright.Editor.Tests
             var next = HotReloadEngine.NextOutcomePath();
             try
             {
-                // Held, so that nothing can take it in.
                 using (new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     Assert.IsFalse(KitWright.Editor.Interop.KitWrightEngine.ServerIdle());
             }
             finally { File.Delete(next); }
         }
 
-        // It threw on every pass, so no later outcome was ever taken in.
         [TestCase("{\"seq\":1,\"verdict\":\"appl")]
         [TestCase("")]
         public void AnOutcomeThatCannotBeReadIsSkippedOnce(string content)
@@ -170,7 +167,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // Read while the server swaps the file, it counted as no server: idle, and the wait gave up on a patch being built.
         [Test]
         public void AServerStateThatCannotBeReadIsBusyAndAMissingOneIsNot()
         {
@@ -315,7 +311,6 @@ namespace KitWright.Editor.Tests
                 Icacls("/remove:d *S-1-1-0");
                 if (junction && Directory.Exists(dir)) Directory.Delete(dir);
                 Directory.Delete(temp, true);
-                // Lets go of the folder.
                 Lost();
             }
 
@@ -352,14 +347,12 @@ namespace KitWright.Editor.Tests
                 CollectionAssert.AreEqual(new[] { link }, WindowsFolderWatch.LinkedFolders(dir));
 
 
-                // The limit holds inside one folder too.
                 mklink.Arguments = $"/c for /l %i in (1,1,40) do @mklink /J \"{link}%i\" \"{Path.Combine(dir, "target~")}\"";
                 using (var process = Process.Start(mklink)) process.WaitForExit();
                 Assert.AreEqual(32, WindowsFolderWatch.LinkedFolders(dir).Count);
             }
             finally
             {
-                // The links first: a recursive delete must not go through it.
                 if (Directory.Exists(Path.Combine(dir, "sub")))
                     foreach (var child in Directory.GetDirectories(Path.Combine(dir, "sub"))) Directory.Delete(child);
                 Directory.Delete(dir, true);
@@ -484,7 +477,6 @@ namespace KitWright.Editor.Tests
             typeof(PatchApplier).GetMethod("Restore", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { from });
         }
 
-        // A method patched through Harmony was compiled a second time first, slower with every one already patched.
         [Test]
         public void APatchedMethodIsDetouredStraightToItsNewBody()
         {
@@ -545,7 +537,6 @@ namespace KitWright.Editor.Tests
         private static DetourInfo Detour(string method, string holder) =>
             new DetourInfo { token = typeof(Patched).GetMethod(method).MetadataToken, original = $"System.Int32 Patched::{method}()", holder = holder };
 
-        // A patch as the server writes it: a dll with a static method for each of these, which returns the number.
         private static Outcome PatchOf(params (string name, int returns, int args)[] methods)
         {
             var name = "KitWrightTestPatch" + Guid.NewGuid().ToString("N");
@@ -567,7 +558,6 @@ namespace KitWright.Editor.Tests
             };
         }
 
-        // The compiler writes a static and an instance method under one name; the copy in the patch takes `this` as one more argument.
         [Test]
         public void ANewMethodThatIsNoLongerStaticIsPatchedAgain()
         {
@@ -597,7 +587,6 @@ namespace KitWright.Editor.Tests
         [MethodImpl(MethodImplOptions.NoInlining)] private static ref int Slot() => ref oldSlot;
         private static ref int NewSlot() => ref newSlot;
 
-        // No DynamicMethod can return a `ref`: one such method in a patch failed all of it.
         [Test]
         public void AMethodThatReturnsARefIsPatched()
         {
@@ -622,8 +611,6 @@ namespace KitWright.Editor.Tests
         private static int ReadsCounting() => Counting.Value;
         private static int ReadsThrowing() => Throwing.Value;
 
-        // Compiling code runs the static initializers of the types it touches: on a save that made their objects, or
-        // failed the whole patch, before anybody had called the method.
         [Test]
         public void APatchRunsNoStaticInitializerBeforeTheNewCodeIsCalled()
         {

@@ -10,8 +10,6 @@ using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    // Distinct type so the invoker can answer an ambiguous single-target resolve as an error
-    // instead of acting on an arbitrary one of the matches.
     internal sealed class AmbiguousTargetException : Exception
     {
         public string Target { get; }
@@ -27,8 +25,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
     }
 
-    // Raised because the locator returns a list of GameObjects: there is no empty list that means
-    // "ambiguous" rather than "found nothing", and the caller acts on the latter.
     internal sealed class AmbiguousTypeException : Exception
     {
         public string TypeName { get; }
@@ -42,11 +38,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
     }
 
-    /// <summary>
-    /// Unified GameObject locator. All KitWright tools should resolve scene objects through here
-    /// instead of calling <c>GameObject.Find</c> directly — that way name/path/id/tag/layer/component
-    /// lookups, inactive-object handling and prefab-stage awareness stay consistent.
-    /// </summary>
     public static class ObjectsHelper
     {
         public const string MethodById = "by_id";
@@ -62,8 +53,6 @@ namespace KitWright.Editor.Tools.Helpers
             MethodById, MethodByName, MethodByPath, MethodByTag, MethodByLayer, MethodByComponent, MethodByIdOrNameOrPath
         };
 
-        /// <summary>Tail of every find_method [ToolParam] text, repeated in 25 tools' schemas: kept short.
-        /// by_id_or_name_or_path is still accepted, only no longer listed.</summary>
         public const string FindMethodValues = "omit to auto-detect, or " +
             MethodById + ", " + MethodByName + ", " + MethodByPath + ", " + MethodByTag + ", " +
             MethodByLayer + ", " + MethodByComponent;
@@ -84,36 +73,20 @@ namespace KitWright.Editor.Tools.Helpers
 #endif
         }
 
-        /// <summary>
-        /// Find a single GameObject. Throws <see cref="AmbiguousTargetException"/> when more than
-        /// one object matches, so a destructive tool never picks an arbitrary one.
-        /// </summary>
         public static GameObject FindObject(string target, string searchMethod = null,
             bool searchInactive = false, GameObject root = null)
         {
             var list = FindObjects(target, searchMethod, findAll: false, searchInactive, root);
-            // Otherwise set_active(true) could never name a switched-off child. An active match still wins.
             if (list.Count == 0 && !searchInactive)
                 list = FindObjects(target, searchMethod, findAll: false, searchInactive: true, root);
             return list.Count > 0 ? list[0] : null;
         }
 
-        /// <summary>
-        /// Drop-in replacement for <c>GameObject.Find(target)</c>: same "just resolve this string"
-        /// call shape, but accepts an instance ID or hierarchy path in addition to a bare name,
-        /// and finds inactive objects across every loaded scene (and the open prefab stage) --
-        /// all things <c>GameObject.Find</c> cannot do.
-        /// </summary>
         public static GameObject FindTarget(string target)
         {
             return FindObject(target, MethodByIdOrNameOrPath, searchInactive: true);
         }
 
-        /// <summary>
-        /// Core finder. <paramref name="findAll"/> false returns at most one element, and throws
-        /// <see cref="AmbiguousTargetException"/> rather than choosing between several matches.
-        /// When the active prefab stage is open it is searched in addition to the active scene.
-        /// </summary>
         public static List<GameObject> FindObjects(string target, string searchMethod = null,
             bool findAll = true, bool searchInactive = false, GameObject root = null)
         {
@@ -123,10 +96,8 @@ namespace KitWright.Editor.Tools.Helpers
             if (string.IsNullOrEmpty(target))
                 return results;
 
-            // Auto-detect default method
             if (string.IsNullOrEmpty(searchMethod))
             {
-                // An object may be named "12", like the button of a level.
                 if (ObjectIdCodec.LooksLikeId(target))
                     searchMethod = ObjectIdCodec.ToObject(target) is GameObject ? MethodById : MethodByName;
                 else if (target.Contains('/'))
@@ -155,7 +126,6 @@ namespace KitWright.Editor.Tools.Helpers
                 }
                 case MethodByPath:
                 {
-                    // GameObject.Find takes "/Root/Child" too.
                     target = target.TrimStart('/');
                     if (root != null)
                     {
@@ -163,7 +133,6 @@ namespace KitWright.Editor.Tools.Helpers
                     }
                     else
                     {
-                        // Search every scene including prefab stage
                         foreach (var scene in EnumerateLoadedScenes())
                         {
                             foreach (var sceneRoot in scene.GetRootGameObjects())
@@ -172,8 +141,6 @@ namespace KitWright.Editor.Tools.Helpers
                         var prefabStage = PrefabStageUtility.GetCurrentPrefabStage();
                         if (prefabStage != null && prefabStage.prefabContentsRoot != null)
                         {
-                            // A UI prefab sits under 'Canvas (Environment)', where the paths tools return start;
-                            // paths starting at the prefab's own root keep working.
                             AddRootedPathMatches(prefabStage.prefabContentsRoot, target, results);
                             foreach (var stageRoot in prefabStage.scene.GetRootGameObjects())
                                 AddRootedPathMatches(stageRoot, target, results);
@@ -192,7 +159,6 @@ namespace KitWright.Editor.Tools.Helpers
                         }
                         catch (UnityException)
                         {
-                            // Tag not defined; skip silently
                         }
                     }
                     break;
@@ -225,7 +191,6 @@ namespace KitWright.Editor.Tools.Helpers
                     {
                         foreach (var go in EnumerateSearchPool(root, searchInactive))
                         {
-                            // GetComponent allocates in the Editor for every object that lacks the type.
                             if (go.TryGetComponent(compType, out _))
                                 results.Add(go);
                         }
@@ -238,7 +203,6 @@ namespace KitWright.Editor.Tools.Helpers
                     if (byId != null) { results.Add(byId); break; }
                     if (target.Contains('/'))
                     {
-                        // Re-enter as path
                         return FindObjects(target, MethodByPath, findAll, searchInactive, root);
                     }
                     return FindObjects(target, MethodByName, findAll, searchInactive, root);
@@ -247,15 +211,12 @@ namespace KitWright.Editor.Tools.Helpers
 
             var distinct = results.Distinct().ToList();
 
-            // Listing only. A single-target resolve keeps the stage's inactive objects, or an active
-            // namesake in the scene behind would be taken instead of reported as ambiguous.
             if (findAll && !searchInactive && root == null && searchMethod != MethodById && searchMethod != MethodByPath
                 && PrefabStageUtility.GetCurrentPrefabStage() is { } stage)
                 distinct.RemoveAll(go => !go.activeInHierarchy && stage.IsPartOfPrefabContents(go));
 
             if (!findAll && distinct.Count > 1)
             {
-                // The same path in a scene and in the open prefab stage reads alike without this.
                 var differ = distinct.Select(go => go.scene).Distinct().Count() > 1;
                 throw new AmbiguousTargetException(target, distinct.Count,
                     distinct.Take(MaxCandidates)
@@ -296,8 +257,6 @@ namespace KitWright.Editor.Tools.Helpers
                 AddPathMatches(top.transform, path.Substring(slash + 1), results);
         }
 
-        // Transform.Find follows only the first child of each name, so same-named siblings never
-        // reached the ambiguity check. Empty segments and ".." behave as they did under Transform.Find.
         private static void AddPathMatches(Transform from, string path, List<GameObject> results)
         {
             var level = new List<Transform> { from };
@@ -328,10 +287,6 @@ namespace KitWright.Editor.Tools.Helpers
             results.AddRange(level.Select(t => t.gameObject));
         }
 
-        /// <summary>
-        /// Enumerate every GameObject considered "in scope": every loaded scene and the open prefab stage.
-        /// Walked from the roots because <c>Resources.FindObjectsOfTypeAll</c> also returns preview-scene objects.
-        /// </summary>
         private static IEnumerable<GameObject> EnumerateSearchPool(GameObject root, bool includeInactive)
         {
             if (root != null)
@@ -346,7 +301,6 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 foreach (var sceneRoot in scene.GetRootGameObjects())
                 {
-                    // GetComponentsInChildren(false) still returns the object it is called on when that one is inactive.
                     if (!includeInactive && !sceneRoot.activeSelf) continue;
                     foreach (var t in sceneRoot.GetComponentsInChildren<Transform>(includeInactive))
                         yield return t.gameObject;
@@ -377,10 +331,6 @@ namespace KitWright.Editor.Tools.Helpers
 
         private static Scene s_dontDestroyOnLoad;
 
-        /// <summary>
-        /// The DontDestroyOnLoad scene, invalid outside play mode. <c>sceneCount</c> does not count
-        /// it (IvanMurzak/Unity-MCP #826) and its handle is only reachable through an object in it.
-        /// </summary>
         internal static Scene DontDestroyOnLoadScene()
         {
             if (!Application.isPlaying)
@@ -397,22 +347,12 @@ namespace KitWright.Editor.Tools.Helpers
             return s_dontDestroyOnLoad;
         }
 
-        /// <summary>
-        /// The one error code every failed GameObject resolve returns. Tools used to split this
-        /// between TARGET_NOT_FOUND and GAME_OBJECT_NOT_FOUND for the same condition, so a client
-        /// handling one did not recognise the other.
-        /// </summary>
         public const string NotFoundCode = "GAME_OBJECT_NOT_FOUND";
 
         private const int MaxCandidates = 5;
         private const int MaxEditDistance = 3;
         private const int MaxCandidateScan = 20000;
 
-        /// <summary>
-        /// Error for a GameObject that could not be resolved, carrying the near-miss names that
-        /// do exist. <paramref name="paramName"/> is the tool's own parameter name so the echoed
-        /// value tells the agent which argument to change.
-        /// </summary>
         public static object NotFound(string paramName, string value, string findMethod = null,
             string code = NotFoundCode)
         {
@@ -423,7 +363,6 @@ namespace KitWright.Editor.Tools.Helpers
                 NotFoundHint(value, candidates.Count, idOccupant));
         }
 
-        /// <summary>Same as <see cref="NotFound"/> for call sites that must return a JSON string.</summary>
         public static string NotFoundText(string paramName, string value, string findMethod = null)
         {
             var candidates = SuggestTargets(value);
@@ -449,11 +388,6 @@ namespace KitWright.Editor.Tools.Helpers
             return data;
         }
 
-        /// <summary>
-        /// What the id actually resolves to right now, or null when the value is not a live id.
-        /// Ids are reassigned across domain reloads and scene loads, so a cached id can land on an
-        /// unrelated object; naming the current occupant is what makes that visible to the caller.
-        /// </summary>
         private static string DescribeIdOccupant(string value)
         {
             var obj = ObjectIdCodec.ToObject(value);
@@ -474,8 +408,6 @@ namespace KitWright.Editor.Tools.Helpers
                        "Instance ids are reassigned on every domain reload (script compile, entering play mode), " +
                        "so re-read get_hierarchy or find_game_objects for current ids.";
 
-            // Instance ids are reassigned by every domain reload, so a stale id is the one failure
-            // an agent cannot diagnose from the name alone.
             if (ObjectIdCodec.LooksLikeId(value))
                 return "Instance ids change on every domain reload (script compile, entering play mode). " +
                        "Re-read get_hierarchy or find_game_objects for current ids.";
@@ -488,11 +420,6 @@ namespace KitWright.Editor.Tools.Helpers
                    "find_game_objects with find_method=by_component/by_tag to search another way.";
         }
 
-        /// <summary>
-        /// Existing objects whose name (or path, when the query looks like one) is closest to a
-        /// query that resolved to nothing. Ranked exact-but-wrong-case, prefix, substring, then
-        /// small edit distance.
-        /// </summary>
         internal static List<string> SuggestTargets(string query)
         {
             var suggestions = new List<string>();
@@ -508,7 +435,6 @@ namespace KitWright.Editor.Tools.Helpers
                 if (++scanned > MaxCandidateScan)
                     break;
 
-                // A path is a walk to the root; build it only for a name that scored.
                 var path = matchPath ? GetGameObjectPath(go) : null;
                 var score = ScoreCandidate(query, matchPath ? path : go.name);
                 if (score >= 0)
@@ -527,8 +453,6 @@ namespace KitWright.Editor.Tools.Helpers
         {
             if (string.IsNullOrEmpty(subject))
                 return -1;
-            // Name lookup is case-sensitive, so a case-only mismatch reaches here and is the
-            // single most useful thing to surface.
             if (string.Equals(query, subject, StringComparison.OrdinalIgnoreCase))
                 return 0;
             if (subject.StartsWith(query, StringComparison.OrdinalIgnoreCase) ||
@@ -568,18 +492,11 @@ namespace KitWright.Editor.Tools.Helpers
             return previous[b.Length];
         }
 
-        /// <summary>
-        /// Look up a Component by its instance id. Returns null if missing or if the id refers to
-        /// something that isn't a Component.
-        /// </summary>
         public static Component FindComponentById(string instanceId)
         {
             return ObjectIdCodec.ToObject(instanceId) as Component;
         }
 
-        /// <summary>
-        /// Build a "/Foo/Bar/Baz" path for a GameObject relative to its scene root.
-        /// </summary>
         public static string GetGameObjectPath(GameObject go)
         {
             if (go == null) return string.Empty;

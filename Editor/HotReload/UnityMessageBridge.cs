@@ -15,12 +15,6 @@ using ObjectId = System.Int32;
 
 namespace KitWright.HotReload.Editor
 {
-    /// <summary>
-    /// Unity looks up its message methods by name when it loads a script, so a method a patch adds is never called by it.
-    /// While Play Mode runs, the Editor calls a new Update or LateUpdate on every enabled instance of the component itself.
-    /// A new OnValidate is called once on the instances that exist when the patch lands, as Unity would when the script
-    /// loads, and again whenever the Editor reports a change to a component of the type.
-    /// </summary>
     [InitializeOnLoad]
     internal static class UnityMessageBridge
     {
@@ -30,7 +24,6 @@ namespace KitWright.HotReload.Editor
             public string Message;
             public MethodInfo Holder;
             public int Failures;
-            // OnValidate only: it has not run on the instances that exist yet.
             public bool Pending;
         }
 
@@ -40,9 +33,7 @@ namespace KitWright.HotReload.Editor
         private const int MaxFailures = 3;
         private static readonly Dictionary<string, List<Entry>> byAssembly = new Dictionary<string, List<Entry>>();
         private static readonly Dictionary<Entry, Object[]> instances = new Dictionary<Entry, Object[]>();
-        // The types whose OnValidate already ran on the instances of this domain: a later patch brings the entry again.
         private static readonly HashSet<Type> validated = new HashSet<Type>();
-        // An OnValidate that marks its object changed would report a change again, one call per event for ever.
         private static readonly Dictionary<ObjectId, double> lastValidated = new Dictionary<ObjectId, double>();
         private static double nextRefresh;
 
@@ -52,14 +43,12 @@ namespace KitWright.HotReload.Editor
             list.Add(new Entry { Type = type, Message = message, Holder = holder, Pending = message == ValidateMessage && !validated.Contains(type) });
         }
 
-        // Subscribed once per domain, on the main thread, whether or not a message is registered yet.
         static UnityMessageBridge()
         {
             EditorApplication.update += Tick;
             ObjectChangeEvents.changesPublished += OnChangesPublished;
         }
 
-        // Every patch is relative to the baseline, so the newest one brings the whole list.
         public static void Clear(string assembly)
         {
             byAssembly.Remove(assembly);
@@ -90,7 +79,6 @@ namespace KitWright.HotReload.Editor
                     try { instances[entry] = Object.FindObjectsByType(entry.Type, FindObjectsInactive.Exclude, FindObjectsSortMode.None).Where(o => !IsHidden(entry, o.GetType(), all)).ToArray(); }
                     catch (Exception e)
                     {
-                        // An open generic type or the like: it would throw again every frame.
                         entry.Failures = MaxFailures;
                         Debug.LogWarning($"[KitWright Hot Reload] Cannot find the instances of {entry.Type.Name} to call {entry.Message}: {e.Message}");
                         continue;
@@ -104,7 +92,6 @@ namespace KitWright.HotReload.Editor
             }
         }
 
-        // Unity calls the method of the most derived class that declares it, and no other.
         private static bool IsHidden(Entry entry, Type type, Entry[] all)
         {
             for (; type != null && type != entry.Type; type = type.BaseType)
@@ -127,7 +114,6 @@ namespace KitWright.HotReload.Editor
             }
             foreach (var instance in found)
             {
-                // The components of a prefab asset are not instances in a scene; a loaded ScriptableObject is one, asset or not.
                 if (instance == null || (EditorUtility.IsPersistent(instance) && !(instance is ScriptableObject)) || IsHidden(entry, instance.GetType(), all)) continue;
                 Call(entry, instance);
             }

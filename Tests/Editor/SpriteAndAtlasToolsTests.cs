@@ -4,8 +4,6 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
-// The atlas getters this reads (GetPackables, GetPackingSettings, IsIncludeInBuild) are editor-only
-// extension methods, like the setters the tool itself uses.
 using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.U2D;
@@ -13,12 +11,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The generated-texture writers and the sprite/atlas importer tools, in the order an agent uses
-    /// them: paint an image, tell the importer it is a sprite sheet, slice it, then pack it. Each step
-    /// is read back off the importer or the atlas asset, because all of them report success from the
-    /// call and only the reimport decides what the project actually holds.
-    /// </summary>
     public sealed class SpriteAndAtlasToolsTests
     {
         private const string FolderName = "__KitWrightPixelToolTests";
@@ -41,8 +33,6 @@ namespace KitWright.Editor.Tests
 
         private static TextureImporter Importer(string path) => (TextureImporter)AssetImporter.GetAtPath(path);
 
-        // Reloaded per assertion: every one of these tools reimports the asset, which invalidates the
-        // instance the previous call handed out.
         private static SpriteAtlas Atlas() => AssetDatabase.LoadAssetAtPath<SpriteAtlas>(AtlasPath);
 
         [Test]
@@ -66,7 +56,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(TextureImporterType.Sprite, Importer(noise).textureType,
                 "as_sprite has to reach the importer, not just the answer.");
 
-            // Writing outside the project is the one thing these must never do.
             Assert.AreEqual("INVALID_PATH", Code("apply_pattern", "path", "C:/KwOutside.png", "pattern", "dots"));
             Assert.AreEqual("INVALID_PATH", Code("apply_gradient", "path", "../KwOutside.png"));
         }
@@ -100,15 +89,11 @@ namespace KitWright.Editor.Tests
         {
             Ok("apply_pattern", "path", Sheet, "pattern", "grid", "width", "64", "height", "32", "pattern_size", "16");
 
-            // Padding is added to the step, so -cell leaves it at zero and anything below walks
-            // backwards. Either way the loop never ends and adds a sprite per turn until the editor
-            // runs out of memory - an input the tool must refuse rather than accept and hang on.
             Assert.AreEqual("INVALID_PADDING",
                 Code("slice_sprite_grid", "path", Sheet, "cell_width", "16", "cell_height", "16", "padding", "-16"));
             Assert.AreEqual("INVALID_PADDING",
                 Code("slice_sprite_grid", "path", Sheet, "cell_width", "16", "cell_height", "16", "padding", "-40"));
 
-            // Overlapping cells are a legitimate sheet layout and must still slice.
             var overlapped = Ok("slice_sprite_grid", "path", Sheet,
                 "cell_width", "16", "cell_height", "16", "padding", "-8");
             Assert.AreEqual(21, (int)overlapped["data"]["spriteCount"],
@@ -126,8 +111,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(32, AssetDatabase.LoadAssetAtPath<Texture2D>(Sheet).width,
                 "Setup: the import has to be downscaled for this to mean anything.");
 
-            // Sprite rects are in source pixels. Measuring the imported Texture2D instead reported a
-            // 128px sheet as too small to hold its own 64px cells.
             var sliced = Ok("slice_sprite_grid", "path", Sheet, "cell_width", "64", "cell_height", "64");
 
             Assert.AreEqual(4, (int)sliced["data"]["spriteCount"]);
@@ -147,7 +130,6 @@ namespace KitWright.Editor.Tests
             Ok("add_to_sprite_atlas", "path", path, "asset_paths", Sheet);
             Ok("set_sprite_atlas_settings", "path", path, "padding", "8", "include_in_build", "false");
 
-            // Rebuilt from disk: whatever only reached the imported object is gone here.
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
             Assert.AreEqual(1, V2().GetPackables().Length);
             Assert.AreEqual(8, V2().GetPackingSettings().padding);
@@ -205,9 +187,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("INVALID_FILTER_MODE",
                 Code("set_sprite_atlas_settings", "path", AtlasPath, "filter_mode", "Wobble"));
 
-            // A refused call must change nothing. filter_mode used to be parsed last, so the
-            // settings named before it were already applied to the asset by the time the answer
-            // said the call had failed - and they reach disk on whatever saves the atlas next.
             Assert.AreEqual("INVALID_FILTER_MODE",
                 Code("set_sprite_atlas_settings", "path", AtlasPath,
                     "include_in_build", "true", "padding", "16", "filter_mode", "Wobble"));

@@ -103,7 +103,6 @@ namespace KitWright.Editor.Tests
 
             StringAssert.Contains("MENU_ITEM_OPENS_MODAL", refused);
 
-            // Not executed: Edit/Undo would undo whatever ran before this test.
             Assert.IsNull(MenuItemFunctions.Refusal("Edit/Undo", false, _ => true));
         }
     }

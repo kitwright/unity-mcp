@@ -14,7 +14,6 @@ namespace KitWright.Editor.Tools.Builtins
     [ToolProvider("ProjectSettings")]
     internal static class ProjectSettingsFunctions
     {
-        // PlayerSettings descends to ~1200 properties.
         private const int MaxDumpedProperties = 400;
 
         [Description("Read project settings. No argument: quality levels, app id, product and company names, scripting " +
@@ -35,7 +34,6 @@ namespace KitWright.Editor.Tools.Builtins
             var result = new Dictionary<string, object>();
             var failures = new List<string>();
 
-            // --- QualitySettings ---
             try
             {
                 var names = QualitySettings.names;
@@ -46,7 +44,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             catch (Exception ex) { failures.Add("qualitySettings: " + ex.Message); }
 
-            // --- PlayerSettings (each read guarded so one missing field doesn't sink the call) ---
             TryRead(result, failures, "applicationIdentifier", () => PlayerSettings.applicationIdentifier);
             TryRead(result, failures, "productName", () => PlayerSettings.productName);
             TryRead(result, failures, "companyName", () => PlayerSettings.companyName);
@@ -55,7 +52,6 @@ namespace KitWright.Editor.Tools.Builtins
             TryRead(result, failures, "androidTargetSdkVersion", () => PlayerSettings.Android.targetSdkVersion.ToString());
             TryRead(result, failures, "androidMinSdkVersion", () => PlayerSettings.Android.minSdkVersion.ToString());
 
-            // --- Active build target ---
             TryRead(result, failures, "activeBuildTarget", () => EditorUserBuildSettings.activeBuildTarget.ToString());
 
             result["failures"] = failures;
@@ -96,8 +92,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (success == 0)
                 return Response.Error("PROPERTY_SET_FAILED", new { singleton, fields = results });
 
-            // The singleton is outside the AssetDatabase, so SetDirty alone leaves the change in memory
-            // until Unity next decides to write ProjectSettings/*.asset.
             AssetDatabase.SaveAssets();
 
             return Response.Success($"Applied {success} of {results.Count} field(s) on {singleton}.", new
@@ -108,8 +102,6 @@ namespace KitWright.Editor.Tools.Builtins
                 fields = results
             });
         }
-
-        // --- Helpers ---
 
         private static object PreviewWrite(UnityEngine.Object target, string singleton, JObject parsed)
         {
@@ -131,7 +123,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Would write {fields.Count} of {parsed.Count} field(s) on {singleton}; nothing was written.", data);
         }
 
-        // Settings pages are native singletons outside the AssetDatabase, keyed by the class name in ProjectSettings/*.asset.
         private static UnityEngine.Object ResolveSettingsSingleton(string singleton, out object error)
         {
             error = null;
@@ -152,9 +143,6 @@ namespace KitWright.Editor.Tools.Builtins
             var target = ResolveSettingsSingleton(singleton, out var error);
             if (target == null) return error;
 
-            // Nested pages (QualitySettings, TimeManager) hide every real field inside a container,
-            // and settings singletons keep writable fields off the inspector entirely — without
-            // includeHidden this dump omits m_LayerCollisionMatrix, which set_project_settings can write.
             cursor = Mathf.Clamp(cursor, 0, 1000000);
             var terms = ComponentPropertyFunctions.SplitFilterTerms(nameFilter);
             Func<string, bool> keep = null;
@@ -173,17 +161,12 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // Guard a single PlayerSettings/BuildSettings read: on success store under `key`, on failure record the message.
         private static void TryRead(Dictionary<string, object> result, List<string> failures, string key, Func<object> read)
         {
             try { result[key] = read(); }
             catch (Exception ex) { failures.Add(key + ": " + ex.Message); }
         }
 
-        // Read the scripting backend for a platform using the modern NamedBuildTarget overload,
-        // falling back (via reflection, to avoid a compile-time obsolete warning) to the legacy
-        // BuildTargetGroup overload if the modern one throws. Throws on total failure so the caller
-        // records it as a failed field.
         private static string ReadScriptingBackend(string platform)
         {
             try

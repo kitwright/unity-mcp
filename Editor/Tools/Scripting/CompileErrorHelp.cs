@@ -12,10 +12,6 @@ using UnityEditor.Compilation;
 
 namespace KitWright.Editor.Tools.Scripting
 {
-    /// <summary>
-    /// What the loaded assemblies know about a snippet's compile errors: the namespace an unknown name needs, and the
-    /// names a type does have. Without it each of those costs the caller another round trip.
-    /// </summary>
     internal static class CompileErrorHelp
     {
         private const int MaxHints = 3;
@@ -25,20 +21,17 @@ namespace KitWright.Editor.Tools.Scripting
         private const string CommandShape =
             "IKitWrightCommand requires `void Execute(ExecutionContext ctx)`; return data through ctx.ReturnValue.";
 
-        /// <summary>What a bare body imports. Of several types with one name, the one found there is the one a snippet means.</summary>
         internal static readonly string[] CommonNamespaces =
         {
             "System", "System.Collections", "System.Collections.Generic", "System.IO", "System.Linq", "System.Text",
             "UnityEngine", "UnityEngine.SceneManagement", "UnityEditor", "UnityEditor.SceneManagement"
         };
 
-        /// <summary>The errors that an import would fix, each with the namespace to import; only where that is certain.</summary>
         internal static List<(ScriptCompilationError Error, string Namespace)> MissingNamespaces(
             string source, IEnumerable<ScriptCompilationError> errors) =>
             Try(() => errors.Select(error => (error, MissingNamespace(source, error))).Where(found => found.Item2 != null).ToList())
             ?? new List<(ScriptCompilationError, string)>();
 
-        /// <summary>What the caller most likely meant, or null when there is nothing to say.</summary>
         internal static string Hint(string source, IEnumerable<ScriptCompilationError> errors)
         {
             var hints = Try(() => errors.Select(error => HintFor(source, error)).Where(hint => hint != null).Distinct().Take(MaxHints).ToList());
@@ -51,11 +44,6 @@ namespace KitWright.Editor.Tools.Scripting
         private static readonly Regex ScriptError = new Regex(
             @"^(?:- \[Error\] )?(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): error (?<code>CS\d+): (?<text>.*)", RegexOptions.Singleline);
 
-        /// <summary>
-        /// Compile errors of the project's own scripts, the first ten with their source line, so that the fix does not start with
-        /// reading the file, and last what the missing names need: an import, or a reference between assemblies.
-        /// </summary>
-        /// <param name="compiledUtc">A file saved after this has other lines than the compiler read, and is left alone.</param>
         internal static string WithSource(IEnumerable<string> errors, DateTime compiledUtc)
         {
             var text = new List<string>();
@@ -120,7 +108,6 @@ namespace KitWright.Editor.Tools.Scripting
                 case "CS0246":
                 case "CS0234":
                 case "CS0103":
-                    // Of `using A.B.C;` the compiler names the first part it does not know, which can be A.
                     var import = Regex.Match(LineAt(source, error.line), @"^using\s+([\w.]+)\s*;");
                     if (import.Success)
                         return NamespaceHint(import.Groups[1].Value, file, source, assemblies);
@@ -146,7 +133,6 @@ namespace KitWright.Editor.Tools.Scripting
             if (name == null)
                 return null;
 
-            // Where its file is now comes first: the loaded assemblies are those of the last compile that worked.
             var (ns, owner) = DeclaredIn(name.Split('`')[0], assemblies.Value);
             var owners = new List<string> { owner };
             if (owner == null)
@@ -185,7 +171,6 @@ namespace KitWright.Editor.Tools.Scripting
             var script = FileUtil.GetLogicalPath(file.Replace('\\', '/'));
             var from = Path.GetFileNameWithoutExtension(CompilationPipeline.GetAssemblyNameFromScriptPath(script));
             var own = assemblies.Value.FirstOrDefault(assembly => assembly.name == from);
-            // The base library is loaded as mscorlib and System.*, whatever the compiler reads it as.
             if (own == null || owners.Any(owner => owner == from || Regex.IsMatch(owner, @"^(mscorlib|netstandard|System(\..+)?)$") ||
                                                    own.allReferences.Any(path => Path.GetFileNameWithoutExtension(path) == owner)))
                 return string.IsNullOrEmpty(ns) || Imports(source, ns) ? null : $"{what} needs `using {ns};`.";
@@ -208,7 +193,6 @@ namespace KitWright.Editor.Tools.Scripting
                 : $"which {from} does not reference: add \"{owner}\" to the references in {fromAsmdef}.";
         }
 
-        // Reflection throws on an assembly whose own references are missing. The compile error is the answer, this only adds to it.
         private static T Try<T>(Func<T> help) where T : class
         {
             try { return help(); }
@@ -226,10 +210,10 @@ namespace KitWright.Editor.Tools.Scripting
             {
                 case "CS0246":
                 case "CS0103":
-                case "CS0305": // IEnumerator, with only the generic one imported
+                case "CS0305":
                     found = TypeCalled(name, out _)?.Namespace;
                     break;
-                case "CS0308": // IEnumerable<T>, with only the other one imported, or Resolve<T>() that is an extension method
+                case "CS0308":
                     found = TypeCalled(name, out _)?.Namespace ?? NamespaceExtending(source, error, name);
                     break;
                 case "CS1061":
@@ -271,7 +255,7 @@ namespace KitWright.Editor.Tools.Scripting
                            "`namespace System.Runtime.CompilerServices { class IsExternalInit {} }` in the script.";
 
                 case "CS8803":
-                case "CS8112": // a record in a bare body reads as a local function
+                case "CS8112":
                     return "A bare body cannot declare a type. Send a full script: the types, then " +
                            "`public static class S { public static object Run() { ...your code... } }`.";
 
@@ -299,7 +283,6 @@ namespace KitWright.Editor.Tools.Scripting
             if (nested.Count > 0)
                 return nested.Count > MaxNestedTypes ? null : $"{Written(name)} is {string.Join(" or ", nested)}.";
 
-            // A lower-case name that does not exist is a variable; types spelled like it say nothing.
             if (!isType && !char.IsUpper(name[0]))
                 return null;
             ReflectionFunctions.Resolve(name, out var similar, out _);
@@ -308,18 +291,15 @@ namespace KitWright.Editor.Tools.Scripting
                 : $"No loaded type is called {Written(name)}; close to it: {string.Join(", ", similar.Select(Written))}.";
         }
 
-        // By its exact name, unlike reflect_api, which also takes another casing and picks Unity's type of several.
         private static Type TypeCalled(string name, out List<Type> candidates)
         {
             var all = ReflectionFunctions.TypesNamed(name).Where(t => !t.IsNested && t.Namespace != null)
                 .GroupBy(t => t.FullName).Select(same => same.First()).ToList();
-            // Without the copies packages embed, such as Unity.Plastic.Newtonsoft.Json.Linq.JObject.
             candidates = all.Where(t => !all.Any(original => t.FullName.EndsWith("." + original.FullName, StringComparison.Ordinal))).ToList();
             if (candidates.Count < 2)
                 return candidates.FirstOrDefault();
             if (name == nameof(UnityEngine.Object))
                 return typeof(UnityEngine.Object);
-            // Unity's version control has a Task too, which no snippet with an await means. A project's own Task it may.
             if (name == nameof(System.Threading.Tasks.Task) && candidates.Where(t => t.IsPublic).All(t =>
                     t == typeof(System.Threading.Tasks.Task) || t.Namespace.StartsWith("UnityEditor", StringComparison.Ordinal)))
                 return typeof(System.Threading.Tasks.Task);
@@ -338,7 +318,6 @@ namespace KitWright.Editor.Tools.Scripting
         private static string MembersHint(string source, string typeName, string member, bool inSnippet = true)
         {
             var type = TypeWritten(source, typeName);
-            // The loaded type is the one of the last compile that worked. If it has the member, its script was changed since.
             if (type == null || type.GetMember(member).Length > 0)
                 return null;
 
@@ -354,12 +333,10 @@ namespace KitWright.Editor.Tools.Scripting
                    (members.Count > MaxMembers ? $" (+{members.Count - MaxMembers} more, see reflect_api)." : ".");
         }
 
-        // The compiler reads public members only, so a private one is reported as missing.
         private static string NonPublicHint(Type type, string typeName, string member, bool inSnippet)
         {
             const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static |
                                         BindingFlags.DeclaredOnly;
-            // `health` for a public Health over a private field: the public one is what was meant.
             const BindingFlags miscased = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase;
             if (type.ContainsGenericParameters || type.GetMember(member, miscased).Length > 0)
                 return null;
@@ -392,7 +369,6 @@ namespace KitWright.Editor.Tools.Scripting
             return null;
         }
 
-        /// <summary>A type as a compiler message writes it: without its namespace, and with type arguments.</summary>
         private static Type TypeWritten(string source, string written)
         {
             var generic = Regex.Match(written, @"^([\w.]+)<(.+)>$");
@@ -409,7 +385,6 @@ namespace KitWright.Editor.Tools.Scripting
 
             try
             {
-                // Its members have the same names whatever the arguments are, and an open definition cannot be read.
                 return type.MakeGenericType(Enumerable.Repeat(typeof(object), type.GetGenericArguments().Length).ToArray());
             }
             catch (ArgumentException)
@@ -421,7 +396,6 @@ namespace KitWright.Editor.Tools.Scripting
         internal static bool Imports(string source, string ns) =>
             Regex.IsMatch(source, @"^\s*using\s+" + Regex.Escape(ns) + @"\s*;", RegexOptions.Multiline);
 
-        // From the source rather than the message, which shortens names. A generic name comes back as reflection writes it: List`1.
         internal static string NameAt(string source, ScriptCompilationError error)
         {
             var lineStart = 0;
@@ -467,7 +441,6 @@ namespace KitWright.Editor.Tools.Scripting
             return 0;
         }
 
-        // Camera+GateFitMode and List`1 as C# writes them.
         private static string Written(string name) => Regex.Replace(name.Replace('+', '.'), @"`\d+", "<>");
     }
 }

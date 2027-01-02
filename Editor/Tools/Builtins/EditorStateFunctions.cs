@@ -13,11 +13,6 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Read and mutate editor-level state: selection, prefab stage, sorting layers, windows,
-    /// active tool, and build settings. These tools fill the gap that previously forced agents
-    /// to write <c>execute_code</c> snippets just to inspect the editor.
-    /// </summary>
     [ToolProvider("Editor")]
     internal static class EditorStateFunctions
     {
@@ -27,8 +22,6 @@ namespace KitWright.Editor.Tools.Builtins
         [ReplaySafeTool]
         public static object GetEditorState()
         {
-            // Name alone does not identify an editor -- two clones of the same project share it,
-            // which is why the transport's project pin is a hash of the path rather than the name.
             var projectPath = ApplicationPaths.ProjectRoot.Replace('\\', '/');
 
             var state = ServerJson.ObjectFrom(new
@@ -45,14 +38,11 @@ namespace KitWright.Editor.Tools.Builtins
                 timeScale = Time.timeScale,
                 unityVersion = Application.unityVersion
             });
-            // Two reads tell a running game from a standing one.
             if (EditorApplication.isPlaying)
                 state["frameCount"] = Time.frameCount;
 
             return Response.Success("Editor state", state);
         }
-
-        // ----- Selection -----
 
         [Description("Get the current Hierarchy selection: instance ids, names, and paths.")]
         [ReadOnlyTool]
@@ -118,8 +108,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
         }
 
-        // ----- Prefab Stage -----
-
         [Description("Get info about the currently open prefab stage (if any). Returns prefab asset path, root instance id, and dirty state.")]
         [ReadOnlyTool]
         [ToolProvider("Prefab")]
@@ -140,8 +128,6 @@ namespace KitWright.Editor.Tools.Builtins
                 scene = stage.scene.IsValid() ? stage.scene.name : null
             });
         }
-
-        // ----- Active Tool -----
 
         [Description("Get the currently active editor manipulation tool (Move/Rotate/Scale/Rect/Transform/View/None/Custom).")]
         [ReadOnlyTool]
@@ -171,8 +157,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Active tool set to {parsed}.");
         }
 
-        // ----- Windows -----
-
         [Description("List all currently open EditorWindows: title, type, and focused state.")]
         [ReadOnlyTool]
         public static object GetWindows()
@@ -192,17 +176,11 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"{items.Count} window(s) open.", items);
         }
 
-        // ----- Sorting Layers -----
-
         [Description("List all sorting layers (2D render order) with their names.")]
         [ReadOnlyTool]
         [ToolProvider("ProjectSettings")]
         public static object GetSortingLayers()
         {
-            // Read from TagManager, not from SortingLayer.layers. That property is a native cache which
-            // a SerializedObject write does not refresh, so a layer add_sorting_layer had just written
-            // was missing from this list for the rest of the session - and the duplicate check below
-            // read the same stale cache, so adding the name again passed and wrote it twice.
             var layers = new List<object>();
             var layersProp = SortingLayersProperty(out _);
             for (int i = 0; i < layersProp.arraySize; i++)
@@ -272,8 +250,6 @@ namespace KitWright.Editor.Tools.Builtins
             return Response.Success($"Added sorting layer '{name}'.", new { name, index = idx, id = unchecked((int)id) });
         }
 
-        // uniqueID is unsigned and 0 belongs to Default, so a raw (possibly negative) string hash
-        // is no id. Stays within int.MaxValue so a signed reader sees the same number.
         internal static uint NextSortingLayerId(string name, ICollection<uint> usedIds)
         {
             var id = (uint)(name.GetHashCode() & int.MaxValue);
@@ -282,9 +258,6 @@ namespace KitWright.Editor.Tools.Builtins
             return id;
         }
 
-        // ApplyModifiedProperties marks the settings object dirty; nothing writes it out until Unity
-        // decides to, and a batch run that never saves loses the change. The same flush the settings
-        // writer does.
         private static void FlushSortingLayers()
         {
             AssetDatabase.SaveAssets();
@@ -349,8 +322,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             return Response.Error("SORTING_LAYER_NOT_FOUND", new { name });
         }
-
-        // ----- Build Settings -----
 
         [Description("Get build settings: enabled scenes (in build order), active build target, scripting backend.")]
         [ReadOnlyTool]

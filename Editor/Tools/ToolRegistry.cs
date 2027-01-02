@@ -11,22 +11,12 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools
 {
-    /// <summary>
-    /// Scans assemblies for classes marked with [ToolProvider]
-    /// and discovers all public static methods as tool functions.
-        /// Blocked tools (e.g. hidden evaluation helpers, input simulation) are filtered out.
-    /// Also supports manual tool registration for external plugins.
-    /// </summary>
     internal static class ToolRegistry
     {
         private static readonly object _lock = new object();
         private static volatile Dictionary<string, MethodInfo> _methodCache;
         private static volatile HashSet<string> _customToolNames;
 
-        /// <summary>
-        /// Manually registered tools from external plugins.
-        /// Key = snake_case tool name.
-        /// </summary>
         private static readonly Dictionary<string, ManualToolEntry> _manualTools =
             new Dictionary<string, ManualToolEntry>(StringComparer.OrdinalIgnoreCase);
 
@@ -35,7 +25,6 @@ namespace KitWright.Editor.Tools
             "evaluate_expression",
         };
 
-        // These succeed in Play Mode, but the edit is thrown away when it ends; MCPExecutionBridge says so.
         internal static readonly HashSet<string> SceneEditingTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "create_game_object",
@@ -73,9 +62,6 @@ namespace KitWright.Editor.Tools
             "set_camera_culling_mask",
         };
 
-        /// <summary>
-        /// Represents a manually registered tool function.
-        /// </summary>
         internal class ManualToolEntry
         {
             public ToolDefinition Definition;
@@ -94,14 +80,9 @@ namespace KitWright.Editor.Tools
 
         public static void ScanAssemblies()
         {
-            // This runs on every domain reload, and opening each type of every assembly was most of its cost.
             ScanAssemblies(AppDomain.CurrentDomain.GetAssemblies().Where(a => CanDeclareTools(a) && !IsTestAssembly(a)));
         }
 
-        // A [ToolProvider] inside a test assembly is a fixture, not a product tool, and scanning it
-        // would put it in every client's tools/list: the package's own tests compile in any project
-        // that embeds the package, and a project's test asmdef is scanned like any other assembly.
-        // The explicit-list overload does not filter, so a test can still scan its own fixture.
         internal static bool IsTestAssembly(Assembly assembly)
         {
             if (assembly == null) return false;
@@ -162,13 +143,11 @@ namespace KitWright.Editor.Tools
                             }
                             catch (Exception)
                             {
-                                // One unloadable type must not cost us the rest of the assembly
                             }
                         }
                     }
                     catch (Exception)
                     {
-                        // Skip assemblies that can't be loaded
                     }
                 }
             }
@@ -181,8 +160,6 @@ namespace KitWright.Editor.Tools
             _customToolNames = customToolNames;
         }
 
-        // One type that fails to load must not cost the assembly's other tools. Only an assembly that can
-        // hold tools warns: the scan walks every assembly in the domain, and many unrelated ones load partially.
         private static IEnumerable<Type> LoadableTypes(Assembly assembly)
         {
             try
@@ -222,12 +199,6 @@ namespace KitWright.Editor.Tools
         private static string DescribeTool(MethodInfo method) =>
             $"{method.DeclaringType?.FullName}.{method.Name} ({method.DeclaringType?.Assembly.GetName().Name})";
 
-        /// <summary>
-        /// True when the tool was declared outside this package — i.e. by project or
-        /// third-party code marked with [ToolProvider], or registered at runtime with
-        /// <see cref="Register"/>. Those tools are exposed regardless of the active profile,
-        /// since the project author opted in by writing them.
-        /// </summary>
         public static bool IsCustomTool(string snakeCaseName)
         {
             if (string.IsNullOrEmpty(snakeCaseName)) return false;
@@ -237,8 +208,6 @@ namespace KitWright.Editor.Tools
             return _customToolNames.Contains(snakeCaseName);
         }
 
-        // Listed explicitly rather than matched on a "KitWright." prefix, so a project that happens
-        // to name an assembly KitWright.Something does not get its tools silently treated as built-in.
         private static readonly HashSet<string> PackageAssemblyNames = new HashSet<string>(StringComparer.Ordinal)
         {
             "KitWright.Editor",
@@ -254,10 +223,6 @@ namespace KitWright.Editor.Tools
             return IsPackageAssembly(assembly?.GetName().Name);
         }
 
-        // Add-on assemblies are deliberately absent from PackageAssemblyNames. A name listed there is
-        // profile-filtered, and a tool that no default set names is then invisible under core - the
-        // profile most clients connect with. Staying out of the list puts add-on tools in the custom
-        // bucket, which CustomToolIsExposedUnderNonFullProfiles pins as always exposed.
         internal static bool IsPackageAssembly(string assemblyName)
         {
             return assemblyName != null && PackageAssemblyNames.Contains(assemblyName);
@@ -281,15 +246,8 @@ namespace KitWright.Editor.Tools
                                       IsReadOnly(method) && IsPackageAssembly(method.DeclaringType?.Assembly));
         }
 
-        /// <summary>Default per-request budget, matching the plain HTTP transport's historical cap.</summary>
         public const int DefaultToolTimeoutSeconds = 180;
 
-        /// <summary>
-        /// Seconds a transport should wait for a JSON-RPC request before calling it a timeout:
-        /// tools/call gets its tool's budget, everything else the fallback. A build or a bake keeps
-        /// running on the pinned editor thread after the transport gives up, so answering
-        /// "Request timeout" makes the agent retry and queue a second one behind the first.
-        /// </summary>
         public static int TimeoutSecondsForRequest(
             string rpcMethod, IDictionary<string, object> parameters, int fallback = DefaultToolTimeoutSeconds)
         {
@@ -314,9 +272,6 @@ namespace KitWright.Editor.Tools
 
         internal const string BatchToolName = "batch_execute";
 
-        // A batch holding switch_build_target was cut off at the ordinary ceiling while the build ran on.
-        // It gets the ordinary ceiling once, plus each long-running command's own budget, capped
-        // below the broker's hold deadline so the editor still answers before the broker gives up.
         internal static int BatchBudgetSeconds(IEnumerable<string> commandNames, int fallback)
         {
             var budget = fallback;
@@ -331,16 +286,13 @@ namespace KitWright.Editor.Tools
 
         internal const string ReplayExecuteCodeToolName = "replay_execute_code";
 
-        // Room for the pre-compile refresh (up to 120 s) and the compile, which run before the snippet's own budget starts.
         private const int ExecuteCodeBudgetMarginSeconds = 120;
 
-        // Capped so that the call ceiling stays at a batch's 1800 s, under the broker's hold deadline.
         internal const int MaxExecuteCodeTimeoutSeconds = MaxBatchBudgetSeconds - ExecuteCodeBudgetMarginSeconds;
 
         internal static int ClampExecuteCodeTimeout(long seconds) =>
             (int)Math.Min(Math.Max(seconds, 0), MaxExecuteCodeTimeoutSeconds);
 
-        // -1: not a tool that takes a run timeout.
         private static int TimeoutArgumentSeconds(string toolName, IDictionary<string, object> parameters)
         {
             switch (toolName.ToLowerInvariant())
@@ -354,7 +306,6 @@ namespace KitWright.Editor.Tools
             }
         }
 
-        // Absent, zero or unreadable all mean "no request": the ordinary ceiling stays.
         internal static int ExecuteCodeTimeoutSeconds(IDictionary<string, object> parameters)
         {
             if (!(parameters.TryGetValue("arguments", out var arguments) && arguments is IDictionary<string, object> args) ||
@@ -376,8 +327,6 @@ namespace KitWright.Editor.Tools
                 ? 0
                 : GetMethod(toolName)?.GetCustomAttribute<LongRunningToolAttribute>()?.Seconds ?? 0;
 
-        // The commands argument is a JSON array in a string; a client that sends the array itself
-        // arrives here as the parsed list.
         private static IEnumerable<string> BatchCommandNames(IDictionary<string, object> parameters)
         {
             if (!(parameters.TryGetValue("arguments", out var arguments) && arguments is IDictionary<string, object> args) ||
@@ -392,7 +341,6 @@ namespace KitWright.Editor.Tools
                 }
                 catch (JsonException)
                 {
-                    // The batch refuses it as INVALID_COMMANDS itself, well inside the ordinary ceiling.
                     return Enumerable.Empty<string>();
                 }
             }
@@ -411,15 +359,6 @@ namespace KitWright.Editor.Tools
             return method != null && method.IsDefined(typeof(OffEditorThreadAttribute), false);
         }
 
-        // --- Public Registration API ---
-
-        /// <summary>
-        /// Manually register a tool function. External plugins can use this
-        /// to add tools without using the [ToolProvider] attribute.
-        /// </summary>
-        /// <param name="name">Snake_case tool name (e.g. "my_custom_tool")</param>
-        /// <param name="definition">Tool definition with JSON schema</param>
-        /// <param name="handler">Function that receives parameters and returns a result string</param>
         public static void Register(string name, ToolDefinition definition,
             Func<Dictionary<string, string>, string> handler)
         {
@@ -436,7 +375,6 @@ namespace KitWright.Editor.Tools
                 return;
             }
 
-            // The exporter reads both unguarded, and tools/list is built from the definition, not from `name`.
             definition.parameters ??= new ToolParametersDef();
             definition.parameters.properties ??= new Dictionary<string, ToolPropertyDef>();
             if (string.IsNullOrEmpty(definition.name))
@@ -454,9 +392,6 @@ namespace KitWright.Editor.Tools
             PluginDebugLogger.Log($"[KitWright] Registered manual tool: {name}");
         }
 
-        /// <summary>
-        /// Unregister a manually registered tool.
-        /// </summary>
         public static void Unregister(string name)
         {
             lock (_lock)
@@ -470,9 +405,6 @@ namespace KitWright.Editor.Tools
             return !BlockedTools.Contains(name);
         }
 
-        /// <summary>
-        /// Get all registered manual tools (for use by ToolSchemaBuilder and FunctionInvoker).
-        /// </summary>
         public static IReadOnlyDictionary<string, ManualToolEntry> ManualTools => _manualTools;
 
         public static bool IsManualTool(string name)
@@ -482,8 +414,6 @@ namespace KitWright.Editor.Tools
                 return _manualTools.ContainsKey(name);
             }
         }
-
-        // --- Utility ---
 
         public static string ToSnakeCase(string pascalCase)
         {
@@ -495,8 +425,6 @@ namespace KitWright.Editor.Tools
                 var c = pascalCase[i];
                 if (char.IsUpper(c) && i > 0)
                 {
-                    // Add underscore before uppercase if previous char is lowercase
-                    // or if next char is lowercase (handles "XMLParser" -> "xml_parser")
                     bool prevIsLower = char.IsLower(pascalCase[i - 1]);
                     bool nextIsLower = i + 1 < pascalCase.Length && char.IsLower(pascalCase[i + 1]);
                     if (prevIsLower || nextIsLower)

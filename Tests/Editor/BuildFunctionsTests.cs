@@ -22,7 +22,6 @@ namespace KitWright.Editor.Tests
                 var refusal = BuildAsyncFunctions.UnsavedBuildRefusal();
                 StringAssert.Contains("SCENE_HAS_UNSAVED_CHANGES", refusal);
                 StringAssert.Contains(path, refusal);
-                // The test runner's scene is open too, and save_scene only reaches the active one.
                 StringAssert.Contains("close_scene", refusal);
             }
             finally { SceneFunctionsTests.CloseAndDelete(path); }
@@ -97,8 +96,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void ABuildOutsideTheProjectIsFine_ButNotOverTheOperatingSystem()
         {
-            // A build folder outside the project is the ordinary case, not an attack: confining
-            // output to the project root would break every team that keeps builds elsewhere.
             Assert.IsFalse(BuildFunctions.IsSystemLocation(@"C:\Builds\MyGame.exe"));
             Assert.IsFalse(BuildFunctions.IsSystemLocation("/home/ci/out/MyGame"));
             Assert.IsFalse(BuildFunctions.IsSystemLocation(
@@ -114,7 +111,6 @@ namespace KitWright.Editor.Tests
             Assert.IsTrue(BuildFunctions.IsSystemLocation("/usr/bin/MyGame"));
             Assert.IsTrue(BuildFunctions.IsSystemLocation("/System/Library/x"));
 
-            // A folder that merely starts with the same letters is not inside it.
             Assert.IsFalse(BuildFunctions.IsSystemLocation("/usrlocal/MyGame"));
         }
     }

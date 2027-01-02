@@ -35,8 +35,6 @@ namespace KitWright.Editor.Tests
             return box;
         }
 
-        // The id used to be the list position, which slid down by one for every call made once the
-        // history was full, so a replay of "49" ran whatever had moved into slot 49 since.
         [Test]
         public void HistoryIdsStayPutWhileTheOldestEntriesAreEvicted()
         {
@@ -92,7 +90,6 @@ namespace KitWright.Editor.Tests
             result.Message + " " + string.Join("; ",
                 (result.Errors ?? new List<ScriptCompilationError>()).Select(error => error.code + " " + error.text));
 
-        // Only the type is named and nothing runs, so nothing is written to disk.
         [Test]
         public void ASnippetNamingZipFileCompiles()
         {

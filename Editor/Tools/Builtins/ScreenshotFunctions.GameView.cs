@@ -42,7 +42,6 @@ namespace KitWright.Editor.Tools.Builtins
                 var note = ScreenNote(width, height);
                 if (!repainted)
                     note += " The Game view could not be repainted, so this frame may be old.";
-                // Only a view's own drawing uses placeholders; the camera render below compiles before it draws.
                 return FinishCapture(playModePng, save_to_file, output_path, "game-view",
                     AddCompileNote(note, UnityEditor.ShaderUtil.anythingCompiling));
             }
@@ -102,8 +101,6 @@ namespace KitWright.Editor.Tools.Builtins
                     var aspect = vector2.x / vector2.y;
                     if (requestedWidth > 0 && requestedHeight > 0)
                     {
-                        // Both dims = a bounding box; fit inside it preserving the source aspect
-                        // so the capture is never stretched.
                         width = Mathf.Clamp(requestedWidth, 64, 4096);
                         height = Mathf.Clamp(requestedHeight, 64, 4096);
                         if (aspect > width / (float)height)
@@ -166,10 +163,6 @@ namespace KitWright.Editor.Tools.Builtins
                     return null;
                 }
 
-                // Read the already-rendered Game View frame. This avoids camera.Render(),
-                // which can bypass SRP cameras and produce black frames in URP/HDRP.
-                // PlayModeView's internal RenderTexture is vertically inverted when read
-                // back through ReadPixels for PNG output.
                 screenshot = ReadTextureToTexture2D(
                     sourceRenderTexture,
                     width,
@@ -196,16 +189,9 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static bool ShouldFlipCameraRenderTexture()
         {
-            // Camera.Render() into a RenderTexture already compensates for the platform UV origin
-            // (Unity flips the projection on top-left-origin APIs), so ReadPixels output is upright
-            // on every platform. Flipping by graphicsUVStartsAtTop here re-inverted D3D captures.
             return false;
         }
 
-        /// <summary>
-        /// Captures the game view including ScreenSpaceOverlay UI by temporarily
-        /// switching overlay canvases to ScreenSpaceCamera during render.
-        /// </summary>
         internal static byte[] CaptureWithUIPngBytes(Camera camera, int width, int height)
         {
             RenderTexture renderTexture = null;
@@ -221,7 +207,6 @@ namespace KitWright.Editor.Tools.Builtins
                 renderTexture = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
                 renderTexture.Create();
 
-                // Find all ScreenSpaceOverlay canvases and temporarily switch to ScreenSpaceCamera
                 var allCanvases = ObjectsHelper.FindObjectsByTypeUnsorted<Canvas>(FindObjectsInactive.Exclude);
                 foreach (var canvas in allCanvases)
                 {
@@ -247,7 +232,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             finally
             {
-                // Restore overlay canvases
                 foreach (var (canvas, worldCamera, planeDistance) in overlayCanvases)
                 {
                     if (canvas != null)

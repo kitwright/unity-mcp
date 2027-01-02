@@ -19,8 +19,6 @@ namespace KitWright.Editor.Tests
         [SetUp]
         public void SetUp()
         {
-            // The tool creates one on demand; without this the fixture would leave it behind in
-            // whatever scene the suite happens to run in.
             _preexistingEventSystem = Object.FindAnyObjectByType<EventSystem>();
 
             _parent = new GameObject("__KwTestUiParent", typeof(Canvas));
@@ -53,8 +51,6 @@ namespace KitWright.Editor.Tests
             return go;
         }
 
-        // The point of routing through DefaultControls instead of hand-building children: a Slider is
-        // only a Slider once Background, Fill and Handle exist under it.
         [Test]
         public void CreateUiElement_SliderComesWithItsWholeChildTree()
         {
@@ -67,8 +63,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNotNull(slider.transform.Find("Handle Slide Area/Handle"));
         }
 
-        // Sprites come from Unity's builtin extra resources. If those paths ever stop resolving the
-        // controls still build, just as untextured white boxes — which no other assertion would catch.
         [Test]
         public void CreateUiElement_BuiltinSkinSpritesResolve()
         {

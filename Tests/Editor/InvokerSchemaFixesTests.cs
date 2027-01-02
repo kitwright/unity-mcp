@@ -14,7 +14,6 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    // Stands in for a tool a project declares: scanned only when a test passes this assembly in.
     [ToolProvider("Test")]
     public static class InvokerSchemaProbeProvider
     {
@@ -144,7 +143,6 @@ namespace KitWright.Editor.Tests
             Assert.Throws<FormatException>(() => FunctionInvoker.ConvertValue("Alpha,4", typeof(ProbeFlags)));
         }
 
-        // Two and One OR to Three, a defined value, so Enum.Parse alone read the pair as a single Three.
         [Test]
         public void PlainEnum_StillRefusesAList()
         {

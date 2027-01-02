@@ -9,16 +9,10 @@ using System.Threading;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// <summary>
-    /// Bounds on the files and directories the plugin writes under Library and %TEMP%, which nothing
-    /// else ever removes. Every entry point swallows its own failures: housekeeping must never turn
-    /// a tool call into an error.
-    /// </summary>
     internal static class Housekeeping
     {
         internal static readonly TimeSpan StaleAfter = TimeSpan.FromDays(7);
 
-        /// <summary>Beyond the newest <paramref name="keep"/> AND older than <paramref name="maxAge"/>: both must hold.</summary>
         internal static List<string> SelectFilesToPrune(
             IEnumerable<(string path, DateTime utc)> files, int keep, TimeSpan maxAge, DateTime nowUtc)
         {
@@ -30,7 +24,6 @@ namespace KitWright.Editor.Tools.Helpers
                 .ToList();
         }
 
-        /// <summary>True once every <paramref name="every"/> calls; a counter that starts at <c>every</c> makes the first call due.</summary>
         internal static bool Due(ref int writesSincePrune, int every)
         {
             if (Interlocked.Increment(ref writesSincePrune) < every)
@@ -85,10 +78,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
     }
 
-    /// <summary>
-    /// Caps a per-session map that otherwise grows with every session id ever seen, evicting the
-    /// least recently touched session first so a live one (touched on each request) survives.
-    /// </summary>
     internal sealed class SessionRecency
     {
         internal const int MaxSessions = 256;

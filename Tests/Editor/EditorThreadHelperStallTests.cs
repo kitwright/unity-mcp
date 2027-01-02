@@ -30,7 +30,6 @@ namespace KitWright.Editor.Tests
                 "A call that already returned must never be failed after the fact.");
         }
 
-        // CoplayDev/unity-mcp #1130, #1341.
         [Test]
         public void LooksBlocked_LeavesOurOwnLongSynchronousToolToItsTimeoutBudget()
         {
@@ -47,8 +46,6 @@ namespace KitWright.Editor.Tests
                 "Nothing of ours is running, so a stale pump is someone else blocking the editor.");
         }
 
-        // An import, a domain reload or a play-mode transition stops the pump exactly like a modal
-        // does, and leaves nothing of ours counted once whatever started it has returned.
         [Test]
         public void LooksBlocked_LeavesTheEditorAloneWhileItIsImportingOrReloading()
         {
@@ -65,7 +62,6 @@ namespace KitWright.Editor.Tests
                 "A dialog that was actually found owns the loop whatever the editor was doing.");
         }
 
-        // The watchdog looked once, at 20 s, so a dialog that opened later was never reported.
         [Test]
         public void LaterProbes_ReportOnlyADialogTheyCanSee()
         {
@@ -83,7 +79,6 @@ namespace KitWright.Editor.Tests
                 "a question on top of a progress bar is still a question");
         }
 
-        // Run through run_tests, the suite itself sits under tool calls that are still counted.
         private sealed class NoOtherWorkItems : IDisposable
         {
             private static readonly System.Reflection.FieldInfo Depth = typeof(EditorThreadHelper).GetField(
@@ -109,9 +104,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(EditorThreadHelper.WorkItemRunning, "The finally must clear it again.");
         }
 
-        // The pump's count drops when the queued lambda returns, which for an async tool is its first
-        // real await, not its end. Read naively the watchdog then sees "nothing of ours is running"
-        // over a stale pump and fails a call that was only waiting on a compile.
         [Test]
         public void WorkItemRunning_StaysTrueWhileAnAsyncToolIsStillAwaiting()
         {
@@ -164,7 +156,6 @@ namespace KitWright.Editor.Tests
                 "a later probe fails calls that are already running, and a blind retry applies them twice");
         }
 
-        // Where the windows were listed and none is a dialog, a long frame or import must not stop an agent.
         [Test]
         public void BlockedMessage_WithNoDialogWindowSaysToCallAgain()
         {
@@ -205,7 +196,6 @@ namespace KitWright.Editor.Tests
                 "A named dialog must replace the guess, not sit next to it.");
         }
 
-        // A dialog left open for hours cost every call the full 20 s before the same answer.
         [Test]
         public void ACallArrivingBehindADialog_IsAnsweredAtOnceAndNeverRuns()
         {
@@ -285,9 +275,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // ExecuteAsyncOnEditorThreadAsync disposes the item's source in a synchronous continuation
-        // of the call's own task, so completing the call first left Cancel throwing on a disposed
-        // source and the item queued to run once the modal closed.
         [Test]
         public void FailBlockedCall_CancelsTheItemEvenWhenCompletingTheCallDisposesIt()
         {
@@ -386,7 +373,6 @@ namespace KitWright.Editor.Tests
             {
                 var ran = 0;
 
-                // Off the main thread, or the helper runs the body inline instead of queueing it.
                 var queued = Task.Run(() => helper.ExecuteAsyncOnEditorThreadAsync<string>(
                     () =>
                     {
@@ -450,7 +436,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(-1, Pick());
         }
 
-        // The watchdog told the user to dismiss the progress bar of their own build.
         [Test]
         public void AProgressBar_IsReportedAsWorkAndNotAsAQuestion()
         {
@@ -482,18 +467,11 @@ namespace KitWright.Editor.Tests
             var path = ResolveEditorSourcePath("Threading/Win32Dialogs.cs");
             var source = File.ReadAllText(path);
 
-            // GetWindowText on a window of this process sends WM_GETTEXT and waits forever for the
-            // owning thread to pump. The probe runs on a thread pool thread, and during a domain
-            // reload the editor thread does not pump -- so the call parks in user32 where Mono
-            // cannot abort it, and the domain unload waits on that job for the rest of the session.
-            // The trailing "(" matches a declaration or a call but not the prose explaining why
-            // these are banned, which has to be free to name them.
             Assert.That(source, Does.Not.Contain("GetWindowTextW("),
                 "Read window titles with SendMessageTimeoutW(WM_GETTEXT), not GetWindowText: " + path);
             Assert.That(source, Does.Contain("SendMessageTimeoutW"), path);
             Assert.That(source, Does.Contain("WM_GETTEXT"), path);
 
-            // Both dialog tools are [OffEditorThread], so the click path is on a pool thread too.
             Assert.That(source, Does.Not.Contain("SendMessageW("),
                 "Every send from here waits on the editor thread's message loop, so all of them "
                 + "need a timeout: " + path);
@@ -502,9 +480,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void LooksBlocked_CanBeRuledOutBeforeAnyWindowIsEnumerated()
         {
-            // FailIfEditorIsBlocked asks with dialogOpen: true first so it can skip the Win32 walk.
-            // That shortcut is only sound if a "no" under the most pessimistic dialog answer is
-            // also a "no" under the real one.
             foreach (var completed in new[] { true, false })
             foreach (var running in new[] { true, false })
             foreach (var busy in new[] { true, false })
@@ -534,8 +509,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void SinceLastPump_IsFreshWhileTheEditorIsRunningThisTest()
         {
-            // Batchmode drives the loop only between tests, so the live pump clock is meaningless
-            // here — CI measured 23s while the run was perfectly healthy.
             if (Application.isBatchMode)
                 Assert.Ignore("The editor loop does not tick during a batchmode test body.");
 
@@ -543,7 +516,6 @@ namespace KitWright.Editor.Tests
                 "The editor is pumping while this test runs, so the watchdog must see it as healthy.");
         }
 
-        // A posted callback waits for the very tick it was meant to hurry, up to 100 ms unfocused.
         [Test]
         public void AnOffThreadCall_SignalsTheEditorFromItsOwnThread()
         {
@@ -588,7 +560,6 @@ namespace KitWright.Editor.Tests
                 Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref ticks) >= before + 3, TimeSpan.FromSeconds(5)),
                     "an awaiting tool must not wait for the throttled tick");
 
-                // Answered either by the tool finishing or by the caller giving up on one that never does.
                 if (finishes)
                     gate.SetResult(true);
                 else
@@ -628,9 +599,6 @@ namespace KitWright.Editor.Tests
             using (var helper = new EditorThreadHelper())
             using (var cts = new CancellationTokenSource())
             {
-                // Queued from a worker thread so it lands in the queue instead of running inline.
-                // Wait for the CALL to return, not the task it returns: that one only completes once
-                // ProcessQueues runs the item, and this thread is the one that has to pump it.
                 using (var handoff = new ManualResetEventSlim())
                 {
                     Task.Run(() =>

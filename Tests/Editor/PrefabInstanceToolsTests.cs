@@ -8,17 +8,10 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The prefab instance tools: putting one in the scene, pushing its overrides back into the asset,
-    /// throwing them away, and cutting the link entirely. All four are about the connection between
-    /// instance and asset, so each test reads both sides.
-    /// </summary>
     public sealed class PrefabInstanceToolsTests
     {
         private const string FolderName = "__KitWrightPrefabInstanceTests";
         private const string Folder = "Assets/" + FolderName;
-        // SaveAsPrefabAsset renames the asset's root to the file name, and the instance is named after
-        // the asset - so the file has to be named for what the instance is looked up as.
         private const string Root = "KwPrefabRoot";
         private const string PrefabPath = Folder + "/" + Root + ".prefab";
 
@@ -37,7 +30,6 @@ namespace KitWright.Editor.Tests
         [TearDown]
         public void RemoveInstancesAndAsset()
         {
-            // A loop, not a single Find: a test that instantiated more than once leaves more than one.
             for (var leftover = GameObject.Find(Root); leftover != null; leftover = GameObject.Find(Root))
                 Object.DestroyImmediate(leftover);
 
@@ -61,8 +53,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("PREFAB_NOT_FOUND",
                 Code("instantiate_prefab", "prefab_path", Folder + "/NoSuch.prefab"));
 
-            // A position that does not parse used to be checked after the instantiate, leaving the
-            // object in the scene on top of the refusal.
             Assert.AreEqual("INVALID_PARAM",
                 Code("instantiate_prefab", "prefab_path", PrefabPath, "position", "over there"));
             Object.DestroyImmediate(instance);

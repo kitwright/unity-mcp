@@ -51,9 +51,6 @@ namespace KitWright.Editor.MCP.Server
             _statusLabel.style.fontSize = 14;
             if (statusHost != null)
             {
-                // Everything that explains a broken connection -- the transport line, the port it
-                // actually bound -- lives inside the foldout, so collapsing it hides the problem
-                // while the row still reads as healthy. This line rides the header instead.
                 _alertLabel = new Label();
                 _alertLabel.style.fontSize = 12;
                 _alertLabel.style.unityTextAlign = TextAnchor.MiddleLeft;
@@ -98,9 +95,6 @@ namespace KitWright.Editor.MCP.Server
             RefreshStatus();
         }
 
-        // Only states the user has to act on: a transport that is not carrying traffic, and a port
-        // that is not the configured one -- clients written for the configured port reach nothing
-        // and the failure looks like a dead server rather than a moved one.
         private void RefreshAlert()
         {
             if (_alertLabel == null)
@@ -128,8 +122,6 @@ namespace KitWright.Editor.MCP.Server
                 _server.Port);
         }
 
-        // Kept free of the editor state it describes so the wording and the precedence between the
-        // two problems can be tested without a running server, the way ResolveIsCompiling is.
         internal static string DescribeProblem(
             bool isRunning,
             bool isTransitioning,
@@ -139,11 +131,9 @@ namespace KitWright.Editor.MCP.Server
             int configuredPort,
             int boundPort)
         {
-            // Stopped and Connecting already read on the right; repeating them here is noise.
             if (!isRunning || isTransitioning)
                 return null;
 
-            // A broker that is not up outranks a moved port: nothing is being served at all.
             if (brokerMode && !brokerRunning)
             {
                 return string.IsNullOrEmpty(brokerError)
@@ -170,7 +160,6 @@ namespace KitWright.Editor.MCP.Server
             if (_statusLabel == null)
                 return;
 
-            // The Connect button already reads Connecting..., so anything here just repeats it.
             if (_server?.IsTransitioning == true)
             {
                 _statusLabel.text = string.Empty;
@@ -181,8 +170,6 @@ namespace KitWright.Editor.MCP.Server
             if (_server?.IsRunning == true)
             {
                 var attached = _server.IsAttachedToExistingTransport;
-                // Pinned, like the client configs: a URL copied out of this tooltip has to reach
-                // this project rather than whichever editor holds the port.
                 var url = ClientConfigPanel.BuildServerUrl(_server.Port);
 
                 var rawProfile = _settings?.MCPToolExportProfile ?? "core";
@@ -190,8 +177,6 @@ namespace KitWright.Editor.MCP.Server
                 var isCustom = _settings != null && _settings.IsProfileConfigured(rawProfile);
                 var customTag = isCustom ? " (Custom)" : "";
 
-                // Port already has its own field right below and 127.0.0.1 is fixed, so the
-                // URL in status would just repeat it — keep it in the tooltip so this line doesn't get cut.
                 _statusLabel.text = $"{(attached ? "Attached" : "Running")} · {profileDisplay}{customTag}";
                 _statusLabel.tooltip = attached
                     ? $"Attached to an existing listener on {url}"

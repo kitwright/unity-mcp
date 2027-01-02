@@ -45,10 +45,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual("text", extracted["b"]);
         }
 
-        // BatchExecute collapses every undo step it sees down to the group that was current when it
-        // started. Run without this, it swallows the test runner's own group, and the runner's
-        // Undo.RevertAllDownToGroup after the run then reverts into a group that no longer exists -
-        // which takes the editor down natively, not as a test failure.
         [SetUp]
         public void IsolateUndoGroup() => Undo.IncrementCurrentGroup();
 
@@ -98,8 +94,6 @@ namespace KitWright.Editor.Tests
 
         public static System.Threading.CancellationTokenSource CancelFromSnippet;
 
-        // The second command cancels the call the way a client's notifications/cancelled does, so the
-        // third must not run and the rollback must take back the first.
         [UnityTest]
         public IEnumerator BatchExecute_CancelledMidway_RunsNothingMoreAndRollsBack()
         {
@@ -142,8 +136,6 @@ namespace KitWright.Editor.Tests
             Assert.AreEqual(1, envelope["data"]["index"].Value<int>());
         }
 
-        // Collapsing onto the group that was current when the batch started took in whatever the
-        // user had registered in it just before: one Ctrl+Z then reverted their edit with the batch.
         [UnityTest]
         public IEnumerator BatchExecute_OneUndoRevertsTheBatchAndNothingBeforeIt()
         {
@@ -485,7 +477,6 @@ namespace KitWright.Editor.Tests
             }
         }
 
-        // A reload drops the batch's results with the domain, so the marker is all recovery has to go on.
         [UnityTest]
         public IEnumerator Batch_LeavesHowFarItGotForReloadRecovery()
         {
@@ -549,7 +540,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(error["success"].Value<bool>(), "an envelope is passed through, not wrapped");
             Assert.AreEqual("NOPE", error["code"].Value<string>());
 
-            // The shape Documentation~/index.md gives custom tools, whose assembly cannot see Response.
             var custom = FunctionInvoker.SerializeResult(new { success = false, code = "MY_CODE", error = "no" });
             Assert.IsTrue(KitWright.Editor.Tools.Helpers.ToolResultFormatter.IsError(custom));
 

@@ -14,20 +14,16 @@ namespace KitWright.Editor.DI
     {
         public static ServiceCollection RegisterServices(this ServiceCollection services)
         {
-            // Core Infrastructure (Singletons)
             services.AddSingleton<EditorContextBuilder, EditorContextBuilder>();
             services.AddSingleton<SettingsController, SettingsController>();
             services.AddSingleton<EditorThreadHelper, EditorThreadHelper>();
 
-            // Services (Singletons)
             services.AddSingleton<CompilationService, CompilationService>();
             services.AddSingleton<UnityLogsRepository, UnityLogsRepository>();
             services.AddSingleton<FunctionInvoker, FunctionInvoker>();
 
-            // MCP Server (Singleton)
             services.AddSingleton<MCPServerService, MCPServerService>();
 
-            // State (Singleton)
             services.AddSingleton<StateController, StateController>();
 
             return services;

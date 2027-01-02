@@ -26,11 +26,8 @@ namespace KitWright.Editor
         private const string ServerName = "KitWright MCP Server - Test Project";
         private const string ProjectIdentityA = "project-a";
 
-        // A full 64-hex identity; only the first ProjectIdentity.PinLength chars form the pin.
         private const string IdentityAaaa = "aaaa1111" + "00000000000000000000000000000000000000000000000000000000";
 
-        // The session table is the live editor's: resetting it mid-run 404s every client attached
-        // to this editor, so the sessions that were there before a test go back after it.
         private string _liveSessions;
 
         [SetUp]
@@ -84,7 +81,6 @@ namespace KitWright.Editor
                 Assert.AreEqual(AttachStreamResult.Success, manager.TryAttachStream(session.SessionId, second, out _),
                     "a client reconnecting to the same session attaches a new stream");
 
-                // What the first connection's ping loop runs when it finally notices it is done.
                 manager.DetachStream(session, first);
 
                 Assert.AreEqual(AttachStreamResult.StreamAlreadyAttached,
@@ -159,8 +155,6 @@ namespace KitWright.Editor
             Assert.AreEqual(string.Empty, HttpMCPTransport.ExtractPin("/p"));
             Assert.AreEqual(string.Empty, HttpMCPTransport.ExtractPin(null));
 
-            // An uppercase marker must not read as pinless: that would be a one-keystroke way
-            // around the wrong-project check.
             Assert.AreEqual("aaaa1111", HttpMCPTransport.ExtractPin("/P/aaaa1111/"));
         }
 
@@ -281,7 +275,6 @@ namespace KitWright.Editor
                 yield return WaitForTask(start);
                 Assert.IsTrue(start.Result);
 
-                // Half the declared length, then nothing more: it still parses as JSON-like text.
                 using (var cut = new TcpClient())
                 {
                     cut.Connect(IPAddress.Loopback, port);
@@ -608,7 +601,6 @@ namespace KitWright.Editor
             }
             catch
             {
-                // Listener shutdown during test cleanup.
             }
         }
 
@@ -634,15 +626,11 @@ namespace KitWright.Editor
         [Test]
         public void PickStartupPort_StaysOnOurOwnBrokerAfterAFallForward()
         {
-            // 8765 is another program's, and our broker serves 8766 from before.
             Assert.AreEqual(8766, MCPServerService.PickStartupPort(8765, 8765, p => p == 8766, p => p >= 8767));
-            // The port last served is gone: the configured one comes before the ports after it.
             Assert.AreEqual(8765, MCPServerService.PickStartupPort(8767, 8765, p => false, p => p != 8767));
             Assert.AreEqual(8767, MCPServerService.PickStartupPort(8767, 8765, p => false, p => true));
         }
 
-        // Regression: the post-reload port used to be written back into settings, so every reload
-        // that fell forward raised the configured base permanently (8765 -> 8767 -> ...).
         [Test]
         public void SelectStartupBasePort_HintIsConsumedOnceAndLeavesConfiguredPortIntact()
         {
@@ -652,8 +640,6 @@ namespace KitWright.Editor
             Assert.AreEqual(8765, MCPServerService.SelectStartupBasePort(8765));
         }
 
-        // A P/Invoke that silently no-ops looks exactly like a working one: the port only leaks
-        // once Unity exits with a child process still holding the inherited handle.
         [Test]
         public void DisableHandleInheritance_ClearsTheInheritFlagOnTheListeningSocket()
         {
@@ -680,8 +666,6 @@ namespace KitWright.Editor
             }
         }
 
-        // The leak this guards against only shows up when the reload lands mid-start, so the
-        // service-level stop is not enough: the transport must be closed off its own static.
         [UnityTest]
         public IEnumerator CloseActiveListener_FreesAPortTheServiceNeverMarkedRunning()
         {
@@ -711,9 +695,6 @@ namespace KitWright.Editor
             Assert.IsTrue(HttpMCPTransport.IsValidOrigin(null), "Absent origin must be allowed.");
             Assert.IsTrue(HttpMCPTransport.IsValidOrigin(""), "Empty origin must be allowed.");
 
-            // Loopback origins used to pass. A page the user has open on their own dev server is
-            // still a web page, and it could drive this editor and - with the wildcard CORS header
-            // that used to sit on every response - read the answers back.
             Assert.IsFalse(HttpMCPTransport.IsValidOrigin("http://localhost:3000"));
             Assert.IsFalse(HttpMCPTransport.IsValidOrigin("http://127.0.0.1:8765"));
             Assert.IsFalse(HttpMCPTransport.IsValidOrigin("http://[::1]:8765"));
@@ -722,8 +703,6 @@ namespace KitWright.Editor
             Assert.IsFalse(HttpMCPTransport.IsValidOrigin("http://attacker.local"));
         }
 
-        // DNS-rebinding defense independent of Origin: a rebound name resolves to 127.0.0.1 but the
-        // browser still sends its Host, so a non-loopback Host must be refused.
         [Test]
         public void HostValidation_AcceptsAbsentAndLoopback_RejectsReboundName()
         {
@@ -773,8 +752,6 @@ namespace KitWright.Editor
             }
         }
 
-        // A cancel is only useful if the transport takes the notification while the call it names is
-        // still running, and if the id and session it carries meet the ones the call registered under.
         [UnityTest]
         public IEnumerator ACancelNotificationStopsAToolCallStillRunning()
         {
@@ -871,8 +848,6 @@ namespace KitWright.Editor
 
                 using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
                 {
-                    // A page on the user's own dev server is still a web page. This used to be
-                    // allowed, and the wildcard CORS header let it read the answers as well.
                     var fromAPage = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + port + "/")
                     {
                         Content = new StringContent(
@@ -886,7 +861,6 @@ namespace KitWright.Editor
                     Assert.AreEqual(HttpStatusCode.Forbidden, refusedTask.Result.StatusCode,
                         "A request carrying an Origin must not reach the editor.");
 
-                    // Nothing hands a browser permission to read a response either, on any path.
                     using (var content = new StringContent(
                         "{\"jsonrpc\":\"2.0\",\"id\":\"init-2\",\"method\":\"initialize\",\"params\":{}}",
                         Encoding.UTF8, "application/json"))
@@ -909,7 +883,6 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator AClientWithoutThisProjectsTokenIsTurnedAway()
         {
-            // Built, not written out: a 32-char hex literal trips the secret scanner.
             var token = new string('a', ServerToken.Length);
             var port = GetFreeTcpPort();
             var transport = new HttpMCPTransport(port, ProjectIdentityA, token);
@@ -993,7 +966,7 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator GetStream_WithValidSession_ReceivesSseHeadersAndPing()
         {
-            SSESessionManager.Instance.PingIntervalMs = 100; // fast ping for testing
+            SSESessionManager.Instance.PingIntervalMs = 100;
             var session = SSESessionManager.Instance.CreateSession();
 
             var port = GetFreeTcpPort();
@@ -1048,8 +1021,6 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator PostRequest_WithoutSessionId_StillSucceeds()
         {
-            // A session exists, so the server has handed an id out; a client that never echoes it
-            // must still be served, or every config written before sessions existed breaks.
             SSESessionManager.Instance.CreateSession();
 
             var port = GetFreeTcpPort();
@@ -1091,8 +1062,6 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator PostRequest_WithUnknownSessionId_Returns404()
         {
-            // Sessions die with the domain, so a client that kept its id must be told to
-            // re-initialize instead of being served on an id whose SSE stream 404s forever.
             var port = GetFreeTcpPort();
             var transport = new HttpMCPTransport(port, ProjectIdentityA);
             transport.OnRequestReceived += (request, sendResponse) =>
@@ -1152,7 +1121,7 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator LoggingSetLevel_FiltersAndPushesLogNotification()
         {
-            SSESessionManager.Instance.PingIntervalMs = 30_000; // keep pings out of the read
+            SSESessionManager.Instance.PingIntervalMs = 30_000;
             var session = SSESessionManager.Instance.CreateSession();
             SSESessionManager.Instance.SetLoggingLevel(session.SessionId, "warning");
 
@@ -1177,7 +1146,6 @@ namespace KitWright.Editor
 
                     using (var stream = responseTask.Result.Content.ReadAsStreamAsync().Result)
                     {
-                        // Below the configured level: must never reach the client.
                         var belowTask = SSESessionManager.Instance.BroadcastLogNotificationAsync(
                             LogType.Log, "BelowThresholdMessage", null);
                         yield return WaitForTask(belowTask, 2f);
@@ -1292,20 +1260,11 @@ namespace KitWright.Editor
         [UnityTest]
         public IEnumerator RepeatedLog_IsCollapsedButReportsHowManyWereSuppressed()
         {
-            // This test drives the log pipe on purpose and asserts on SSE frames, not on the console.
-            // Any error another process in the project writes while it runs (Hot Reload's server exit,
-            // an import worker dropping) would otherwise fail it for an unrelated reason.
             LogAssert.ignoreFailingMessages = true;
 
             SSESessionManager.Instance.PingIntervalMs = 30_000;
-            // Wide enough that the three sends below are inside the window whatever the frame loop
-            // costs. At the shipped 100ms this test was asserting on machine speed.
             SSESessionManager.Instance.LogDedupWindowMs = 60_000;
 
-            // UnityLogsRepository hooks Application.logMessageReceivedThreaded and fans every
-            // editor log out to the same SSE stream, so any unrelated log lands in the frames this
-            // test counts. Widening the dedup window above turned that from a 100ms exposure into a
-            // minute-long one, so the pipe is muted for the duration and restored in the finally.
             var foreignLogs = DI.RootScopeServices.Services?.GetService(
                 typeof(Services.UnityLogs.UnityLogsRepository)) as Services.UnityLogs.UnityLogsRepository;
             foreignLogs?.StopListening();
@@ -1352,8 +1311,6 @@ namespace KitWright.Editor
                         Assert.AreEqual(1, CountOccurrences(first, "notifications/message"),
                             "Two repeats inside the dedup window must not each get a frame.");
 
-                        // Closing the window rather than waiting one out: the assertion is that the
-                        // suppressed count survives to the next send, not how long a sleep takes.
                         SSESessionManager.Instance.LogDedupWindowMs = 0;
 
                         var repeatTask = SSESessionManager.Instance.BroadcastLogNotificationAsync(

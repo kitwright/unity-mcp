@@ -7,17 +7,10 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Helpers
 {
-    /// Standardized response wrapper for MCP tool returns. Tools that return
-    /// <see cref="Response"/> objects (or any non-string object) get serialized
-    /// to JSON by <c>FunctionInvoker</c> so MCP clients can reliably
-    /// parse <c>{ success, message, data }</c> instead of free-form strings.
-    /// Success: { success: true, message: "...", data?: {...}, hint?: "..." }
-    /// Error:   { success: false, code: "...", error: "...", data?: {...}, hint?: "..." }
     internal static class Response
     {
         public static object Success(string message, object data = null, string hint = null)
         {
-            // AppendLine writes CRLF on Windows: a token per line. Only the prose; data goes out as it is.
             message = message?.Replace("\r\n", "\n");
             if (data != null && !string.IsNullOrEmpty(hint))
                 return new { success = true, message, data, hint };
@@ -28,8 +21,6 @@ namespace KitWright.Editor.Tools.Helpers
             return new { success = true, message };
         }
 
-        // Use for machine-parsable error codes (UPPERCASE_SNAKE_CASE) plus optional details.
-        // The same string is echoed in both `code` and `error` fields so old clients still see a message.
         public static object Error(string errorCodeOrMessage, object data = null, string hint = null)
         {
             if (data != null && !string.IsNullOrEmpty(hint))
@@ -42,7 +33,6 @@ namespace KitWright.Editor.Tools.Helpers
         }
     }
 
-    /// Pre-serialized <see cref="Response"/> errors, for call sites that must return a JSON
     internal static class ToolResultFormatter
     {
         public static string Success(string message, object data = null, string hint = null)

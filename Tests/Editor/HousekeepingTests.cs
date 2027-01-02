@@ -9,7 +9,6 @@ using NUnit.Framework;
 
 namespace KitWright.Editor.Tests
 {
-    // Runs entirely under Path.GetTempPath(): nothing lands in the project, so no .meta or asset residue.
     public sealed class HousekeepingTests
     {
         private static readonly DateTime Now = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);

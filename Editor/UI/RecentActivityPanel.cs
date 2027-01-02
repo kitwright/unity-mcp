@@ -28,15 +28,8 @@ namespace KitWright.Editor.MCP.Server
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
-        // Leaving play mode resets the GPU context, dropping the textures LoadImage uploaded, so the
-        // previews go black until something rebuilds them. Re-render from the on-disk PNGs (which are
-        // intact) to re-upload — this is what a manual editor refresh does.
         private void OnPlayModeStateChanged(PlayModeStateChange change)
         {
-            // Rebuild synchronously: RenderEntries uploads fresh textures from the on-disk PNGs, so it
-            // replaces the context-lost (black) ones immediately. A delayCall waits for the next editor
-            // tick, which on an idle editor can be a few hundred ms -- long enough to see a black flash.
-            // Nothing uploaded means nothing went black, and the rebuild costs every card.
             if (_previewTextures.Count == 0)
                 return;
 
@@ -57,14 +50,8 @@ namespace KitWright.Editor.MCP.Server
             _scrollView.style.backgroundColor = new Color(0.14f, 0.14f, 0.14f);
             _scrollView.Rounded(4);
             _scrollView.Padding(4, 6, 4, 6);
-            // Persist scroll position so it survives the panel rebuilds caused by domain
-            // reload (play mode with reload enabled) and play-mode transitions.
             _scrollView.verticalScroller.valueChanged += v => SessionState.SetFloat(ScrollOffsetKey, v);
 
-            // The window wraps every panel in its own ScrollView whose content grows with its
-            // children, so there is no leftover height for flex-grow to claim: left alone this
-            // ScrollView stretches to fit every entry, never scrolls, and hands the scrolling to
-            // the window. A max height against the window is what makes it scroll internally.
             _scrollView.RegisterCallback<AttachToPanelEvent>(_ =>
             {
                 var outer = _scrollView.GetFirstAncestorOfType<ScrollView>();
@@ -72,21 +59,13 @@ namespace KitWright.Editor.MCP.Server
                     outer.contentViewport.RegisterCallback<GeometryChangedEvent>(evt => ApplyMaxHeight(evt.newRect.height));
             });
 
-            // Stick-to-bottom is re-evaluated only on user-driven scrolling, never on the
-            // programmatic offset changes that adding a row or resizing the panel triggers.
-            // Deferred one frame: wheel and drag events fire before the ScrollView applies
-            // the new offset, so measuring immediately reads the pre-scroll position.
             _scrollView.RegisterCallback<WheelEvent>(_ => _scrollView.schedule.Execute(UpdateStickToBottom));
             _scrollView.verticalScroller.RegisterCallback<PointerUpEvent>(_ => _scrollView.schedule.Execute(UpdateStickToBottom));
             foldout.Add(_scrollView);
 
-            // Deferred: building ~100 entry cards synchronously adds ~80ms to CreateGUI after
-            // every domain reload, which the user sees as a blank-window flash on Play.
             _scrollView.schedule.Execute(RenderEntries);
         }
 
-        // Measured off the window's own ScrollView viewport: that is the only element here whose
-        // height is the visible area rather than the content it holds.
         private void ApplyMaxHeight(float viewportHeight = 0f)
         {
             if (viewportHeight <= 0)
@@ -274,8 +253,6 @@ namespace KitWright.Editor.MCP.Server
             ClearPreviewTextures();
             _scrollView.contentContainer.Clear();
 
-            // GetEntries is newest-first; the cards read oldest-first so a live append lands at
-            // the bottom, where stick-to-bottom and ScrollToBottom expect the newest one.
             var entries = _log.GetEntries();
             for (int i = entries.Count - 1; i >= 0; i--)
             {
@@ -286,8 +263,6 @@ namespace KitWright.Editor.MCP.Server
             RefreshFilterCounts();
             ApplyMaxHeight();
 
-            // Deferred so the cards have a layout: restore the persisted position, or the bottom
-            // when there is none.
             var scroll = _scrollView;
             scroll.schedule.Execute(() =>
             {
@@ -318,12 +293,10 @@ namespace KitWright.Editor.MCP.Server
             AddRow(entry);
             TrimRows();
 
-            // Stick-to-bottom: only auto-scroll if user was already at the bottom.
             if (_stickToBottom)
                 ScrollToBottom();
         }
 
-        // The log drops its oldest entry at capacity; the card and its decoded preview go with it.
         private void TrimRows()
         {
             var shown = 0;
@@ -338,7 +311,6 @@ namespace KitWright.Editor.MCP.Server
             {
                 cards[0].Query<Image>().ForEach(image =>
                 {
-                    // Only our own decoded previews: the status icon is Unity's texture.
                     if (image.image is Texture2D texture && _previewTextures.Remove(texture))
                         UnityEngine.Object.DestroyImmediate(texture);
                 });
@@ -346,10 +318,6 @@ namespace KitWright.Editor.MCP.Server
             }
         }
 
-        // Assigning float.MaxValue is clamped by the scroller's high value, which is still the
-        // pre-add maximum until the new card has a layout — and a card's height is not final on
-        // the next frame either: an image preview and a wrapped summary settle later. So scroll
-        // to the last card itself (ScrollTo measures the child) and repeat over a few frames.
         private void ScrollToBottom()
         {
             var scroll = _scrollView;
@@ -481,7 +449,6 @@ namespace KitWright.Editor.MCP.Server
             EditorGUIUtility.systemCopyBuffer = text;
         }
 
-        // Brief inline confirmation: green tint + "Copied ✓" right after the tool name, then restore.
         private static void FlashCopied(VisualElement card, Color originalBg, VisualElement toolLabel)
         {
             var flashBg = new Color(0.16f, 0.32f, 0.2f);
@@ -566,16 +533,12 @@ namespace KitWright.Editor.MCP.Server
                 }
             });
 
-            // Decode after the window has painted: synchronous PNG decode for every entry adds
-            // ~100ms to CreateGUI after each domain reload, which shows as a blank-window flash.
             var target = preview;
             preview.schedule.Execute(() =>
             {
                 try
                 {
                     var bytes = File.ReadAllBytes(imageFilePath);
-                    // HideAndDontSave: without it Unity destroys editor-created textures on
-                    // play-mode enter / scene load, leaving the preview black.
                     var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false)
                     {
                         hideFlags = HideFlags.HideAndDontSave

@@ -114,8 +114,6 @@ namespace KitWright.Editor.Tests
             StringAssert.Contains("Body text.", text);
         }
 
-        // The footer anchor sits inside the tag, so cutting at it used to leave a "<div " fragment
-        // the tag stripper could not match, and it surfaced at the end of every page's text.
         [Test]
         public void HtmlToText_CutsAtTheFooterTagNotTheAttributeInsideIt()
         {
@@ -176,7 +174,6 @@ namespace KitWright.Editor.Tests
             Assert.IsFalse(text.Contains("Copyright"), text);
         }
 
-        // Markup that never reaches the trimming anchors: no heading to cut to, or nothing at all.
         [Test]
         public void HtmlToText_HandlesDegenerateInput()
         {

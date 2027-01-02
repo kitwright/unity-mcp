@@ -7,11 +7,6 @@ using static KitWright.Editor.Tests.ToolCall;
 
 namespace KitWright.Editor.Tests
 {
-    /// <summary>
-    /// The four Scene View camera writers. A batchmode run has no Scene View window at all, so the
-    /// contract checked there is that each tool says so instead of throwing; run from an open editor
-    /// the same test reads the camera back and the view is put where it was afterwards.
-    /// </summary>
     public sealed class SceneViewCameraToolsTests
     {
         private const string Subject = "KwSceneViewSubject";
@@ -26,8 +21,6 @@ namespace KitWright.Editor.Tests
             var before = Call("get_scene_view_camera");
             if ((string)before["code"] == NoView)
             {
-                // No window to drive. All three still have to answer, and none of them may throw:
-                // a NO_SCENE_VIEW answer is the tool working, a FUNCTION_FAILED is not.
                 Assert.AreEqual(NoView, Code("set_scene_view_camera", "pivot", "1,2,3"));
                 Assert.AreEqual(NoView, Code("frame_object", "target", "Main Camera"));
                 Assert.AreEqual(NoView, Code("align_view_to_object", "target", "Main Camera"));
@@ -39,8 +32,6 @@ namespace KitWright.Editor.Tests
 
             try
             {
-                // Each answer is read back in the same call: a capture can follow at once, so none of
-                // them may leave the view half way through an animation.
                 var placed = Ok("set_scene_view_camera", "pivot", "1,2,3", "rotation", "30,45,0", "size", "12");
                 Assert.AreEqual("1,2,3", Vector(placed["data"]["pivot"]));
                 Assert.AreEqual(12f, (float)placed["data"]["size"], 0.01f);
@@ -66,7 +57,6 @@ namespace KitWright.Editor.Tests
             {
                 Object.DestroyImmediate(subject);
 
-                // Whoever is running this from an open editor gets their view back.
                 Call("set_scene_view_camera",
                     "pivot", Vector(before["data"]["pivot"]),
                     "rotation", Vector(before["data"]["rotation"]),

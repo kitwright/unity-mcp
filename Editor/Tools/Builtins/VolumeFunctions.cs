@@ -54,7 +54,6 @@ namespace KitWright.Editor.Tools.Builtins
                 UnityEngine.Object.DestroyImmediate(profile);
                 return Response.Error("ASSET_CREATE_FAILED", new { name, message = ex.Message });
             }
-            // Not registered with Undo: undoing it would empty the file and leave an asset that does not load.
             AssetDatabase.SaveAssetIfDirty(profile);
 
             var go = new GameObject(name);
@@ -129,11 +128,6 @@ namespace KitWright.Editor.Tools.Builtins
             var comp = (VolumeComponent)profile.Add(type, overrides: override_all_parameters);
             comp.active = true;
 
-            // No RegisterCreatedObjectUndo: its redo brings the object back outside the asset, a null entry.
-            // The override is a ScriptableObject of its own. Unless it is stored inside the profile
-            // asset, no file owns it: the profile serializes a reference to an object that is
-            // nowhere on disk, that reads back as null, and the override is gone after a reload -
-            // having reported success. Unity's own profile editor stores it the same way.
             if (AssetDatabase.Contains(profile))
             {
                 AssetDatabase.AddObjectToAsset(comp, profile);
@@ -163,10 +157,6 @@ namespace KitWright.Editor.Tools.Builtins
             var comp = Present(profile).FirstOrDefault(c => c.GetType() == type);
             if (comp == null) return Response.Error("OVERRIDE_NOT_PRESENT", new { override_type = type.Name });
 
-            // The list edit is recorded first and the destroy after it, so Undo restores the object
-            // before it restores the list that points at it (the order Unity's own profile editor
-            // uses). Destroying a sub-asset also takes it out of the .asset, so every add/remove
-            // round no longer leaves another orphan inside the file.
             Undo.RegisterCompleteObjectUndo(profile, "Remove Volume Override");
             profile.components.RemoveAll(c => c == null);
             profile.Remove(type);
@@ -218,9 +208,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!TryCoerce(value, valueProp.PropertyType, out var coerced))
                 return Response.Error("VALUE_COERCION_FAILED", new { value, expected = valueProp.PropertyType.Name });
 
-            // comp, not profile: the profile owns only the list, and every field written below lives
-            // on the override, which is a separate ScriptableObject. Recording the profile left Undo
-            // with nothing of the value to restore - changing Bloom intensity and undoing kept it.
             Undo.RecordObject(comp, "Set Volume Override Property");
             valueProp.SetValue(param, coerced);
             param.overrideState = true;
@@ -230,8 +217,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (AssetDatabase.Contains(profile))
                 AssetDatabase.SaveAssetIfDirty(profile);
 
-            // Clamped and min/max parameters apply their range in the setter, so what was asked for
-            // is not necessarily what is stored.
             var stored = valueProp.GetValue(param);
             var storedText = Convert.ToString(stored, CultureInfo.InvariantCulture);
             var clamped = !Equals(coerced, stored);
@@ -246,13 +231,9 @@ namespace KitWright.Editor.Tools.Builtins
         }
 
 #if KITWRIGHT_URP
-        // An override whose sub-asset was destroyed under the list (Undo, a deleted file) stays in
-        // profile.components as null, and every c.GetType() over it threw. VolumeProfile.Add and
-        // Remove throw on it too, so the two writers drop null entries before calling them.
         private static IEnumerable<VolumeComponent> Present(VolumeProfile profile) =>
             profile.components.Where(c => c != null);
 
-        // TryGetComponent: URP's GetUniversalAdditionalCameraData would add the missing component to the scene.
         internal static string PostProcessingWarning(Camera[] cameras, int volumeLayer)
         {
             var rendering = cameras.Where(c => c.TryGetComponent<UniversalAdditionalCameraData>(out var data) && data.renderPostProcessing).ToArray();
@@ -269,8 +250,6 @@ namespace KitWright.Editor.Tools.Builtins
                    "set m_RenderPostProcessing to true on its UniversalAdditionalCameraData (set_component_properties).";
         }
 
-        // A name shared by a URP type and an HDRP or project type resolves to the URP one, since this
-        // tool is for URP; any other tie is refused rather than settled by assembly load order.
         internal static Type ResolveOverrideType(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
@@ -307,7 +286,6 @@ namespace KitWright.Editor.Tools.Builtins
         private static bool IsCoercibleType(Type t) =>
             t == typeof(float) || t == typeof(int) || t == typeof(bool) || t == typeof(Color) || t.IsEnum;
 
-        // Enum.Parse takes "99" and "A,B" and stores an undefined value; only a declared name is valid.
         internal static bool TryCoerce(string raw, Type t, out object result)
         {
             result = null;

@@ -7,10 +7,6 @@ using KitWright.Editor.Tools.Helpers;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Read and dismiss the modal dialog holding the editor. Both run off the editor thread,
-    /// since a modal is exactly when the editor thread cannot answer.
-    /// </summary>
     [ToolProvider("Editor")]
     internal static class EditorDialogFunctions
     {
@@ -52,7 +48,6 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("DIALOG_ARGS_REQUIRED",
                     new { hint = "Pass both expected_title and button; call get_editor_dialog to read them." });
 
-            // Closing the progress window of a running build would cancel it.
             if (EditorThreadHelper.BusyWith != null &&
                 string.Equals(button.Trim(), Win32Dialogs.CloseCaption, StringComparison.OrdinalIgnoreCase))
                 return Response.Error("DIALOG_NOT_DISMISSED", new { expected_title, button }, EditorThreadHelper.BusyWith);

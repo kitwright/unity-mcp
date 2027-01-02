@@ -84,8 +84,6 @@ namespace KitWright.Editor.Tools.Builtins
             });
         }
 
-        // get_compilation_errors reads C# only, so a shader that renders magenta is reported nowhere else.
-        // Unity compiles a pass when something first draws it: until then only syntax errors are known.
         internal static object[] CompileErrors(Shader shader)
         {
             var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
@@ -119,8 +117,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (string.IsNullOrEmpty(relativeDir))
                 relativeDir = "Shaders";
 
-            // Resolved before the disk is touched: the folder can carry "..". A rooted folder (a drive
-            // letter survives the '/' trim) stays unprefixed so it is refused instead of glued under Assets/.
             var fileName = $"{name}.shader";
             var relativePath = Path.IsPathRooted(relativeDir)
                 ? $"{relativeDir}/{fileName}"

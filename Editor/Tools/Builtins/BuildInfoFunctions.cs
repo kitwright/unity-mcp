@@ -30,7 +30,7 @@ namespace KitWright.Editor.Tools.Builtins
                 if (!seen.Add(target))
                     continue;
 
-#pragma warning disable CS0618 // BuildTargetGroup is still what IsBuildTargetSupported takes
+#pragma warning disable CS0618
                 var group = BuildPipeline.GetBuildTargetGroup(target);
                 if (group == BuildTargetGroup.Unknown)
                     continue;

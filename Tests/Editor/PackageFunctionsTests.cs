@@ -84,8 +84,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AnythingUnityWouldFetchAndCompileIsARemoteSource()
         {
-            // Client.Add writes this straight into manifest.json, so it survives restarts and goes
-            // into version control - that persistence is why it asks rather than just doing it.
             Assert.IsTrue(PackageFunctions.IsRemoteSource("https://github.com/x/y.git"));
             Assert.IsTrue(PackageFunctions.IsRemoteSource("git@github.com:x/y.git"));
             Assert.IsTrue(PackageFunctions.IsRemoteSource("ssh://git@host/x.git"));

@@ -27,9 +27,6 @@ namespace KitWright.Editor.Tools.Builtins
             var meshes = new List<Mesh>();
             string resolvedVia = null;
 
-            // 1) Try to resolve as an asset first. LoadAllAssetsAtPath surfaces every embedded Mesh
-            //    sub-asset of a model/fbx; for a bare .mesh/.asset it returns that single mesh.
-            //    On a non-asset string it simply returns an empty array, so this is safe to always try.
             var atPath = AssetDatabase.LoadAllAssetsAtPath(target);
             if (atPath != null)
             {
@@ -48,7 +45,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (meshes.Count > 0)
                 resolvedVia = "asset";
 
-            // 2) Otherwise a prefab asset or scene GameObject: its own mesh, else the meshes of its children.
             var childPaths = new Dictionary<Mesh, string>();
             if (meshes.Count == 0)
             {
@@ -108,15 +104,10 @@ namespace KitWright.Editor.Tools.Builtins
                 new { target, resolvedVia, meshCount = meshes.Count, meshes = described });
         }
 
-        // -------- Helpers --------
-
         private const int MaxDescribedMeshes = 50;
 
         private static object Describe(Mesh mesh, string childPath)
         {
-            // Count indices per submesh instead of reading mesh.triangles. The latter allocates a
-            // full index-array copy and throws for non-readable meshes, which is costly for the
-            // very large production meshes this diagnostic is meant to inspect.
             long triangleCount = 0;
             string triangleNote = null;
             for (var subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
@@ -127,8 +118,6 @@ namespace KitWright.Editor.Tools.Builtins
                     triangleNote = "triangleCount excludes non-triangle submeshes.";
             }
 
-            // HasVertexAttribute reads the vertex layout and works even when the mesh is not readable,
-            // so it is preferred over inspecting uv/uv2/uv3/uv4 array lengths (which require readable).
             var uvChannels = new Dictionary<string, bool>
             {
                 { "uv0", mesh.HasVertexAttribute(VertexAttribute.TexCoord0) },

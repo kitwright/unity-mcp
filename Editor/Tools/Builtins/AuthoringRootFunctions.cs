@@ -48,10 +48,6 @@ namespace KitWright.Editor.Tools.Builtins
         }
     }
 
-    /// <summary>
-    /// Shared by every path helper so a tool does not reimplement it. Left unset it changes nothing: bare paths stay refused and
-    /// nothing is confined.
-    /// </summary>
     internal static class AuthoringRoot
     {
         internal const string Default = "Assets";
@@ -67,7 +63,6 @@ namespace KitWright.Editor.Tools.Builtins
             set => EditorUserSettings.SetConfigValue(ConfigKey, value ?? string.Empty);
         }
 
-        /// <summary>A bare path becomes a path under the explicit root; anything starting with Assets/ or Packages/ is left alone.</summary>
         internal static string Resolve(string path)
         {
             var root = Explicit;
@@ -80,10 +75,6 @@ namespace KitWright.Editor.Tools.Builtins
                 : root + "/" + text;
         }
 
-        /// <summary>
-        /// For tools that hand a path straight to Unity. Without an explicit root it changes nothing; with one it answers
-        /// the refusal for a path outside it, or null after rewriting a bare path to the one under the root.
-        /// </summary>
         internal static object Refuse(ref string path, string param)
         {
             if (Explicit == null || string.IsNullOrWhiteSpace(path))

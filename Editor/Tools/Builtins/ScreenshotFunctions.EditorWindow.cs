@@ -70,7 +70,6 @@ namespace KitWright.Editor.Tools.Builtins
                 });
             }
 
-            // A dock area draws only its selected tab, so a hidden window has to be selected for the grab.
             var selected = focus ? null : parent.GetType()
                 .GetProperty("actualView", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 ?.GetValue(parent) as EditorWindow;
@@ -82,19 +81,14 @@ namespace KitWright.Editor.Tools.Builtins
                 if (selected != null && selected != target)
                     target.ShowTab();
 
-                // A grab can hand back an older buffer of the swapchain, which after a tab switch shows another window:
-                // one repaint for each of its buffers.
                 TryRepaintNow(target);
                 TryRepaintNow(target);
                 TryRepaintNow(target);
 
-                // Read after the swap: a hidden tab can hold a stale size.
                 var pixelsPerPoint = EditorGUIUtility.pixelsPerPoint;
                 var nativeWidth = Mathf.Clamp(Mathf.RoundToInt(target.position.width * pixelsPerPoint), 16, 8192);
                 var nativeHeight = Mathf.Clamp(Mathf.RoundToInt(target.position.height * pixelsPerPoint), 16, 8192);
 
-                // Linear RT: GrabPixels bytes are already sRGB-final; a Default/sRGB RT double-encodes
-                // them in a Linear-colorspace project and washes the capture out.
                 grabTexture = new RenderTexture(nativeWidth, nativeHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
                 grabTexture.Create();
                 grabPixels.Invoke(parent, new object[] { grabTexture, new Rect(0, 0, nativeWidth, nativeHeight) });
@@ -115,7 +109,6 @@ namespace KitWright.Editor.Tools.Builtins
                 ResolveCaptureSize(ref width, ref height, nativeWidth, nativeHeight);
                 if (width != nativeWidth || height != nativeHeight)
                 {
-                    // ponytail: CPU-side resize; ReadTextureToTexture2D's Blit would re-encode sRGB and wash out the capture.
                     var resized = new Texture2D(width, height, TextureFormat.RGB24, false);
                     var scaled = new Color[width * height];
                     for (var y = 0; y < height; y++)

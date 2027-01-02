@@ -8,14 +8,9 @@ using UnityEngine;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Read-only physics query tools. All queries run against colliders already present in the
-    /// open scene(s), so they work in Edit Mode (static colliders) without entering Play Mode.
-    /// </summary>
     [ToolProvider("Physics")]
     internal static class PhysicsQueryFunctions
     {
-        // com.unity.modules.physics is optional; without it the 3D queries disappear.
 #if KITWRIGHT_PHYSICS
         [Description("Cast a 3D ray against scene colliders (Physics.RaycastAll) and return every hit ordered nearest-first. " +
                      "Works in Edit Mode against static colliders. origin/direction are 'x,y,z' strings; direction is normalized internally.")]
@@ -32,8 +27,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (!ValueConverter.TryParseVector3(direction, out var d, out var directionError))
                 return Response.Error("INVALID_PARAM", new { param = "direction", provided = direction, expected = "Vector3 'x,y,z'", detail = directionError });
 
-            // Vector3.normalized answers zero below 1e-5 and when the length overflows, so the guard
-            // has to be on the result: a squared-length test lets those through as a ray that hits nothing.
             var unitDirection = d.normalized;
             if (unitDirection == Vector3.zero)
                 return Response.Error("INVALID_PARAM", new { param = "direction", provided = direction, expected = "a Vector3 'x,y,z' that is neither zero nor vanishingly small or large" });
@@ -42,9 +35,6 @@ namespace KitWright.Editor.Tools.Builtins
             if (max_hits <= 0)
                 return Response.Error("INVALID_PARAM", new { param = "max_hits", provided = max_hits, expected = "an integer > 0" });
 
-            // In Edit Mode Unity does not auto-step physics; with autoSyncTransforms off (the
-            // default) the PhysX scene can hold stale collider poses after a transform edit.
-            // Sync first so queries reflect current geometry.
             Physics.SyncTransforms();
             var hits = Physics.RaycastAll(new Ray(o, unitDirection), max_distance, layer_mask);
             Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
@@ -86,7 +76,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (max_hits <= 0)
                 return Response.Error("INVALID_PARAM", new { param = "max_hits", provided = max_hits, expected = "an integer > 0" });
 
-            Physics.SyncTransforms(); // reflect current poses in Edit Mode (see PhysicsRaycast note)
+            Physics.SyncTransforms();
             Collider[] cols;
             var shapeLower = (shape ?? "sphere").Trim().ToLowerInvariant();
             switch (shapeLower)
@@ -101,7 +91,6 @@ namespace KitWright.Editor.Tools.Builtins
                         return Response.Error("INVALID_PARAM", new { param = "size", provided = size, expected = "Vector3 'x,y,z'", detail = sizeError });
                     if (sz.x <= 0f || sz.y <= 0f || sz.z <= 0f)
                         return Response.Error("INVALID_PARAM", new { param = "size", provided = size, expected = "positive Vector3 full extents 'x,y,z'" });
-                    // OverlapBox takes half-extents; `size` is the full box dimension.
                     cols = Physics.OverlapBox(c, sz * 0.5f, Quaternion.identity, layer_mask);
                     break;
                 default:
@@ -127,7 +116,6 @@ namespace KitWright.Editor.Tools.Builtins
         }
 #endif
 
-        // com.unity.modules.physics2d is optional; without it the 2D query disappears.
 #if KITWRIGHT_PHYSICS2D
         [Description("2D overlap-point query (Physics2D.OverlapPointAll). " +
                      "Returns every 2D collider overlapping the point. Works in Edit Mode. point is an 'x,y' string.")]
@@ -139,7 +127,7 @@ namespace KitWright.Editor.Tools.Builtins
             if (!ValueConverter.TryParseVector2(point, out var p, out var pointError))
                 return Response.Error("INVALID_PARAM", new { param = "point", provided = point, expected = "Vector2 'x,y'", detail = pointError });
 
-            Physics2D.SyncTransforms(); // reflect current poses in Edit Mode (see PhysicsRaycast note)
+            Physics2D.SyncTransforms();
             var cols = Physics2D.OverlapPointAll(p, layer_mask);
             var list = new List<object>();
             foreach (var col in cols)
@@ -158,8 +146,6 @@ namespace KitWright.Editor.Tools.Builtins
                 new { count = list.Count, hits = list });
         }
 #endif
-
-        // -------- Helpers --------
 
         private static bool IsFinite(float value)
         {

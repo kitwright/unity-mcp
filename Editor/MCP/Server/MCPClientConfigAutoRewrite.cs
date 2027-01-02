@@ -11,16 +11,8 @@ using UnityEngine;
 
 namespace KitWright.Editor.MCP.Server
 {
-    /// <summary>
-    /// After the MCP server starts, sweeps all known client config files and repairs any
-    /// existing entry for this project whose URL no longer matches the live server —
-    /// stale ports happen when the server falls forward to a free port (multi-editor)
-    /// or the user changes the port setting. Never creates new entries: only files the
-    /// user already configured are touched.
-    /// </summary>
     internal static class MCPClientConfigAutoRewrite
     {
-        /// <summary>Schedule a sweep for the next editor tick. Call it from the editor thread.</summary>
         public static void Schedule(int port)
         {
             Threading.EditorThreadHelper.OnNextUpdate(() => Run(ClientConfigPanel.BuildServerUrl(port)));
@@ -32,10 +24,6 @@ namespace KitWright.Editor.MCP.Server
 
             foreach (var target in ClientConfigPanel.GetAllTargets())
             {
-                // Sweep both scopes rather than the target's currently selected one: a client
-                // configured globally would otherwise keep a stale URL forever, because the
-                // selected scope resolves to the project file whenever one is possible.
-                // Repairing is safe in both places — an entry is only ever updated, never added.
                 foreach (var path in new[] { target.ProjectConfigPath, target.GlobalConfigPath })
                 {
                     try
@@ -45,10 +33,6 @@ namespace KitWright.Editor.MCP.Server
 
                         var serverName = ClientConfigPanel.ServerEntryName;
 
-                        // Every project writes the same entry name into the one global file, so an
-                        // entry already pinned to a sibling project is that project's — repointing
-                        // it would steal its client config. The project-scoped file is this
-                        // project's by definition, so a stale pin there is still ours to repair.
                         var global = string.Equals(path, target.GlobalConfigPath, StringComparison.OrdinalIgnoreCase);
 
                         var changed = target.IsToml
@@ -72,15 +56,12 @@ namespace KitWright.Editor.MCP.Server
             WarnAboutCommittableTokenCarriers(serverUrl);
         }
 
-        // Every start, not only on a rewrite: a config that already carried the current URL when it
-        // was committed is the leak, and it never needs rewriting.
         private static void WarnAboutCommittableTokenCarriers(string serverUrl)
         {
             var token = ServerToken.ExtractToken(serverUrl);
             if (token.Length == 0)
                 return;
 
-            // The .bak Configure leaves next to a config holds the URL it replaced, token included.
             var carriers = TokenCarrierCandidates()
                 .Where(path => Carries(path, token))
                 .Where(path => FirstThisSession("committable|" + path))
@@ -96,7 +77,6 @@ namespace KitWright.Editor.MCP.Server
             return ClientConfigPanel.GetAllTargets()
                 .Select(target => target.ProjectConfigPath)
                 .Where(path => !string.IsNullOrEmpty(path))
-                // Older versions wrote the CodeBuddy and Kilo entries here, and the token stays in them.
                 .Concat(new[] { Path.Combine(root, ".codebuddy", "settings.json"), Path.Combine(root, ".kilocode", "mcp.json") })
                 .SelectMany(path => new[] { path, path + ".bak" })
                 .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -110,7 +90,6 @@ namespace KitWright.Editor.MCP.Server
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // A client holding its config open is not a leak this sweep can see.
                 return false;
             }
         }
@@ -130,8 +109,6 @@ namespace KitWright.Editor.MCP.Server
             var spans = StaleUrlSpans(
                 configPath, json, root, serverUrl, leaveOtherProjectsAlone, rootKey, serverName);
 
-            // Claude Code's local scope: projects/<path>/mcpServers in the same file, read before every other
-            // scope. The client keys one project under several spellings of its path (C:/ and c:/).
             if (localProjectPath != null &&
                 root.TryGetValue("projects", out var projectsObj) && projectsObj is Dictionary<string, object> projects)
             {
@@ -165,8 +142,6 @@ namespace KitWright.Editor.MCP.Server
                 entry = next;
             }
 
-            // Clients diverge on the URL property name ("url" / "serverUrl" / "httpUrl");
-            // update whichever the entry actually uses.
             var stale = new List<string>();
             foreach (var key in ClientConfigPanel.UrlProperties)
             {
@@ -187,9 +162,6 @@ namespace KitWright.Editor.MCP.Server
             if (stale.Count == 0)
                 return none;
 
-            // The text is edited, not the parsed tree written back: the codec reads no comments or
-            // trailing commas, so serializing what it did parse dropped every key after one. Only the
-            // entry's own URL literals change: the same URL in another entry or in a comment is not ours.
             var urlSpans = JsonCodec.FindStringValues(json, entryPath.Select(EscapeKey).ToArray())
                 .Where(span => ClientConfigPanel.UrlProperties.Contains(span.Key))
                 .Select(span => (Start: span.Start, Length: span.Length, Text: json.Substring(span.Start, span.Length)))
@@ -206,7 +178,6 @@ namespace KitWright.Editor.MCP.Server
                 .Select(span => (span.Start, span.Length)).ToList();
         }
 
-        // FindStringValues compares keys as written in the file, where a Windows path has its backslashes doubled.
         private static string EscapeKey(string key)
         {
             var literal = Newtonsoft.Json.JsonConvert.ToString(key);
@@ -238,9 +209,6 @@ namespace KitWright.Editor.MCP.Server
             return WriteIfUnchanged(path, content, content.Substring(0, start) + updated + content.Substring(end));
         }
 
-        // ~/.claude.json is rewritten by its own client all the time and parsing it takes a while, so
-        // the file can change between the read and this write; a blind write would drop that change.
-        // A skipped file is repaired by the next sweep.
         internal static bool WriteIfUnchanged(string path, string original, string updated)
         {
             if (ClientConfigPanel.ReadExistingConfig(path) != original)
@@ -253,9 +221,6 @@ namespace KitWright.Editor.MCP.Server
             return true;
         }
 
-        // A suppressed repair is also what a project that moved to a new folder sees: its own old
-        // pin now reads as a sibling's, and the client just stops working. Silence there is
-        // indistinguishable from a bug, so name the file and the way out.
         private static void WarnLeftAlone(string configPath, string existingUrl)
         {
             if (!FirstThisSession(configPath + "|" + ServerToken.Redact(existingUrl)))
@@ -267,7 +232,6 @@ namespace KitWright.Editor.MCP.Server
                 "the entry for its current path.");
         }
 
-        // Every domain reload restarts the server and sweeps again; SessionState outlives the reload.
         internal static bool FirstThisSession(string warning)
         {
             var key = "KitWright.MCP.ConfigWarned." + warning;

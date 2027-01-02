@@ -11,10 +11,6 @@ using UnityEngine.Timeline;
 
 namespace KitWright.Editor.Tools.Builtins
 {
-    /// <summary>
-    /// Authoring for TimelineAsset, in its own assembly so the package builds without com.unity.timeline.
-    /// director_evaluate (TimelineFunctions) samples a bound Timeline; these create and read the asset itself.
-    /// </summary>
     [ToolProvider("Timeline")]
     internal static class TimelineAuthoringFunctions
     {
@@ -152,7 +148,6 @@ namespace KitWright.Editor.Tools.Builtins
                 if (target is AnimationTrack)
                 {
                     source = AnimationFunctions.ResolveClip(asset_path, clip_name, out var code, out var detail);
-                    // A path holding no clip at all stays ASSET_NOT_FOUND below.
                     if (source == null && (code == "AMBIGUOUS_CLIP" || !string.IsNullOrWhiteSpace(clip_name)))
                         return Response.Error(code, detail, AnimationFunctions.ClipNameHint);
                 }
@@ -271,7 +266,6 @@ namespace KitWright.Editor.Tools.Builtins
             children = track.GetChildTracks().Select(Describe).ToArray()
         };
 
-        // TrackAsset itself carries a clip type (TrackAsset), which a group inherits: asking it for a default clip logs an error.
         private static bool HoldsClips(TrackAsset track) =>
             track.GetType().GetCustomAttributes(typeof(TrackClipTypeAttribute), true).Cast<TrackClipTypeAttribute>()
                 .Any(a => a.inspectedType != null && !a.inspectedType.IsAbstract && a.inspectedType != typeof(TrackAsset));

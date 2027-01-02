@@ -56,7 +56,6 @@ namespace KitWright.Editor.Tests
                 log.PersistForReload();
                 Assert.AreEqual("first", new MCPInteractionLog(60).GetEntries().Single().ResultSummary);
 
-                // A call logged while the server stops has no later chance.
                 log.Add("get_selection", MCPToolCallStatus.Success, "during the reload");
                 Assert.AreEqual("during the reload", new MCPInteractionLog(60).GetEntries()[0].ResultSummary);
             }
@@ -72,8 +71,6 @@ namespace KitWright.Editor.Tests
         [Test]
         public void AnEvictedEntry_TakesItsImageWithIt()
         {
-            // The key is the live editor's activity log: it is set aside so this log starts empty and
-            // evicts only entries it wrote, and put back afterwards.
             var liveLog = SessionState.GetString(MCPInteractionLog.SessionStateKey, null);
             SessionState.EraseString(MCPInteractionLog.SessionStateKey);
             var written = new List<string>();

@@ -31,7 +31,6 @@ namespace KitWright.Editor.Tools.Builtins
             public int IntervalMs;
             public bool TolerateMissing;
             public bool PauseOnMet;
-            // What an earlier poll found, so that later ones do not search for it again.
             public GameObject Found;
             public Type StaticType;
             public int MemberStart;
@@ -151,7 +150,6 @@ namespace KitWright.Editor.Tools.Builtins
             var deadline = DateTime.UtcNow.AddSeconds(spec.TimeoutSeconds);
             object initial = null;
             var hasInitial = false;
-            // isPlaying stays true for a tick after an exit is asked for, as for a wait batched behind exit_play_mode.
             var startedPlaying = EditorApplication.isPlaying && EditorApplication.isPlayingOrWillChangePlaymode;
             spec.ReadsSceneObject = spec.Target != null;
 
@@ -160,7 +158,6 @@ namespace KitWright.Editor.Tools.Builtins
                 while (true)
                 {
                     job.Cancel.Token.ThrowIfCancellationRequested();
-                    // Outside Play Mode that name finds another object, or none. A static path reads the same in both.
                     if (startedPlaying && spec.ReadsSceneObject && !EditorApplication.isPlaying)
                     {
                         job.State = "error";
@@ -262,7 +259,6 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else
             {
-                // A prefix that names no type costs a scan of every type name, so a found type is kept.
                 if (spec.StaticType == null)
                 {
                     var split = segments.Length - 1;
@@ -330,8 +326,6 @@ namespace KitWright.Editor.Tools.Builtins
             return true;
         }
 
-        // Finding by name walks every GameObject in memory, too much for ten polls a second. An object that was
-        // destroyed, switched off or renamed (pooling does all three) is searched for again.
         internal static GameObject Retarget(GameObject found, string target) =>
             found != null && found.activeInHierarchy && found.name == target ? found : ObjectsHelper.FindTarget(target);
 

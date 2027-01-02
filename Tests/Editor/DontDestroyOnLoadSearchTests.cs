@@ -8,7 +8,6 @@ using UnityEngine.TestTools;
 
 namespace KitWright.Editor.Tests
 {
-    // IvanMurzak/Unity-MCP #826.
     public sealed class DontDestroyOnLoadSearchTests
     {
         private const string ProbeName = "KitWrightDontDestroyOnLoadProbeTarget";
@@ -28,8 +27,6 @@ namespace KitWright.Editor.Tests
             var probe = new GameObject(ProbeName);
             Object.DontDestroyOnLoad(probe);
 
-            // Without these the test passes vacuously: outside play mode DontDestroyOnLoad is a
-            // no-op and the probe stays in an ordinary scene the old search already saw.
             Assert.IsTrue(Application.isPlaying, "EnterPlayMode did not take effect.");
             Assert.AreEqual("DontDestroyOnLoad", probe.scene.name);
 
@@ -39,7 +36,6 @@ namespace KitWright.Editor.Tests
             Assert.IsNotEmpty(byName, "by_name went blind to the DontDestroyOnLoad scene.");
             Assert.Contains(probe, byName);
 
-            // ExitPlayMode tears down the DontDestroyOnLoad scene, probe included.
             yield return new ExitPlayMode();
         }
     }
