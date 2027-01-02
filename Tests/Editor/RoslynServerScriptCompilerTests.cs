@@ -473,8 +473,12 @@ namespace KitWright.Editor.Tests
         public void TheInProcessCompilerMayBeTouchedFirstFromTheBackground()
         {
             var type = typeof(RoslynServerScriptCompiler).Assembly.GetType("KitWright.Editor.Tools.Scripting.InProcessRoslynScriptCompiler");
+            var inUse = type.GetFields(Private).Where(field => !field.IsLiteral).Select(field => (field, value: field.GetValue(null))).ToArray();
 
             Assert.DoesNotThrow(() => Task.Run(() => type.TypeInitializer.Invoke(null, null)).Wait());
+
+            foreach (var (field, value) in inUse) field.SetValue(null, value);
+            Assert.AreNotEqual(0, inUse.Length);
         }
 
         [UnityTest]
