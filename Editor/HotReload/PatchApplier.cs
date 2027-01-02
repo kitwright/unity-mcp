@@ -231,8 +231,14 @@ namespace KitWright.HotReload.Editor
             return inlined;
         }
 
+        internal static bool MisplacesThis = !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
         private static void Point(MethodBase from, MethodInfo to)
         {
+            if (MisplacesThis && !from.IsStatic && from.DeclaringType.IsValueType && from is MethodInfo { ReturnType: { IsValueType: true, IsPrimitive: false, IsEnum: false } } method &&
+                method.ReturnType != typeof(void))
+                throw new NotSupportedException($"{from.DeclaringType.Name}.{from.Name} is a method of a struct that returns a struct, which cannot be patched on this system.");
+
             if (targets.ContainsKey(from)) Unpoint(from);
             targets[from] = to;
             // shortcut: a patch put on later, by any Harmony, replaces the edit until the next compile; look for one at each save if

@@ -480,8 +480,8 @@ namespace KitWright.Editor.Tests
         [Test]
         public void APatchedMethodIsDetouredStraightToItsNewBody()
         {
-            var names = new[] { "Make", "Mix", "Bump", "Wide" };
-            var froms = new MethodBase[] { typeof(Shapes).GetMethod("Make"), typeof(Shapes).GetMethod("Mix"), typeof(Counter).GetMethod("Bump"), typeof(Counter).GetMethod("Wide") };
+            var names = new[] { "Make", "Mix", "Bump" };
+            var froms = new MethodBase[] { typeof(Shapes).GetMethod("Make"), typeof(Shapes).GetMethod("Mix"), typeof(Counter).GetMethod("Bump") };
             try
             {
                 for (var i = 0; i < names.Length; i++) Point(froms[i], typeof(NewBodies).GetMethod(names[i]));
@@ -494,7 +494,6 @@ namespace KitWright.Editor.Tests
                 var counter = new Counter { N = 40 };
                 Assert.AreEqual(42, counter.Bump(2));
                 Assert.AreEqual(42, counter.N);
-                Assert.AreEqual(42L, counter.Wide().A);
             }
             finally
             {
@@ -503,6 +502,33 @@ namespace KitWright.Editor.Tests
 
             Assert.AreEqual(0, new Shapes().Make(5).A);
             Assert.AreEqual(0, new Counter().Bump(2));
+        }
+
+        [Test]
+        public void AStructReturnedFromAStructIsPatchedOrLeftToTheCompile()
+        {
+            var from = typeof(Counter).GetMethod("Wide");
+            var to = typeof(NewBodies).GetMethod("Wide");
+            var misplaces = PatchApplier.MisplacesThis;
+            try
+            {
+                if (!misplaces)
+                {
+                    Point(from, to);
+                    Assert.AreEqual(42L, new Counter { N = 42 }.Wide().A);
+                    Unpoint(from);
+                }
+
+                PatchApplier.MisplacesThis = true;
+                foreach (var target in new[] { to, null })
+                    Assert.IsInstanceOf<NotSupportedException>(Assert.Throws<TargetInvocationException>(() => Point(from, target)).InnerException);
+                Assert.AreEqual(0L, new Counter { N = 42 }.Wide().A);
+            }
+            finally
+            {
+                PatchApplier.MisplacesThis = misplaces;
+                Unpoint(from);
+            }
         }
 
         [Test]

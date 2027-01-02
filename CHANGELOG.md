@@ -30,6 +30,7 @@
 
 ### Fixed
 - A project with a Harmony dll of its own did not compile (`CS0433: The type 'Harmony' exists in both`) as soon as an editor script used it. `KitWright.Harmony.dll` is no longer referenced by the project's scripts on its own; an assembly definition that wants it has to name it.
+- Hot reload on Linux and Intel Macs: an edited method of a struct that returns a struct is left to the compile. Patched, it read and wrote the wrong memory, because the detour library has the order of its two hidden arguments wrong there.
 - Hot reload: taking out two overloads of a method in one save no longer fails the patch.
 - Hot reload: a script saved again with the same text made the calls that wait for its patch sit for 2 s and report "no verdict", that call and every later one, although the right code was running. The server now answers such a save too, and nothing is logged for it.
 - Hot reload: a patch server answer that cannot be read is skipped with a warning, instead of holding up every later patch.

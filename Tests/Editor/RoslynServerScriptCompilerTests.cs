@@ -33,8 +33,16 @@ namespace KitWright.Editor.Tests
             RoslynServerScriptCompiler.RequestMilliseconds = 5000;
         }
 
+        private static void NeedsDotnet()
+        {
+            new RoslynCscScriptCompiler().TryResolveToolchain(out var host, out _, out _, out _);
+            if (Path.GetFileNameWithoutExtension(host) != "dotnet")
+                Assert.Ignore("This Unity's csc predates C# 10, so there is no compile process.");
+        }
+
         private static IEnumerator WaitUntilReady()
         {
+            NeedsDotnet();
             var clock = Stopwatch.StartNew();
             var ready = RoslynServerScriptCompiler.ReadyAsync();
             while (!ready.IsCompleted || !RoslynServerScriptCompiler.IsReady)
@@ -324,6 +332,7 @@ namespace KitWright.Editor.Tests
         [Test]
         public void OneGivenUpOnABusyMachineIsTriedAgainLater()
         {
+            NeedsDotnet();
             RoslynServerScriptCompiler.Stop();
             typeof(RoslynServerScriptCompiler).GetMethod("Disable", Private).Invoke(null, new object[] { "busy", true });
             RoslynServerScriptCompiler.ReadyAsync();
