@@ -309,7 +309,7 @@ namespace KitWright.Editor.Tools.Builtins
         internal static Dictionary<string, object> SearchRow(string id, string label, string description, string provider)
         {
             var row = new Dictionary<string, object> { ["id"] = id, ["label"] = label };
-            var inScene = provider == "scene" && SceneManager.sceneCount == 1 ? description?.IndexOf('/') ?? -1 : -1;
+            var inScene = provider == "scene" && SceneManager.sceneCount == 1 && !UnityEditor.EditorApplication.isPlaying ? description?.IndexOf('/') ?? -1 : -1;
             if (inScene < 0 || label == null || !label.StartsWith(description.Substring(inScene), StringComparison.Ordinal))
                 row["description"] = description;
             row["provider"] = provider;

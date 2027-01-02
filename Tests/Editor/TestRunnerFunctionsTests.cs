@@ -14,6 +14,13 @@ namespace KitWright.Editor.Tests
     {
         private static readonly DateTime Now = new DateTime(2026, 7, 13, 12, 0, 0);
 
+        [TestCase(58, 2.99, 58)]
+        [TestCase(5, 3.456, 3.46)]
+        public void RunSeconds_CountsARunThatReloadedScriptsFromItsStart(int ago, double sinceLastReload, double expected)
+        {
+            Assert.AreEqual(expected, TestRunnerFunctions.RunSeconds(TestRunnerFunctions.FormatTimestamp(Now.AddSeconds(-ago)), Now, sinceLastReload));
+        }
+
         [Test]
         public void StuckAssessment_FlagsRunnerStartAtThirtySeconds()
         {

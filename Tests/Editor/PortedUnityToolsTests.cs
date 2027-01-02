@@ -322,6 +322,7 @@ namespace KitWright.Editor.Tests
 
         [TestCase("Ns.Class.Method", "Ns.Class", "Method")]
         [TestCase("Ns.Class.Method(\"a.b\",1.5f)", "Ns.Class", "Method(\"a.b\",1.5f)")]
+        [TestCase("Ns.Class(\"a.b)\",1).Method(2)", "Ns.Class(\"a.b)\",1)", "Method(2)")]
         [TestCase("Method", null, "Method")]
         [TestCase("(odd)", null, "(odd)")]
         public void SplitName_KeepsTheWholeName(string fullName, string type, string test)

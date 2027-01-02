@@ -94,8 +94,29 @@ namespace KitWright.Editor.Tools.Builtins
 
         internal static (string Class, string Test) SplitName(string fullName)
         {
-            var arguments = fullName.IndexOf('(');
-            var dot = (arguments < 0 ? fullName : fullName.Substring(0, arguments)).LastIndexOf('.');
+            var dot = -1;
+            var depth = 0;
+            var quoted = '\0';
+            for (var i = 0; i < fullName.Length; i++)
+            {
+                var c = fullName[i];
+                if (quoted != '\0')
+                {
+                    if (c == '\\')
+                        i++;
+                    else if (c == quoted)
+                        quoted = '\0';
+                }
+                else if (depth > 0 && (c == '"' || c == '\''))
+                    quoted = c;
+                else if (c == '(')
+                    depth++;
+                else if (c == ')')
+                    depth--;
+                else if (c == '.' && depth == 0)
+                    dot = i;
+            }
+
             return dot < 0 ? (null, fullName) : (fullName.Substring(0, dot), fullName.Substring(dot + 1));
         }
 

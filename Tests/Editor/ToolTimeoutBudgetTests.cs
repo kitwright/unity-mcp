@@ -102,6 +102,16 @@ namespace KitWright.Editor.Tests
                 Tools.Builtins.ScriptExecutionFunctions.LoopBudgetFor(99999).TotalSeconds);
         }
 
+        [TestCase("timeout_seconds")]
+        [TestCase("timeoutSeconds")]
+        public void ExecuteCodeTimeout_IsReadUnderTheNamesTheCallTakes(string name)
+        {
+            Assert.AreEqual(1200, ToolRegistry.ExecuteCodeTimeoutSeconds(new Dictionary<string, object>
+            {
+                ["arguments"] = new Dictionary<string, object> { [name] = 1200L }
+            }));
+        }
+
         [Test]
         public void ToolTimeoutMessage_SaysTheCallMayStillFinishAndPointsExecuteCodeAtItsOptions()
         {

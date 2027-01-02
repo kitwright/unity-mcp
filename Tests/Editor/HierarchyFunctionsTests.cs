@@ -78,13 +78,15 @@ namespace KitWright.Editor.Tests
             {
                 for (var i = 0; i < 501; i++)
                     new GameObject("KwCrowd").transform.SetParent(crowded.transform);
+                new GameObject("KwDeep").transform.SetParent(crowded.transform.GetChild(0));
+                var all = scene.GetRootGameObjects();
 
                 var info = SceneFunctions.GetSceneInfo();
 
                 StringAssert.Contains(last.name, info);
                 StringAssert.Contains(crowded.name + " (501 children)", info);
                 StringAssert.DoesNotContain("KwCrowd [", info);
-                StringAssert.Contains("Deeper objects not listed; use get_hierarchy", info);
+                StringAssert.Contains($"{all.Sum(root => root.GetComponentsInChildren<Transform>(true).Length) - all.Length} deeper objects not listed; use get_hierarchy", info);
             }
             finally
             {

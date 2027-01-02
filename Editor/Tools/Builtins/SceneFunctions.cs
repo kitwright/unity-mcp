@@ -321,7 +321,8 @@ namespace KitWright.Editor.Tools.Builtins
             var scenes = ObjectsHelper.EnumerateLoadedScenes().ToList();
             var left = SceneInfoChildBudget;
             var depth = 1;
-            var level = scenes.SelectMany(scene => scene.GetRootGameObjects()).Select(root => root.transform).ToList();
+            var roots = scenes.SelectMany(scene => scene.GetRootGameObjects()).Select(root => root.transform).ToList();
+            var level = roots;
             while (depth < SceneInfoMaxDepth && level.Sum(parent => parent.childCount) is var below && below > 0 && below <= left)
             {
                 left -= below;
@@ -346,8 +347,9 @@ namespace KitWright.Editor.Tools.Builtins
                 }
             }
 
-            if (depth < SceneInfoMaxDepth && level.Any(parent => parent.childCount > 0))
-                sb.AppendLine("Deeper objects not listed; use get_hierarchy (root_name, depth).");
+            var deeper = roots.Sum(root => root.hierarchyCount - 1) - (SceneInfoChildBudget - left);
+            if (deeper > 0)
+                sb.AppendLine($"{deeper} deeper objects not listed; use get_hierarchy (root_name, depth).");
 
             return sb.ToString();
         }

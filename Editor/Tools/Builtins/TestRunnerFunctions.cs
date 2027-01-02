@@ -242,6 +242,11 @@ namespace KitWright.Editor.Tools.Builtins
             return value.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        internal static double RunSeconds(string startedAt, DateTime finished, double sinceLastReload) =>
+            TryParseTimestamp(startedAt, out var started) && (finished - started).TotalSeconds is var whole && whole > sinceLastReload + 2
+                ? Math.Round(whole)
+                : Math.Round(sinceLastReload, 2);
+
         private static bool TryParseTimestamp(string value, out DateTime timestamp)
         {
             return DateTime.TryParseExact(
@@ -530,7 +535,7 @@ namespace KitWright.Editor.Tools.Builtins
                 var finalTotal = result.PassCount + result.FailCount + result.SkipCount + result.InconclusiveCount;
                 job["testsCompleted"] = finalTotal;
                 job["totalTests"] = finalTotal;
-                job["durationSeconds"] = Math.Round(result.Duration, 2);
+                job["durationSeconds"] = TestRunnerFunctions.RunSeconds(job.Value<string>("startedAt"), DateTime.Now, result.Duration);
                 job["failures"] = failures;
                 TestRunnerFunctions.SaveJob(job);
                 TestRunnerFunctions.WakeJobWaiters();

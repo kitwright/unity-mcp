@@ -305,7 +305,8 @@ namespace KitWright.Editor.MCP.Server
                     _interactionLog?.Add(toolName,
                         ToolResultFormatter.IsError(resultText) ? MCPToolCallStatus.Error : MCPToolCallStatus.Success,
                         resultText);
-                    if (MCPToolExportPolicy.IsToolAllowed(ToolRegistry.ExecuteCodeToolName, _settings, out _))
+                    if (!UnityEditor.EditorApplication.isCompiling &&
+                        MCPToolExportPolicy.IsToolAllowed(ToolRegistry.ExecuteCodeToolName, _settings, out _))
                         Tools.Scripting.RoslynServerScriptCompiler.StartAhead();
                     return resultText;
                 }

@@ -33,15 +33,17 @@ namespace KitWright.Editor.Tools
 
         internal static void Apply(Dictionary<string, string> parameters, string[] accepted, List<string> unknown)
         {
+            var filled = new HashSet<string>();
             foreach (var means in new Func<string, string, bool>[] { string.Equals, SameStem, SameFamily, SamePath })
             {
                 foreach (var key in unknown.ToArray())
                 {
                     var given = ToolRegistry.ToSnakeCase(key);
-                    var meant = accepted.Where(name => !parameters.ContainsKey(name) && means(given, name)).Take(2).ToArray();
-                    if (meant.Length != 1)
+                    var meant = accepted.Where(name => !filled.Contains(name) && means(given, name)).Take(2).ToArray();
+                    if (meant.Length != 1 || parameters.ContainsKey(meant[0]))
                         continue;
 
+                    filled.Add(meant[0]);
                     parameters.Add(meant[0], parameters[key]);
                     parameters.Remove(key);
                     unknown.Remove(key);
@@ -55,8 +57,11 @@ namespace KitWright.Editor.Tools
         private static bool SameFamily(string given, string name) =>
             Families.Any(family => family.Given.Contains(given) && family.Accepted.Contains(name));
 
-        private static bool SamePath(string given, string name) => IsPath(given) && IsPath(name);
+        private static bool SamePath(string given, string name) =>
+            given == "path" && name.EndsWith("_path", StringComparison.Ordinal) && !IsWritten(name) ||
+            name == "path" && given.EndsWith("_path", StringComparison.Ordinal) && !IsWritten(given) && !given.StartsWith("save", StringComparison.Ordinal);
 
-        private static bool IsPath(string name) => name == "path" || name.EndsWith("_path", StringComparison.Ordinal);
+        private static bool IsWritten(string name) =>
+            new[] { "output", "destination", "new", "backup" }.Any(name.Contains);
     }
 }

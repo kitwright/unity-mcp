@@ -308,8 +308,8 @@ namespace KitWright.Editor.Tools
 
         internal static int ExecuteCodeTimeoutSeconds(IDictionary<string, object> parameters)
         {
-            if (!(parameters.TryGetValue("arguments", out var arguments) && arguments is IDictionary<string, object> args) ||
-                !args.TryGetValue("timeout_seconds", out var value) || value == null)
+            var value = Argument(parameters, "timeout_seconds");
+            if (value == null)
                 return 0;
 
             try
@@ -327,12 +327,14 @@ namespace KitWright.Editor.Tools
                 ? 0
                 : GetMethod(toolName)?.GetCustomAttribute<LongRunningToolAttribute>()?.Seconds ?? 0;
 
+        private static object Argument(IDictionary<string, object> parameters, string name) =>
+            parameters.TryGetValue("arguments", out var arguments) && arguments is IDictionary<string, object> args
+                ? args.FirstOrDefault(a => ToSnakeCase(a.Key) is var key && (key == name || key + "s" == name)).Value
+                : null;
+
         private static IEnumerable<string> BatchCommandNames(IDictionary<string, object> parameters)
         {
-            if (!(parameters.TryGetValue("arguments", out var arguments) && arguments is IDictionary<string, object> args) ||
-                !args.TryGetValue("commands", out var commands))
-                return Enumerable.Empty<string>();
-
+            var commands = Argument(parameters, "commands");
             if (commands is string text)
             {
                 try

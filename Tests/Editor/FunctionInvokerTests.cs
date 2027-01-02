@@ -161,6 +161,13 @@ namespace KitWright.Editor.Tests
         [TestCase("delete_asset", "path=A,asset_path=B", null)]
         [TestCase("close_scene", "scene=A,force=true", null)]
         [TestCase("physics_raycast", "max=5", null)]
+        [TestCase("delete_asset", "asset_path=A", "path=A")]
+        [TestCase("delete_asset", "destination_path=A", null)]
+        [TestCase("delete_asset", "save_path=A", null)]
+        [TestCase("copy_asset", "source_path=A,asset_path=B", null)]
+        [TestCase("copy_asset", "source_path=A,path=B", null)]
+        [TestCase("compare_screenshots", "path_a=A,path_b=B,reference_path=C", null)]
+        [TestCase("compare_screenshots", "path_a=A,path_b=B,path=C", null)]
         public void Apply_RenamesAParameterOnlyWhenOneNameFits(string tool, string given, string expected)
         {
             var accepted = ToolRegistry.GetMethod(tool).GetParameters().Select(p => ToolRegistry.ToSnakeCase(p.Name)).ToArray();
