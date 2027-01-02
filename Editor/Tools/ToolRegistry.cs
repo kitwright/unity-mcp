@@ -282,7 +282,7 @@ namespace KitWright.Editor.Tools
 
         private const int MaxBatchBudgetSeconds = 1800;
 
-        private const string ExecuteCodeToolName = "execute_code";
+        internal const string ExecuteCodeToolName = "execute_code";
 
         internal const string ReplayExecuteCodeToolName = "replay_execute_code";
 
@@ -337,7 +337,7 @@ namespace KitWright.Editor.Tools
             {
                 try
                 {
-                    return JArray.Parse(text).Select(command => (command as JObject)?["name"]?.ToString()).ToList();
+                    return JArray.Parse(text).OfType<JObject>().Select(command => (command["name"] ?? command["tool"])?.ToString()).ToList();
                 }
                 catch (JsonException)
                 {
@@ -346,7 +346,7 @@ namespace KitWright.Editor.Tools
             }
 
             return commands is IEnumerable<object> list
-                ? list.Select(command => command is IDictionary<string, object> c && c.TryGetValue("name", out var n) ? n as string : null).ToList()
+                ? list.Select(command => command is IDictionary<string, object> c && (c.TryGetValue("name", out var n) || c.TryGetValue("tool", out n)) ? n as string : null).ToList()
                 : Enumerable.Empty<string>();
         }
 

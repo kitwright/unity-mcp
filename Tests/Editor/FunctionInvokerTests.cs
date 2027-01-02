@@ -131,7 +131,7 @@ namespace KitWright.Editor.Tests
         }
 
         [Test]
-        public void Invoke_UnknownLimitParameterSuggestsCount()
+        public void Invoke_TakesAnotherNameForAParameter()
         {
             var result = new FunctionInvoker().Invoke(new FunctionCall
             {
@@ -139,8 +139,40 @@ namespace KitWright.Editor.Tests
                 Parameters = new Dictionary<string, string> { ["limit"] = "50" }
             });
 
-            StringAssert.Contains("\"code\":\"UNKNOWN_PARAM\"", result);
-            StringAssert.Contains("Did you mean 'limit' -> 'count'", result);
+            StringAssert.Contains("\"success\":true", result);
+        }
+
+        [TestCase("open_prefab_stage", "path=A", "prefab_path=A")]
+        [TestCase("open_scene", "scene_path=A", "path=A")]
+        [TestCase("create_material", "name=N,path=A", "name=N,save_path=A")]
+        [TestCase("set_material_properties", "path=A", "material=A")]
+        [TestCase("copy_asset", "source=A,destination=B", "source_path=A,destination_path=B")]
+        [TestCase("move_asset", "path=A,destination=B", "source_path=A,destination_path=B")]
+        [TestCase("set_parent", "target=A,parent=B", "child=A,parent=B")]
+        [TestCase("set_selection", "target=A", "targets=A")]
+        [TestCase("delete_game_object", "gameObjectName=A", "target=A")]
+        [TestCase("add_component", "target=A,component=C", "target=A,component_type=C")]
+        [TestCase("set_component_properties", "instance_id=1,component_type=C,properties={}", "target=1,component=C,properties={}")]
+        [TestCase("find_game_objects", "name=A,includeInactive=true", "query=A,include_inactive=true")]
+        [TestCase("patch_script", "file_path=A,old_string=a,new_string=b", "path=A,old_text=a,new_text=b")]
+        [TestCase("create_prefab_variant", "path=A", null)]
+        [TestCase("get_animation_clip", "path=A,name=N", null)]
+        [TestCase("rename_game_object", "target=A,name=N", null)]
+        [TestCase("delete_asset", "path=A,asset_path=B", null)]
+        [TestCase("close_scene", "scene=A,force=true", null)]
+        [TestCase("physics_raycast", "max=5", null)]
+        public void Apply_RenamesAParameterOnlyWhenOneNameFits(string tool, string given, string expected)
+        {
+            var accepted = ToolRegistry.GetMethod(tool).GetParameters().Select(p => ToolRegistry.ToSnakeCase(p.Name)).ToArray();
+            var parameters = given.Split(',').Select(pair => pair.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]);
+            var unknown = parameters.Keys.Except(accepted).ToList();
+
+            ParameterAliases.Apply(parameters, accepted, unknown);
+
+            if (expected == null)
+                Assert.IsNotEmpty(unknown);
+            else
+                CollectionAssert.AreEquivalent(expected.Split(','), parameters.Select(pair => pair.Key + "=" + pair.Value));
         }
 
         [Test]

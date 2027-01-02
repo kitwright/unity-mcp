@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using KitWright.Editor.Services;
 using KitWright.Editor.Tools;
@@ -81,7 +82,9 @@ namespace KitWright.Editor.Tests
                 var info = SceneFunctions.GetSceneInfo();
 
                 StringAssert.Contains(last.name, info);
-                StringAssert.Contains("more objects not listed; use get_hierarchy", info);
+                StringAssert.Contains(crowded.name + " (501 children)", info);
+                StringAssert.DoesNotContain("KwCrowd [", info);
+                StringAssert.Contains("Deeper objects not listed; use get_hierarchy", info);
             }
             finally
             {
@@ -848,6 +851,41 @@ namespace KitWright.Editor.Tests
             {
                 var scene = parent.scene;
                 UnityEngine.Object.DestroyImmediate(parent);
+                if (!wasDirty && scene.IsValid())
+                    ClearSceneDirtiness(scene);
+            }
+        }
+
+        [Test]
+        public void FindGameObjects_NamesOnlyWhatIsNotAtItsDefault()
+        {
+            var scene = SceneManager.GetActiveScene();
+            var wasDirty = scene.isDirty;
+            var plain = new GameObject("__KitWrightPlain_" + Guid.NewGuid().ToString("N"));
+            var changed = new GameObject("__KitWrightChanged_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                plain.transform.position = new Vector3(1f, 2f, 3f);
+                changed.transform.SetParent(plain.transform);
+                changed.transform.localPosition = Vector3.up;
+                changed.transform.localEulerAngles = new Vector3(0f, 90f, 0f);
+                changed.transform.localScale = Vector3.one * 2f;
+                changed.tag = "MainCamera";
+                changed.layer = LayerMask.NameToLayer("UI");
+                changed.isStatic = true;
+                changed.SetActive(false);
+
+                JObject Row(GameObject go) => (JObject)JObject.FromObject(GameObjectFunctions.FindGameObjects(go.name, include_inactive: true))["data"][0];
+
+                CollectionAssert.AreEquivalent(new[] { "instanceId", "name", "path", "position", "childCount" },
+                    Row(plain).Properties().Select(p => p.Name));
+                CollectionAssert.AreEquivalent(
+                    new[] { "instanceId", "name", "path", "position", "localPosition", "eulerAngles", "localScale", "tag", "layer", "isStatic", "activeSelf", "activeInHierarchy" },
+                    Row(changed).Properties().Select(p => p.Name));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(plain);
                 if (!wasDirty && scene.IsValid())
                     ClearSceneDirtiness(scene);
             }

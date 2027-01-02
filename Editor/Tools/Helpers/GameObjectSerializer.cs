@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Helpers
 {
@@ -53,26 +54,26 @@ namespace KitWright.Editor.Tools.Helpers
             {
                 if (go == null)
                     continue;
-                list.Add(new
+
+                var t = go.transform;
+                var row = new Dictionary<string, object>
                 {
-                    instanceId = ObjectIdCodec.GetSerializableId(go),
-                    name = go.name,
-                    path = ObjectsHelper.GetGameObjectPath(go),
-                    activeSelf = go.activeSelf,
-                    activeInHierarchy = go.activeInHierarchy,
-                    tag = go.tag,
-                    layer = LayerMask.LayerToName(go.layer),
-                    isStatic = go.isStatic,
-                    scene = go.scene.IsValid() ? go.scene.name : null,
-                    transform = new
-                    {
-                        position = ToObj(go.transform.position),
-                        localPosition = ToObj(go.transform.localPosition),
-                        eulerAngles = ToObj(go.transform.eulerAngles),
-                        localScale = ToObj(go.transform.localScale)
-                    },
-                    childCount = go.transform.childCount
-                });
+                    ["instanceId"] = ObjectIdCodec.GetSerializableId(go),
+                    ["name"] = go.name,
+                    ["path"] = ObjectsHelper.GetGameObjectPath(go),
+                    ["position"] = ToObj(t.position)
+                };
+                if (!go.activeSelf) row["activeSelf"] = false;
+                if (!go.activeInHierarchy) row["activeInHierarchy"] = false;
+                if (!go.CompareTag("Untagged")) row["tag"] = go.tag;
+                if (go.layer != 0) row["layer"] = LayerMask.LayerToName(go.layer);
+                if (go.isStatic) row["isStatic"] = true;
+                if (go.scene != SceneManager.GetActiveScene()) row["scene"] = go.scene.IsValid() ? go.scene.name : null;
+                if (t.localPosition != t.position) row["localPosition"] = ToObj(t.localPosition);
+                if (t.eulerAngles != Vector3.zero) row["eulerAngles"] = ToObj(t.eulerAngles);
+                if (t.localScale != Vector3.one) row["localScale"] = ToObj(t.localScale);
+                if (t.childCount > 0) row["childCount"] = t.childCount;
+                list.Add(row);
             }
             return list;
         }

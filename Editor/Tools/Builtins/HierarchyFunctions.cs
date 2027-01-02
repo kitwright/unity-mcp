@@ -116,20 +116,13 @@ namespace KitWright.Editor.Tools.Builtins
 
             walk.Printed++;
 
-            string prefix = indent > 0 ? new string(' ', indent * 2) + "|- " : "";
+            string prefix = new string(' ', indent * 2);
             string id = includeIds ? $" #{ObjectIdCodec.GetSerializableId(t.gameObject)}" : "";
             string active = t.gameObject.activeSelf ? "" : " [INACTIVE]";
             string tag = t.tag != "Untagged" ? $" tag={t.tag}" : "";
 
-            if (includeComponents)
-            {
-                string comps = GetComponentSummary(t.gameObject);
-                sb.AppendLine($"{prefix}{t.name}{id}{active}{tag} [{comps}]");
-            }
-            else
-            {
-                sb.AppendLine($"{prefix}{t.name}{id}{active}{tag}");
-            }
+            string comps = includeComponents ? GetComponentSummary(t.gameObject) : "";
+            sb.AppendLine($"{prefix}{t.name}{id}{active}{tag}{comps}");
 
             if (indent < maxDepth)
             {
@@ -140,8 +133,7 @@ namespace KitWright.Editor.Tools.Builtins
             }
             else if (t.childCount > 0)
             {
-                string childPrefix = new string(' ', (indent + 1) * 2) + "|- ";
-                sb.AppendLine($"{childPrefix}... ({t.childCount} children)");
+                sb.AppendLine($"{prefix}  ... ({t.childCount} children)");
             }
         }
 
@@ -155,7 +147,7 @@ namespace KitWright.Editor.Tools.Builtins
                 if (name == "Transform" || name == "RectTransform") continue;
                 names.Add(name);
             }
-            return names.Count > 0 ? string.Join(", ", names) : "-";
+            return names.Count > 0 ? $" [{string.Join(", ", names)}]" : "";
         }
     }
 }

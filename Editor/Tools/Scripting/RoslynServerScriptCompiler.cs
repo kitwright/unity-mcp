@@ -55,6 +55,7 @@ namespace KitWright.Editor.Tools.Scripting
         private static Task _resuming;
         private static Task _confirming;
         private static int _starts;
+        private static bool _startedAhead;
         private static string _disabled;
         private static DateTime _retryAt;
         private static DateTime _answeredAt;
@@ -107,6 +108,19 @@ namespace KitWright.Editor.Tools.Scripting
                 Kill(_server);
             if (_askingPatchServer != null && !_askingPatchServer.IsCompleted && !_askingPatchServer.Wait(ResumeWaitMilliseconds))
                 Kill(_patchServer);
+        }
+
+        internal static void StartAhead()
+        {
+            if (_startedAhead)
+                return;
+
+            _startedAhead = true;
+            Threading.EditorThreadHelper.OnNextUpdate(() =>
+            {
+                if (!IsRunning)
+                    Start();
+            });
         }
 
         internal static async Task<bool> ReadyAsync()

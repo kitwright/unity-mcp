@@ -46,6 +46,15 @@ namespace KitWright.Editor.Tools.Builtins
             return await Run(parsed, stop_on_error, undo_label, rollback_on_error, resolve_references, dry_run);
         }
 
+        private static void Rename(JObject command, string given, string key)
+        {
+            if (command[key] != null || command[given] == null)
+                return;
+
+            command[key] = command[given];
+            command.Remove(given);
+        }
+
         private static string DescribeProgress(int running, List<string> names, bool[] succeeded, bool rollback)
         {
             var failed = string.Join(", ", Enumerable.Range(0, running).Where(i => !succeeded[i]));
@@ -64,6 +73,13 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("EMPTY_BATCH", new { message = "commands array is empty" });
             if (parsed.Count > 100)
                 return Response.Error("BATCH_TOO_LARGE", new { count = parsed.Count, max = 100 });
+
+            foreach (var command in parsed.OfType<JObject>())
+            {
+                Rename(command, "tool", "name");
+                Rename(command, "arguments", "params");
+                Rename(command, "args", "params");
+            }
 
             var names = parsed.Select(command => (command as JObject)?["name"]?.ToString()).ToList();
             var ids = resolveReferences ? parsed.Select(command => ReadId(command as JObject)).ToArray() : null;

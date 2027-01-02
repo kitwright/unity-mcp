@@ -311,8 +311,22 @@ namespace KitWright.Editor.Tests
 
             var data = AssertSuccess(task.Result)["data"];
             Assert.Greater((int)data["total"], 0);
-            foreach (var test in data["tests"])
-                StringAssert.DoesNotEndWith(".dll", (string)test["assembly"], "run_tests matches the bare name");
+            foreach (var row in data["classes"])
+                StringAssert.DoesNotEndWith(".dll", (string)row["assembly"], "run_tests matches the bare name");
+
+            var own = data["classes"].Single(row => (string)row["class"] == typeof(PortedUnityToolsTests).FullName);
+            Assert.AreEqual(5, own["tests"].Count());
+            foreach (var test in own["tests"])
+                Assert.IsNotNull(typeof(PortedUnityToolsTests).GetMethod(((string)test).Split('(')[0]), (string)test);
+        }
+
+        [TestCase("Ns.Class.Method", "Ns.Class", "Method")]
+        [TestCase("Ns.Class.Method(\"a.b\",1.5f)", "Ns.Class", "Method(\"a.b\",1.5f)")]
+        [TestCase("Method", null, "Method")]
+        [TestCase("(odd)", null, "(odd)")]
+        public void SplitName_KeepsTheWholeName(string fullName, string type, string test)
+        {
+            Assert.AreEqual((type, test), TestListFunctions.SplitName(fullName));
         }
 
         [UnityTest]
@@ -323,10 +337,18 @@ namespace KitWright.Editor.Tests
                 yield return null;
 
             var data = AssertSuccess(task.Result)["data"];
-            Assert.IsNotEmpty((Newtonsoft.Json.Linq.JArray)data["tests"]);
-            Assert.LessOrEqual(((Newtonsoft.Json.Linq.JArray)data["tests"]).Count, 200);
-            foreach (var test in data["tests"])
-                Assert.AreNotEqual("[\"Uncategorized\"]", test["categories"]?.ToString(Newtonsoft.Json.Formatting.None));
+            Assert.That(data["classes"].Sum(row => row["tests"].Count()), Is.InRange(1, 200));
+            foreach (var row in data["classes"])
+                StringAssert.DoesNotContain("Uncategorized", row.ToString());
+        }
+
+        [TestCase("/Root/Leaf (Light)", "Main/Root/Leaf", "scene", false)]
+        [TestCase("Leaf", "Main/Root/Leaf", "scene", true)]
+        [TestCase("M.mat", "Assets/M.mat", "asset", true)]
+        [TestCase("M.mat", null, "asset", true)]
+        public void SearchRow_DropsADescriptionThatRepeatsTheLabel(string label, string description, string provider, bool kept)
+        {
+            Assert.AreEqual(kept, UnityCliAssetFunctions.SearchRow("1", label, description, provider).ContainsKey("description"));
         }
 
         [UnityTest]

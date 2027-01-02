@@ -157,7 +157,7 @@ namespace KitWright.Editor.Tools.Builtins
                 singleton,
                 type = target.GetType().FullName,
                 propertyCount = total,
-                properties = page
+                properties = page.Select(ComponentPropertyFunctions.Lean).ToList()
             });
         }
 

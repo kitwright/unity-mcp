@@ -17,8 +17,8 @@ namespace KitWright.Editor.Tools.Builtins
         private const int MaxLimit = 5000;
         private const int RetrieveTimeoutSeconds = 30;
 
-        [Description("List the available tests (EditMode and/or PlayMode) without running them: full name, assembly and " +
-                     "categories. Feed the names to run_tests. Retrieving the list may wait for a compile to finish.")]
+        [Description("List the available tests (EditMode and/or PlayMode) by class, without running them. run_tests takes " +
+                     "'<class>' or '<class>.<test>'. May wait for a compile to finish.")]
         [ReadOnlyTool]
         public static async Task<object> ListTests(
             [ToolParam("'all', 'EditMode' or 'PlayMode'. Default all.", Required = false)] string mode = "all",
@@ -39,7 +39,8 @@ namespace KitWright.Editor.Tools.Builtins
                 return Response.Error("INVALID_PARAM", new { param = "limit", provided = limit },
                     $"limit must be from 1 to {MaxLimit}.");
 
-            var tests = new List<JObject>();
+            var classes = new Dictionary<string, JObject>();
+            var listed = 0;
             var total = 0;
             foreach (var testMode in wanted)
             {
@@ -56,24 +57,46 @@ namespace KitWright.Editor.Tools.Builtins
                             continue;
 
                         total++;
-                        if (tests.Count >= limit)
+                        if (listed >= limit)
                             continue;
 
-                        var row = new JObject
-                        {
-                            ["fullName"] = test.FullName,
-                            ["mode"] = testMode.ToString(),
-                            ["assembly"] = TestRunnerFunctions.BareAssemblyName(assembly.Name)
-                        };
-                        if (test.Categories.Any(category => category != "Uncategorized"))
-                            row["categories"] = new JArray(test.Categories);
-                        tests.Add(row);
+                        listed++;
+                        Add(classes, testMode, assembly, test);
                     }
             }
 
-            var narrow = total > tests.Count ? " Narrow with name_filter or mode." : string.Empty;
-            return Response.Success($"{total} test(s) match; {tests.Count} listed.{narrow}",
-                new { total, truncated = total > tests.Count, tests });
+            var narrow = total > listed ? " Narrow with name_filter or mode." : string.Empty;
+            return Response.Success($"{total} test(s) match; {listed} listed.{narrow}",
+                new { total, truncated = total > listed, classes = classes.Values });
+        }
+
+        private static void Add(Dictionary<string, JObject> classes, TestMode mode, ITestAdaptor assembly, ITestAdaptor test)
+        {
+            var categories = test.Categories.Where(category => category != "Uncategorized").ToArray();
+            var (type, name) = SplitName(test.FullName);
+            var key = string.Join("|", mode, assembly.Name, type, string.Join(",", categories));
+            if (!classes.TryGetValue(key, out var row))
+            {
+                row = new JObject
+                {
+                    ["class"] = type,
+                    ["mode"] = mode.ToString(),
+                    ["assembly"] = TestRunnerFunctions.BareAssemblyName(assembly.Name),
+                    ["tests"] = new JArray()
+                };
+                if (categories.Length > 0)
+                    row["categories"] = new JArray(categories);
+                classes.Add(key, row);
+            }
+
+            ((JArray)row["tests"]).Add(name);
+        }
+
+        internal static (string Class, string Test) SplitName(string fullName)
+        {
+            var arguments = fullName.IndexOf('(');
+            var dot = (arguments < 0 ? fullName : fullName.Substring(0, arguments)).LastIndexOf('.');
+            return dot < 0 ? (null, fullName) : (fullName.Substring(0, dot), fullName.Substring(dot + 1));
         }
 
         private static readonly Dictionary<TestMode, ITestAdaptor> s_lists = new Dictionary<TestMode, ITestAdaptor>();

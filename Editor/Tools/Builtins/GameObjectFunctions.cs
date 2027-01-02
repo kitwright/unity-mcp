@@ -412,7 +412,8 @@ namespace KitWright.Editor.Tools.Builtins
                 new { instanceId = ObjectIdCodec.GetSerializableId(go), activeSelf = go.activeSelf, activeInHierarchy = go.activeInHierarchy });
         }
 
-        [Description("Find GameObjects by id, name, path, tag, layer or component. A cut page reports next_cursor.")]
+        [Description("Find GameObjects by id, name, path, tag, layer or component. A hit names only what is not at " +
+                     "its default (inactive, tag, layer, static, rotation, scale, children, another scene). A cut page reports next_cursor.")]
         [ReadOnlyTool]
         public static object FindGameObjects(
             [ToolParam("Id, name, path, tag, layer name/index or component type; the last three need find_method.")] string query,

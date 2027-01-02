@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using DescriptionAttribute = System.ComponentModel.DescriptionAttribute;
@@ -317,11 +318,19 @@ namespace KitWright.Editor.Tools.Builtins
         {
             var activeScene = EditorSceneManager.GetActiveScene();
             var sb = new System.Text.StringBuilder();
+            var scenes = ObjectsHelper.EnumerateLoadedScenes().ToList();
             var left = SceneInfoChildBudget;
-            var omitted = 0;
+            var depth = 1;
+            var level = scenes.SelectMany(scene => scene.GetRootGameObjects()).Select(root => root.transform).ToList();
+            while (depth < SceneInfoMaxDepth && level.Sum(parent => parent.childCount) is var below && below > 0 && below <= left)
+            {
+                left -= below;
+                depth++;
+                level = level.SelectMany(parent => parent.Cast<Transform>()).ToList();
+            }
 
             var dontDestroyOnLoad = ObjectsHelper.DontDestroyOnLoadScene();
-            foreach (var scene in ObjectsHelper.EnumerateLoadedScenes())
+            foreach (var scene in scenes)
             {
                 var rootObjects = scene.GetRootGameObjects();
                 sb.AppendLine(scene == activeScene ? $"Scene: {scene.name} (active)"
@@ -333,12 +342,12 @@ namespace KitWright.Editor.Tools.Builtins
 
                 foreach (var go in rootObjects)
                 {
-                    AppendHierarchy(sb, go.transform, 1, 3, ref left, ref omitted);
+                    AppendHierarchy(sb, go.transform, 1, depth);
                 }
             }
 
-            if (omitted > 0)
-                sb.AppendLine($"{omitted} more objects not listed; use get_hierarchy.");
+            if (depth < SceneInfoMaxDepth && level.Any(parent => parent.childCount > 0))
+                sb.AppendLine("Deeper objects not listed; use get_hierarchy (root_name, depth).");
 
             return sb.ToString();
         }
@@ -503,23 +512,12 @@ namespace KitWright.Editor.Tools.Builtins
             return FormattableString.Invariant($"Time.timeScale changed from {previousScale:F2} to {scale:F2}");
         }
 
-        private const int SceneInfoChildBudget = 500;
+        private const int SceneInfoChildBudget = 150;
+        private const int SceneInfoMaxDepth = 3;
 
-        private static void AppendHierarchy(System.Text.StringBuilder sb, Transform t, int depth, int maxDepth,
-            ref int left, ref int omitted)
+        private static void AppendHierarchy(System.Text.StringBuilder sb, Transform t, int depth, int maxDepth)
         {
             if (depth > maxDepth) return;
-            if (depth > 1)
-            {
-                if (left == 0)
-                {
-                    omitted++;
-                    for (int i = 0; i < t.childCount; i++)
-                        AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth, ref left, ref omitted);
-                    return;
-                }
-                left--;
-            }
             var indent = new string(' ', depth * 2);
             var components = t.GetComponents<Component>();
             var compNames = new System.Collections.Generic.List<string>();
@@ -534,7 +532,7 @@ namespace KitWright.Editor.Tools.Builtins
 
             for (int i = 0; i < t.childCount; i++)
             {
-                AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth, ref left, ref omitted);
+                AppendHierarchy(sb, t.GetChild(i), depth + 1, maxDepth);
             }
         }
     }

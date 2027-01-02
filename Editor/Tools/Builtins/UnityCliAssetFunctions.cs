@@ -8,6 +8,7 @@ using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace KitWright.Editor.Tools.Builtins
 {
@@ -295,7 +296,7 @@ namespace KitWright.Editor.Tools.Builtins
             {
                 var all = UnityEditor.Search.SearchService.GetItems(context, UnityEditor.Search.SearchFlags.Synchronous);
                 var items = all.Take(limit)
-                    .Select(i => new { id = i.id, label = i.GetLabel(context, true), description = i.GetDescription(context, true), provider = i.provider?.id }).ToArray();
+                    .Select(i => SearchRow(i.id, i.GetLabel(context, true), i.GetDescription(context, true), i.provider?.id)).ToArray();
                 var message = items.Length < all.Count ? $"Showing {items.Length} of {all.Count} result(s)." : $"{items.Length} result(s).";
                 if (context.providers.Any(p => p.id == "asset") && !UnityEditor.Search.SearchService.IsIndexReady("Assets"))
                     message += " The search index may be incomplete; use find_assets.";
@@ -303,6 +304,16 @@ namespace KitWright.Editor.Tools.Builtins
                     message += " Just-made scene objects may be missing; use find_game_objects.";
                 return Response.Success(message, new { count = items.Length, results = items });
             }
+        }
+
+        internal static Dictionary<string, object> SearchRow(string id, string label, string description, string provider)
+        {
+            var row = new Dictionary<string, object> { ["id"] = id, ["label"] = label };
+            var inScene = provider == "scene" && SceneManager.sceneCount == 1 ? description?.IndexOf('/') ?? -1 : -1;
+            if (inScene < 0 || label == null || !label.StartsWith(description.Substring(inScene), StringComparison.Ordinal))
+                row["description"] = description;
+            row["provider"] = provider;
+            return row;
         }
 
         private static string AssetPath(string reference)

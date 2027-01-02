@@ -299,7 +299,7 @@ namespace KitWright.Editor.Tools
             for (int i = 0; i < plans.Length; i++)
                 accepted[i] = plans[i].SnakeName;
 
-            ThrowUnknownParameters(unknown, accepted);
+            ResolveUnknownParameters(parameters, accepted, unknown);
         }
 
         private static void RejectUnknownManualParameters(
@@ -332,11 +332,15 @@ namespace KitWright.Editor.Tools
             }
 
             if (unknown != null)
-                ThrowUnknownParameters(unknown, accepted.ToArray());
+                ResolveUnknownParameters(parameters, accepted.ToArray(), unknown);
         }
 
-        private static void ThrowUnknownParameters(List<string> unknown, string[] accepted)
+        private static void ResolveUnknownParameters(Dictionary<string, string> parameters, string[] accepted, List<string> unknown)
         {
+            ParameterAliases.Apply(parameters, accepted, unknown);
+            if (unknown.Count == 0)
+                return;
+
             var suggestions = new List<string>();
             foreach (var key in unknown)
             {

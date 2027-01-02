@@ -433,12 +433,23 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator BatchExecute_TakesTheKeysOfAnMcpCall()
+        {
+            var batch = BatchFunctions.BatchExecute("[{\"tool\":\"create_game_object\",\"arguments\":{\"name\":\"kw-batch-mcp-keys\"}}]");
+            yield return WaitForTask(batch);
+
+            var created = GameObject.Find("kw-batch-mcp-keys");
+            Assert.IsNotNull(created, JsonConvert.SerializeObject(batch.Result));
+            UnityEngine.Object.DestroyImmediate(created);
+        }
+
+        [UnityTest]
         public IEnumerator BatchExecute_RefusesArgumentsOutsideParams()
         {
             const string create = "{\"name\":\"create_game_object\",\"params\":{\"name\":\"kw-batch-misplaced\"}},";
             var misplaced = new[]
             {
-                "\"arguments\":{\"name\":\"kw-batch-misplaced\"}",
+                "\"params\":{},\"arguments\":{\"name\":\"kw-batch-misplaced\"}",
                 "\"Params\":{\"name\":\"kw-batch-misplaced\"}",
                 "\"params\":\"{\\\"name\\\":\\\"kw-batch-misplaced\\\"}\"",
             };

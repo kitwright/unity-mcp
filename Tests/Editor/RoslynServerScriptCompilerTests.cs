@@ -182,6 +182,28 @@ namespace KitWright.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator TheProcessIsStartedAheadOfTheFirstSnippetAndOnlyOnce()
+        {
+            IEnumerator KilledThenAhead()
+            {
+                yield return WaitUntilReady();
+                var process = Process.GetProcessById(RoslynServerScriptCompiler.ProcessId.Value);
+                process.Kill();
+                process.WaitForExit(10000);
+                RoslynServerScriptCompiler.StartAhead();
+                for (var frame = 0; frame < 5; frame++)
+                    yield return null;
+            }
+
+            typeof(RoslynServerScriptCompiler).GetField("_startedAhead", Private).SetValue(null, false);
+            yield return KilledThenAhead();
+            Assert.IsTrue(RoslynServerScriptCompiler.IsRunning);
+
+            yield return KilledThenAhead();
+            Assert.IsFalse(RoslynServerScriptCompiler.IsRunning);
+        }
+
+        [UnityTest]
         public IEnumerator ACompileThatTimesOutStopsTheProcessAndHandsTheSnippetOn()
         {
             yield return WaitUntilReady();
