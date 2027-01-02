@@ -450,7 +450,7 @@
 |------|-------------|
 | `cancel_test_run` *(core)* | Cancel a running test run. |
 | `get_test_job` *(core)* | Get a run_tests run: progress, or pass/fail/skip counts and failed-test details. |
-| `list_tests` | List the available tests (EditMode and/or PlayMode) without running them: full name, assembly and categories. |
+| `list_tests` | List the available tests (EditMode and/or PlayMode) by class, without running them. |
 | `run_tests` *(core)* | Start a Unity Test Runner run from Edit Mode; returns job_id, then call get_test_job (it waits). |
 
 ## Console (3)
